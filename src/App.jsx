@@ -3452,7 +3452,7 @@ function OptionsCalculator({ settings, hideCapital, isMobile, trades, saveTrades
                 const isSelected = strategy === s.id;
                 // Compute quick metrics for this strategy
                 const p1est = +prems.leg1 || 100, p2est = +prems.leg2 || 40;
-                const netC = s.id === "naked" ? p1est : (s.id === "bups" || s.id === "becs") ? -(p1est - p2est) : p1est - p2est;
+                const netC = Math.round((s.id === "naked" ? p1est : (s.id === "bups" || s.id === "becs") ? -(p1est - p2est) : p1est - p2est) * 100) / 100;
                 const maxProfit = s.id === "naked" ? "Unlimited" : s.id === "bups" || s.id === "becs" ? `₹${((p1est - p2est) * info.lotSize).toFixed(0)}` : `₹${((slDist * effectiveRR || (p1est * 2)) * info.lotSize).toFixed(0)}`;
                 const maxLossLabel = s.id === "bups" || s.id === "becs" ? `₹${((slDist || 200) * info.lotSize).toFixed(0)}` : `₹${(netC * info.lotSize).toFixed(0)}`;
                 const be = s.id === "bcs" ? `${entryN + netC}` : s.id === "bps" ? `${entryN - netC}` : s.id === "bups" ? `${(+strikes.leg1 || entryN) - (p1est - p2est)}` : s.id === "becs" ? `${(+strikes.leg1 || entryN) + (p1est - p2est)}` : s.id === "naked" ? `${dir === "Bullish" ? entryN + p1est : entryN - p1est}` : "—";
@@ -3470,7 +3470,7 @@ function OptionsCalculator({ settings, hideCapital, isMobile, trades, saveTrades
                     <div style={{ display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: 6 }}>
                       <div style={{ background: C.surface, borderRadius: 4, padding: "5px 8px" }}>
                         <div style={{ fontSize: 9, color: C.textD }}>NET COST</div>
-                        <div style={{ fontSize: 11, color: netC <= 0 ? C.green : C.amber, fontFamily: F_MONO, fontWeight: 600 }}>{netC <= 0 ? `+₹${Math.abs(netC)}` : `₹${netC}`}/unit</div>
+                        <div style={{ fontSize: 11, color: netC <= 0 ? C.green : C.amber, fontFamily: F_MONO, fontWeight: 600 }}>{netC <= 0 ? `+₹${Math.abs(netC).toFixed(2)}` : `₹${netC.toFixed(2)}`}/unit</div>
                       </div>
                       <div style={{ background: C.surface, borderRadius: 4, padding: "5px 8px" }}>
                         <div style={{ fontSize: 9, color: C.textD }}>BREAKEVEN</div>
