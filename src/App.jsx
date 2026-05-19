@@ -187,7 +187,7 @@ const calcMetrics = (t) => {
   const isLong = t.direction === "Long";
   const stopDist = Math.abs(entry - sl);
   const targetDist = target ? Math.abs(target - entry) : 0;
-  const rr = stopDist > 0 ? Math.floor(targetDist / stopDist) : 0;
+  const rr = stopDist > 0 ? Math.round(targetDist / stopDist * 10) / 10 : 0;
   const bePrice = entry; // true breakeven = entry price (moving SL here = no loss)
   const oneRLevel = isLong ? entry + stopDist : entry - stopDist; // price where you SHOULD move SL to BE
   const slAtBE = t.currentSL ? (isLong ? +t.currentSL >= entry - 0.01 : +t.currentSL <= entry + 0.01) : false;
@@ -3106,7 +3106,7 @@ function Rules({ metrics, settings }) {
   );
 }
 
-function OptionsCalculator({ settings, hideCapital, isMobile }) {
+function OptionsCalculator({ settings, hideCapital, isMobile, trades, saveTrades, setPage }) {
   const INSTRUMENTS = {
     "Nifty 50":    { lotSize: 65,  unit: "pts",   label: "Nifty 50",    priceLabel: "Index pts" },
     "BankNifty":   { lotSize: 15,  unit: "pts",   label: "Bank Nifty",  priceLabel: "Index pts" },
@@ -3115,14 +3115,20 @@ function OptionsCalculator({ settings, hideCapital, isMobile }) {
     "MCX Crude":   { lotSize: 100, unit: "₹/bbl", label: "MCX Crude",   priceLabel: "₹ per bbl" },
   };
   const STRATEGIES = [
-    { id: "naked",   label: "Naked Buy",          legs: 1, desc: "Buy 1 CE or PE. Simple directional." },
-    { id: "bcs",     label: "Bull Call Spread",   legs: 2, desc: "Buy lower CE + sell higher CE." },
-    { id: "bps",     label: "Bear Put Spread",    legs: 2, desc: "Buy higher PE + sell lower PE." },
-    { id: "bwb",     label: "Broken Wing Butterfly", legs: 3, desc: "Buy + sell 2x at target + buy protection." },
-    { id: "ratio",   label: "Ratio Spread",       legs: 2, desc: "Buy 1 + sell 2 higher strike." },
+    { id: "naked",   label: "Naked Buy",            legs: 1, dir: "both",    desc: "Buy 1 CE (bullish) or PE (bearish). Full upside, limited to premium paid.", best: "High conviction, wide moves, quick trades" },
+    { id: "bcs",     label: "Bull Call Spread",     legs: 2, dir: "bullish", desc: "Buy lower CE + sell higher CE. Reduces cost, caps upside.", best: "Moderate bullish move, reduce premium outflow" },
+    { id: "bps",     label: "Bear Put Spread",      legs: 2, dir: "bearish", desc: "Buy higher PE + sell lower PE. Reduces cost, caps downside profit.", best: "Moderate bearish move, reduce premium outflow" },
+    { id: "bups",    label: "Bull Put Spread",      legs: 2, dir: "bullish", desc: "Sell higher PE + buy lower PE. Collect premium if bullish or sideways.", best: "Sideways to mildly bullish, income strategy" },
+    { id: "becs",    label: "Bear Call Spread",     legs: 2, dir: "bearish", desc: "Sell lower CE + buy higher CE. Collect premium if bearish or sideways.", best: "Sideways to mildly bearish, income strategy" },
+    { id: "bwb",     label: "Broken Wing Butterfly",legs: 3, dir: "both",    desc: "Buy + sell 2x at target + buy far protection. Skewed reward.", best: "Strong directional move to specific target" },
+    { id: "ratio",   label: "Ratio Spread",         legs: 2, dir: "both",    desc: "Buy 1 + sell 2 higher strike. Lower cost, unlimited risk beyond 2nd strike.", best: "Strong move expected, willing to manage risk" },
   ];
 
   const [tab, setTab] = useState("setup");
+  const [warnToggles, setWarnToggles] = useState(() => {
+    try { return JSON.parse(localStorage.getItem("nsf_opt_warns") || '{"soldStrike":true,"rr":true,"theta":true}'); } catch(e) { return { soldStrike: true, rr: true, theta: true }; }
+  });
+  const saveWarnToggles = (t) => { setWarnToggles(t); try { localStorage.setItem("nsf_opt_warns", JSON.stringify(t)); } catch(e) {} };
   const [inst, setInst] = useState("Nifty 50");
   const [dir, setDir] = useState("Bullish");
   const [entry, setEntry] = useState("23500");
@@ -3177,6 +3183,19 @@ function OptionsCalculator({ settings, hideCapital, isMobile }) {
       const shortPnl = expiry ? 2 * (p2 - Math.max(0, price - s2)) : 2 * (p2 - d2 * (price - entryN) * 0.5);
       return longPnl + shortPnl;
     }
+    if (strategy === "bups") {
+      // Bull Put Spread: sell higher PE + buy lower PE (credit spread)
+      const creditRecvd = p1 - p2; // net credit received
+      const shortPut = expiry ? p1 - Math.max(0, s1 - price) : p1 - d1 * Math.max(0, entryN - price) * 0.5;
+      const longPut = expiry ? Math.max(0, s2 - price) - p2 : d2 * Math.max(0, entryN - price) * 0.85 - p2;
+      return shortPut - longPut;
+    }
+    if (strategy === "becs") {
+      // Bear Call Spread: sell lower CE + buy higher CE (credit spread)
+      const shortCall = expiry ? p1 - Math.max(0, price - s1) : p1 - d1 * Math.max(0, price - entryN) * 0.5;
+      const longCall = expiry ? Math.max(0, price - s2) - p2 : d2 * Math.max(0, price - entryN) * 0.85 - p2;
+      return shortCall - longCall;
+    }
     if (strategy === "bwb") {
       const longPnl = expiry ? Math.max(0, price - s1) - p1 : d1 * (price - entryN) * 0.85;
       const shortPnl = expiry ? 2 * (p2 - Math.max(0, price - s2)) : 2 * (p2 - d2 * (price - entryN) * 0.5);
@@ -3190,7 +3209,8 @@ function OptionsCalculator({ settings, hideCapital, isMobile }) {
   const netCost = (() => {
     const p1 = +prems.leg1 || 0, p2 = +prems.leg2 || 0, p3 = +prems.leg3 || 0;
     if (strategy === "naked") return p1;
-    if (strategy === "bcs" || strategy === "bps") return p1 - p2;
+    if (strategy === "bcs" || strategy === "bps") return p1 - p2; // net debit
+    if (strategy === "bups" || strategy === "becs") return -(p1 - p2); // net credit received (negative cost)
     if (strategy === "ratio") return p1 - 2 * p2;
     if (strategy === "bwb") return p1 + p3 - 2 * p2;
     return p1;
@@ -3224,13 +3244,12 @@ function OptionsCalculator({ settings, hideCapital, isMobile }) {
   const daysTo30pct = netCost > 0 ? Math.floor((netCost * 0.3) / (+thetaPerDay || 1)) : 0;
   const capitalEff = capitalPerLot > 0 ? ((Math.abs(calcPnlAtPrice(targetN, false)) * info.lotSize) / capitalPerLot * 100).toFixed(0) : 0;
 
-  // Warnings
+  // Warnings (toggleable)
   const warnings = [];
   const s2 = +strikes.leg2;
-  if ((strategy === "bcs" || strategy === "ratio") && s2 > 0 && s2 < targetN) warnings.push({ type: "red", msg: `⚠ Sold strike ${s2} is below your target ${targetN}. Gains capped at ₹${((s2 - entryN) * info.lotSize).toLocaleString("en-IN")} per lot.` });
-  if (slDist > 0 && netCost > 0 && slDist < netCost) warnings.push({ type: "amber", msg: `⚠ SL distance (${slDist} pts) is less than your net premium (${netCost}). SL may be too tight.` });
-  if (+rrPts > 0 && +rrPts < 2) warnings.push({ type: "amber", msg: `⚠ R:R is only 1:${rrPts}. Consider adjusting target or strategy.` });
-  if (daysHold > 21) warnings.push({ type: "amber", msg: `⚠ Holding ${daysHold} days — theta decay accelerates in last 21 days before expiry.` });
+  if (warnToggles.soldStrike && (strategy === "bcs" || strategy === "ratio") && s2 > 0 && s2 < targetN) warnings.push({ type: "red", msg: `⚠ Sold strike ${s2} is below your target ${targetN}. Gains capped at ₹${((s2 - entryN) * info.lotSize).toLocaleString("en-IN")} per lot.` });
+  if (warnToggles.rr && +rrPts > 0 && +rrPts < 2) warnings.push({ type: "amber", msg: `⚠ R:R is only 1:${rrPts}. Consider adjusting target or strategy.` });
+  if (warnToggles.theta && daysHold > 21) warnings.push({ type: "amber", msg: `⚠ Holding ${daysHold} days — theta decay accelerates in last 21 days before expiry.` });
 
   const fmtInr = (n) => {
     const abs = Math.abs(n);
@@ -3240,7 +3259,15 @@ function OptionsCalculator({ settings, hideCapital, isMobile }) {
 
   const pnlColor = (n) => n > 0 ? C.green : n < 0 ? C.red : C.textD;
   const numLegs = { naked: 1, bcs: 2, bps: 2, ratio: 2, bwb: 3 };
-  const legLabels = { naked: ["Buy CE/PE"], bcs: ["Buy CE (lower)", "Sell CE (higher)"], bps: ["Buy PE (higher)", "Sell PE (lower)"], ratio: ["Buy CE", "Sell 2× CE (higher)"], bwb: ["Buy CE", "Sell 2× CE (target)", "Buy CE (protection)"] };
+  const legLabels = {
+    naked: ["Buy CE/PE"],
+    bcs:   ["Buy CE (lower strike)", "Sell CE (higher strike)"],
+    bps:   ["Buy PE (higher strike)", "Sell PE (lower strike)"],
+    bups:  ["Sell PE (higher strike)", "Buy PE (lower strike, protection)"],
+    becs:  ["Sell CE (lower strike)", "Buy CE (higher strike, protection)"],
+    ratio: ["Buy CE", "Sell 2× CE (higher)"],
+    bwb:   ["Buy CE", "Sell 2× CE (at target)", "Buy CE (far protection)"],
+  };
 
   const TABS = [
     { id: "setup", label: "Setup" },
@@ -3321,6 +3348,26 @@ function OptionsCalculator({ settings, hideCapital, isMobile }) {
               <span>1d</span><span style={{ color: C.amber }}>21d (theta risk)</span><span>45d</span>
             </div>
           </div>
+          <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: 14 }}>
+            <Label style={{ marginBottom: 10 }}>Active Warnings</Label>
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              {[
+                { key: "soldStrike", label: "Sold strike below target", desc: "Warns when your sold strike caps your profit before target" },
+                { key: "rr", label: "Low R:R (below 1:2)", desc: "Warns when risk-reward is below minimum" },
+                { key: "theta", label: "Theta decay (>21 days)", desc: "Warns when holding period risks heavy time decay" },
+              ].map(w => (
+                <div key={w.key} onClick={() => saveWarnToggles({ ...warnToggles, [w.key]: !warnToggles[w.key] })} style={{ display: "flex", alignItems: "center", gap: 12, padding: "10px 12px", background: C.surface2, borderRadius: 6, cursor: "pointer" }}>
+                  <div style={{ width: 36, height: 20, borderRadius: 10, background: warnToggles[w.key] ? C.accent : C.surface3, border: `1px solid ${C.border}`, position: "relative", flexShrink: 0, transition: "background 0.2s" }}>
+                    <div style={{ width: 14, height: 14, borderRadius: 7, background: C.text, position: "absolute", top: 2, left: warnToggles[w.key] ? 18 : 2, transition: "left 0.2s" }} />
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 12, color: C.text, fontWeight: 600 }}>{w.label}</div>
+                    <div style={{ fontSize: 10, color: C.textD, marginTop: 1 }}>{w.desc}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
           <div style={{ display: "flex", justifyContent: "flex-end" }}>
             <Btn variant="primary" onClick={() => setTab("strategy")} size="lg" style={{ minWidth: 140 }}>Next: Strategy →</Btn>
           </div>
@@ -3330,18 +3377,68 @@ function OptionsCalculator({ settings, hideCapital, isMobile }) {
       {/* ── STRATEGY TAB ── */}
       {tab === "strategy" && (
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-          <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: 16 }}>
-            <Label style={{ marginBottom: 12 }}>Choose Strategy</Label>
-            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-              {STRATEGIES.map(s => (
-                <button key={s.id} onClick={() => setStrategy(s.id)} style={{ background: strategy === s.id ? C.accent+"15" : C.surface2, border: `1.5px solid ${strategy === s.id ? C.accent : C.border}`, borderRadius: 7, padding: "12px 14px", cursor: "pointer", textAlign: "left", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <div>
-                    <div style={{ fontSize: 13, color: strategy === s.id ? C.accent : C.text, fontWeight: strategy === s.id ? 700 : 500 }}>{s.label}</div>
-                    <div style={{ fontSize: 11, color: C.textD, marginTop: 2 }}>{s.desc}</div>
+
+          {/* Auto-recommendation */}
+          {(() => {
+            const rec = +rrPts >= 3
+              ? (dir === "Bullish" ? "bcs" : "bps")
+              : (dir === "Bullish" ? "bups" : "becs");
+            const recLabel = STRATEGIES.find(s => s.id === rec)?.label;
+            return (
+              <div style={{ background: C.green+"10", border: `1px solid ${C.green}40`, borderRadius: 8, padding: "12px 16px", display: "flex", alignItems: "center", gap: 12 }}>
+                <div style={{ fontSize: 20 }}>✦</div>
+                <div>
+                  <div style={{ fontSize: 11, color: C.green, fontWeight: 700, letterSpacing: 1 }}>RECOMMENDED FOR YOUR SETUP</div>
+                  <div style={{ fontSize: 15, color: C.text, fontWeight: 700, marginTop: 2 }}>{recLabel}</div>
+                  <div style={{ fontSize: 11, color: C.textD, marginTop: 2 }}>
+                    {+rrPts >= 3 ? "Your R:R is strong — debit spread locks in defined risk with good reward" : "Moderate R:R — credit spread lets you profit from time decay + direction"}
                   </div>
-                  <div style={{ fontSize: 10, color: C.textD, fontFamily: F_MONO, textAlign: "right", minWidth: 60 }}>{s.legs} leg{s.legs > 1 ? "s" : ""}</div>
-                </button>
-              ))}
+                </div>
+              </div>
+            );
+          })()}
+
+          <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: 16 }}>
+            <Label style={{ marginBottom: 4 }}>All Strategies</Label>
+            <div style={{ fontSize: 10, color: C.textD, marginBottom: 12 }}>Tap to select · ✦ = recommended for your setup</div>
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              {STRATEGIES.filter(s => s.dir === "both" || s.dir === (dir === "Bullish" ? "bullish" : "bearish")).map(s => {
+                const isRec = (+rrPts >= 3 ? (dir === "Bullish" ? "bcs" : "bps") : (dir === "Bullish" ? "bups" : "becs")) === s.id;
+                const isSelected = strategy === s.id;
+                // Compute quick metrics for this strategy
+                const p1est = +prems.leg1 || 100, p2est = +prems.leg2 || 40;
+                const netC = s.id === "naked" ? p1est : (s.id === "bups" || s.id === "becs") ? -(p1est - p2est) : p1est - p2est;
+                const maxProfit = s.id === "naked" ? "Unlimited" : s.id === "bups" || s.id === "becs" ? `₹${((p1est - p2est) * info.lotSize).toFixed(0)}` : `₹${((slDist * effectiveRR || (p1est * 2)) * info.lotSize).toFixed(0)}`;
+                const maxLossLabel = s.id === "bups" || s.id === "becs" ? `₹${((slDist || 200) * info.lotSize).toFixed(0)}` : `₹${(netC * info.lotSize).toFixed(0)}`;
+                const be = s.id === "bcs" ? `${entryN + netC}` : s.id === "bps" ? `${entryN - netC}` : s.id === "bups" ? `${(+strikes.leg1 || entryN) - (p1est - p2est)}` : s.id === "becs" ? `${(+strikes.leg1 || entryN) + (p1est - p2est)}` : s.id === "naked" ? `${dir === "Bullish" ? entryN + p1est : entryN - p1est}` : "—";
+                return (
+                  <button key={s.id} onClick={() => setStrategy(s.id)} style={{ background: isSelected ? C.accent+"18" : C.surface2, border: `2px solid ${isSelected ? C.accent : isRec ? C.green+"60" : C.border}`, borderRadius: 8, padding: "12px 14px", cursor: "pointer", textAlign: "left" }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 6 }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                        {isRec && <span style={{ fontSize: 12, color: C.green }}>✦</span>}
+                        <span style={{ fontSize: 14, color: isSelected ? C.accent : C.text, fontWeight: 700 }}>{s.label}</span>
+                        <span style={{ fontSize: 10, color: C.textD, background: C.surface, borderRadius: 4, padding: "2px 6px" }}>{s.legs} leg{s.legs > 1 ? "s" : ""}</span>
+                      </div>
+                      {isSelected && <span style={{ fontSize: 10, color: C.accent, fontWeight: 700 }}>SELECTED</span>}
+                    </div>
+                    <div style={{ fontSize: 11, color: C.textD, marginBottom: 8 }}>{s.desc}</div>
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: 6 }}>
+                      <div style={{ background: C.surface, borderRadius: 4, padding: "5px 8px" }}>
+                        <div style={{ fontSize: 9, color: C.textD }}>NET COST</div>
+                        <div style={{ fontSize: 11, color: netC <= 0 ? C.green : C.amber, fontFamily: F_MONO, fontWeight: 600 }}>{netC <= 0 ? `+₹${Math.abs(netC)}` : `₹${netC}`}/unit</div>
+                      </div>
+                      <div style={{ background: C.surface, borderRadius: 4, padding: "5px 8px" }}>
+                        <div style={{ fontSize: 9, color: C.textD }}>BREAKEVEN</div>
+                        <div style={{ fontSize: 11, color: C.text, fontFamily: F_MONO, fontWeight: 600 }}>{be}</div>
+                      </div>
+                      <div style={{ background: C.surface, borderRadius: 4, padding: "5px 8px" }}>
+                        <div style={{ fontSize: 9, color: C.textD }}>BEST FOR</div>
+                        <div style={{ fontSize: 10, color: C.textD, lineHeight: 1.3 }}>{s.best.split(",")[0]}</div>
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -3360,10 +3457,19 @@ function OptionsCalculator({ settings, hideCapital, isMobile }) {
                     <div>
                       <Label style={{ marginBottom: 4, fontSize: 9 }}>Premium ₹</Label>
                       <div style={{ display: "flex", gap: 4 }}>
-                        <button onClick={() => setPrems(prev => ({ ...prev, [key]: String(Math.max(0, (+prev[key]||0) - 5) ) }))} style={{ padding: "11px 12px", background: C.surface2, border: `1px solid ${C.border}`, borderRadius: 5, color: C.textM, cursor: "pointer", fontSize: 14, lineHeight: 1 }}>−</button>
+                        <button onClick={() => {
+                          const cur = +prems[key] || 0;
+                          const step = cur < 50 ? 1 : cur < 200 ? 5 : 10;
+                          setPrems(prev => ({ ...prev, [key]: String(Math.max(0, cur - step)) }));
+                        }} style={{ padding: "11px 14px", background: C.surface2, border: `1px solid ${C.border}`, borderRadius: 5, color: C.textM, cursor: "pointer", fontSize: 16, lineHeight: 1, fontWeight: 700 }}>−</button>
                         <Input type="number" value={prems[key]} onChange={e => setPrems(prev => ({ ...prev, [key]: e.target.value }))} placeholder="₹" style={{ textAlign: "center" }} />
-                        <button onClick={() => setPrems(prev => ({ ...prev, [key]: String((+prev[key]||0) + 5) }))} style={{ padding: "11px 12px", background: C.surface2, border: `1px solid ${C.border}`, borderRadius: 5, color: C.textM, cursor: "pointer", fontSize: 14, lineHeight: 1 }}>+</button>
+                        <button onClick={() => {
+                          const cur = +prems[key] || 0;
+                          const step = cur < 50 ? 1 : cur < 200 ? 5 : 10;
+                          setPrems(prev => ({ ...prev, [key]: String(cur + step) }));
+                        }} style={{ padding: "11px 14px", background: C.surface2, border: `1px solid ${C.border}`, borderRadius: 5, color: C.textM, cursor: "pointer", fontSize: 16, lineHeight: 1, fontWeight: 700 }}>+</button>
                       </div>
+                      <div style={{ fontSize: 9, color: C.textD, marginTop: 3 }}>step: {(+prems[key]||0) < 50 ? "±1" : (+prems[key]||0) < 200 ? "±5" : "±10"}</div>
                     </div>
                   </div>
                 </div>
@@ -3371,9 +3477,25 @@ function OptionsCalculator({ settings, hideCapital, isMobile }) {
             })}
           </div>
 
-          {netCost > 0 && (
+          {(netCost !== 0 || strategy === "bups" || strategy === "becs") && (
             <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: 16 }}>
               <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1, marginBottom: 10 }}>STRATEGY SUMMARY</div>
+              {/* Breakeven */}
+              {entryN > 0 && (
+                <div style={{ background: C.amber+"10", border: `1px solid ${C.amber}30`, borderRadius: 6, padding: "10px 14px", marginBottom: 12 }}>
+                  <div style={{ fontSize: 10, color: C.amber, fontWeight: 700, marginBottom: 2 }}>BREAKEVEN AT EXPIRY</div>
+                  <div style={{ fontSize: 18, color: C.text, fontFamily: F_MONO, fontWeight: 700 }}>
+                    {strategy === "bcs" ? (entryN + Math.abs(netCost)).toFixed(0) :
+                     strategy === "bps" ? (entryN - Math.abs(netCost)).toFixed(0) :
+                     strategy === "bups" ? ((+strikes.leg1 || entryN) - (+prems.leg1 - +prems.leg2 || 0)).toFixed(0) :
+                     strategy === "becs" ? ((+strikes.leg1 || entryN) + (+prems.leg1 - +prems.leg2 || 0)).toFixed(0) :
+                     strategy === "naked" ? (dir === "Bullish" ? entryN + (+prems.leg1||0) : entryN - (+prems.leg1||0)).toFixed(0) : "—"}
+                  </div>
+                  <div style={{ fontSize: 10, color: C.textD, marginTop: 2 }}>
+                    {strategy === "bups" || strategy === "becs" ? "You profit if underlying stays on correct side" : `${inst} needs to move ${Math.abs(netCost).toFixed(0)} pts from entry`}
+                  </div>
+                </div>
+              )}
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
                 {[
                   { label: "Net Cost / Unit", value: `₹${netCost}` },
@@ -3427,7 +3549,57 @@ function OptionsCalculator({ settings, hideCapital, isMobile }) {
                 </div>
               </div>
 
-              <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: 16 }}>
+              {/* Add to Positions */}
+          <div style={{ background: C.surface, border: `1px solid ${C.accent}40`, borderRadius: 8, padding: 16 }}>
+            <div style={{ fontSize: 9, color: C.accent, letterSpacing: 1, marginBottom: 10 }}>ADD TO POSITIONS</div>
+            <div style={{ fontSize: 12, color: C.textD, marginBottom: 12 }}>
+              Save this as an options trade in Positions — {lotsRec} lot{lotsRec !== 1 ? "s" : ""} of {optionMarketName || (inst + " options")} @ {dir === "Bullish" ? "CE" : "PE"}
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 12 }}>
+              <div style={{ background: C.surface2, borderRadius: 6, padding: "8px 12px" }}>
+                <div style={{ fontSize: 9, color: C.textD }}>STRATEGY</div>
+                <div style={{ fontSize: 12, color: C.text, fontWeight: 600, marginTop: 2 }}>{STRATEGIES.find(s => s.id === strategy)?.label}</div>
+              </div>
+              <div style={{ background: C.surface2, borderRadius: 6, padding: "8px 12px" }}>
+                <div style={{ fontSize: 9, color: C.textD }}>NET PREMIUM</div>
+                <div style={{ fontSize: 12, color: C.text, fontWeight: 600, fontFamily: F_MONO, marginTop: 2 }}>₹{netCost}/unit</div>
+              </div>
+            </div>
+            <Btn variant="primary" size="lg" style={{ width: "100%" }} disabled={lotsRec <= 0} onClick={() => {
+              if (!saveTrades || lotsRec <= 0) return;
+              const mktName = `${inst} ${STRATEGIES.find(s => s.id === strategy)?.label} ${dir === "Bullish" ? "CE" : "PE"}`;
+              const newTrade = {
+                id: "trade_" + Date.now(),
+                date: today(),
+                market: ALL_OPTIONS.includes(inst + " Options") ? inst + " Options" : "Stock Options",
+                platform: "AB",
+                direction: dir === "Bullish" ? "Long" : "Short",
+                entry: prems.leg1,
+                stopLoss: (Math.max(0, +prems.leg1 - (slDist > 0 ? slDist * 0.3 : +prems.leg1 * 0.5))).toFixed(1),
+                target: (calcPnlAtPrice(targetN, true) > 0 ? (+prems.leg1 + calcPnlAtPrice(targetN, true)).toFixed(0) : ""),
+                qty: String(lotsRec),
+                multiplier: info.lotSize,
+                stockName: mktName,
+                setupTag: SETUP_TAGS[0],
+                status: "Pending",
+                isOption: true,
+                optionSubmarket: inst + " Options",
+                optionSide: dir === "Bullish" ? "CE" : "PE",
+                optionStrategy: strategy,
+                netPremium: netCost,
+                capitalUsed: String(totalCapital.toFixed(0)),
+                conviction: 7,
+                checklist: {},
+                pnl: null, exitPrice: null, exitDate: null, mistakeTag: null, exitReason: null,
+              };
+              saveTrades([newTrade, ...(trades || [])]);
+              if (setPage) setPage("positions");
+            }}>
+              {lotsRec <= 0 ? "Enter max loss above" : `Save ${lotsRec} lot${lotsRec !== 1 ? "s" : ""} → Positions`}
+            </Btn>
+          </div>
+
+          <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: 16 }}>
                 <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1, marginBottom: 10 }}>SOLD STRIKE OPTIMIZER</div>
                 <div style={{ fontSize: 11, color: C.textD, marginBottom: 10 }}>Current sell strike: {strikes.leg2} @ ₹{prems.leg2}</div>
                 <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
@@ -3557,33 +3729,35 @@ function Calculator({ settings, trades, saveTrades, setPage, hideCapital, isMobi
   const [calcMode, setCalcMode] = useState("size"); // "size" | "options"
 
   // ── State ──
-  const [platform, setPlatform] = useState("AB");
-  const [tradeType, setTradeType] = useState("futures"); // "futures" | "options" | "stocks"
+  const [platform, setPlatform] = useState(() => { try { return localStorage.getItem("nsf_calc_platform") || "AB"; } catch(e) { return "AB"; } });
+  const [tradeType, setTradeType] = useState(() => { try { return localStorage.getItem("nsf_calc_tradetype") || "futures"; } catch(e) { return "futures"; } });
   const [showPreTradePopup, setShowPreTradePopup] = useState(false);
   const [pendingTradeObj, setPendingTradeObj] = useState(null);
-  const [mode, setMode] = useState("auto");
-  const [c, setC] = useState({
-    entry: "", sl: "", target: "", riskPct: recommendedRisk, rr: 3,
-    market: "MCX Gold Mini", direction: "Long",
-    multiplier: CONTRACT_MULTIPLIERS["MCX Gold Mini"], marginPerLot: "",
-    manualLots: "", stockName: "", customMarket: "", exnessCustomMult: 1,
-    // Options fields
-    optionSubmarket: "Nifty Options", strike: "", optionSide: "CE", expiry: "", isWriter: false,
+  const [mode, setMode] = useState(() => { try { return JSON.parse(localStorage.getItem("nsf_calc_mode") || '"auto"'); } catch(e) { return "auto"; } });
+  const [c, setC] = useState(() => {
+    const def = {
+      entry: "", sl: "", target: "", riskPct: recommendedRisk, rr: 3,
+      market: "MCX Gold Mini", direction: "Long",
+      multiplier: CONTRACT_MULTIPLIERS["MCX Gold Mini"], marginPerLot: "",
+      manualLots: "", stockName: "", customMarket: "", exnessCustomMult: 1,
+      optionSubmarket: "Nifty Options", strike: "", optionSide: "CE", expiry: "", isWriter: false,
+    };
+    try { const s = JSON.parse(localStorage.getItem("nsf_calc_state") || "null"); return s ? { ...def, ...s } : def; } catch(e) { return def; }
   });
+
+  // ── Persist calculator state ──
+  useEffect(() => { try { localStorage.setItem("nsf_calc_state", JSON.stringify(c)); } catch(e) {} }, [c]);
+  useEffect(() => { try { localStorage.setItem("nsf_calc_mode", JSON.stringify(mode)); } catch(e) {} }, [mode]);
+  useEffect(() => { try { localStorage.setItem("nsf_calc_platform", platform); } catch(e) {} }, [platform]);
+  useEffect(() => { try { localStorage.setItem("nsf_calc_tradetype", tradeType); } catch(e) {} }, [tradeType]);
 
   // ── Market change handlers ──
   const onTradeTypeChange = (type) => {
     setTradeType(type);
-    if (type === "options") {
-      setC(prev => ({ ...prev, market: "Nifty Options", multiplier: OPTIONS_MULTIPLIERS["Nifty Options"] || 65, optionSubmarket: "Nifty Options" }));
-    } else if (type === "stocks") {
-      setC(prev => ({ ...prev, market: "Stocks", multiplier: 1 }));
-    } else {
-      const mkt = MARKETS_INR[0];
-      setC(prev => ({ ...prev, market: mkt, multiplier: CONTRACT_MULTIPLIERS[mkt] || 1 }));
-    }
+    if (type === "options") setC(prev => ({ ...prev, market: "Nifty Options", multiplier: OPTIONS_MULTIPLIERS["Nifty Options"] || 65, optionSubmarket: "Nifty Options" }));
+    else if (type === "stocks") setC(prev => ({ ...prev, market: "Stocks", multiplier: 1 }));
+    else { const mkt = MARKETS_INR[0]; setC(prev => ({ ...prev, market: mkt, multiplier: CONTRACT_MULTIPLIERS[mkt] || 1 })); }
   };
-
   const onMarketChange = (mkt) => {
     let mult;
     if (tradeType === "options") mult = OPTIONS_MULTIPLIERS[mkt] || 0;
@@ -3591,17 +3765,10 @@ function Calculator({ settings, trades, saveTrades, setPage, hideCapital, isMobi
     else mult = mkt === "Stocks" ? 1 : (CONTRACT_MULTIPLIERS[mkt] !== undefined ? CONTRACT_MULTIPLIERS[mkt] : 1);
     setC(prev => ({ ...prev, market: mkt, multiplier: mult, stockName: "", customMarket: "", optionSubmarket: tradeType === "options" ? mkt : prev.optionSubmarket }));
   };
-
   const onPlatformChange = (p) => {
     setPlatform(p);
-    if (p === "Exness") {
-      const mkt = MARKETS_USD[0];
-      setC(prev => ({ ...prev, market: mkt, multiplier: EXNESS_MULTIPLIERS[mkt] || 1, stockName: "", customMarket: "" }));
-      setTradeType("futures");
-    } else {
-      const mkt = MARKETS_INR[0];
-      setC(prev => ({ ...prev, market: mkt, multiplier: CONTRACT_MULTIPLIERS[mkt] || 1, stockName: "", customMarket: "" }));
-    }
+    if (p === "Exness") { const mkt = MARKETS_USD[0]; setC(prev => ({ ...prev, market: mkt, multiplier: EXNESS_MULTIPLIERS[mkt] || 1, stockName: "", customMarket: "" })); setTradeType("futures"); }
+    else { const mkt = MARKETS_INR[0]; setC(prev => ({ ...prev, market: mkt, multiplier: CONTRACT_MULTIPLIERS[mkt] || 1, stockName: "", customMarket: "" })); }
   };
 
   // ── Derived values ──
@@ -3613,19 +3780,13 @@ function Calculator({ settings, trades, saveTrades, setPage, hideCapital, isMobi
   const isStockFutCalc = c.market === "Stock Futures";
   const isForex = FOREX_PAIRS.includes(c.market);
   const isCustom = c.market === "Custom";
-
   const totalCapInr = settings.inrCapital + settings.usdCapital * settings.fxRate;
   const cur = isExness ? "$" : "₹";
   const riskAmtInr = (totalCapInr * c.riskPct) / 100;
   const riskAmt = isExness ? riskAmtInr / settings.fxRate : riskAmtInr;
-
-  const mult = isExness
-    ? (isCustom ? (+c.exnessCustomMult || 1) : (EXNESS_MULTIPLIERS[c.market] || +c.multiplier || 1))
-    : (+c.multiplier || 1);
-
+  const mult = isExness ? (isCustom ? (+c.exnessCustomMult || 1) : (EXNESS_MULTIPLIERS[c.market] || +c.multiplier || 1)) : (+c.multiplier || 1);
   const diff = c.entry && c.sl ? Math.abs(+c.entry - +c.sl) : 0;
-
-  const wholeLotMarkets = ["MCX Gold Mini", "MCX Silver Mini", "MCX Crude Oil", "MCX Natural Gas", "MCX Copper", "MCX Aluminium", "Nifty 50", "BankNifty", "Stock Futures"];
+  const wholeLotMarkets = ["MCX Gold Mini","MCX Silver Mini","MCX Crude Oil", "MCX Natural Gas", "MCX Copper", "MCX Aluminium", "Nifty 50", "BankNifty", "Stock Futures"];
   const needsWholeLot = wholeLotMarkets.includes(c.market) || isOptions;
   const roundLot = (n) => (n - Math.floor(n)) >= 0.75 ? Math.ceil(n) : Math.floor(n);
 
@@ -3648,7 +3809,7 @@ function Calculator({ settings, trades, saveTrades, setPage, hideCapital, isMobi
 
   const targetPrice = c.target ? +c.target : 0;
   const targetDiffFromEntry = targetPrice && c.entry ? Math.abs(targetPrice - +c.entry) : 0;
-  const rrFromTarget = diff > 0 && targetDiffFromEntry > 0 ? Math.floor(targetDiffFromEntry / diff) : 0;
+  const rrFromTarget = diff > 0 && targetDiffFromEntry > 0 ? Math.round(targetDiffFromEntry / diff * 10) / 10 : 0;
   const effectiveRR = targetPrice ? rrFromTarget : c.rr;
   const calcTarget = targetPrice || (diff > 0 && c.entry ? (c.direction === "Long" ? +c.entry + diff * effectiveRR : +c.entry - diff * effectiveRR) : 0);
   const target = calcTarget;
@@ -3731,7 +3892,7 @@ function Calculator({ settings, trades, saveTrades, setPage, hideCapital, isMobi
         ))}
       </div>
 
-      {calcMode === "options" && <OptionsCalculator settings={settings} hideCapital={hideCapital} isMobile={isMobile} />}
+      {calcMode === "options" && <OptionsCalculator settings={settings} hideCapital={hideCapital} isMobile={isMobile} trades={trades} saveTrades={saveTrades} setPage={setPage} />}
       {calcMode === "size" && <>
       {showPreTradePopup && pendingTradeObj && (
         <PreTradeChecklistPopup
