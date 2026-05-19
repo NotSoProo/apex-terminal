@@ -161,7 +161,7 @@ const TRADER_MANTRAS = [
 const fmt = (n, cur = "₹") => {
   if (n === null || n === undefined || isNaN(n)) return "—";
   const a = Math.abs(n);
-  const s = a >= 100000 ? (a / 100000).toFixed(2) + "L" : a >= 1000 ? (a / 1000).toFixed(1) + "K" : a.toFixed(0);
+  const s = a >= 100000 ? (a / 100000).toFixed(2) + "L" : a >= 1000 ? (a / 1000).toFixed(2) + "K" : a.toFixed(0);
   return (n < 0 ? "-" : "") + cur + s;
 };
 let _cap = 12000000; // updated by App on each render
@@ -808,7 +808,7 @@ function DailyBriefModal({ metrics, settings, trades, hideCapital, setShowBrief 
                     </div>
                     <div style={{ fontSize: 11, color: C.textM, fontFamily: F_MONO, textAlign: "right" }}>
                       <div>Risk {dAmt(m.riskAmt, cur, hideCapital)}</div>
-                      <div style={{ color: m.rr >= 3 ? C.green : C.amber, fontSize: 10 }}>1:{m.rr}</div>
+                      <div style={{ color: m.rr >= 3 ? C.green : C.amber, fontSize: 10 }}>1:{(+m.rr).toFixed(1)}</div>
                     </div>
                   </div>
                 );
@@ -912,7 +912,7 @@ function MonthlyReviewModal({ trades, settings, reviews, saveReviews, setShowRev
         <div style={{ fontSize: 11, letterSpacing: 3, color: C.accent, textTransform: "uppercase", marginBottom: 6 }}>Monthly Review</div>
         <div style={{ fontSize: 18, fontWeight: 600, marginBottom: 20 }}>{monthName}</div>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 20 }}>
-          {[["Net P&L", fmt(pnlInr), pnlInr >= 0 ? C.green : C.red], ["Return", `${returnPct >= 0 ? "+" : ""}${returnPct.toFixed(2)}%`, returnPct >= 6 ? C.green : returnPct >= 0 ? C.text : C.red], ["Trades / Win Rate", `${closed.length} · ${winRate.toFixed(0)}%`, C.text], ["Avg R:R", `1:${avgRR.toFixed(2)}`, avgRR >= 3 ? C.green : C.amber]].map(([label, value, color]) => (
+          {[["Net P&L", fmt(pnlInr), pnlInr >= 0 ? C.green : C.red], ["Return", `${returnPct >= 0 ? "+" : ""}${returnPct.toFixed(1)}%`, returnPct >= 6 ? C.green : returnPct >= 0 ? C.text : C.red], ["Trades / Win Rate", `${closed.length} · ${winRate.toFixed(0)}%`, C.text], ["Avg R:R", `1:${avgRR.toFixed(1)}`, avgRR >= 3 ? C.green : C.amber]].map(([label, value, color]) => (
             <div key={label} style={{ background: C.surface2, borderRadius: 5, padding: 12 }}><Label>{label}</Label><div style={{ fontSize: 18, color, fontFamily: F_MONO, fontWeight: 600, marginTop: 4 }}>{value}</div></div>
           ))}
         </div>
@@ -968,7 +968,7 @@ function Holdings({ settings, saveSettings, setPage, hideCapital, isMobile }) {
       {/* Summary bar */}
       <div style={{ display: "grid", gridTemplateColumns: isMobile ? "repeat(2,1fr)" : "repeat(4,1fr)", gap: 12, marginBottom: 16 }}>
         <Stat label="Portfolio Value" value={dAmt(totalValue, "₹", hideCapital)} sub={`${holdings.length} stocks`} />
-        <Stat label="Unrealized P&L" value={dAmt(totalPnl, "₹", hideCapital)} color={totalPnl >= 0 ? C.green : C.red} sub={totalValue > 0 ? `${((totalPnl/totalValue)*100).toFixed(2)}%` : ""} />
+        <Stat label="Unrealized P&L" value={dAmt(totalPnl, "₹", hideCapital)} color={totalPnl >= 0 ? C.green : C.red} sub={totalValue > 0 ? `${((totalPnl/totalValue)*100).toFixed(1)}%` : ""} />
         <Stat label="Pledged Value" value={dAmt(pledgedValue, "₹", hideCapital)} sub={`${holdings.filter(h=>h.pledged).length} stocks pledged`} color={C.amber} />
         <Stat label="Net Margin" value={dAmt(settings.pledgeMargin || 0, "₹", hideCapital)} sub="From settings" color={C.green} />
       </div>
@@ -1016,7 +1016,7 @@ function Holdings({ settings, saveSettings, setPage, hideCapital, isMobile }) {
                   </div>
                   <div style={{ textAlign: "right" }}>
                     <div style={{ fontSize: 16, color: pnl >= 0 ? C.green : C.red, fontFamily: F_MONO, fontWeight: 600 }}>{dAmt(pnl, "₹", hideCapital)}</div>
-                    <div style={{ fontSize: 11, color: pnl >= 0 ? C.green : C.red, fontFamily: F_MONO }}>{pnlPct >= 0 ? "+" : ""}{pnlPct.toFixed(2)}%</div>
+                    <div style={{ fontSize: 11, color: pnl >= 0 ? C.green : C.red, fontFamily: F_MONO }}>{pnlPct >= 0 ? "+" : ""}{pnlPct.toFixed(1)}%</div>
                   </div>
                 </div>
 
@@ -1202,11 +1202,11 @@ function Dashboard({ metrics, settings, trades, hideCapital, hideMode, combined,
   if (stocksTotal > abStocks + 1000) abnormalities.push({ type: "capital", msg: `Pledged + Unpledged stocks total ₹${(stocksTotal/100000).toFixed(1)}L exceeds stocks bucket ₹${(abStocks/100000).toFixed(0)}L`, color: C.amber });
 
   // Risk violations
-  if (metrics.totalRiskPct > 2.5) abnormalities.push({ type: "risk", msg: `Total open risk ${metrics.totalRiskPct.toFixed(2)}% exceeds 2.5% max`, color: C.red });
+  if (metrics.totalRiskPct > 2.5) abnormalities.push({ type: "risk", msg: `Total open risk ${metrics.totalRiskPct.toFixed(1)}% exceeds 2.5% max`, color: C.red });
   if (metrics.openWithRiskCount >= 5) abnormalities.push({ type: "risk", msg: `5 trades with active risk — at maximum`, color: C.amber });
-  if (metrics.dayDD <= -(settings.dailyDDLimit || 3)) abnormalities.push({ type: "circuit", msg: `Daily circuit breached (${metrics.dayDD.toFixed(2)}%)`, color: C.red });
-  if (metrics.weekDD <= -(settings.weeklyDDLimit || 6)) abnormalities.push({ type: "circuit", msg: `Weekly circuit breached (${metrics.weekDD.toFixed(2)}%)`, color: C.red });
-  if (metrics.monthDD <= -(settings.monthlyDDLimit || 10)) abnormalities.push({ type: "circuit", msg: `Monthly circuit breached (${metrics.monthDD.toFixed(2)}%)`, color: C.red });
+  if (metrics.dayDD <= -(settings.dailyDDLimit || 3)) abnormalities.push({ type: "circuit", msg: `Daily circuit breached (${metrics.dayDD.toFixed(1)}%)`, color: C.red });
+  if (metrics.weekDD <= -(settings.weeklyDDLimit || 6)) abnormalities.push({ type: "circuit", msg: `Weekly circuit breached (${metrics.weekDD.toFixed(1)}%)`, color: C.red });
+  if (metrics.monthDD <= -(settings.monthlyDDLimit || 10)) abnormalities.push({ type: "circuit", msg: `Monthly circuit breached (${metrics.monthDD.toFixed(1)}%)`, color: C.red });
   if (annualDDPct > (settings.annualDDLimit || 30) * 0.7) abnormalities.push({ type: "circuit", msg: `Annual drawdown at ${annualDDPct.toFixed(1)}% — ${((settings.annualDDLimit || 30) - annualDDPct).toFixed(1)}% remaining`, color: annualDDPct > (settings.annualDDLimit || 30) ? C.red : C.amber });
 
   // Trade issues — open positions
@@ -1335,7 +1335,7 @@ function Dashboard({ metrics, settings, trades, hideCapital, hideMode, combined,
               <div key={label}>
                 <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 5 }}>
                   <span style={{ fontSize: 11, color: C.textM }}>{label} <span style={{ color: C.textD, fontSize: 10 }}>limit -{lim}%</span></span>
-                  <span style={{ fontSize: 12, color, fontFamily: F_MONO, fontWeight: 600 }}>{dd >= 0 ? "+" : ""}{dd.toFixed(2)}% <span style={{ fontSize: 10, color: C.textD }}>({pct.toFixed(0)}% used)</span></span>
+                  <span style={{ fontSize: 12, color, fontFamily: F_MONO, fontWeight: 600 }}>{dd >= 0 ? "+" : ""}{dd.toFixed(1)}% <span style={{ fontSize: 10, color: C.textD }}>({pct.toFixed(0)}% used)</span></span>
                 </div>
                 <Bar_ pct={pct} color={color} height={6} />
               </div>
@@ -1454,12 +1454,12 @@ function Dashboard({ metrics, settings, trades, hideCapital, hideMode, combined,
           <Label style={{ marginBottom: 12 }}>Risk Exposure</Label>
           <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6 }}>
             <span style={{ fontSize: 13, color: C.text, fontWeight: 600 }}>Combined</span>
-            <span style={{ fontSize: 16, color: metrics.totalRiskPct > 5 ? C.red : metrics.totalRiskPct > 3 ? C.amber : C.green, fontFamily: F_MONO, fontWeight: 700 }}>{metrics.totalRiskPct.toFixed(2)}%</span>
+            <span style={{ fontSize: 16, color: metrics.totalRiskPct > 5 ? C.red : metrics.totalRiskPct > 3 ? C.amber : C.green, fontFamily: F_MONO, fontWeight: 700 }}>{metrics.totalRiskPct.toFixed(1)}%</span>
           </div>
           <Bar_ pct={metrics.totalRiskPct * 10} color={metrics.totalRiskPct > 5 ? C.red : metrics.totalRiskPct > 3 ? C.amber : C.green} height={7} />
           <div style={{ marginTop: 12, display: "flex", flexDirection: "column", gap: 4 }}>
-            <div style={{ display: "flex", justifyContent: "space-between" }}><span style={{ fontSize: 11, color: C.textD }}>AB · {metrics.inrRiskPct.toFixed(2)}%</span><span style={{ fontSize: 11, color: C.textD, fontFamily: F_MONO }}>{dAmt(metrics.openInrRisk, "₹", hideCapital)}</span></div>
-            <div style={{ display: "flex", justifyContent: "space-between" }}><span style={{ fontSize: 11, color: C.textD }}>Exness · {metrics.usdRiskPct.toFixed(2)}%</span><span style={{ fontSize: 11, color: C.textD, fontFamily: F_MONO }}>{dAmt(metrics.openUsdRisk, "$", hideCapital)}</span></div>
+            <div style={{ display: "flex", justifyContent: "space-between" }}><span style={{ fontSize: 11, color: C.textD }}>AB · {metrics.inrRiskPct.toFixed(1)}%</span><span style={{ fontSize: 11, color: C.textD, fontFamily: F_MONO }}>{dAmt(metrics.openInrRisk, "₹", hideCapital)}</span></div>
+            <div style={{ display: "flex", justifyContent: "space-between" }}><span style={{ fontSize: 11, color: C.textD }}>Exness · {metrics.usdRiskPct.toFixed(1)}%</span><span style={{ fontSize: 11, color: C.textD, fontFamily: F_MONO }}>{dAmt(metrics.openUsdRisk, "$", hideCapital)}</span></div>
           </div>
           <div style={{ marginTop: 10, fontSize: 10, color: C.textD }}>Active risk / 5 trades · BE excluded</div>
           <div style={{ marginTop: 8, display: "flex", alignItems: "center", gap: 6 }}>
@@ -1471,7 +1471,7 @@ function Dashboard({ metrics, settings, trades, hideCapital, hideMode, combined,
         <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: 16 }}>
           <Label style={{ marginBottom: 12 }}>Annual Drawdown · {settings.annualDDLimit || 30}% limit</Label>
           <div style={{ fontSize: 22, color: annualDDPct > 20 ? C.red : annualDDPct > 15 ? C.amber : C.text, fontFamily: F_MONO, fontWeight: 700 }}>{dAmt(Math.abs(annualDDUsed), "₹", hideCapital)}</div>
-          <div style={{ fontSize: 11, color: C.textM, marginTop: 4 }}>{annualDDPct.toFixed(2)}% of {dAmt(annualLossLimit, "₹", hideCapital)} used</div>
+          <div style={{ fontSize: 11, color: C.textM, marginTop: 4 }}>{annualDDPct.toFixed(1)}% of {dAmt(annualLossLimit, "₹", hideCapital)} used</div>
           <div style={{ marginTop: 10 }}><Bar_ pct={annualDDPct / (settings.annualDDLimit || 30) * 100} color={annualDDPct > 20 ? C.red : annualDDPct > 15 ? C.amber : C.green} height={7} /></div>
           <div style={{ marginTop: 8, fontSize: 11, color: annualDDUsed < 0 ? C.textM : C.green }}>{annualDDUsed < 0 ? `${dAmt(Math.max(0, annualLossLimit - Math.abs(annualDDUsed)), "₹", hideCapital)} remaining this year` : "No losses recorded this year"}</div>
         </div>
@@ -1492,7 +1492,7 @@ function Dashboard({ metrics, settings, trades, hideCapital, hideMode, combined,
         <Label style={{ marginBottom: 14 }}>Performance</Label>
         <div style={{ display: "grid", gridTemplateColumns: isMobile ? "repeat(2,1fr)" : "repeat(4,1fr)", gap: 14 }}>
           {[
-            { label: "Monthly Return", value: hideCapital ? "•••" : `${metrics.monthReturnPct >= 0 ? "+" : ""}${metrics.monthReturnPct.toFixed(2)}%`, sub: "Target 6–10%", color: metrics.monthReturnPct >= 6 ? C.green : metrics.monthReturnPct >= 0 ? C.text : C.red },
+            { label: "Monthly Return", value: hideCapital ? "•••" : `${metrics.monthReturnPct >= 0 ? "+" : ""}${metrics.monthReturnPct.toFixed(1)}%`, sub: "Target 6–10%", color: metrics.monthReturnPct >= 6 ? C.green : metrics.monthReturnPct >= 0 ? C.text : C.red },
             { label: "Weekly P&L", value: dAmt((metrics.weekInrPnl||0)+(metrics.weekUsdPnl||0)*(settings.fxRate||100),"₹",hideCapital), sub: `AB ${dAmt(metrics.weekInrPnl||0,"₹",hideCapital)} · Ex ${dAmt(metrics.weekUsdPnl||0,"$",hideCapital)}`, color: (metrics.weekInrPnl||0)+(metrics.weekUsdPnl||0)*(settings.fxRate||100) >= 0 ? C.green : C.red },
             { label: "Month ₹ P&L", value: dAmt(metrics.monthInrPnl,"₹",hideCapital), sub: "AB platform", color: metrics.monthInrPnl >= 0 ? C.green : C.red },
             { label: "Losses Today", value: String(metrics.todayLosses), sub: "3 = stop trading", color: metrics.todayLosses >= 3 ? C.red : metrics.todayLosses >= 2 ? C.amber : C.text },
@@ -1633,7 +1633,7 @@ function AddToPositionModal({ trade, setAddToPosition, trades, saveTrades, setti
                   <div><div style={{ fontSize: 9, color: C.textD }}>AVG ENTRY</div><div style={{ fontSize: 14, color: C.text, fontFamily: F_MONO, fontWeight: 600, marginTop: 2 }}>{avgEntry.toFixed(2)}</div></div>
                   <div><div style={{ fontSize: 9, color: C.textD }}>NEW RISK</div><div style={{ fontSize: 14, color: newRiskPct > 2 ? C.red : C.textM, fontFamily: F_MONO, fontWeight: 600, marginTop: 2 }}>{dAmt(newRiskAmt, cur, false)}</div></div>
                 </div>
-                {newRiskPct > 2 && <div style={{ fontSize: 11, color: C.red, marginTop: 8 }}>⚠ This add puts {newRiskPct.toFixed(2)}% at risk — above 2% threshold</div>}
+                {newRiskPct > 2 && <div style={{ fontSize: 11, color: C.red, marginTop: 8 }}>⚠ This add puts {newRiskPct.toFixed(1)}% at risk — above 2% threshold</div>}
               </div>
             )}
           </>
@@ -1857,7 +1857,7 @@ function Positions({ trades, saveTrades, setEditTrade, setCloseTrade, hideCapita
       {!isMobile && <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 6, padding: "10px 14px" }}>
         <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1 }}>RISK ₹</div>
         <div style={{ fontSize: 20, fontWeight: 700, color: C.text, fontFamily: F_MONO, marginTop: 4 }}>{dAmt(metrics.openInrRisk, "₹", false)}</div>
-        <div style={{ fontSize: 9, color: C.textD }}>{metrics.totalRiskPct.toFixed(2)}% of cap</div>
+        <div style={{ fontSize: 9, color: C.textD }}>{metrics.totalRiskPct.toFixed(1)}% of cap</div>
       </div>}
     </div>
   ) : null;
@@ -1940,7 +1940,7 @@ function Positions({ trades, saveTrades, setEditTrade, setCloseTrade, hideCapita
 
               {/* ── METADATA: R:R · Lots · Risk (small, below grid) ── */}
               <div style={{ padding: "7px 16px", background: C.dim, display: "flex", gap: 16, flexWrap: "wrap" }}>
-                <span style={{ fontSize: 11, color: C.textD, fontFamily: F_MONO }}>R:R <span style={{ color: m.rr >= 3 ? C.green : m.rr > 0 ? C.amber : C.textD }}>1:{m.rr || "—"}</span></span>
+                <span style={{ fontSize: 11, color: C.textD, fontFamily: F_MONO }}>R:R <span style={{ color: m.rr >= 3 ? C.green : m.rr > 0 ? C.amber : C.textD }}>1:{m.rr ? (+m.rr).toFixed(1) : "—"}</span></span>
                 <span style={{ fontSize: 11, color: C.textD, fontFamily: F_MONO }}>1R <span style={{ color: C.green }}>{oneRLevel ? oneRLevel.toFixed(1) : "—"}</span></span>
                 <span style={{ fontSize: 11, color: C.textD, fontFamily: F_MONO }}>{t.market === "Stocks" ? "Shares" : "Lots"} <span style={{ color: C.text }}>{t.qty}</span></span>
                 {t.conviction && <span style={{ fontSize: 11, color: C.textD, fontFamily: F_MONO }}>Conv <span style={{ color: +t.conviction >= 8 ? C.green : +t.conviction >= 6 ? C.amber : C.red }}>{t.conviction}/10</span></span>}
@@ -1949,7 +1949,7 @@ function Positions({ trades, saveTrades, setEditTrade, setCloseTrade, hideCapita
                 <div style={{ padding: "7px 16px", background: C.amber + "08", borderTop: `1px solid ${C.amber}25`, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                   <div>
                     <span style={{ fontSize: 10, color: C.amber, fontWeight: 600 }}>MTF Interest</span>
-                    <span style={{ fontSize: 10, color: C.textD, marginLeft: 8 }}>{mtf.days}d · ₹{mtf.daily.toFixed(2)}/day</span>
+                    <span style={{ fontSize: 10, color: C.textD, marginLeft: 8 }}>{mtf.days}d · ₹{mtf.daily.toFixed(1)}/day</span>
                   </div>
                   <div style={{ textAlign: "right" }}>
                     <span style={{ fontSize: 13, color: C.amber, fontFamily: F_MONO, fontWeight: 700 }}>−₹{mtf.interest.toFixed(2)}</span>
@@ -2455,7 +2455,7 @@ function AddTrade({ trades, saveTrades, settings, setPage, hideCapital, isMobile
         <div style={{ background: C.surface, border: `1px solid ${warnRisk ? C.red + "60" : C.border}`, borderRadius: 8, padding: 14 }}>
           <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1, marginBottom: 6 }}>RISK</div>
           <div style={{ fontSize: 20, color: warnRisk ? C.red : riskInr > 0 ? C.text : C.textD, fontFamily: F_MONO, fontWeight: 700 }}>{riskInr > 0 ? dAmt(riskInr, cur, hideCapital) : "—"}</div>
-          <div style={{ fontSize: 10, color: C.textD, marginTop: 3, fontFamily: F_MONO }}>{actualRiskPct.toFixed(3)}%{isOptions && !t.isWriter ? " · full premium" : isOptions && t.isWriter ? " · margin blocked" : ""}</div>
+          <div style={{ fontSize: 10, color: C.textD, marginTop: 3, fontFamily: F_MONO }}>{actualRiskPct.toFixed(1)}%{isOptions && !t.isWriter ? " · full premium" : isOptions && t.isWriter ? " · margin blocked" : ""}</div>
           {!isOptions && <div style={{ marginTop: 6, display: "flex", gap: 6, alignItems: "center" }}>
             <span style={{ fontSize: 11, color: C.textD }}>R:R</span>
             <span style={{ fontSize: 14, color: warnRR ? C.red : calcMetrics(t).rr >= 3 ? C.green : C.textD, fontFamily: F_MONO, fontWeight: 600 }}>{calcMetrics(t).rr ? `1:${calcMetrics(t).rr}` : "—"}</span>
@@ -2680,8 +2680,8 @@ function Journal({ trades, saveTrades, hideCapital, isMobile }) {
                   </div>
                   <div style={{ display: "flex", gap: 12, marginTop: 8, flexWrap: "wrap", alignItems: "center" }}>
                     <span style={{ fontSize: 12, color: m.pnl > 0 ? C.green : m.pnl < 0 ? C.red : C.textD, fontFamily: F_MONO, fontWeight: 600 }}>{m.pnl !== null && m.pnl !== undefined && isClosed ? dAmt(m.pnl, cur, hideCapital) : "Open"}</span>
-                    <span style={{ fontSize: 11, color: C.textM, fontFamily: F_MONO }}>Plan 1:{m.rr || "—"}</span>
-                    {achievedR !== null && <span style={{ fontSize: 11, color: achievedR >= m.rr ? C.green : achievedR > 0 ? C.amber : C.red, fontFamily: F_MONO }}>Got {achievedR > 0 ? "+" : ""}{achievedR.toFixed(2)}R</span>}
+                    <span style={{ fontSize: 11, color: C.textM, fontFamily: F_MONO }}>Plan 1:{m.rr ? (+m.rr).toFixed(1) : "—"}</span>
+                    {achievedR !== null && <span style={{ fontSize: 11, color: achievedR >= m.rr ? C.green : achievedR > 0 ? C.amber : C.red, fontFamily: F_MONO }}>Got {achievedR > 0 ? "+" : ""}{achievedR.toFixed(1)}R</span>}
                     {t.mistakeTag && <span style={{ fontSize: 10, padding: "2px 6px", background: C.red + "20", color: C.red, borderRadius: 3 }}>{t.mistakeTag}</span>}
                   </div>
                 </div>
@@ -2702,8 +2702,8 @@ function Journal({ trades, saveTrades, hideCapital, isMobile }) {
                       <div style={{ marginTop: 16 }}>
                         <Label style={{ marginBottom: 8 }}>Outcome vs Plan</Label>
                         <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr 1fr" : "repeat(3, 1fr)", gap: 8 }}>
-                          <div style={{ background: C.surface2, padding: "8px 10px", borderRadius: 4 }}><div style={{ fontSize: 9, color: C.textD, letterSpacing: 1 }}>PLANNED R:R</div><div style={{ fontSize: 13, color: C.text, fontFamily: F_MONO, fontWeight: 600, marginTop: 2 }}>1:{m.rr || "—"}</div></div>
-                          <div style={{ background: C.surface2, padding: "8px 10px", borderRadius: 4 }}><div style={{ fontSize: 9, color: C.textD, letterSpacing: 1 }}>ACHIEVED</div><div style={{ fontSize: 13, color: achievedR >= m.rr ? C.green : achievedR > 0 ? C.amber : C.red, fontFamily: F_MONO, fontWeight: 600, marginTop: 2 }}>{achievedR !== null ? `${achievedR > 0 ? "+" : ""}${achievedR.toFixed(2)}R` : "—"}</div></div>
+                          <div style={{ background: C.surface2, padding: "8px 10px", borderRadius: 4 }}><div style={{ fontSize: 9, color: C.textD, letterSpacing: 1 }}>PLANNED R:R</div><div style={{ fontSize: 13, color: C.text, fontFamily: F_MONO, fontWeight: 600, marginTop: 2 }}>1:{m.rr ? (+m.rr).toFixed(1) : "—"}</div></div>
+                          <div style={{ background: C.surface2, padding: "8px 10px", borderRadius: 4 }}><div style={{ fontSize: 9, color: C.textD, letterSpacing: 1 }}>ACHIEVED</div><div style={{ fontSize: 13, color: achievedR >= m.rr ? C.green : achievedR > 0 ? C.amber : C.red, fontFamily: F_MONO, fontWeight: 600, marginTop: 2 }}>{achievedR !== null ? `${achievedR > 0 ? "+" : ""}${achievedR.toFixed(1)}R` : "—"}</div></div>
                           <div style={{ background: C.surface2, padding: "8px 10px", borderRadius: 4 }}><div style={{ fontSize: 9, color: C.textD, letterSpacing: 1 }}>EXIT REASON</div><select value={t.exitReason || ""} onChange={e => update(t.id, { exitReason: e.target.value })} style={{ background: "transparent", border: "none", color: C.text, fontSize: 12, fontFamily: F_UI, outline: "none", padding: 0, marginTop: 2, width: "100%", cursor: "pointer" }}><option value="">Select...</option>{["Hit target", "Hit stop", "Discretionary exit", "Trail stopped", "Time-based exit"].map(o => <option key={o} value={o}>{o}</option>)}</select></div>
                         </div>
                       </div>
@@ -2934,7 +2934,7 @@ function Returns({ trades, settings, hideCapital, isMobile }) {
                 { label: "Gross P&L", value: dAmt(rPnl, "₹", hideCapital), color: rPnl >= 0 ? C.green : C.red },
                 { label: "Total Charges", value: `−₹${rCharges.toFixed(0)}`, color: C.red },
                 { label: "Net P&L", value: dAmt(rNetPnl, "₹", hideCapital), color: rNetPnl >= 0 ? C.green : C.red },
-                { label: "Return %", value: `${rReturnPct >= 0 ? "+" : ""}${rReturnPct}%`, color: +rReturnPct >= 0 ? C.green : C.red },
+                { label: "Return %", value: `${rReturnPct >= 0 ? "+" : ""}${(+rReturnPct).toFixed(1)}%`, color: +rReturnPct >= 0 ? C.green : C.red },
               ].map(s => (
                 <div key={s.label} style={{ background: C.surface2, borderRadius: 6, padding: "10px 12px" }}>
                   <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1 }}>{s.label}</div>
@@ -3044,11 +3044,11 @@ function Rules({ metrics, settings }) {
   const wLimit = settings?.weeklyDDLimit || 6;
   const mLimit = settings?.monthlyDDLimit || 10;
   const checks = [
-    { label: "Risk per trade ≤ 2.5%", ok: !metrics.breaches.find(b => b.msg.includes("2.5%")), val: `${metrics.totalRiskPct.toFixed(2)}% open` },
+    { label: "Risk per trade ≤ 2.5%", ok: !metrics.breaches.find(b => b.msg.includes("2.5%")), val: `${metrics.totalRiskPct.toFixed(1)}% open` },
     { label: "Losses today < 3", ok: metrics.todayLosses < 3, val: `${metrics.todayLosses} today` },
-    { label: `Daily DD > -${dLimit}%`, ok: metrics.dayDD > -dLimit, val: `${metrics.dayDD.toFixed(2)}%` },
-    { label: `Weekly DD > -${wLimit}%`, ok: metrics.weekDD > -wLimit, val: `${metrics.weekDD.toFixed(2)}%` },
-    { label: `Monthly DD > -${mLimit}%`, ok: metrics.monthDD > -mLimit, val: `${metrics.monthDD.toFixed(2)}%` },
+    { label: `Daily DD > -${dLimit}%`, ok: metrics.dayDD > -dLimit, val: `${metrics.dayDD.toFixed(1)}%` },
+    { label: `Weekly DD > -${wLimit}%`, ok: metrics.weekDD > -wLimit, val: `${metrics.weekDD.toFixed(1)}%` },
+    { label: `Monthly DD > -${mLimit}%`, ok: metrics.monthDD > -mLimit, val: `${metrics.monthDD.toFixed(1)}%` },
     { label: "Active risk trades < 5", ok: metrics.openWithRiskCount < 5, val: `${metrics.openWithRiskCount}/5` },
     { label: "Weekly HWM clear", ok: !metrics.weekLockdownActive, val: metrics.weekLockdownActive ? "LOCKED" : "clear" },
     { label: "Monthly HWM clear", ok: !metrics.monthLockdownActive, val: metrics.monthLockdownActive ? "LOCKED" : "clear" },
@@ -4034,7 +4034,7 @@ function Calculator({ settings, trades, saveTrades, setPage, hideCapital, isMobi
           <div>
             <Label style={{ marginBottom: 6 }}>Target <span style={{ fontSize: 9, color: C.textD }}>optional · auto R:R</span></Label>
             <Input type="number" value={c.target || ""} onChange={e => setC({ ...c, target: e.target.value })} placeholder="Enter to auto-calc R:R" />
-            {targetPrice > 0 && diff > 0 && <div style={{ fontSize: 11, color: C.accent, marginTop: 4, fontFamily: F_MONO }}>R:R = 1:{rrFromTarget}</div>}
+            {targetPrice > 0 && diff > 0 && <div style={{ fontSize: 11, color: C.accent, marginTop: 4, fontFamily: F_MONO }}>R:R = 1:{rrFromTarget.toFixed(1)}</div>}
           </div>
 
           {/* Lots toggle */}
@@ -4076,7 +4076,7 @@ function Calculator({ settings, trades, saveTrades, setPage, hideCapital, isMobi
           <div style={{ gridColumn: isMobile ? "auto" : "span 2" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
               <Label>Target R:R</Label>
-              {targetPrice > 0 ? <span style={{ fontSize: 11, color: C.accent, fontFamily: F_MONO }}>Auto: 1:{rrFromTarget}</span> : <span style={{ fontSize: 10, color: C.textD }}>or enter target above</span>}
+              {targetPrice > 0 ? <span style={{ fontSize: 11, color: C.accent, fontFamily: F_MONO }}> Auto: 1:{rrFromTarget.toFixed(1)}</span> : <span style={{ fontSize: 10, color: C.textD }}>or enter target above</span>}
             </div>
             <div style={{ display: "flex", gap: 3, opacity: targetPrice > 0 ? 0.4 : 1 }}>
               {[3,4,5,7,10,15].map(r => (
@@ -4093,10 +4093,10 @@ function Calculator({ settings, trades, saveTrades, setPage, hideCapital, isMobi
           <div style={{ background: C.surface, border: `1px solid ${newTotalRiskPct > maxRiskPct ? C.red+"60" : C.border}`, borderRadius: 7, padding: "10px 14px" }}>
             <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1, marginBottom: 4 }}>OPEN RISK</div>
             <div style={{ fontSize: 15, fontFamily: F_MONO, fontWeight: 700, color: newTotalRiskPct > maxRiskPct ? C.red : newTotalRiskPct > maxRiskPct*0.7 ? C.amber : C.green }}>
-              {openRiskPct.toFixed(2)}% + <span style={{ color: actualRiskPct > 0 ? C.accent : C.textD }}>{actualRiskPct.toFixed(2)}%</span>
+              {openRiskPct.toFixed(1)}% + <span style={{ color: actualRiskPct > 0 ? C.accent : C.textD }}>{actualRiskPct.toFixed(1)}%</span>
             </div>
             <div style={{ fontSize: 9, color: newTotalRiskPct > maxRiskPct ? C.red : C.textD, marginTop: 2 }}>
-              {newTotalRiskPct > maxRiskPct ? `⚠ ${newTotalRiskPct.toFixed(2)}% — over ${maxRiskPct}%` : `= ${newTotalRiskPct.toFixed(2)}% total`}
+              {newTotalRiskPct > maxRiskPct ? `⚠ ${newTotalRiskPct.toFixed(1)}% — over ${maxRiskPct}%` : `= ${newTotalRiskPct.toFixed(1)}% total`}
             </div>
             {sameMarketOpen.length > 0 && <div style={{ fontSize: 9, color: C.amber, marginTop: 2 }}>⚠ {sameMarketOpen.length} {c.market.replace("MCX ","")} already open</div>}
           </div>
@@ -4123,7 +4123,7 @@ function Calculator({ settings, trades, saveTrades, setPage, hideCapital, isMobi
           <div style={{ textAlign: "right" }}>
             <div style={{ fontSize: 10, color: C.textD, letterSpacing: 1 }}>ACTUAL RISK</div>
             <div style={{ fontSize: 22, fontWeight: 700, color: actualRiskPct > 2 ? C.red : actualRiskPct > 1 ? C.amber : C.green, fontFamily: F_MONO }}>{dAmt(actualRisk, cur, hideCapital)}</div>
-            <div style={{ fontSize: 11, color: C.textM, fontFamily: F_MONO }}>{actualRiskPct.toFixed(3)}%</div>
+            <div style={{ fontSize: 11, color: C.textM, fontFamily: F_MONO }}>{actualRiskPct.toFixed(1)}%</div>
           </div>
         </div>
       )}
@@ -4149,13 +4149,13 @@ function Calculator({ settings, trades, saveTrades, setPage, hideCapital, isMobi
             <div style={{ background: C.surface, border: `1px solid ${actualRiskPct > 2 ? C.red+"60" : C.border}`, borderRadius: 8, padding: 16 }}>
               <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1, marginBottom: 6 }}>RISK</div>
               <div style={{ fontSize: 22, fontFamily: F_MONO, fontWeight: 700, color: actualRiskPct > 2 ? C.red : actualRiskPct > 1 ? C.amber : C.green }}>{dAmt(actualRisk, cur, hideCapital)}</div>
-              <div style={{ fontSize: 10, color: C.textD, marginTop: 4 }}>{actualRiskPct.toFixed(3)}% · budget {dAmt(riskAmt, cur, hideCapital)}</div>
+              <div style={{ fontSize: 10, color: C.textD, marginTop: 4 }}>{actualRiskPct.toFixed(1)}% · budget {dAmt(riskAmt, cur, hideCapital)}</div>
             </div>
           </div>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
             <div style={{ background: C.surface, border: `1px solid ${effectiveRR >= 3 ? C.green+"30" : effectiveRR > 0 ? C.red+"30" : C.border}`, borderRadius: 8, padding: 16 }}>
               <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1, marginBottom: 6 }}>R:R</div>
-              <div style={{ fontSize: 22, fontFamily: F_MONO, fontWeight: 700, color: effectiveRR >= 3 ? C.green : effectiveRR > 0 ? C.amber : C.textD }}>1:{effectiveRR || "—"}</div>
+              <div style={{ fontSize: 22, fontFamily: F_MONO, fontWeight: 700, color: effectiveRR >= 3 ? C.green : effectiveRR > 0 ? C.amber : C.textD }}>1:{effectiveRR ? (+effectiveRR).toFixed(1) : "—"}</div>
               <div style={{ fontSize: 10, color: C.textD, marginTop: 4 }}>{targetPrice > 0 ? "from target" : "preset"} · 1R @ {oneRLevel > 0 ? oneRLevel.toFixed(2) : "—"}</div>
             </div>
             <div style={{ background: C.surface, border: `1px solid ${target > 0 ? C.green+"30" : C.border}`, borderRadius: 8, padding: 16 }}>
