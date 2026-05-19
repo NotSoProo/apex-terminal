@@ -1958,40 +1958,38 @@ function Positions({ trades, saveTrades, setEditTrade, setCloseTrade, hideCapita
                 </div>
               ) : null; })()}
 
-              {/* ── MULTI-LEG CMP for options spreads ── */}
+              {/* ── MULTI-LEG CMP for options spreads (2-col, compact) ── */}
               {isOpen && t.isOption && t.legPremiums && t.legPremiums.length > 1 && (
-                <div style={{ padding: "12px 16px", borderTop: `1px solid ${C.border}` }}>
-                  <div style={{ fontSize: 10, color: C.accent, letterSpacing: 1, marginBottom: 8 }}>CURRENT PREMIUMS — {t.stockName}</div>
-                  <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                <div style={{ padding: "10px 16px", borderTop: `1px solid ${C.border}` }}>
+                  <div style={{ fontSize: 9, color: C.accent, letterSpacing: 1, marginBottom: 8 }}>CURRENT PREMIUMS</div>
+                  <div style={{ display: "grid", gridTemplateColumns: `repeat(${Math.min(t.legPremiums.length, 2)}, 1fr)`, gap: 8 }}>
                     {t.legPremiums.map((entryPrem, li) => {
-                      const legLabelsMap = { naked: ["CE/PE"], bcs: ["Buy CE", "Sell CE"], bps: ["Buy PE", "Sell PE"], bups: ["Sell PE", "Buy PE"], becs: ["Sell CE", "Buy CE"], bwb: ["Buy CE", "Sell 2× CE", "Protect"], ratio: ["Buy CE", "Sell 2× CE"] };
+                      const legLabelsMap = { naked: ["CE/PE"], bcs: ["Buy CE", "Sell CE"], bps: ["Buy PE", "Sell PE"], bups: ["Sell PE", "Buy PE"], becs: ["Sell CE", "Buy CE"], bwb: ["Buy CE", "Sell 2×CE", "Protect"], ratio: ["Buy CE", "Sell 2×CE"] };
                       const legName = (legLabelsMap[t.optionStrategy] || [])[li] || `Leg ${li+1}`;
                       const strike = t.legStrikes ? t.legStrikes[li] : "";
                       const curCMP = t.legCMPs && t.legCMPs[li] != null ? String(t.legCMPs[li]) : "";
                       const legPnl = curCMP ? (li === 0 ? (+curCMP - entryPrem) : (entryPrem - +curCMP)) * +t.qty * (+t.multiplier || 1) : null;
                       return (
-                        <div key={li} style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                          <div style={{ flex: 1, minWidth: 0 }}>
-                            <div style={{ fontSize: 12, color: li === 0 ? C.green : C.red, fontWeight: 600 }}>{legName}{strike ? ` ${strike}` : ""}</div>
-                            <div style={{ fontSize: 10, color: C.textD, fontFamily: F_MONO }}>Entry ₹{entryPrem}</div>
-                          </div>
+                        <div key={li} style={{ background: C.surface2, borderRadius: 6, padding: "8px 10px" }}>
+                          <div style={{ fontSize: 11, color: li === 0 ? C.green : C.red, fontWeight: 600, marginBottom: 2 }}>{legName}{strike ? ` ${strike}` : ""}</div>
+                          <div style={{ fontSize: 10, color: C.textD, marginBottom: 6 }}>Entry ₹{entryPrem}</div>
                           <input type="number" value={curCMP} onChange={e => {
                             const newCMPs = [...(t.legCMPs || t.legPremiums.map(() => null))];
                             newCMPs[li] = e.target.value || null;
                             saveTrades(trades.map(x => x.id === t.id ? { ...x, legCMPs: newCMPs } : x));
-                          }} placeholder={`₹${entryPrem}`} style={{ ...INPUT_BASE, width: 90, fontSize: 16 }} />
-                          {legPnl !== null && <span style={{ fontSize: 12, fontFamily: F_MONO, fontWeight: 700, color: legPnl >= 0 ? C.green : C.red, width: 64, textAlign: "right", flexShrink: 0 }}>{legPnl >= 0 ? "+" : ""}₹{Math.abs(legPnl).toFixed(0)}</span>}
+                          }} placeholder={`₹${entryPrem}`} style={{ ...INPUT_BASE, fontSize: 16, padding: "8px 10px" }} />
+                          {legPnl !== null && <div style={{ fontSize: 12, fontFamily: F_MONO, fontWeight: 700, color: legPnl >= 0 ? C.green : C.red, marginTop: 4 }}>{legPnl >= 0 ? "+" : ""}₹{Math.abs(legPnl).toFixed(0)}</div>}
                         </div>
                       );
                     })}
                   </div>
-                  {t.legCMPs && t.legCMPs.some(x => x != null) && (() => {
+                  {t.legCMPs && t.legCMPs.some(x => x != null && x !== "") && (() => {
                     const totalLegPnl = t.legPremiums.reduce((sum, entryPrem, li) => {
                       const cur = t.legCMPs[li];
-                      if (cur == null || cur === "") return sum;
+                      if (!cur) return sum;
                       return sum + (li === 0 ? (+cur - entryPrem) : (entryPrem - +cur)) * +t.qty * (+t.multiplier || 1);
                     }, 0);
-                    return <div style={{ marginTop: 8, padding: "8px 12px", background: totalLegPnl >= 0 ? C.green+"10" : C.red+"10", borderRadius: 6, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                    return <div style={{ marginTop: 8, padding: "8px 12px", background: totalLegPnl >= 0 ? C.green+"10" : C.red+"10", borderRadius: 6, display: "flex", justifyContent: "space-between" }}>
                       <span style={{ fontSize: 12, color: C.textD }}>Net Spread P&L</span>
                       <span style={{ fontSize: 16, fontFamily: F_MONO, fontWeight: 700, color: totalLegPnl >= 0 ? C.green : C.red }}>{totalLegPnl >= 0 ? "+" : ""}₹{Math.abs(totalLegPnl).toFixed(0)}</span>
                     </div>;
@@ -1999,8 +1997,8 @@ function Positions({ trades, saveTrades, setEditTrade, setCloseTrade, hideCapita
                 </div>
               )}
 
-              {/* ── LIVE TRACKING (open only) ── */}
-              {isOpen && (
+              {/* ── LIVE TRACKING (single-leg or non-options only) ── */}
+              {isOpen && !(t.isOption && t.legPremiums && t.legPremiums.length > 1) && (
                 <div style={{ padding: "12px 16px", borderTop: `1px solid ${C.border}` }}>
                   <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
                     <div>
@@ -3253,12 +3251,14 @@ function OptionsCalculator({ settings, hideCapital, isMobile, trades, saveTrades
   // Net cost per unit
   const netCost = (() => {
     const p1 = +prems.leg1 || 0, p2 = +prems.leg2 || 0, p3 = +prems.leg3 || 0;
-    if (strategy === "naked") return p1;
-    if (strategy === "bcs" || strategy === "bps") return p1 - p2; // net debit
-    if (strategy === "bups" || strategy === "becs") return -(p1 - p2); // net credit received (negative cost)
-    if (strategy === "ratio") return p1 - 2 * p2;
-    if (strategy === "bwb") return p1 + p3 - 2 * p2;
-    return p1;
+    let raw;
+    if (strategy === "naked") raw = p1;
+    else if (strategy === "bcs" || strategy === "bps") raw = p1 - p2;
+    else if (strategy === "bups" || strategy === "becs") raw = -(p1 - p2);
+    else if (strategy === "ratio") raw = p1 - 2 * p2;
+    else if (strategy === "bwb") raw = p1 + p3 - 2 * p2;
+    else raw = p1;
+    return Math.round(raw * 100) / 100; // fix floating point
   })();
 
   const capitalPerLot = netCost * info.lotSize;
@@ -3630,11 +3630,12 @@ function OptionsCalculator({ settings, hideCapital, isMobile, trades, saveTrades
               </div>
               <div style={{ background: C.surface2, borderRadius: 6, padding: "8px 12px" }}>
                 <div style={{ fontSize: 9, color: C.textD }}>NET PREMIUM</div>
-                <div style={{ fontSize: 12, color: C.text, fontWeight: 600, fontFamily: F_MONO, marginTop: 2 }}>₹{netCost}/unit</div>
+                <div style={{ fontSize: 12, color: C.text, fontWeight: 600, fontFamily: F_MONO, marginTop: 2 }}>₹{netCost.toFixed(2)}/unit</div>
               </div>
             </div>
-            <Btn variant="primary" size="lg" style={{ width: "100%" }} disabled={lotsRec <= 0} onClick={() => {
-              if (!saveTrades || lotsRec <= 0) return;
+            <Btn variant="primary" size="lg" style={{ width: "100%", opacity: lotsRec <= 0 ? 0.5 : 1 }} onClick={() => {
+              try {
+              if (!saveTrades || lotsRec <= 0) { alert("Enter max loss above to calculate lots"); return; }
               const mktName = `${inst} ${STRATEGIES.find(s => s.id === strategy)?.label} ${dir === "Bullish" ? "CE" : "PE"}`;
               const newTrade = {
                 id: "trade_" + Date.now(),
@@ -3665,6 +3666,7 @@ function OptionsCalculator({ settings, hideCapital, isMobile, trades, saveTrades
               };
               saveTrades([newTrade, ...(trades || [])]);
               if (setPage) setPage("positions");
+              } catch(e) { alert("Save error: " + e.message); }
             }}>
               {lotsRec <= 0 ? "Enter max loss above" : `Save ${lotsRec} lot${lotsRec !== 1 ? "s" : ""} → Positions`}
             </Btn>
@@ -3777,19 +3779,45 @@ function OptionsCalculator({ settings, hideCapital, isMobile, trades, saveTrades
 
       {/* Sticky bottom bar */}
       {lotsRec > 0 && (
-        <div style={{ position: "fixed", bottom: 0, left: 0, right: 0, background: C.surface, borderTop: `1px solid ${C.border}`, padding: "12px 20px", display: "flex", justifyContent: "space-between", alignItems: "center", zIndex: 50 }}>
-          <div style={{ textAlign: "center" }}>
-            <div style={{ fontSize: 9, color: C.textD }}>LOTS</div>
-            <div style={{ fontSize: 18, color: C.accent, fontFamily: F_MONO, fontWeight: 700 }}>{lotsRec}</div>
-          </div>
-          <div style={{ textAlign: "center" }}>
-            <div style={{ fontSize: 9, color: C.textD }}>MAX LOSS</div>
-            <div style={{ fontSize: 14, color: C.red, fontFamily: F_MONO, fontWeight: 700 }}>{fmtInr(-actualSLLoss)}</div>
-          </div>
-          <div style={{ textAlign: "center" }}>
-            <div style={{ fontSize: 9, color: C.textD }}>TARGET PROFIT</div>
-            <div style={{ fontSize: 14, color: C.green, fontFamily: F_MONO, fontWeight: 700 }}>{fmtInr(targetProfitTotal)}</div>
-          </div>
+        <div style={{ position: "fixed", bottom: 0, left: 0, right: 0, background: C.surface, borderTop: `1px solid ${C.border}`, zIndex: 50 }}>
+          {tab === "sizing" ? (
+            <div style={{ display: "flex", alignItems: "center", gap: 12, padding: "10px 16px" }}>
+              <div style={{ display: "flex", gap: 16, flex: 1 }}>
+                <div>
+                  <div style={{ fontSize: 9, color: C.textD }}>LOTS</div>
+                  <div style={{ fontSize: 16, color: C.accent, fontFamily: F_MONO, fontWeight: 700 }}>{lotsRec}</div>
+                </div>
+                <div>
+                  <div style={{ fontSize: 9, color: C.textD }}>MAX LOSS</div>
+                  <div style={{ fontSize: 13, color: C.red, fontFamily: F_MONO, fontWeight: 700 }}>{fmtInr(-actualSLLoss)}</div>
+                </div>
+              </div>
+              <button onClick={() => {
+                try {
+                  const t0 = { id:"t_"+Date.now(), date:today(), market:inst+" Options", platform:"AB", direction:dir==="Bullish"?"Long":"Short", entry:prems.leg1, stopLoss:String((+prems.leg1*0.5).toFixed(1)), target:"", qty:String(lotsRec), multiplier:info.lotSize, stockName:inst+" "+strategy.toUpperCase(), setupTag:SETUP_TAGS[0], status:"Pending", isOption:true, optionStrategy:strategy, netPremium:netCost, legPremiums:[+prems.leg1||0,+prems.leg2||0], legStrikes:[+strikes.leg1||0,+strikes.leg2||0], legCMPs:[null,null], capitalUsed:String(Math.round(totalCapital)), conviction:7, checklist:{}, pnl:null, exitPrice:null, exitDate:null, mistakeTag:null, exitReason:null };
+                  saveTrades([t0, ...(trades||[])]);
+                  setPage("positions");
+                } catch(e) { alert(e.message); }
+              }} style={{ background: C.accent, color: C.bg, border: "none", borderRadius: 8, padding: "12px 20px", fontSize: 14, fontWeight: 700, fontFamily: F_UI, cursor: "pointer", flexShrink: 0 }}>
+                Save → Positions
+              </button>
+            </div>
+          ) : (
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "12px 20px" }}>
+              <div style={{ textAlign: "center" }}>
+                <div style={{ fontSize: 9, color: C.textD }}>LOTS</div>
+                <div style={{ fontSize: 18, color: C.accent, fontFamily: F_MONO, fontWeight: 700 }}>{lotsRec}</div>
+              </div>
+              <div style={{ textAlign: "center" }}>
+                <div style={{ fontSize: 9, color: C.textD }}>MAX LOSS</div>
+                <div style={{ fontSize: 14, color: C.red, fontFamily: F_MONO, fontWeight: 700 }}>{fmtInr(-actualSLLoss)}</div>
+              </div>
+              <div style={{ textAlign: "center" }}>
+                <div style={{ fontSize: 9, color: C.textD }}>TARGET PROFIT</div>
+                <div style={{ fontSize: 14, color: C.green, fontFamily: F_MONO, fontWeight: 700 }}>{fmtInr(targetProfitTotal)}</div>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>
