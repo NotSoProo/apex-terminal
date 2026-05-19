@@ -187,7 +187,7 @@ const calcMetrics = (t) => {
   const isLong = t.direction === "Long";
   const stopDist = Math.abs(entry - sl);
   const targetDist = target ? Math.abs(target - entry) : 0;
-  const rr = stopDist > 0 ? Math.round(targetDist / stopDist * 10) / 10 : 0;
+  const rr = stopDist > 0 ? Math.round(targetDist / stopDist) : 0;
   const bePrice = entry; // true breakeven = entry price (moving SL here = no loss)
   const oneRLevel = isLong ? entry + stopDist : entry - stopDist; // price where you SHOULD move SL to BE
   const slAtBE = t.currentSL ? (isLong ? +t.currentSL >= entry - 0.01 : +t.currentSL <= entry + 0.01) : false;
@@ -808,7 +808,7 @@ function DailyBriefModal({ metrics, settings, trades, hideCapital, setShowBrief 
                     </div>
                     <div style={{ fontSize: 11, color: C.textM, fontFamily: F_MONO, textAlign: "right" }}>
                       <div>Risk {dAmt(m.riskAmt, cur, hideCapital)}</div>
-                      <div style={{ color: m.rr >= 3 ? C.green : C.amber, fontSize: 10 }}>1:{(+m.rr).toFixed(1)}</div>
+                      <div style={{ color: m.rr >= 3 ? C.green : C.amber, fontSize: 10 }}>1:{m.rr}</div>
                     </div>
                   </div>
                 );
@@ -1940,7 +1940,7 @@ function Positions({ trades, saveTrades, setEditTrade, setCloseTrade, hideCapita
 
               {/* ── METADATA: R:R · Lots · Risk (small, below grid) ── */}
               <div style={{ padding: "7px 16px", background: C.dim, display: "flex", gap: 16, flexWrap: "wrap" }}>
-                <span style={{ fontSize: 11, color: C.textD, fontFamily: F_MONO }}>R:R <span style={{ color: m.rr >= 3 ? C.green : m.rr > 0 ? C.amber : C.textD }}>1:{m.rr ? (+m.rr).toFixed(1) : "—"}</span></span>
+                <span style={{ fontSize: 11, color: C.textD, fontFamily: F_MONO }}>R:R <span style={{ color: m.rr >= 3 ? C.green : m.rr > 0 ? C.amber : C.textD }}>1:{m.rr ? m.rr : "—"}</span></span>
                 <span style={{ fontSize: 11, color: C.textD, fontFamily: F_MONO }}>1R <span style={{ color: C.green }}>{oneRLevel ? oneRLevel.toFixed(1) : "—"}</span></span>
                 <span style={{ fontSize: 11, color: C.textD, fontFamily: F_MONO }}>{t.market === "Stocks" ? "Shares" : "Lots"} <span style={{ color: C.text }}>{t.qty}</span></span>
                 {t.conviction && <span style={{ fontSize: 11, color: C.textD, fontFamily: F_MONO }}>Conv <span style={{ color: +t.conviction >= 8 ? C.green : +t.conviction >= 6 ? C.amber : C.red }}>{t.conviction}/10</span></span>}
@@ -2680,7 +2680,7 @@ function Journal({ trades, saveTrades, hideCapital, isMobile }) {
                   </div>
                   <div style={{ display: "flex", gap: 12, marginTop: 8, flexWrap: "wrap", alignItems: "center" }}>
                     <span style={{ fontSize: 12, color: m.pnl > 0 ? C.green : m.pnl < 0 ? C.red : C.textD, fontFamily: F_MONO, fontWeight: 600 }}>{m.pnl !== null && m.pnl !== undefined && isClosed ? dAmt(m.pnl, cur, hideCapital) : "Open"}</span>
-                    <span style={{ fontSize: 11, color: C.textM, fontFamily: F_MONO }}>Plan 1:{m.rr ? (+m.rr).toFixed(1) : "—"}</span>
+                    <span style={{ fontSize: 11, color: C.textM, fontFamily: F_MONO }}>Plan 1:{m.rr ? m.rr : "—"}</span>
                     {achievedR !== null && <span style={{ fontSize: 11, color: achievedR >= m.rr ? C.green : achievedR > 0 ? C.amber : C.red, fontFamily: F_MONO }}>Got {achievedR > 0 ? "+" : ""}{achievedR.toFixed(1)}R</span>}
                     {t.mistakeTag && <span style={{ fontSize: 10, padding: "2px 6px", background: C.red + "20", color: C.red, borderRadius: 3 }}>{t.mistakeTag}</span>}
                   </div>
@@ -2702,7 +2702,7 @@ function Journal({ trades, saveTrades, hideCapital, isMobile }) {
                       <div style={{ marginTop: 16 }}>
                         <Label style={{ marginBottom: 8 }}>Outcome vs Plan</Label>
                         <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr 1fr" : "repeat(3, 1fr)", gap: 8 }}>
-                          <div style={{ background: C.surface2, padding: "8px 10px", borderRadius: 4 }}><div style={{ fontSize: 9, color: C.textD, letterSpacing: 1 }}>PLANNED R:R</div><div style={{ fontSize: 13, color: C.text, fontFamily: F_MONO, fontWeight: 600, marginTop: 2 }}>1:{m.rr ? (+m.rr).toFixed(1) : "—"}</div></div>
+                          <div style={{ background: C.surface2, padding: "8px 10px", borderRadius: 4 }}><div style={{ fontSize: 9, color: C.textD, letterSpacing: 1 }}>PLANNED R:R</div><div style={{ fontSize: 13, color: C.text, fontFamily: F_MONO, fontWeight: 600, marginTop: 2 }}>1:{m.rr ? m.rr : "—"}</div></div>
                           <div style={{ background: C.surface2, padding: "8px 10px", borderRadius: 4 }}><div style={{ fontSize: 9, color: C.textD, letterSpacing: 1 }}>ACHIEVED</div><div style={{ fontSize: 13, color: achievedR >= m.rr ? C.green : achievedR > 0 ? C.amber : C.red, fontFamily: F_MONO, fontWeight: 600, marginTop: 2 }}>{achievedR !== null ? `${achievedR > 0 ? "+" : ""}${achievedR.toFixed(1)}R` : "—"}</div></div>
                           <div style={{ background: C.surface2, padding: "8px 10px", borderRadius: 4 }}><div style={{ fontSize: 9, color: C.textD, letterSpacing: 1 }}>EXIT REASON</div><select value={t.exitReason || ""} onChange={e => update(t.id, { exitReason: e.target.value })} style={{ background: "transparent", border: "none", color: C.text, fontSize: 12, fontFamily: F_UI, outline: "none", padding: 0, marginTop: 2, width: "100%", cursor: "pointer" }}><option value="">Select...</option>{["Hit target", "Hit stop", "Discretionary exit", "Trail stopped", "Time-based exit"].map(o => <option key={o} value={o}>{o}</option>)}</select></div>
                         </div>
@@ -3809,7 +3809,7 @@ function Calculator({ settings, trades, saveTrades, setPage, hideCapital, isMobi
 
   const targetPrice = c.target ? +c.target : 0;
   const targetDiffFromEntry = targetPrice && c.entry ? Math.abs(targetPrice - +c.entry) : 0;
-  const rrFromTarget = diff > 0 && targetDiffFromEntry > 0 ? Math.round(targetDiffFromEntry / diff * 10) / 10 : 0;
+  const rrFromTarget = diff > 0 && targetDiffFromEntry > 0 ? Math.round(targetDiffFromEntry / diff) : 0;
   const effectiveRR = targetPrice ? rrFromTarget : c.rr;
   const calcTarget = targetPrice || (diff > 0 && c.entry ? (c.direction === "Long" ? +c.entry + diff * effectiveRR : +c.entry - diff * effectiveRR) : 0);
   const target = calcTarget;
@@ -4034,7 +4034,7 @@ function Calculator({ settings, trades, saveTrades, setPage, hideCapital, isMobi
           <div>
             <Label style={{ marginBottom: 6 }}>Target <span style={{ fontSize: 9, color: C.textD }}>optional · auto R:R</span></Label>
             <Input type="number" value={c.target || ""} onChange={e => setC({ ...c, target: e.target.value })} placeholder="Enter to auto-calc R:R" />
-            {targetPrice > 0 && diff > 0 && <div style={{ fontSize: 11, color: C.accent, marginTop: 4, fontFamily: F_MONO }}>R:R = 1:{rrFromTarget.toFixed(1)}</div>}
+            {targetPrice > 0 && diff > 0 && <div style={{ fontSize: 11, color: C.accent, marginTop: 4, fontFamily: F_MONO }}>R:R = 1:{rrFromTarget}</div>}
           </div>
 
           {/* Lots toggle */}
@@ -4076,7 +4076,7 @@ function Calculator({ settings, trades, saveTrades, setPage, hideCapital, isMobi
           <div style={{ gridColumn: isMobile ? "auto" : "span 2" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
               <Label>Target R:R</Label>
-              {targetPrice > 0 ? <span style={{ fontSize: 11, color: C.accent, fontFamily: F_MONO }}> Auto: 1:{rrFromTarget.toFixed(1)}</span> : <span style={{ fontSize: 10, color: C.textD }}>or enter target above</span>}
+              {targetPrice > 0 ? <span style={{ fontSize: 11, color: C.accent, fontFamily: F_MONO }}> Auto: 1:{rrFromTarget}</span> : <span style={{ fontSize: 10, color: C.textD }}>or enter target above</span>}
             </div>
             <div style={{ display: "flex", gap: 3, opacity: targetPrice > 0 ? 0.4 : 1 }}>
               {[3,4,5,7,10,15].map(r => (
@@ -4155,7 +4155,7 @@ function Calculator({ settings, trades, saveTrades, setPage, hideCapital, isMobi
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
             <div style={{ background: C.surface, border: `1px solid ${effectiveRR >= 3 ? C.green+"30" : effectiveRR > 0 ? C.red+"30" : C.border}`, borderRadius: 8, padding: 16 }}>
               <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1, marginBottom: 6 }}>R:R</div>
-              <div style={{ fontSize: 22, fontFamily: F_MONO, fontWeight: 700, color: effectiveRR >= 3 ? C.green : effectiveRR > 0 ? C.amber : C.textD }}>1:{effectiveRR ? (+effectiveRR).toFixed(1) : "—"}</div>
+              <div style={{ fontSize: 22, fontFamily: F_MONO, fontWeight: 700, color: effectiveRR >= 3 ? C.green : effectiveRR > 0 ? C.amber : C.textD }}>1:{effectiveRR || "—"}</div>
               <div style={{ fontSize: 10, color: C.textD, marginTop: 4 }}>{targetPrice > 0 ? "from target" : "preset"} · 1R @ {oneRLevel > 0 ? oneRLevel.toFixed(2) : "—"}</div>
             </div>
             <div style={{ background: C.surface, border: `1px solid ${target > 0 ? C.green+"30" : C.border}`, borderRadius: 8, padding: 16 }}>
