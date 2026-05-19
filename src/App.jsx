@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef } from "react";
+ import { useState, useEffect, useMemo, useRef } from "react";
 import { LineChart, Line, ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid, Cell } from "recharts";
 
 // ════════════════ TOKENS ════════════════
@@ -3146,6 +3146,8 @@ function OptionsCalculator({ settings, hideCapital, isMobile, trades, saveTrades
   const slDist = Math.abs(entryN - slN);
   const targetDist = Math.abs(targetN - entryN);
   const rrPts = slDist > 0 ? (targetDist / slDist).toFixed(1) : "—";
+  const effectiveRR = +rrPts || 0; // numeric version for comparisons
+  const optionMarketName = `${inst} ${strategy.toUpperCase()} ${dir === "Bullish" ? "CE" : "PE"}`;
   const isCall = dir === "Bullish";
 
   // Delta estimator
