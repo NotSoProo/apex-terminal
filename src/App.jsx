@@ -2288,6 +2288,10 @@ function AddTrade({ trades, saveTrades, settings, setPage, hideCapital, isMobile
 
   // For options buyers — risk = premium × lots × mult
   // For options writers — risk = undefined (margin-based)
+  // Derived display metrics (Exness uses correct multiplier for display)
+  const _tDisplay = {...t, multiplier: t.platform === "Exness" ? (EXNESS_MULTIPLIERS[t.market] || t.multiplier || 1) : (t.multiplier || 1)};
+  const _mDisplay = calcMetrics(_tDisplay);
+
   const optionPremiumRisk = isOptions && !t.isWriter && t.entry && t.qty
     ? +t.entry * +t.qty * (+t.multiplier || 1) : 0;
   const riskInr = isOptions
@@ -2299,8 +2303,6 @@ function AddTrade({ trades, saveTrades, settings, setPage, hideCapital, isMobile
   const warnRisk = actualRiskPct > 2.5;
   const multLocked = ["MCX Gold Mini","MCX Silver Mini","MCX Crude Oil","MCX Natural Gas","MCX Copper","MCX Aluminium","Nifty 50","BankNifty"].includes(t.market);
   const capRequired = +t.marginPerLot > 0 ? +t.qty * +t.marginPerLot : null;
-  const _tDisplay = {...t, multiplier: t.platform === "Exness" ? (EXNESS_MULTIPLIERS[t.market] || t.multiplier || 1) : (t.multiplier || 1)};
-  const _mDisplay = calcMetrics(_tDisplay);
   const finalTargetAmt = _mDisplay.rr > 0 && _mDisplay.riskAmt > 0 ? _mDisplay.riskAmt * _mDisplay.rr : null;
   const checklistCount = Object.values(preTrade).filter(Boolean).length;
   const g2 = isMobile ? "1fr" : "1fr 1fr";
