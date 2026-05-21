@@ -191,9 +191,20 @@ const calcMetrics = (t) => {
   const bePrice = entry; // true breakeven = entry price (moving SL here = no loss)
   const oneRLevel = isLong ? entry + stopDist : entry - stopDist; // price where you SHOULD move SL to BE
   const slAtBE = t.currentSL ? (isLong ? +t.currentSL >= entry - 0.01 : +t.currentSL <= entry + 0.01) : false;
-  // Options buyer: max loss = premium paid (entry × lots × mult). Writer: margin-based.
+  // Options: risk = delta-estimated loss when underlying hits SL (not full premium)
   const isOptionBuyer = (t.isOption || false) && !t.isWriter;
-  const riskAmt = slAtBE ? 0 : isOptionBuyer ? (entry * qty * mult) : (stopDist * qty * mult);
+  const isSpread = !!(t.optionStrategy && t.optionStrategy !== "naked");
+  const riskAmt = slAtBE ? 0 : isOptionBuyer
+    ? (+t.optionRiskAmt > 0
+        ? +t.optionRiskAmt                          // saved by Options Calculator (most accurate)
+        : isSpread
+          ? stopDist * 0.30 * qty * mult            // fallback: spread net delta ~0.30
+          : entry * qty * mult)                      // naked buy: entry is the premium
+    : (stopDist * qty * mult);
+  // Target P&L: use saved value or estimate proportionally
+  const optionTargetAmt = +t.optionTargetAmt > 0
+    ? +t.optionTargetAmt
+    : (isSpread ? targetDist * 0.30 * qty * mult : null);
   const posVal = entry * qty * mult;
   let pnl = t.pnl;
   if (t.status === "Closed" && t.exitPrice) {
@@ -1074,7 +1085,7 @@ function CloseTradeModal({ trade, setCloseTrade, trades, saveTrades, hideCapital
   const OPTIONS = [
     { id: "sl", label: "Hit Stop Loss", price: slPrice, color: C.red, sub: `SL at ${slPrice}` },
     { id: "target", label: "Hit Target", price: targetPrice, color: C.green, sub: targetPrice ? `Target at ${targetPrice}` : "No target set", disabled: !targetPrice },
-    { id: "custom", label: "Custom Exit", price: customPrice, color: C.accent, sub: "Enter price manually" },
+    { id: "custom", label: "Custom Exit", price: customPrice, color: C.accent, sub: t.isOption ? "Enter net premium received" : "Enter price manually" },
   ];
 
   const doClose = () => {
@@ -1790,7 +1801,8 @@ function PartialCloseModal({ trade, setPartialClose, trades, saveTrades, hideCap
 }
 
 function Positions({ trades, saveTrades, setEditTrade, setCloseTrade, hideCapital, isMobile, metrics, settings }) {
-  const [filter, setFilter] = useState("All");
+  const [filter, setFilter] = useState("Active"); // default: show Open+Pending only
+  const [showClosed, setShowClosed] = useState(false);
   const [pf, setPf] = useState("All");
   const [mktCat, setMktCat] = useState("All"); // All / Stocks / Commodities / Nifty / Forex
   const [partialClose, setPartialClose] = useState(null);
@@ -1801,14 +1813,25 @@ function Positions({ trades, saveTrades, setEditTrade, setCloseTrade, hideCapita
   const NIFTY_MARKETS = ["Nifty 50", "BankNifty"];
   const FOREX_MARKETS = ["EUR/USD", "GBP/USD", "USD/JPY", "AUD/USD", "NZD/USD", "USD/CHF", "USD/CAD", "GBP/JPY", "EUR/JPY", "EUR/GBP"];
 
-  const filtered = trades.filter(t => {
-    if (filter !== "All" && t.status !== filter) return false;
+  const allFiltered = trades.filter(t => {
+    if (filter === "Active" && t.status !== "Open" && t.status !== "Pending") return false;
+    if (filter !== "All" && filter !== "Active" && t.status !== filter) return false;
     if (pf !== "All" && t.platform !== pf) return false;
     if (mktCat === "Stocks" && !STOCK_MARKETS.includes(t.market)) return false;
     if (mktCat === "Commodities" && !COMMODITY_MARKETS.includes(t.market)) return false;
     if (mktCat === "Nifty" && !NIFTY_MARKETS.includes(t.market)) return false;
     if (mktCat === "Forex" && !FOREX_MARKETS.includes(t.market)) return false;
     return true;
+  });
+  const filtered = allFiltered.filter(t => t.status !== "Closed");
+  const closedTrades = trades.filter(t => {
+    if (filter !== "All" && filter !== "Closed" && filter !== "Active") return false;
+    if (pf !== "All" && t.platform !== pf) return false;
+    if (mktCat === "Stocks" && !STOCK_MARKETS.includes(t.market)) return false;
+    if (mktCat === "Commodities" && !COMMODITY_MARKETS.includes(t.market)) return false;
+    if (mktCat === "Nifty" && !t.market?.includes("Nifty") && !t.market?.includes("Bank")) return false;
+    if (mktCat === "Forex" && !FOREX_PAIRS.includes(t.market)) return false;
+    return t.status === "Closed";
   });
   const del = (id) => { if (confirm("Delete this trade?")) saveTrades(trades.filter(t => t.id !== id)); };
   const activate = (id) => saveTrades(trades.map(t => t.id === id ? { ...t, status: "Open" } : t));
@@ -1890,11 +1913,12 @@ function Positions({ trades, saveTrades, setEditTrade, setCloseTrade, hideCapita
           const isClosed = t.status === "Closed";
           const isPaper = t.status === 'Paper';
           const sColor = isOpen ? C.green : isClosed ? C.textD : isPaper ? C.textD : C.amber;
-          const displayPnl = isClosed ? m.pnl : m.livePnl;
+          const _fxMult = t.platform === "Exness" ? (settings.fxRate || 1) : 1;
+          const displayPnl = isClosed ? (m.pnl || 0) * _fxMult : m.livePnl;
           const pnlColor = (displayPnl || 0) > 0 ? C.green : (displayPnl || 0) < 0 ? C.red : C.textD;
           const capUsed = t.capitalUsed ? +t.capitalUsed : (+t.marginPerLot > 0 ? +t.qty * +t.marginPerLot : null);
           const oneRLevel = m.bePrice > 0 ? (t.direction === "Long" ? m.bePrice + m.stopDist : m.bePrice - m.stopDist) : null;
-          const finalTargetAmt = m.rr > 0 ? m.riskAmt * m.rr : null;
+          const finalTargetAmt = t.isOption && +t.optionTargetAmt > 0 ? +t.optionTargetAmt : (m.rr > 0 ? m.riskAmt * m.rr : null);
 
           return (
             <div key={t.id} style={{ background: C.surface, border: `1px solid ${isOpen ? C.border : C.dim}`, borderRadius: 10, overflow: "hidden" }}>
@@ -2060,7 +2084,8 @@ function Positions({ trades, saveTrades, setEditTrade, setCloseTrade, hideCapita
         ) : filtered.map((t, idx) => {
           const m = calcMetrics(t); const cur = t.platform === "AB" ? "₹" : "$";
           const isOpen = t.status === "Open"; const isClosed = t.status === "Closed"; const isPending = t.status === "Pending";
-          const displayPnl = isClosed ? m.pnl : m.livePnl;
+          const _fxMult = t.platform === "Exness" ? (settings.fxRate || 1) : 1;
+          const displayPnl = isClosed ? (m.pnl || 0) * _fxMult : m.livePnl;
           const pnlColor = (displayPnl || 0) > 0 ? C.green : (displayPnl || 0) < 0 ? C.red : C.textD;
           const isPaper = t.status === 'Paper';
           const sColor = isOpen ? C.green : isClosed ? C.textD : isPaper ? C.textD : C.amber;
@@ -2143,6 +2168,60 @@ function Positions({ trades, saveTrades, setEditTrade, setCloseTrade, hideCapita
           <div style={{ height: 40 }} />
         </div>
       )}
+
+      {/* ── CLOSED TRADES SECTION ── */}
+      {(filter === "Active" || filter === "All") && closedTrades.length > 0 && (
+        <div style={{ marginTop: 8 }}>
+          <button onClick={() => setShowClosed(v => !v)} style={{ width: "100%", background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: "12px 16px", display: "flex", justifyContent: "space-between", alignItems: "center", cursor: "pointer" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              <span style={{ fontSize: 13, color: C.textD, fontWeight: 600 }}>Closed Trades</span>
+              <span style={{ fontSize: 11, background: C.surface2, color: C.textD, borderRadius: 10, padding: "2px 8px" }}>{closedTrades.length}</span>
+            </div>
+            <span style={{ fontSize: 14, color: C.textD }}>{showClosed ? "▲" : "▼"}</span>
+          </button>
+
+          {showClosed && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 8 }}>
+              {closedTrades.sort((a, b) => (b.exitDate || b.date || "").localeCompare(a.exitDate || a.date || "")).map(t => {
+                const m = calcMetrics(t);
+                const _fxMult = t.platform === "Exness" ? (settings.fxRate || 1) : 1;
+                const pnl = (m.pnl || 0) * _fxMult;
+                const cur = t.platform === "Exness" ? "$" : "₹";
+                return (
+                  <div key={t.id} style={{ background: C.surface, border: `1px solid ${pnl >= 0 ? C.green+"30" : C.red+"30"}`, borderRadius: 8, padding: "12px 16px" }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 8 }}>
+                      <div>
+                        <div style={{ fontSize: 14, fontWeight: 700, color: C.text }}>{t.stockName || t.market}</div>
+                        <div style={{ fontSize: 11, color: C.textD, marginTop: 2 }}>{t.direction} · {t.platform} · {t.exitDate || t.date}</div>
+                      </div>
+                      <div style={{ textAlign: "right" }}>
+                        <div style={{ fontSize: 16, fontFamily: F_MONO, fontWeight: 700, color: pnl >= 0 ? C.green : C.red }}>{pnl >= 0 ? "+" : ""}{dAmt(Math.abs(pnl), cur, hideCapital)}</div>
+                        {m.rr > 0 && <div style={{ fontSize: 10, color: C.textD }}>1:{m.rr} R:R</div>}
+                      </div>
+                    </div>
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 6 }}>
+                      {[
+                        { label: "ENTRY", val: t.entry },
+                        { label: "EXIT", val: t.exitPrice || "—" },
+                        { label: "LOTS", val: t.qty },
+                      ].map(s => (
+                        <div key={s.label} style={{ background: C.surface2, borderRadius: 5, padding: "6px 8px" }}>
+                          <div style={{ fontSize: 9, color: C.textD }}>{s.label}</div>
+                          <div style={{ fontSize: 13, fontWeight: 600 }}>{s.val}</div>
+                        </div>
+                      ))}
+                    </div>
+                    <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 8 }}>
+                      <button onClick={() => saveTrades(trades.filter(x => x.id !== t.id))} style={{ padding: "6px 14px", background: C.red+"15", border: `1px solid ${C.red}40`, borderRadius: 5, color: C.red, fontSize: 11, cursor: "pointer" }}>Delete</button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
     </div>
   );
 }
@@ -2213,14 +2292,16 @@ function AddTrade({ trades, saveTrades, settings, setPage, hideCapital, isMobile
     ? +t.entry * +t.qty * (+t.multiplier || 1) : 0;
   const riskInr = isOptions
     ? (t.isWriter ? (+t.marginBlocked || 0) : optionPremiumRisk)
-    : (platform === "AB" ? (calcMetrics(t).riskAmt || 0) : (calcMetrics(t).riskAmt || 0) * settings.fxRate);
+    : (platform === "AB" ? (_mDisplay.riskAmt || 0) : (_mDisplay.riskAmt || 0) * settings.fxRate);
   const actualRiskPct = totalCap > 0 ? (riskInr / totalCap) * 100 : 0;
 
   const warnRR = !isOptions && (calcMetrics(t).rr > 0 && calcMetrics(t).rr < 2.99);
   const warnRisk = actualRiskPct > 2.5;
   const multLocked = ["MCX Gold Mini","MCX Silver Mini","MCX Crude Oil","MCX Natural Gas","MCX Copper","MCX Aluminium","Nifty 50","BankNifty"].includes(t.market);
   const capRequired = +t.marginPerLot > 0 ? +t.qty * +t.marginPerLot : null;
-  const finalTargetAmt = calcMetrics(t).rr > 0 && calcMetrics(t).riskAmt > 0 ? calcMetrics(t).riskAmt * calcMetrics(t).rr : null;
+  const _tDisplay = {...t, multiplier: t.platform === "Exness" ? (EXNESS_MULTIPLIERS[t.market] || t.multiplier || 1) : (t.multiplier || 1)};
+  const _mDisplay = calcMetrics(_tDisplay);
+  const finalTargetAmt = _mDisplay.rr > 0 && _mDisplay.riskAmt > 0 ? _mDisplay.riskAmt * _mDisplay.rr : null;
   const checklistCount = Object.values(preTrade).filter(Boolean).length;
   const g2 = isMobile ? "1fr" : "1fr 1fr";
 
@@ -2510,7 +2591,7 @@ function AddTrade({ trades, saveTrades, settings, setPage, hideCapital, isMobile
             </>
           ) : isExness ? (
             <>
-              <div style={{ fontSize: 20, color: riskInr > 0 ? C.accent : C.textD, fontFamily: F_MONO, fontWeight: 700 }}>{riskInr > 0 ? dAmt(calcMetrics({...t, stopLoss: t.stopLoss, multiplier: t.multiplier}).riskAmt, cur, hideCapital) : "—"}</div>
+              <div style={{ fontSize: 20, color: riskInr > 0 ? C.accent : C.textD, fontFamily: F_MONO, fontWeight: 700 }}>{riskInr > 0 ? dAmt(calcMetrics({...t, stopLoss: t.stopLoss, multiplier: EXNESS_MULTIPLIERS[t.market] || t.multiplier || 1}).riskAmt, cur, hideCapital) : "—"}</div>
               <div style={{ fontSize: 10, color: C.textD, marginTop: 3 }}>capital = risk (unlimited leverage)</div>
               {finalTargetAmt && <div style={{ marginTop: 6, display: "flex", gap: 6, alignItems: "center" }}>
                 <span style={{ fontSize: 11, color: C.textD }}>Target</span>
@@ -3166,6 +3247,8 @@ function OptionsCalculator({ settings, hideCapital, isMobile, trades, saveTrades
   const [tab, setTab] = useState("setup");
   const [sizingMode, setSizingMode] = useState("inr");
   const [sizingRiskPct, setSizingRiskPct] = useState(1);
+  const [manualLots, setManualLots] = useState("");
+  const [lotsMode, setLotsMode] = useState("auto"); // "auto" | "manual"
   const [warnToggles, setWarnToggles] = useState(() => {
     try { return JSON.parse(localStorage.getItem("nsf_opt_warns") || '{"soldStrike":true,"rr":true,"theta":true}'); } catch(e) { return { soldStrike: true, rr: true, theta: true }; }
   });
@@ -3267,7 +3350,8 @@ function OptionsCalculator({ settings, hideCapital, isMobile, trades, saveTrades
   // Lot sizing
   const slPnlPerUnit = Math.abs(calcPnlAtPrice(slN, false));
   const slPnlPerLot = slPnlPerUnit * info.lotSize;
-  const lotsRec = slPnlPerLot > 0 ? Math.floor(maxLossN / slPnlPerLot) : 0;
+  const lotsRecAuto = slPnlPerLot > 0 ? Math.floor(maxLossN / slPnlPerLot) : 0;
+  const lotsRec = lotsMode === "manual" && +manualLots > 0 ? +manualLots : lotsRecAuto;
   const totalCapital = lotsRec * capitalPerLot;
   const actualSLLoss = lotsRec * slPnlPerLot;
   const targetProfitTotal = lotsRec * Math.abs(calcPnlAtPrice(targetN, false)) * info.lotSize;
@@ -3596,6 +3680,25 @@ function OptionsCalculator({ settings, hideCapital, isMobile, trades, saveTrades
             <div style={{ fontSize: 11, color: C.textD, marginTop: 6 }}>Position sized so SL hits exactly this loss</div>
           </div>
 
+          {/* Manual lot override */}
+          <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: 14 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+              <Label>Lots</Label>
+              <div style={{ display: "flex", gap: 0, border: `1px solid ${C.border}`, borderRadius: 5, overflow: "hidden" }}>
+                <button onClick={() => setLotsMode("auto")} style={{ padding: "5px 12px", background: lotsMode === "auto" ? C.accent : C.surface2, color: lotsMode === "auto" ? C.bg : C.textM, border: "none", fontSize: 11, fontFamily: F_UI, cursor: "pointer", fontWeight: lotsMode === "auto" ? 700 : 400 }}>Auto</button>
+                <button onClick={() => setLotsMode("manual")} style={{ padding: "5px 12px", background: lotsMode === "manual" ? C.accent : C.surface2, color: lotsMode === "manual" ? C.bg : C.textM, border: "none", fontSize: 11, fontFamily: F_UI, cursor: "pointer", fontWeight: lotsMode === "manual" ? 700 : 400 }}>Manual</button>
+              </div>
+            </div>
+            {lotsMode === "manual" ? (
+              <Input type="number" value={manualLots} onChange={e => setManualLots(e.target.value)} placeholder={`Auto: ${lotsRecAuto} lots`} style={{ fontSize: 18 }} />
+            ) : (
+              <div style={{ background: C.surface2, borderRadius: 6, padding: "12px 14px", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <span style={{ fontSize: 11, color: C.textD }}>From max loss ÷ loss per lot</span>
+                <span style={{ fontSize: 28, color: C.accent, fontFamily: F_MONO, fontWeight: 700 }}>{lotsRecAuto}</span>
+              </div>
+            )}
+          </div>
+
           {lotsRec > 0 && (
             <>
               <div style={{ background: C.surface, border: `2px solid ${C.accent}40`, borderRadius: 10, padding: 20 }}>
@@ -3656,7 +3759,10 @@ function OptionsCalculator({ settings, hideCapital, isMobile, trades, saveTrades
                 optionSide: dir === "Bullish" ? "CE" : "PE",
                 optionStrategy: strategy,
                 netPremium: netCost,
-                capitalUsed: String(totalCapital.toFixed(0)),
+                capitalUsed: String(Math.round(Math.abs(netCost) * lotsRec * info.lotSize)),
+                optionRiskAmt: String(Math.round(slPnlPerLot * lotsRec)),
+                  optionTargetAmt: String(Math.round(targetProfitTotal)),
+                optionTargetAmt: String(Math.round(Math.abs(calcPnlAtPrice(targetN, false)) * info.lotSize * lotsRec)),
                 legPremiums: legPremiumsArr,
                 legStrikes: legStrikesArr,
                 legCMPs: legPremiumsArr.map(() => null),
@@ -3794,7 +3900,23 @@ function OptionsCalculator({ settings, hideCapital, isMobile, trades, saveTrades
               </div>
               <button onClick={() => {
                 try {
-                  const t0 = { id:"t_"+Date.now(), date:today(), market:inst+" Options", platform:"AB", direction:dir==="Bullish"?"Long":"Short", entry:prems.leg1, stopLoss:String((+prems.leg1*0.5).toFixed(1)), target:"", qty:String(lotsRec), multiplier:info.lotSize, stockName:inst+" "+strategy.toUpperCase(), setupTag:SETUP_TAGS[0], status:"Pending", isOption:true, optionStrategy:strategy, netPremium:netCost, legPremiums:[+prems.leg1||0,+prems.leg2||0], legStrikes:[+strikes.leg1||0,+strikes.leg2||0], legCMPs:[null,null], capitalUsed:String(Math.round(totalCapital)), conviction:7, checklist:{}, pnl:null, exitPrice:null, exitDate:null, mistakeTag:null, exitReason:null };
+                  const _numLegs = {naked:1,bcs:2,bps:2,bups:2,becs:2,bwb:3,ratio:2}[strategy]||1;
+                  const _legP = Array.from({length:_numLegs},(_,i)=>+(prems["leg"+(i+1)])||0);
+                  const _legS = Array.from({length:_numLegs},(_,i)=>+(strikes["leg"+(i+1)])||0);
+                  const _s1=_legS[0]||0, _s2=_legS[1]||0;
+                  const _target = strategy==="bcs"&&_s2>_s1 ? String(_s2-_s1) : strategy==="bps"&&_s1>_s2 ? String(_s1-_s2) : strategy==="naked" ? String((netCost*3).toFixed(0)) : String(Math.abs(_s2-_s1)||(netCost*2).toFixed(0));
+                  const _cap = Math.round(Math.abs(netCost) * lotsRec * info.lotSize);
+                  const _risk = Math.round(slPnlPerLot * lotsRec);
+                const _targetAmt = Math.round(targetProfitTotal);
+                  const _tgt = Math.round(Math.abs(calcPnlAtPrice(targetN, false)) * info.lotSize * lotsRec);
+                  const t0 = { id:"t_"+Date.now(), date:today(), market:inst+" Options", platform:"AB", direction:dir==="Bullish"?"Long":"Short",
+                    entry: entryN > 0 ? String(entryN) : String(netCost.toFixed(2)), stopLoss: slN > 0 ? String(slN) : "0", target: targetN > 0 ? String(targetN) : _target,
+                    qty:String(lotsRec), multiplier:info.lotSize,
+                    stockName:((STRATEGIES.find(s=>s.id===strategy)||{}).label||strategy)+" "+inst,
+                    setupTag:SETUP_TAGS[0], status:"Pending", isOption:true, optionStrategy:strategy,
+                    netPremium:netCost, legPremiums:_legP, legStrikes:_legS, legCMPs:_legP.map(()=>null),
+                    capitalUsed:String(_cap), optionRiskAmt:String(_risk), optionTargetAmt:String(_tgt), conviction:7, checklist:{},
+                    pnl:null, exitPrice:null, exitDate:null, mistakeTag:null, exitReason:null };
                   saveTrades([t0, ...(trades||[])]);
                   setPage("positions");
                 } catch(e) { alert(e.message); }
