@@ -1085,7 +1085,7 @@ function CloseTradeModal({ trade, setCloseTrade, trades, saveTrades, hideCapital
   const OPTIONS = [
     { id: "sl", label: "Hit Stop Loss", price: slPrice, color: C.red, sub: `SL at ${slPrice}` },
     { id: "target", label: "Hit Target", price: targetPrice, color: C.green, sub: targetPrice ? `Target at ${targetPrice}` : "No target set", disabled: !targetPrice },
-    { id: "custom", label: "Custom Exit", price: customPrice, color: C.accent, sub: t.isOption ? "Enter net premium received" : "Enter price manually" },
+    { id: "custom", label: "Custom Exit", price: customPrice, color: C.accent, sub: trade.isOption ? "Enter net premium received" : "Enter price manually" },
   ];
 
   const doClose = () => {
