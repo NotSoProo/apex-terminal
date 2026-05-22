@@ -416,7 +416,7 @@ export default function ApexTerminal() {
       const _s = localStorage.getItem("nsf_settings");
       if (_s) try { setSettings({ ...DEFAULT_SETTINGS, ...JSON.parse(_s) }); } catch(e) {}
       const _h = localStorage.getItem("nsf_hide");
-      if (_h) try { setHideCapital(JSON.parse(_h)); } catch(e) {}
+      if (_h) try { setHideMode(JSON.parse(_h)); } catch(e) {}
       const _r = localStorage.getItem("nsf_reviews");
       if (_r) try { setReviews(JSON.parse(_r)); } catch(e) {}
       const _p = localStorage.getItem("nsf_premarket");
@@ -2055,6 +2055,7 @@ function Positions({ trades, saveTrades, setEditTrade, setCloseTrade, hideCapita
               {/* ── ACTIONS ── */}
               <div style={{ padding: "10px 16px", borderTop: `1px solid ${C.border}`, display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
                 {isPending && <Btn variant="success" onClick={() => activate(t.id)} size="md" style={{ flex: 1 }}>Activate</Btn>}
+                  {isPending && <Btn onClick={() => saveTrades(trades.map(tr => tr.id === t.id ? { ...tr, isPaper: true, status: "Pending" } : tr))} size="md" style={{ flex: 1, color: C.textD, borderColor: C.border + "80", fontSize: 11 }}>→ Paper</Btn>}
                 {isPaper && <Btn onClick={() => saveTrades(trades.map(tr => tr.id === t.id ? { ...tr, status: "Pending", isPaper: false } : tr))} size="md" style={{ flex: 1, color: C.accent, borderColor: C.accent + "50" }}>→ Go Real</Btn>}
                 {isOpen && <Btn variant="danger" onClick={() => setCloseTrade(t)} size="md" style={{ flex: 1, minWidth: 90 }}>Close All</Btn>}
                 {isOpen && +t.qty > 1 && <Btn onClick={() => setPartialClose(t)} size="md" style={{ flex: 1, minWidth: 110, color: C.amber, borderColor: C.amber + "50" }}>Partial Close</Btn>}
@@ -2182,7 +2183,7 @@ function Positions({ trades, saveTrades, setEditTrade, setCloseTrade, hideCapita
 
           {showClosed && (
             <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 8 }}>
-              {closedTrades.sort((a, b) => (b.exitDate || b.date || "").localeCompare(a.exitDate || a.date || "")).map(t => {
+              {[...closedTrades].sort((a, b) => (b.exitDate || b.date || "").localeCompare(a.exitDate || a.date || "")).map(t => {
                 const m = calcMetrics(t);
                 const _fxMult = t.platform === "Exness" ? (settings.fxRate || 1) : 1;
                 const pnl = (m.pnl || 0) * _fxMult;
@@ -2781,7 +2782,7 @@ function Journal({ trades, saveTrades, hideCapital, isMobile }) {
             const isLoss = isClosed && (m.pnl || 0) < 0;
             const checklistDone = Object.values(t.checklist || {}).filter(Boolean).length;
             const isLongTrade = t.direction === "Long";
-            const achievedR = isClosed && t.exitPrice && t.entry && t.stopLoss
+            const achievedR = isClosed && t.exitPrice && t.entry && (t.currentSL || t.stopLoss)
               ? (() => {
                   const diff = isLongTrade ? +t.exitPrice - +t.entry : +t.entry - +t.exitPrice;
                   const stopDist = Math.abs(+t.entry - +t.stopLoss);
