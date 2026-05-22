@@ -2055,7 +2055,7 @@ function Positions({ trades, saveTrades, setEditTrade, setCloseTrade, hideCapita
               {/* ── ACTIONS ── */}
               <div style={{ padding: "10px 16px", borderTop: `1px solid ${C.border}`, display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
                 {isPending && <Btn variant="success" onClick={() => activate(t.id)} size="md" style={{ flex: 1 }}>Activate</Btn>}
-                  {isPending && <Btn onClick={() => saveTrades(trades.map(tr => tr.id === t.id ? { ...tr, isPaper: true, status: "Pending" } : tr))} size="md" style={{ flex: 1, color: C.textD, borderColor: C.border + "80", fontSize: 11 }}>→ Paper</Btn>}
+                  {isPending && <Btn onClick={() => saveTrades(trades.map(tr => tr.id === t.id ? { ...tr, isPaper: true, status: "Paper" } : tr))} size="md" style={{ flex: 1, color: C.textD, borderColor: C.border + "80", fontSize: 11 }}>→ Paper</Btn>}
                 {isPaper && <Btn onClick={() => saveTrades(trades.map(tr => tr.id === t.id ? { ...tr, status: "Pending", isPaper: false } : tr))} size="md" style={{ flex: 1, color: C.accent, borderColor: C.accent + "50" }}>→ Go Real</Btn>}
                 {isOpen && <Btn variant="danger" onClick={() => setCloseTrade(t)} size="md" style={{ flex: 1, minWidth: 90 }}>Close All</Btn>}
                 {isOpen && +t.qty > 1 && <Btn onClick={() => setPartialClose(t)} size="md" style={{ flex: 1, minWidth: 110, color: C.amber, borderColor: C.amber + "50" }}>Partial Close</Btn>}
