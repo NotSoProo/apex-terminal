@@ -187,7 +187,7 @@ const calcMetrics = (t) => {
   const isLong = t.direction === "Long";
   const stopDist = Math.abs(entry - sl);
   const targetDist = target ? Math.abs(target - entry) : 0;
-  const rr = stopDist > 0 ? Math.round(targetDist / stopDist) : 0;
+  const rr = stopDist > 0 ? Math.round(targetDist / stopDist * 100) / 100 : 0; // exact 2dp for calculations
   const bePrice = entry; // true breakeven = entry price (moving SL here = no loss)
   const oneRLevel = isLong ? entry + stopDist : entry - stopDist; // price where you SHOULD move SL to BE
   const slAtBE = t.currentSL ? (isLong ? +t.currentSL >= entry - 0.01 : +t.currentSL <= entry + 0.01) : false;
@@ -819,7 +819,7 @@ function DailyBriefModal({ metrics, settings, trades, hideCapital, setShowBrief 
                     </div>
                     <div style={{ fontSize: 11, color: C.textM, fontFamily: F_MONO, textAlign: "right" }}>
                       <div>Risk {dAmt(m.riskAmt, cur, hideCapital)}</div>
-                      <div style={{ color: m.rr >= 3 ? C.green : C.amber, fontSize: 10 }}>1:{m.rr}</div>
+                      <div style={{ color: m.rr >= 3 ? C.green : C.amber, fontSize: 10 }}>1:{(+m.rr).toFixed(1)}</div>
                     </div>
                   </div>
                 );
@@ -1801,7 +1801,7 @@ function PartialCloseModal({ trade, setPartialClose, trades, saveTrades, hideCap
 }
 
 function Positions({ trades, saveTrades, setEditTrade, setCloseTrade, hideCapital, isMobile, metrics, settings }) {
-  const [filter, setFilter] = useState("Active"); // default: show Open+Pending only
+  const [filter, setFilter] = useState("All");
   const [showClosed, setShowClosed] = useState(false);
   const [pf, setPf] = useState("All");
   const [mktCat, setMktCat] = useState("All"); // All / Stocks / Commodities / Nifty / Forex
@@ -1814,8 +1814,8 @@ function Positions({ trades, saveTrades, setEditTrade, setCloseTrade, hideCapita
   const FOREX_MARKETS = ["EUR/USD", "GBP/USD", "USD/JPY", "AUD/USD", "NZD/USD", "USD/CHF", "USD/CAD", "GBP/JPY", "EUR/JPY", "EUR/GBP"];
 
   const allFiltered = trades.filter(t => {
-    if (filter === "Active" && t.status !== "Open" && t.status !== "Pending") return false;
-    if (filter !== "All" && filter !== "Active" && t.status !== filter) return false;
+    if (t.status === "Closed") return false; // Closed always goes to bottom section
+    if (filter !== "All" && t.status !== filter) return false;
     if (pf !== "All" && t.platform !== pf) return false;
     if (mktCat === "Stocks" && !STOCK_MARKETS.includes(t.market)) return false;
     if (mktCat === "Commodities" && !COMMODITY_MARKETS.includes(t.market)) return false;
@@ -1843,7 +1843,7 @@ function Positions({ trades, saveTrades, setEditTrade, setCloseTrade, hideCapita
     <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 14 }}>
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
         <span style={{ fontSize: 10, color: C.textD, letterSpacing: 1 }}>STATUS</span>
-        {["All", "Open", "Closed", "Pending", "Paper"].map(f => <Btn key={f} variant={filter === f ? "primary" : "ghost"} onClick={() => setFilter(f)} size="sm" style={f === "Paper" ? { color: filter === f ? C.bg : C.textD, borderColor: C.textD + "40" } : {}}>{f}</Btn>)}
+        {["All", "Open", "Pending", "Paper"].map(f => <Btn key={f} variant={filter === f ? "primary" : "ghost"} onClick={() => setFilter(f)} size="sm" style={f === "Paper" ? { color: filter === f ? C.bg : C.textD, borderColor: C.textD + "40" } : {}}>{f}</Btn>)}
         <div style={{ width: 1, background: C.border, margin: "0 4px", height: 20 }} />
         <span style={{ fontSize: 10, color: C.textD, letterSpacing: 1 }}>PLATFORM</span>
         {["All", "AB", "Exness"].map(p => <Btn key={p} variant={pf === p ? "primary" : "ghost"} onClick={() => setPf(p)} size="sm">{p}</Btn>)}
@@ -1964,7 +1964,7 @@ function Positions({ trades, saveTrades, setEditTrade, setCloseTrade, hideCapita
 
               {/* ── METADATA: R:R · Lots · Risk (small, below grid) ── */}
               <div style={{ padding: "7px 16px", background: C.dim, display: "flex", gap: 16, flexWrap: "wrap" }}>
-                <span style={{ fontSize: 11, color: C.textD, fontFamily: F_MONO }}>R:R <span style={{ color: m.rr >= 3 ? C.green : m.rr > 0 ? C.amber : C.textD }}>1:{m.rr ? m.rr : "—"}</span></span>
+                <span style={{ fontSize: 11, color: C.textD, fontFamily: F_MONO }}>R:R <span style={{ color: m.rr >= 3 ? C.green : m.rr > 0 ? C.amber : C.textD }}>1:{m.rr ? (+m.rr).toFixed(1) : "—"}</span></span>
                 <span style={{ fontSize: 11, color: C.textD, fontFamily: F_MONO }}>1R <span style={{ color: C.green }}>{oneRLevel ? oneRLevel.toFixed(1) : "—"}</span></span>
                 <span style={{ fontSize: 11, color: C.textD, fontFamily: F_MONO }}>{t.market === "Stocks" ? "Shares" : "Lots"} <span style={{ color: C.text }}>{t.qty}</span></span>
                 {t.conviction && <span style={{ fontSize: 11, color: C.textD, fontFamily: F_MONO }}>Conv <span style={{ color: +t.conviction >= 8 ? C.green : +t.conviction >= 6 ? C.amber : C.red }}>{t.conviction}/10</span></span>}
@@ -2107,7 +2107,7 @@ function Positions({ trades, saveTrades, setEditTrade, setCloseTrade, hideCapita
                 <div><div style={{ fontSize: 9, color: C.textD, marginBottom: 2 }}>SL{m.slAtBE ? " ✓BE" : ""}</div><div style={{ fontSize: 13, fontFamily: F_MONO, color: m.slAtBE ? C.green : C.textM }}>{t.currentSL || t.stopLoss}</div></div>
                 <div><div style={{ fontSize: 9, color: C.textD, marginBottom: 2 }}>TARGET</div><div style={{ fontSize: 13, fontFamily: F_MONO, color: C.textM }}>{t.target || "—"}</div></div>
                 <div><div style={{ fontSize: 9, color: C.textD, marginBottom: 2 }}>LOTS</div><div style={{ fontSize: 13, fontFamily: F_MONO }}>{t.qty}</div></div>
-                <div><div style={{ fontSize: 9, color: C.textD, marginBottom: 2 }}>R:R</div><div style={{ fontSize: 13, fontFamily: F_MONO, color: m.rr >= 3 ? C.green : m.rr > 0 ? C.amber : C.textD }}>{m.rr ? `1:${m.rr}` : "—"}</div></div>
+                <div><div style={{ fontSize: 9, color: C.textD, marginBottom: 2 }}>R:R</div><div style={{ fontSize: 13, fontFamily: F_MONO, color: m.rr >= 3 ? C.green : m.rr > 0 ? C.amber : C.textD }}>{m.rr ? `1:${(+m.rr).toFixed(1)}` : "—"}</div></div>
                 <div><div style={{ fontSize: 9, color: C.textD, marginBottom: 2 }}>RISK</div><div style={{ fontSize: 13, fontFamily: F_MONO, color: m.slAtBE ? C.green : C.textM }}>{m.slAtBE ? "BE ✓" : dAmt(m.riskAmt, cur, hideCapital)}</div></div>
                 <div style={{ textAlign: "right" }}>
                   <div style={{ fontSize: 9, color: C.textD, marginBottom: 2 }}>P&L{m.liveR !== null ? ` (${m.liveR >= 0 ? "+" : ""}${m.liveR}R)` : ""}</div>
@@ -2171,7 +2171,7 @@ function Positions({ trades, saveTrades, setEditTrade, setCloseTrade, hideCapita
       )}
 
       {/* ── CLOSED TRADES SECTION ── */}
-      {(filter === "Active" || filter === "All") && closedTrades.length > 0 && (
+      {closedTrades.length > 0 && (
         <div style={{ marginTop: 8 }}>
           <button onClick={() => setShowClosed(v => !v)} style={{ width: "100%", background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: "12px 16px", display: "flex", justifyContent: "space-between", alignItems: "center", cursor: "pointer" }}>
             <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
@@ -2197,7 +2197,7 @@ function Positions({ trades, saveTrades, setEditTrade, setCloseTrade, hideCapita
                       </div>
                       <div style={{ textAlign: "right" }}>
                         <div style={{ fontSize: 16, fontFamily: F_MONO, fontWeight: 700, color: pnl >= 0 ? C.green : C.red }}>{pnl >= 0 ? "+" : ""}{dAmt(Math.abs(pnl), cur, hideCapital)}</div>
-                        {m.rr > 0 && <div style={{ fontSize: 10, color: C.textD }}>1:{m.rr} R:R</div>}
+                        {m.rr > 0 && <div style={{ fontSize: 10, color: C.textD }}>1:{(+m.rr).toFixed(1)} R:R</div>}
                       </div>
                     </div>
                     <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 6 }}>
@@ -2701,153 +2701,187 @@ function EditTradeModal({ trade, setEditTrade, trades, saveTrades }) {
   );
 }
 
-function Journal({ trades, saveTrades, hideCapital, isMobile }) {
-  const [expanded, setExpanded] = useState(null);
+const JOURNAL_QUESTIONS = [
+  { key: "whyEntered", label: "Why did you enter?", placeholder: "Setup, trigger, bias…" },
+  { key: "whatWentWrong", label: "What went wrong / right?", placeholder: "Execution, timing, size…" },
+  { key: "whatLearned", label: "Key lesson", placeholder: "What would you do differently?" },
+];
+
+function Journal({ trades, saveTrades, settings, hideCapital, isMobile }) {
   const [search, setSearch] = useState("");
   const [filterSetup, setFilterSetup] = useState("All");
   const [filterResult, setFilterResult] = useState("All");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
+  const [expanded, setExpanded] = useState(null);
+
+  const update = (id, fields) => saveTrades(trades.map(t => t.id === id ? { ...t, ...fields } : t));
 
   const list = trades.filter(t => {
-    if (t.status === "Pending") return false;
-    if (search && !`${t.market} ${t.stockName || ""} ${t.setupTag || ""} ${t.date}`.toLowerCase().includes(search.toLowerCase())) return false;
+    if (!["Closed","Open","Pending"].includes(t.status)) return false;
+    if (search && !t.market?.toLowerCase().includes(search.toLowerCase()) && !(t.stockName || "").toLowerCase().includes(search.toLowerCase())) return false;
     if (filterSetup !== "All" && t.setupTag !== filterSetup) return false;
-    if (filterResult === "Win" && (calcMetrics(t).pnl || 0) <= 0) return false;
-    if (filterResult === "Loss" && (calcMetrics(t).pnl || 0) >= 0) return false;
+    if (filterResult === "Win" && (t.pnl || 0) <= 0) return false;
+    if (filterResult === "Loss" && (t.pnl || 0) >= 0) return false;
     if (dateFrom && t.date < dateFrom) return false;
     if (dateTo && t.date > dateTo) return false;
     return true;
   }).sort((a, b) => (b.date || "").localeCompare(a.date || ""));
-  const update = (id, patch) => saveTrades(trades.map(t => t.id === id ? { ...t, ...patch } : t));
 
-  const JOURNAL_QUESTIONS = [
-    { key: "whyEntered", label: "Why did you enter this trade?", placeholder: "What was the setup? What did the chart show?" },
-    { key: "learning", label: "One learning from this trade", placeholder: "Win or loss — what does it teach you?" },
-    { key: "freeNotes", label: "Any other notes", placeholder: "Anything else worth capturing" },
-  ];
-
-  // Mistake tag summary
-  const allWithMistakes = trades.filter(t => t.mistakeTag && t.status === "Closed");
+  // Mistake frequency for top insight
   const mistakeCounts = {};
-  allWithMistakes.forEach(t => {
+  trades.filter(t => t.status === "Closed" && t.mistakeTag).forEach(t => {
     const tags = Array.isArray(t.mistakeTag) ? t.mistakeTag : [t.mistakeTag];
     tags.forEach(tag => { if (tag) mistakeCounts[tag] = (mistakeCounts[tag] || 0) + 1; });
   });
-  const topMistakes = Object.entries(mistakeCounts).sort((a,b) => b[1]-a[1]).slice(0, 5);
+  const topMistakes = Object.entries(mistakeCounts).sort((a,b) => b[1]-a[1]).slice(0, 3);
+
+  const sel = { background: C.surface, color: C.text, border: `1px solid ${C.border}`, borderRadius: 5, padding: "6px 10px", fontSize: 12, fontFamily: F_UI };
 
   return (
-    <div>
-      {/* Mistake tag summary */}
+    <div style={{ maxWidth: 720 }}>
+      {/* Top mistakes insight bar */}
       {topMistakes.length > 0 && (
-        <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: "12px 16px", marginBottom: 14 }}>
-          <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1, marginBottom: 8 }}>PATTERN ANALYSIS · {allWithMistakes.length} tagged trades</div>
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            {topMistakes.map(([tag, count]) => (
-              <div key={tag} style={{ display: "flex", alignItems: "center", gap: 6, background: C.surface2, borderRadius: 5, padding: "5px 10px" }}>
-                <span style={{ fontSize: 12, color: C.textM }}>{tag}</span>
-                <span style={{ fontSize: 13, fontFamily: F_MONO, fontWeight: 700, color: count >= 5 ? C.red : count >= 3 ? C.amber : C.textD }}>{count}</span>
-              </div>
-            ))}
-          </div>
+        <div style={{ background: C.red+"10", border: `1px solid ${C.red}30`, borderRadius: 8, padding: "10px 14px", marginBottom: 12, display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
+          <span style={{ fontSize: 10, color: C.red, fontWeight: 700, letterSpacing: 1 }}>TOP MISTAKES</span>
+          {topMistakes.map(([tag, count]) => (
+            <span key={tag} style={{ fontSize: 11, background: C.red+"20", color: C.red, borderRadius: 4, padding: "2px 8px" }}>{tag} ×{count}</span>
+          ))}
         </div>
       )}
-      {/* Search + filters */}
-      <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: 14, marginBottom: 14 }}>
-        <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search market, setup, date..." style={{ width: "100%", background: C.surface2, border: `1px solid ${C.border}`, color: C.text, borderRadius: 6, padding: "9px 14px", fontSize: 13, fontFamily: F_UI, outline: "none", boxSizing: "border-box", marginBottom: 10 }} />
-        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
-          <select value={filterSetup} onChange={e => setFilterSetup(e.target.value)} style={{ background: C.surface2, border: `1px solid ${C.border}`, color: C.text, borderRadius: 5, padding: "5px 10px", fontSize: 11, fontFamily: F_UI, cursor: "pointer" }}>
-            <option value="All">All Setups</option>
-            {SETUP_TAGS.map(s => <option key={s} value={s}>{s}</option>)}
-          </select>
-          <select value={filterResult} onChange={e => setFilterResult(e.target.value)} style={{ background: C.surface2, border: `1px solid ${C.border}`, color: C.text, borderRadius: 5, padding: "5px 10px", fontSize: 11, fontFamily: F_UI, cursor: "pointer" }}>
-            <option value="All">All Results</option>
-            <option value="Win">Wins Only</option>
-            <option value="Loss">Losses Only</option>
-          </select>
-          <Input type="date" value={dateFrom} onChange={e => setDateFrom(e.target.value)} style={{ fontSize: 12 }} />
-          <Input type="date" value={dateTo} onChange={e => setDateTo(e.target.value)} style={{ fontSize: 12 }} />
-          {(search || filterSetup !== "All" || filterResult !== "All" || dateFrom || dateTo) && (
-            <Btn variant="ghost" size="sm" onClick={() => { setSearch(""); setFilterSetup("All"); setFilterResult("All"); setDateFrom(""); setDateTo(""); }}>Clear</Btn>
-          )}
-          <span style={{ fontSize: 11, color: C.textD }}>{list.length} trade{list.length !== 1 ? "s" : ""}</span>
-        </div>
+
+      {/* Filters */}
+      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 10, alignItems: "center" }}>
+        <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search market…" style={{ ...sel, flex: 1, minWidth: 120 }} />
+        <select value={filterSetup} onChange={e => setFilterSetup(e.target.value)} style={sel}>
+          <option value="All">All setups</option>
+          {SETUP_TAGS.map(s => <option key={s} value={s}>{s}</option>)}
+        </select>
+        <select value={filterResult} onChange={e => setFilterResult(e.target.value)} style={sel}>
+          <option value="All">All results</option>
+          <option value="Win">Wins</option>
+          <option value="Loss">Losses</option>
+        </select>
+        <Input type="date" value={dateFrom} onChange={e => setDateFrom(e.target.value)} style={{ fontSize: 11, padding: "6px 8px", width: 120 }} />
+        <Input type="date" value={dateTo} onChange={e => setDateTo(e.target.value)} style={{ fontSize: 11, padding: "6px 8px", width: 120 }} />
+        {(search || filterSetup !== "All" || filterResult !== "All" || dateFrom || dateTo) && (
+          <Btn size="sm" onClick={() => { setSearch(""); setFilterSetup("All"); setFilterResult("All"); setDateFrom(""); setDateTo(""); }}>Clear</Btn>
+        )}
+        <span style={{ fontSize: 11, color: C.textD }}>{list.length} trade{list.length !== 1 ? "s" : ""}</span>
       </div>
-      {list.length === 0 ? <Card><div style={{ padding: 40, textAlign: "center", color: C.textD, fontSize: 13 }}>{search || filterSetup !== "All" || filterResult !== "All" || dateFrom || dateTo ? "No trades match your filters" : "No trades to journal yet"}</div></Card> : (
-        <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+
+      {list.length === 0 ? <Card><div style={{ padding: 40, textAlign: "center", color: C.textD, fontSize: 13 }}>No trades match these filters</div></Card> : (
+        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           {list.map(t => {
-            const m = calcMetrics(t); const cur = t.platform === "AB" ? "₹" : "$";
+            const m = calcMetrics(t);
+            const cur = t.platform === "AB" ? "₹" : "$";
             const isOpen = expanded === t.id;
             const isClosed = t.status === "Closed";
-            const isLoss = isClosed && (m.pnl || 0) < 0;
-            const checklistDone = Object.values(t.checklist || {}).filter(Boolean).length;
             const isLongTrade = t.direction === "Long";
             const achievedR = isClosed && t.exitPrice && t.entry && (t.currentSL || t.stopLoss)
               ? (() => {
-                  const diff = isLongTrade ? +t.exitPrice - +t.entry : +t.entry - +t.exitPrice;
-                  const stopDist = Math.abs(+t.entry - +t.stopLoss);
-                  return stopDist > 0 ? +(diff / stopDist).toFixed(2) : 0;
-                })() : null;
+                const diff = isLongTrade ? +t.exitPrice - +t.entry : +t.entry - +t.exitPrice;
+                const stopDist = Math.abs(+t.entry - +(t.currentSL || t.stopLoss));
+                return stopDist > 0 ? Math.round(diff / stopDist * 10) / 10 : null;
+              })() : null;
+            const checklistDone = Object.values(t.checklist || {}).filter(Boolean).length;
+            // Days held
+            const daysHeld = isClosed && t.exitDate && t.date
+              ? Math.round((new Date(t.exitDate) - new Date(t.date)) / 86400000)
+              : t.date ? Math.round((new Date() - new Date(t.date)) / 86400000) : null;
+            const _fxMult = t.platform === "Exness" ? (settings.fxRate || 1) : 1;
+            const displayPnl = isClosed ? (m.pnl || 0) * _fxMult : null;
+
             return (
               <Card key={t.id} padding={0}>
-                <div onClick={() => setExpanded(isOpen ? null : t.id)} style={{ padding: "14px 18px", cursor: "pointer" }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12 }}>
-                    <div style={{ flex: 1 }}>
-                      <div style={{ fontSize: 13, color: C.text }}>{t.market}{t.parentId && <span style={{ color: C.amber, fontSize: 9, marginLeft: 6 }}>↗</span>}</div>
-                      <div style={{ fontSize: 10, color: C.textD, fontFamily: F_MONO, marginTop: 2 }}>{t.date} · {t.setupTag}</div>
+                {/* ── HEADER (always visible) ── */}
+                <div onClick={() => setExpanded(isOpen ? null : t.id)} style={{ padding: "14px 16px", cursor: "pointer" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                        <span style={{ fontSize: 14, fontWeight: 700, color: C.text }}>{t.stockName || t.market}</span>
+                        <span style={{ fontSize: 10, color: t.direction === "Long" ? C.green : C.red, fontWeight: 700 }}>{t.direction}</span>
+                        {t.setupTag && <span style={{ fontSize: 10, background: C.accent+"20", color: C.accent, borderRadius: 4, padding: "1px 6px" }}>{t.setupTag}</span>}
+                        {t.mistakeTag && <span style={{ fontSize: 10, background: C.red+"20", color: C.red, borderRadius: 4, padding: "1px 6px" }}>{Array.isArray(t.mistakeTag) ? t.mistakeTag[0] : t.mistakeTag}</span>}
+                      </div>
+                      <div style={{ fontSize: 10, color: C.textD, fontFamily: F_MONO, marginTop: 4, display: "flex", gap: 10, flexWrap: "wrap" }}>
+                        <span>{t.date}</span>
+                        <span>{t.platform}</span>
+                        {daysHeld !== null && <span>{isClosed ? `${daysHeld}d held` : `${daysHeld}d open`}</span>}
+                        {checklistDone > 0 && <span style={{ color: checklistDone === RULES_CHECKLIST.length ? C.green : C.amber }}>✓ {checklistDone}/{RULES_CHECKLIST.length}</span>}
+                      </div>
                     </div>
-                    <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                      {t.conviction && <span style={{ fontSize: 10, color: +t.conviction >= 8 ? C.green : +t.conviction >= 6 ? C.amber : C.red, fontFamily: F_MONO }}>C:{t.conviction}</span>}
-                      <span style={{ fontSize: 11, color: checklistDone === RULES_CHECKLIST.length ? C.green : checklistDone >= 5 ? C.amber : C.textD, fontFamily: F_MONO }}>{checklistDone}/{RULES_CHECKLIST.length}</span>
+                    <div style={{ textAlign: "right", flexShrink: 0, marginLeft: 12 }}>
+                      {displayPnl !== null && (
+                        <div style={{ fontSize: 15, fontWeight: 700, fontFamily: F_MONO, color: displayPnl >= 0 ? C.green : C.red }}>
+                          {displayPnl >= 0 ? "+" : ""}{dAmt(Math.abs(displayPnl), cur, hideCapital)}
+                        </div>
+                      )}
+                      <div style={{ fontSize: 11, color: C.textD, marginTop: 2, display: "flex", gap: 8, justifyContent: "flex-end" }}>
+                        {m.rr > 0 && <span>Plan 1:{(+m.rr).toFixed(1)}</span>}
+                        {achievedR !== null && (
+                          <span style={{ color: achievedR >= m.rr ? C.green : achievedR >= 0 ? C.amber : C.red, fontWeight: 700 }}>
+                            Got {achievedR >= 0 ? "+" : ""}{achievedR}R
+                          </span>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                  <div style={{ display: "flex", gap: 12, marginTop: 8, flexWrap: "wrap", alignItems: "center" }}>
-                    <span style={{ fontSize: 12, color: m.pnl > 0 ? C.green : m.pnl < 0 ? C.red : C.textD, fontFamily: F_MONO, fontWeight: 600 }}>{m.pnl !== null && m.pnl !== undefined && isClosed ? dAmt(m.pnl, cur, hideCapital) : "Open"}</span>
-                    <span style={{ fontSize: 11, color: C.textM, fontFamily: F_MONO }}>Plan 1:{m.rr ? m.rr : "—"}</span>
-                    {achievedR !== null && <span style={{ fontSize: 11, color: achievedR >= m.rr ? C.green : achievedR > 0 ? C.amber : C.red, fontFamily: F_MONO }}>Got {achievedR > 0 ? "+" : ""}{achievedR.toFixed(1)}R</span>}
-                    {t.mistakeTag && <span style={{ fontSize: 10, padding: "2px 6px", background: C.red + "20", color: C.red, borderRadius: 3 }}>{t.mistakeTag}</span>}
                   </div>
                 </div>
+
+                {/* ── EXPANDED ── */}
                 {isOpen && (
-                  <div style={{ padding: "0 18px 18px", borderTop: `1px solid ${C.border}` }}>
-                    <div style={{ marginTop: 16 }}>
-                      <Label>Rules Checklist</Label>
-                      <div style={{ marginTop: 10, display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr", gap: 8 }}>
-                        {RULES_CHECKLIST.map(c => (
-                          <div key={c.key} onClick={() => update(t.id, { checklist: { ...t.checklist, [c.key]: !t.checklist?.[c.key] } })} style={{ display: "flex", alignItems: "center", padding: "6px 0", cursor: "pointer" }}>
-                            <div style={{ width: 16, height: 16, border: `1.5px solid ${t.checklist?.[c.key] ? C.green : C.borderH}`, background: t.checklist?.[c.key] ? C.green : "transparent", borderRadius: 3, marginRight: 10, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center" }}>{t.checklist?.[c.key] && <span style={{ color: C.bg, fontSize: 11, fontWeight: 700 }}>✓</span>}</div>
-                            <span style={{ fontSize: 12, color: t.checklist?.[c.key] ? C.text : C.textM }}>{c.label}</span>
+                  <div style={{ padding: "0 16px 16px", borderTop: `1px solid ${C.border}` }}>
+
+                    {/* Trade details grid */}
+                    <div style={{ marginTop: 14 }}>
+                      <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1, marginBottom: 8 }}>TRADE DETAILS</div>
+                      <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 6 }}>
+                        {[
+                          { label: "ENTRY DATE", val: t.date || "—" },
+                          { label: "ENTRY", val: t.entry || "—" },
+                          { label: "STOP LOSS", val: t.stopLoss || "—" },
+                          { label: "TARGET", val: t.target || "—" },
+                          { label: "EXIT PRICE", val: t.exitPrice || "—" },
+                          { label: isClosed ? "EXIT DATE" : "LOTS", val: isClosed ? (t.exitDate || "—") : (t.qty || "—") },
+                        ].map(s => (
+                          <div key={s.label} style={{ background: C.surface2, borderRadius: 5, padding: "8px 10px" }}>
+                            <div style={{ fontSize: 9, color: C.textD, letterSpacing: 0.5 }}>{s.label}</div>
+                            <div style={{ fontSize: 13, fontWeight: 600, fontFamily: F_MONO, marginTop: 3 }}>{s.val}</div>
                           </div>
                         ))}
                       </div>
                     </div>
-                    {isClosed && (
-                      <div style={{ marginTop: 16 }}>
-                        <Label style={{ marginBottom: 8 }}>Outcome vs Plan</Label>
-                        <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr 1fr" : "repeat(3, 1fr)", gap: 8 }}>
-                          <div style={{ background: C.surface2, padding: "8px 10px", borderRadius: 4 }}><div style={{ fontSize: 9, color: C.textD, letterSpacing: 1 }}>PLANNED R:R</div><div style={{ fontSize: 13, color: C.text, fontFamily: F_MONO, fontWeight: 600, marginTop: 2 }}>1:{m.rr ? m.rr : "—"}</div></div>
-                          <div style={{ background: C.surface2, padding: "8px 10px", borderRadius: 4 }}><div style={{ fontSize: 9, color: C.textD, letterSpacing: 1 }}>ACHIEVED</div><div style={{ fontSize: 13, color: achievedR >= m.rr ? C.green : achievedR > 0 ? C.amber : C.red, fontFamily: F_MONO, fontWeight: 600, marginTop: 2 }}>{achievedR !== null ? `${achievedR > 0 ? "+" : ""}${achievedR.toFixed(1)}R` : "—"}</div></div>
-                          <div style={{ background: C.surface2, padding: "8px 10px", borderRadius: 4 }}><div style={{ fontSize: 9, color: C.textD, letterSpacing: 1 }}>EXIT REASON</div><select value={t.exitReason || ""} onChange={e => update(t.id, { exitReason: e.target.value })} style={{ background: "transparent", border: "none", color: C.text, fontSize: 12, fontFamily: F_UI, outline: "none", padding: 0, marginTop: 2, width: "100%", cursor: "pointer" }}><option value="">Select...</option>{["Hit target", "Hit stop", "Discretionary exit", "Trail stopped", "Time-based exit"].map(o => <option key={o} value={o}>{o}</option>)}</select></div>
-                        </div>
-                      </div>
-                    )}
+
+                    {/* Conviction */}
                     {t.conviction && (
-                      <div style={{ marginTop: 16 }}>
-                        <Label style={{ marginBottom: 8 }}>Conviction at Entry</Label>
-                        <div style={{ display: "flex", gap: 3 }}>{[1,2,3,4,5,6,7,8,9,10].map(n => <div key={n} style={{ flex: 1, height: 6, borderRadius: 2, background: n <= +t.conviction ? (+t.conviction >= 8 ? C.green : +t.conviction >= 6 ? C.amber : C.red) : C.dim }} />)}</div>
-                        <div style={{ fontSize: 10, color: C.textD, marginTop: 4, fontFamily: F_MONO }}>{t.conviction}/10</div>
+                      <div style={{ marginTop: 14 }}>
+                        <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1, marginBottom: 6 }}>CONVICTION AT ENTRY</div>
+                        <div style={{ display: "flex", gap: 3 }}>
+                          {[1,2,3,4,5,6,7,8,9,10].map(n => (
+                            <div key={n} style={{ flex: 1, height: 6, borderRadius: 2, background: n <= +t.conviction ? (+t.conviction >= 8 ? C.green : +t.conviction >= 5 ? C.amber : C.red) : C.surface2 }} />
+                          ))}
+                        </div>
+                        <div style={{ fontSize: 10, color: C.textD, marginTop: 4 }}>{+t.conviction}/10 — {+t.conviction >= 8 ? "High conviction" : +t.conviction >= 5 ? "Medium — double-check setup" : "Low — consider skipping"}</div>
                       </div>
                     )}
-                    {isLoss && (
-                      <div style={{ marginTop: 16 }}>
-                        <Label style={{ marginBottom: 8 }}>Why did this lose?</Label>
-                        <select value={t.mistakeTag || ""} onChange={e => update(t.id, { mistakeTag: e.target.value })} style={{ background: C.surface2, border: `1px solid ${C.border}`, color: C.text, borderRadius: 5, padding: "10px 12px", fontSize: 13, fontFamily: F_UI, outline: "none", width: "100%", cursor: "pointer" }}><option value="">Select cause...</option>{MISTAKE_TAGS.map(m => <option key={m} value={m}>{m}</option>)}</select>
+
+                    {/* Mistake tag (losses only) */}
+                    {isClosed && (
+                      <div style={{ marginTop: 14 }}>
+                        <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1, marginBottom: 6 }}>MISTAKE TAG</div>
+                        <select value={t.mistakeTag || ""} onChange={e => update(t.id, { mistakeTag: e.target.value })} style={{ ...sel, width: "100%" }}>
+                          <option value="">None</option>
+                          {MISTAKE_TAGS.map(tag => <option key={tag} value={tag}>{tag}</option>)}
+                        </select>
                       </div>
                     )}
+
+                    {/* Journal questions */}
                     {JOURNAL_QUESTIONS.map(q => (
-                      <div key={q.key} style={{ marginTop: 16 }}>
-                        <Label style={{ marginBottom: 8 }}>{q.label}</Label>
-                        <textarea value={t[q.key] || ""} onChange={e => update(t.id, { [q.key]: e.target.value })} placeholder={q.placeholder} style={{ width: "100%", minHeight: 72, background: C.surface2, border: `1px solid ${C.border}`, color: C.text, borderRadius: 5, padding: 12, fontSize: 13, fontFamily: F_UI, resize: "vertical", outline: "none", boxSizing: "border-box", lineHeight: 1.6 }} />
+                      <div key={q.key} style={{ marginTop: 14 }}>
+                        <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1, marginBottom: 6 }}>{q.label.toUpperCase()}</div>
+                        <textarea value={t[q.key] || ""} onChange={e => update(t.id, { [q.key]: e.target.value })} rows={2} placeholder={q.placeholder || "Add notes…"} style={{ width: "100%", background: C.surface2, border: `1px solid ${C.border}`, borderRadius: 5, padding: "8px 10px", color: C.text, fontSize: 12, fontFamily: F_UI, resize: "vertical", boxSizing: "border-box" }} />
                       </div>
                     ))}
                   </div>
@@ -2860,6 +2894,7 @@ function Journal({ trades, saveTrades, hideCapital, isMobile }) {
     </div>
   );
 }
+
 
 function Returns({ trades, settings, hideCapital, isMobile }) {
   const [view, setView] = useState("market");
@@ -4033,7 +4068,7 @@ function Calculator({ settings, trades, saveTrades, setPage, hideCapital, isMobi
 
   const targetPrice = c.target ? +c.target : 0;
   const targetDiffFromEntry = targetPrice && c.entry ? Math.abs(targetPrice - +c.entry) : 0;
-  const rrFromTarget = diff > 0 && targetDiffFromEntry > 0 ? Math.round(targetDiffFromEntry / diff) : 0;
+  const rrFromTarget = diff > 0 && targetDiffFromEntry > 0 ? Math.round(targetDiffFromEntry / diff * 100) / 100 : 0; // exact
   const effectiveRR = targetPrice ? rrFromTarget : c.rr;
   const calcTarget = targetPrice || (diff > 0 && c.entry ? (c.direction === "Long" ? +c.entry + diff * effectiveRR : +c.entry - diff * effectiveRR) : 0);
   const target = calcTarget;
@@ -4379,7 +4414,7 @@ function Calculator({ settings, trades, saveTrades, setPage, hideCapital, isMobi
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
             <div style={{ background: C.surface, border: `1px solid ${effectiveRR >= 3 ? C.green+"30" : effectiveRR > 0 ? C.red+"30" : C.border}`, borderRadius: 8, padding: 16 }}>
               <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1, marginBottom: 6 }}>R:R</div>
-              <div style={{ fontSize: 22, fontFamily: F_MONO, fontWeight: 700, color: effectiveRR >= 3 ? C.green : effectiveRR > 0 ? C.amber : C.textD }}>1:{effectiveRR || "—"}</div>
+              <div style={{ fontSize: 22, fontFamily: F_MONO, fontWeight: 700, color: effectiveRR >= 3 ? C.green : effectiveRR > 0 ? C.amber : C.textD }}>1:{effectiveRR ? (+effectiveRR).toFixed(1) : "—"}</div>
               <div style={{ fontSize: 10, color: C.textD, marginTop: 4 }}>{targetPrice > 0 ? "from target" : "preset"} · 1R @ {oneRLevel > 0 ? oneRLevel.toFixed(2) : "—"}</div>
             </div>
             <div style={{ background: C.surface, border: `1px solid ${target > 0 ? C.green+"30" : C.border}`, borderRadius: 8, padding: 16 }}>
