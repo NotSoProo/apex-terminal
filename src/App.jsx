@@ -50,11 +50,11 @@ const OPTIONS_MULTIPLIERS = {
 };
 
 const MARKETS_USD = [
+  "BTC/USD", "ETH/USD",
   "XAU/USD (Gold)", "XAG/USD (Silver)",
   "Oil (WTI/USOIL)", "Natural Gas",
   "EUR/USD", "GBP/USD", "USD/JPY", "AUD/USD", "NZD/USD",
   "USD/CHF", "USD/CAD", "GBP/JPY", "EUR/JPY", "EUR/GBP",
-  "BTC/USD", "ETH/USD",
   "Custom",
 ];
 
@@ -97,7 +97,7 @@ const CONTRACT_MULTIPLIERS = {
   "Stocks": 1,
   "Stock Futures": 0,         // manual override per stock
 };
-const SETUP_TAGS = ["Mentor G", "Mentor Y", "Mentor J", "Liquidity Sweep", "Other"];
+const SETUP_TAGS = ["NPS", "Mentor G", "Mentor Y", "Mentor J", "Other"];
 const MISTAKE_TAGS = ["Setup didn't play out", "Broke a rule", "Random market noise", "Wrong timeframe", "News event", "FOMO entry", "Late entry", "Stop too wide", "Stop too tight"];
 
 const PRE_TRADE_CHECKLIST = [
@@ -2399,6 +2399,18 @@ function AddTrade({ trades, saveTrades, settings, setPage, hideCapital, isMobile
             } />
           </div>
 
+          {/* DIRECTION — Long/Short for futures/stocks/exness */}
+          {!isOptions && (
+            <div style={{ gridColumn: isMobile ? "auto" : "span 2" }}>
+              <Label style={{ marginBottom: 6 }}>Direction</Label>
+              <div style={{ display: "flex", gap: 8 }}>
+                {["Long", "Short"].map(dir => (
+                  <button key={dir} onClick={() => setT({ ...t, direction: dir })} style={{ flex: 1, padding: "12px 0", background: t.direction === dir ? (dir === "Long" ? C.green+"20" : C.red+"20") : C.surface2, color: t.direction === dir ? (dir === "Long" ? C.green : C.red) : C.textD, border: `1.5px solid ${t.direction === dir ? (dir === "Long" ? C.green : C.red) : C.border}`, borderRadius: 6, fontSize: 14, fontWeight: 700, fontFamily: F_UI, cursor: "pointer" }}>{dir}</button>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* OPTIONS-SPECIFIC FIELDS */}
           {isOptions && <>
             {(t.market === "Stock Options" || t.market === "MCX Gold Options" || t.market === "MCX Silver Options" || t.market === "MCX Crude Options") && (
@@ -3986,6 +3998,7 @@ function OptionsCalculator({ settings, hideCapital, isMobile, trades, saveTrades
 
 function Calculator({ settings, trades, saveTrades, setPage, hideCapital, isMobile, recommendedRisk }) {
   const [calcMode, setCalcMode] = useState("size"); // "size" | "options"
+  const [calcSetupTag, setCalcSetupTag] = useState(() => { try { return localStorage.getItem("nsf_calc_setup") || SETUP_TAGS[0]; } catch(e) { return SETUP_TAGS[0]; } });
 
   // ── State ──
   const [platform, setPlatform] = useState(() => { try { return localStorage.getItem("nsf_calc_platform") || "AB"; } catch(e) { return "AB"; } });
@@ -4009,6 +4022,7 @@ function Calculator({ settings, trades, saveTrades, setPage, hideCapital, isMobi
   useEffect(() => { try { localStorage.setItem("nsf_calc_mode", JSON.stringify(mode)); } catch(e) {} }, [mode]);
   useEffect(() => { try { localStorage.setItem("nsf_calc_platform", platform); } catch(e) {} }, [platform]);
   useEffect(() => { try { localStorage.setItem("nsf_calc_tradetype", tradeType); } catch(e) {} }, [tradeType]);
+  useEffect(() => { try { localStorage.setItem("nsf_calc_setup", calcSetupTag); } catch(e) {} }, [calcSetupTag]);
 
   // ── Market change handlers ──
   const onTradeTypeChange = (type) => {
@@ -4106,7 +4120,7 @@ function Calculator({ settings, trades, saveTrades, setPage, hideCapital, isMobi
     qty: needsWholeLot ? qty.toString() : qty.toFixed(2),
     marginPerLot: c.marginPerLot || "",
     stockName: c.stockName || (isCustom ? c.customMarket : "") || "",
-    riskPct: c.riskPct, multiplier: mult, conviction: 7,
+    riskPct: c.riskPct, multiplier: mult, conviction: 7, setupTag: calcSetupTag,
     status: asPaper ? "Paper" : "Pending",
     isPaper: asPaper, isOption: isOptions,
     optionSubmarket: isOptions ? c.optionSubmarket : undefined,
@@ -4442,6 +4456,16 @@ function Calculator({ settings, trades, saveTrades, setPage, hideCapital, isMobi
           </div>
         </div>
       )}
+
+      {/* Setup type selector */}
+      <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: 14, marginBottom: 0 }}>
+        <Label style={{ marginBottom: 8 }}>Setup Type</Label>
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+          {SETUP_TAGS.map(tag => (
+            <button key={tag} onClick={() => setCalcSetupTag(tag)} style={{ padding: "8px 12px", background: calcSetupTag === tag ? C.accent+"20" : C.surface2, color: calcSetupTag === tag ? C.accent : C.textD, border: `1px solid ${calcSetupTag === tag ? C.accent : C.border}`, borderRadius: 5, fontSize: 12, fontFamily: F_UI, cursor: "pointer", fontWeight: calcSetupTag === tag ? 700 : 400 }}>{tag}</button>
+          ))}
+        </div>
+      </div>
 
       <div style={{ display: "flex", gap: 10, marginTop: 16 }}>
         <Btn onClick={saveAsPaper} size="lg" style={{ flex: 1, color: C.textD, borderColor: C.border }} disabled={qty <= 0}>📋 Paper</Btn>
