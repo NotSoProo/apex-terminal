@@ -14,6 +14,7 @@ const DEFAULT_SETTINGS = {
   totalCapital: 12000000,    // single capital field for review app
   defaultRiskPct: 1,         // default risk per trade %
   maxRiskPct: 2.5,           // max risk per trade %
+  stopPresets: [0.25, 0.5, 1], // one-tap stop % presets in trade review
   fxRate: 100,               // 1 USD = ₹100
   // AB sub-buckets (₹)
   abStocks: 6500000,         // ₹65L
@@ -252,7 +253,9 @@ const calcMetrics = (t) => {
     : (isSpread ? targetDist * 0.30 * qty * mult : null);
   const posVal = entry * qty * mult;
   let pnl = t.pnl;
-  if (t.status === "Closed" && t.exitPrice) {
+  // Trust the imported/stored P&L (Kite is authoritative). Only recompute when no P&L exists
+  // (manually entered trades that have entry/exit but no pnl yet).
+  if ((pnl === undefined || pnl === null || pnl === "") && t.status === "Closed" && t.exitPrice) {
     const diff = isLong ? +t.exitPrice - entry : entry - +t.exitPrice;
     pnl = diff * qty * mult;
   }
@@ -312,24 +315,41 @@ const calcCharges = (t) => {
   const entry = +t.entry || 0;
   const exit_ = +t.exitPrice || 0;
   const mult = +t.multiplier || 1;
-  const seg = t.segment || (t.isOption ? 'FO' : (t.market?.includes('Nifty') || t.market?.includes('BankNifty') || t.market?.includes('Futures') || t.market?.includes('MCX') ? 'FO' : 'EQ_INTRADAY'));
+  // Determine segment. Imported futures carry 'COM' (commodity) or 'FO'. Options -> OPT.
+  let seg = t.segment;
+  if (t.isOption) seg = 'OPT';
+  else if (seg === 'COM' || t.market?.includes('MCX') || t.market?.includes('CRUDE') || t.market?.includes('SILVER') || t.market?.includes('GOLD') || t.market?.includes('NATURALGAS') || t.market?.includes('COPPER')) seg = 'COM';
+  else if (seg === 'FO' || /FUT$/i.test(t.market||'') || t.market?.includes('Nifty') || t.market?.includes('BankNifty') || t.market?.includes('Futures')) seg = 'EQ_FUT';
+  else if (!seg) seg = 'EQ_INTRADAY';
+
   const buyVal = entry * qty * mult;
   const sellVal = exit_ * qty * mult;
   const turnover = buyVal + sellVal;
-  let brokerage = 0, stt = 0, exchange = 0;
+  let brokerage = 0, stt = 0, exchange = 0, stampRate = 0.00003;
+
   if (seg === 'EQ_DELIVERY') {
-    brokerage = 0; stt = sellVal * 0.001; exchange = turnover * 0.0000345;
+    brokerage = 0; stt = sellVal * 0.001; exchange = turnover * 0.0000297; stampRate = 0.00015;
   } else if (seg === 'EQ_INTRADAY') {
     brokerage = Math.min(buyVal * 0.0003, 20) + Math.min(sellVal * 0.0003, 20);
-    stt = sellVal * 0.00025; exchange = turnover * 0.0000345;
-  } else {
+    stt = sellVal * 0.00025; exchange = turnover * 0.0000297; stampRate = 0.00003;
+  } else if (seg === 'EQ_FUT') {
+    brokerage = Math.min(buyVal * 0.0003, 20) + Math.min(sellVal * 0.0003, 20);
+    stt = sellVal * 0.0001; exchange = turnover * 0.0000173; stampRate = 0.00002;
+  } else if (seg === 'COM') {
+    // MCX commodity futures: flat ₹20/order brokerage, CTT 0.01% on sell, exchange ~0.0021% (varies by commodity)
+    brokerage = 40; // ~₹20 buy + ₹20 sell
+    stt = sellVal * 0.0001;            // CTT (non-agri)
+    exchange = turnover * 0.000021;    // MCX exchange txn charge ~0.0021%
+    stampRate = 0.00002;
+  } else { // OPT
     brokerage = 40;
-    stt = t.isOption ? sellVal * 0.000125 : sellVal * 0.0001;
-    exchange = turnover * 0.0005;
+    stt = sellVal * 0.000625;          // STT on options sell (premium)
+    exchange = turnover * 0.0003503;   // NSE options exchange charge
+    stampRate = 0.00003;
   }
-  const sebi = turnover * 0.0000001;
+  const sebi = turnover * 0.000001;
   const gst = (brokerage + exchange + sebi) * 0.18;
-  const stamp = buyVal * (seg === 'EQ_DELIVERY' ? 0.00015 : 0.00003);
+  const stamp = buyVal * stampRate;
   const total = brokerage + stt + exchange + sebi + gst + stamp;
   return { brokerage, stt, exchange, sebi, gst, stamp, totalInr: total };
 };
@@ -471,6 +491,13 @@ export default function ApexTerminal() {
     if (monthLockdownActive) breaches.push({ msg: "Monthly HWM lockdown — gave back 50% of +10% gains" });
     if (openWithRisk.length >= 5) breaches.push({ msg: "5 trades with active risk — max reached" });
 
+    // Review metrics — adherence (flag-based) + discipline streak
+    const cleanCount = closed.filter(t => activeFlagsOf(t).length === 0).length;
+    const adherence = closed.length ? (cleanCount / closed.length * 100) : null;
+    const recentSorted = [...closed].sort((a,b) => ((b.exitDate||b.date)||"").localeCompare((a.exitDate||a.date)||""));
+    let disciplineStreak = 0;
+    for (const t of recentSorted) { if (activeFlagsOf(t).length === 0) disciplineStreak++; else break; }
+
     return {
       inrPnl, usdPnl, todayInrPnl, todayUsdPnl, todayLosses,
       openInrRisk, openUsdRisk, inrRiskPct, usdRiskPct, totalRiskPct, totalCapInr,
@@ -478,6 +505,7 @@ export default function ApexTerminal() {
       breaches, openCount: open.length, openWithRiskCount: openWithRisk.length,
       closedCount: closed.length, recommendedRisk,
       weekLockdownActive, monthLockdownActive,
+      adherence, disciplineStreak, cleanCount,
     };
   }, [trades, settings]);
 
@@ -582,45 +610,21 @@ export default function ApexTerminal() {
                 {dAmt(metrics.inrPnl + metrics.usdPnl * (settings.fxRate||100), "₹", hideCapital)} all time
               </div>
             </div>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 6 }}>
-              {[
-                { label: "Daily", val: metrics.dayDD, limit: settings.dailyDDLimit || 3 },
-                { label: "Weekly", val: metrics.weekDD, limit: settings.weeklyDDLimit || 6 },
-                { label: "Monthly", val: metrics.monthDD, limit: settings.monthlyDDLimit || 10 },
-              ].map(({ label, val, limit }) => (
-                <div key={label} style={{ background: C.surface2, borderRadius: 5, padding: "7px 10px" }}>
-                  <div style={{ fontSize: 9, color: C.textD }}>{label}</div>
-                  <div style={{ fontSize: 13, fontFamily: F_MONO, fontWeight: 600, color: val <= -limit ? C.red : val <= -limit*0.6 ? C.amber : C.green, marginTop: 2 }}>
-                    {val >= 0 ? "+" : ""}{val.toFixed(1)}%
-                  </div>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
+              <div style={{ background: C.surface2, borderRadius: 5, padding: "8px 10px" }}>
+                <div style={{ fontSize: 9, color: C.textD }}>Adherence</div>
+                <div style={{ fontSize: 16, fontFamily: F_MONO, fontWeight: 700, color: metrics.adherence == null ? C.textD : metrics.adherence >= 80 ? C.green : metrics.adherence >= 60 ? C.amber : C.red, marginTop: 2 }}>
+                  {metrics.adherence == null ? "—" : `${metrics.adherence.toFixed(0)}%`}
                 </div>
-              ))}
+              </div>
+              <div style={{ background: C.surface2, borderRadius: 5, padding: "8px 10px" }}>
+                <div style={{ fontSize: 9, color: C.textD }}>Discipline</div>
+                <div style={{ fontSize: 16, fontFamily: F_MONO, fontWeight: 700, color: metrics.disciplineStreak >= 5 ? C.green : metrics.disciplineStreak > 0 ? C.text : C.textD, marginTop: 2 }}>
+                  🛡 {metrics.disciplineStreak}
+                </div>
+              </div>
             </div>
-            {metrics.breaches.length > 0 && (
-              <div style={{ marginTop: 8, padding: "6px 10px", background: C.red + "15", border: `1px solid ${C.red}30`, borderRadius: 4 }}>
-                <div style={{ fontSize: 10, color: C.red, fontWeight: 600 }}>⚠ {metrics.breaches.length} breach{metrics.breaches.length > 1 ? "es" : ""}</div>
-              </div>
-            )}
           </div>
-
-          {/* DD Bar */}
-          {(() => {
-            const dd = Math.abs(Math.min(0, metrics.dayDD));
-            const limit = settings.dailyDDLimit || 3;
-            const pct = Math.min(100, (dd / limit) * 100);
-            const color = pct > 80 ? C.red : pct > 50 ? C.amber : C.green;
-            return dd > 0 ? (
-              <div style={{ padding: "0 20px 10px" }}>
-                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
-                  <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1 }}>DAILY CIRCUIT</div>
-                  <div style={{ fontSize: 9, color, fontFamily: F_MONO }}>{dd.toFixed(1)}% / {limit}%</div>
-                </div>
-                <div style={{ height: 3, background: C.dim, borderRadius: 2, overflow: "hidden" }}>
-                  <div style={{ width: `${pct}%`, height: "100%", background: color, transition: "width 0.4s" }} />
-                </div>
-              </div>
-            ) : null;
-          })()}
 
           {/* Nav */}
           <div style={{ flex: 1, overflowY: "auto", padding: "10px 0" }}>
@@ -628,7 +632,6 @@ export default function ApexTerminal() {
               <button key={n.id} onClick={() => setPage(n.id)} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", width: "100%", textAlign: "left", padding: "10px 20px", background: page === n.id ? C.surface2 : "transparent", border: "none", borderLeft: page === n.id ? `3px solid ${C.accent}` : "3px solid transparent", color: page === n.id ? C.text : C.textM, fontSize: 13, fontFamily: F_UI, cursor: "pointer", fontWeight: page === n.id ? 600 : 400, transition: "all 0.1s", boxSizing: "border-box" }}>
                 {n.label}
                 {n.id === "trades" && metrics.openCount > 0 && <span style={{ background: C.accent + "25", color: C.accent, fontSize: 10, fontFamily: F_MONO, fontWeight: 700, padding: "1px 6px", borderRadius: 10 }}>{metrics.openCount}</span>}
-                {n.id === "rules" && metrics.breaches.length > 0 && <span style={{ background: C.red + "25", color: C.red, fontSize: 10, fontFamily: F_MONO, fontWeight: 700, padding: "1px 6px", borderRadius: 10 }}>!</span>}
               </button>
             ))}
           </div>
@@ -758,7 +761,10 @@ function SettingsModal({ settings, saveSettings, setShowSettings, exportData, im
             <div><Label style={{ marginBottom: 6, fontSize: 9 }}>Default Risk (%)</Label><Input type="number" value={s.defaultRiskPct ?? 1} onChange={e => setS({ ...s, defaultRiskPct: +e.target.value })} placeholder="e.g. 1" /></div>
             <div><Label style={{ marginBottom: 6, fontSize: 9 }}>Max Risk (%)</Label><Input type="number" value={s.maxRiskPct ?? 2.5} onChange={e => setS({ ...s, maxRiskPct: +e.target.value })} placeholder="e.g. 2.5" /></div>
           </div>
-          <div style={{ fontSize: 10, color: C.textD, lineHeight: 1.5 }}>Used by the Calculator to size positions and flag over-risk trades.</div>
+          <div style={{ fontSize: 10, color: C.textD, lineHeight: 1.5, marginBottom: 12 }}>Used by the Calculator to size positions and flag over-risk trades.</div>
+          <Label style={{ marginBottom: 6, fontSize: 9 }}>Quick-Stop Presets (% from entry)</Label>
+          <Input type="text" value={(s.stopPresets || [0.25, 0.5, 1]).join(", ")} onChange={e => { const arr = e.target.value.split(",").map(x => parseFloat(x.trim())).filter(x => !isNaN(x) && x > 0).slice(0,4); setS({ ...s, stopPresets: arr }); }} placeholder="0.25, 0.5, 1" />
+          <div style={{ fontSize: 10, color: C.textD, lineHeight: 1.5, marginTop: 4 }}>The one-tap stop buttons shown when reviewing each trade. Up to 4 values.</div>
         </div>
         <div style={{ marginTop: 20, paddingTop: 20, borderTop: `1px solid ${C.border}` }}>
           <Label style={{ marginBottom: 12 }}>Data Backup</Label>
@@ -944,7 +950,7 @@ function Dashboard({ trades, settings, hideCapital, isMobile, setPage, setShowSe
 
   // Period filter
   const now = new Date();
-  const periodStart = { today: today(), week: new Date(now - 7*864e5).toISOString().slice(0,10), month: now.toISOString().slice(0,7)+"-01", "3m": new Date(now - 90*864e5).toISOString().slice(0,10), ytd: now.getFullYear()+"-01-01", all: "2000-01-01" }[period];
+  const periodStart = { today: today(), week: weekStart(), month: now.toISOString().slice(0,7)+"-01", "3m": new Date(now - 90*864e5).toISOString().slice(0,10), ytd: now.getFullYear()+"-01-01", all: "2000-01-01" }[period];
   const filtered = closedTrades.filter(t => (t.exitDate || t.date) >= periodStart);
 
   // Stats
@@ -1049,7 +1055,7 @@ function Dashboard({ trades, settings, hideCapital, isMobile, setPage, setShowSe
   const daysInMonth = new Date(calY, calM, 0).getDate();
   const firstDay = new Date(calY, calM-1, 1).getDay();
 
-  const PERIODS = [['today','Today'],['week','7D'],['month','MTD'],['3m','3M'],['ytd','YTD'],['all','All']];
+  const PERIODS = [['today','Today'],['week','Wk'],['month','MTD'],['3m','3M'],['ytd','YTD'],['all','All']];
 
   return (
     <div style={{ maxWidth: 720 }}>
@@ -1650,12 +1656,54 @@ function Journal({ trades, saveTrades, settings, hideCapital, isMobile }) {
                     {/* Trade details */}
                     <div style={{ marginTop: 14, marginBottom: 14 }}>
                       <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1, marginBottom: 8 }}>TRADE DETAILS</div>
+                      {/* Editable stop & target — fast entry to unlock R metrics */}
+                      {(() => {
+                        const entry = +t.entry || 0;
+                        const isLong = (t.direction||"Long") === "Long";
+                        const presets = (settings.stopPresets && settings.stopPresets.length ? settings.stopPresets : [0.25, 0.5, 1]);
+                        const setStopPct = (pct) => {
+                          if (!entry) return;
+                          const sl = isLong ? entry * (1 - pct/100) : entry * (1 + pct/100);
+                          update(t.id, { stopLoss: String(Math.round(sl * 100) / 100) });
+                        };
+                        // live R that current stop implies
+                        let impliedR = null;
+                        if (entry && t.stopLoss && t.exitPrice) {
+                          const sd = Math.abs(entry - +t.stopLoss);
+                          if (sd > 0) impliedR = ((isLong ? +t.exitPrice - entry : entry - +t.exitPrice) / sd);
+                        }
+                        const curPct = entry && t.stopLoss ? (Math.abs(entry - +t.stopLoss) / entry * 100) : null;
+                        return (
+                          <div style={{ marginBottom: 6 }}>
+                            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, marginBottom: 6 }}>
+                              <div style={{ background: C.surface2, borderRadius: 5, padding: "6px 10px", border: `1px solid ${t.stopLoss ? C.border : C.amber+"40"}` }}>
+                                <div style={{ fontSize: 8, color: t.stopLoss ? C.textD : C.amber }}>STOP LOSS {t.stopLoss ? (curPct != null ? `· ${curPct.toFixed(2)}%` : "") : "· tap % or type"}</div>
+                                <input type="number" value={t.stopLoss||""} onChange={e => update(t.id, { stopLoss: e.target.value })} placeholder="your stop" style={{ width: "100%", background: "transparent", border: "none", color: C.text, fontSize: 13, fontFamily: F_MONO, fontWeight: 600, outline: "none", marginTop: 2 }} />
+                              </div>
+                              <div style={{ background: C.surface2, borderRadius: 5, padding: "6px 10px" }}>
+                                <div style={{ fontSize: 8, color: C.textD }}>TARGET {impliedR != null ? `· got ${impliedR.toFixed(1)}R` : ""}</div>
+                                <input type="number" value={t.target||""} onChange={e => update(t.id, { target: e.target.value })} placeholder="planned target" style={{ width: "100%", background: "transparent", border: "none", color: C.text, fontSize: 13, fontFamily: F_MONO, fontWeight: 600, outline: "none", marginTop: 2 }} />
+                              </div>
+                            </div>
+                            {/* Fast stop % presets */}
+                            <div style={{ display: "flex", gap: 5, alignItems: "center" }}>
+                              <span style={{ fontSize: 8, color: C.textD, letterSpacing: 0.5 }}>QUICK STOP:</span>
+                              {presets.map(p => {
+                                const sl = entry ? (isLong ? entry*(1-p/100) : entry*(1+p/100)) : 0;
+                                const active = t.stopLoss && Math.abs(+t.stopLoss - sl) < 0.01;
+                                return (
+                                  <button key={p} onClick={() => setStopPct(p)} disabled={!entry} style={{ flex: 1, padding: "5px 0", fontSize: 11, borderRadius: 4, cursor: entry ? "pointer" : "not-allowed", background: active ? C.accent+"25" : C.surface2, border: `1px solid ${active ? C.accent : C.border}`, color: active ? C.accent : C.textM, fontFamily: F_MONO, fontWeight: 600 }}>{p}%</button>
+                                );
+                              })}
+                              {t.stopLoss && <button onClick={() => update(t.id, { stopLoss: "" })} style={{ padding: "5px 10px", fontSize: 10, borderRadius: 4, cursor: "pointer", background: "transparent", border: `1px solid ${C.border}`, color: C.textD }}>clear</button>}
+                            </div>
+                          </div>
+                        );
+                      })()}
                       <div style={{ display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: 6 }}>
                         {[
                           { label: "ENTRY DATE", val: t.date||"—" },
                           { label: "ENTRY", val: t.entry||"—" },
-                          { label: "STOP LOSS", val: t.stopLoss||"—" },
-                          { label: "TARGET", val: t.target||"—" },
                           { label: "EXIT", val: t.exitPrice||"—" },
                           { label: "EXIT DATE", val: t.exitDate||"—" },
                           { label: "QTY", val: t.qty||"—" },
@@ -1804,6 +1852,13 @@ function Journal({ trades, saveTrades, settings, hideCapital, isMobile }) {
                         <textarea value={t[q.key]||""} onChange={e => update(t.id, { [q.key]: e.target.value })} rows={2} placeholder={q.placeholder} style={{ width: "100%", background: C.surface2, border: `1px solid ${C.border}`, borderRadius: 5, padding: "8px 10px", color: C.text, fontSize: 12, fontFamily: F_UI, resize: "vertical", boxSizing: "border-box" }} />
                       </div>
                     ))}
+
+                    {/* Delete this trade */}
+                    <div style={{ marginTop: 6, paddingTop: 12, borderTop: `1px solid ${C.border}`, display: "flex", justifyContent: "flex-end" }}>
+                      <button onClick={() => { if (window.confirm(`Delete this ${t.stockName||t.market} trade? This cannot be undone.`)) { saveTrades(trades.filter(x => x.id !== t.id)); setExpanded(null); } }} style={{ fontSize: 11, padding: "7px 16px", borderRadius: 5, cursor: "pointer", background: C.red+"12", border: `1px solid ${C.red}30`, color: C.red, fontWeight: 600 }}>
+                        🗑 Delete trade
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
@@ -2097,7 +2152,10 @@ function Import({ trades, saveTrades, setPage, compact, settings = {} }) {
             <div style={{ fontSize: 9, color: C.textD }}>FROM KITE</div>
             <div style={{ fontSize: 20, fontFamily: F_MONO, fontWeight: 700, color: C.accent }}>{trades.filter(t => t.source === 'kite_import').length}</div>
           </div>
-          <button onClick={() => { if (window.confirm('Delete all Kite imported trades?')) { saveTrades(trades.filter(t => t.source !== 'kite_import')); setStatus('Kite imports cleared'); }}} style={{ padding: '10px 14px', background: C.red+'15', border: `1px solid ${C.red}30`, borderRadius: 6, color: C.red, fontSize: 11, cursor: 'pointer' }}>Clear imports</button>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button onClick={() => { if (window.confirm('Delete all Kite imported trades?')) { saveTrades(trades.filter(t => t.source !== 'kite_import')); setStatus('Kite imports cleared'); }}} style={{ padding: '10px 14px', background: C.red+'15', border: `1px solid ${C.red}30`, borderRadius: 6, color: C.red, fontSize: 11, cursor: 'pointer' }}>Clear imports</button>
+            <button onClick={() => { if (window.confirm('Delete ALL trades? This wipes everything and cannot be undone.')) { saveTrades([]); setStatus('All trades cleared'); }}} style={{ padding: '10px 14px', background: C.red+'25', border: `1px solid ${C.red}50`, borderRadius: 6, color: C.red, fontSize: 11, fontWeight: 700, cursor: 'pointer' }}>Clear ALL</button>
+          </div>
         </div>
       </div>
     </div>
