@@ -15,6 +15,7 @@ const DEFAULT_SETTINGS = {
   defaultRiskPct: 1,         // default risk per trade %
   maxRiskPct: 2.5,           // max risk per trade %
   stopPresets: [0.25, 0.5, 1], // one-tap stop % presets in trade review
+  missedSetups: 0,           // over-caution: setups missed from hesitation
   fxRate: 100,               // 1 USD = ₹100
   // AB sub-buckets (₹)
   abStocks: 6500000,         // ₹65L
@@ -220,8 +221,10 @@ const scalingFlagsOf = (t) => {
   return flags;
 };
 const activeFlagsOf = (t) => {
-  const base = (t.behaviourFlags||[]).filter(f => !(t.dismissedFlags||[]).includes(f));
   const dis = t.dismissedFlags || [];
+  let base = (t.behaviourFlags||[]).filter(f => !dis.includes(f));
+  // A tilt re-entry the user confirmed as a genuine setup no longer counts
+  if (t.reentryVerdict === "genuine") base = base.filter(f => !f.startsWith("Tilt re-entry"));
   const scaling = scalingFlagsOf(t).filter(f => !dis.includes(f));
   return [...base, ...scaling];
 };
@@ -730,7 +733,7 @@ export default function ApexTerminal() {
         </div>
 
         <div style={{ padding: isMobile ? "16px" : "28px", minHeight: isMobile ? "calc(100vh - 160px)" : "auto" }}>
-          {page === "dashboard" && <Dashboard metrics={metrics} settings={settings} trades={trades} hideCapital={hideCapital} hideMode={hideMode} combined={combined} inrTotal={inrTotal} usdTotal={usdTotal} isMobile={isMobile} setPage={setPage} setShowSettings={setShowSettings} />}
+          {page === "dashboard" && <Dashboard metrics={metrics} settings={settings} saveSettings={saveSettings} trades={trades} hideCapital={hideCapital} hideMode={hideMode} combined={combined} inrTotal={inrTotal} usdTotal={usdTotal} isMobile={isMobile} setPage={setPage} setShowSettings={setShowSettings} />}
           {page === "trades" && <Journal trades={trades} saveTrades={saveTrades} settings={settings} hideCapital={hideCapital} isMobile={isMobile} />}
           {page === "import" && <Import trades={trades} saveTrades={saveTrades} setPage={setPage} settings={settings} />}
           {page === "calculator" && <Calculator settings={settings} trades={trades} saveTrades={saveTrades} setPage={setPage} hideCapital={hideCapital} isMobile={isMobile} recommendedRisk={metrics.recommendedRisk} />}
@@ -941,7 +944,7 @@ function WeeklyReviewModal({ trades, settings, reviews, saveReviews, setShowWeek
   );
 }
 
-function Dashboard({ trades, settings, hideCapital, isMobile, setPage, setShowSettings }) {
+function Dashboard({ trades, settings, saveSettings, hideCapital, isMobile, setPage, setShowSettings }) {
   const [period, setPeriod] = useState("month");
   const [breakdownTab, setBreakdownTab] = useState("instrument");
   const [calMonth, setCalMonth] = useState(new Date().toISOString().slice(0,7));
@@ -981,7 +984,8 @@ function Dashboard({ trades, settings, hideCapital, isMobile, setPage, setShowSe
 
   // ── Leakage counterfactuals ──
   // Closed early: winner exited short of planned target -> ₹ left on table
-  let leftOnTable = 0, earlyCount = 0, stopLeak = 0, stopCount = 0;
+  let leftOnTable = 0, earlyCount = 0, stopLeak = 0, stopCount = 0, tiltLoss = 0, tiltCount = 0;
+  const moodAgg = {}; // mood -> { rSum, rCount, pnl, n }
   filtered.forEach(t => {
     const entry = +t.entry, sl = +t.stopLoss, exit_ = +t.exitPrice, qty = +t.qty;
     const mult = +t.multiplier || CONTRACT_MULTIPLIERS[t.market] || 1;
@@ -998,7 +1002,23 @@ function Dashboard({ trades, settings, hideCapital, isMobile, setPage, setShowSe
       const actualLoss = Math.max(0, -getNetPnl(t));
       if (actualLoss > plannedLoss) { stopLeak += (actualLoss - plannedLoss); stopCount++; }
     }
+    // Tilt re-entry confirmed (or flagged & not yet judged) that lost money
+    const isTilt = (t.reentryVerdict === "tilt") || (activeFlagsOf(t).some(f => f.startsWith("Tilt re-entry")) && t.reentryVerdict !== "genuine");
+    if (isTilt) { const np = getNetPnl(t); if (np < 0) { tiltLoss += -np; tiltCount++; } }
+    // Mood -> R correlation
+    if (t.mood && entry && sl && exit_ && +sl > 0) {
+      const sd = Math.abs(entry - +sl);
+      if (sd > 0) {
+        const r = isLong ? (exit_ - entry)/sd : (entry - exit_)/sd;
+        const m = moodAgg[t.mood] = moodAgg[t.mood] || { rSum:0, rCount:0, pnl:0, n:0 };
+        m.rSum += r; m.rCount++; m.pnl += getNetPnl(t); m.n++;
+      }
+    } else if (t.mood) {
+      const m = moodAgg[t.mood] = moodAgg[t.mood] || { rSum:0, rCount:0, pnl:0, n:0 };
+      m.pnl += getNetPnl(t); m.n++;
+    }
   });
+  const missedCount = +settings.missedSetups || 0;
 
   // ── Discipline streak (most recent consecutive clean trades) ──
   const recentSorted = [...closedTrades].sort((a,b) => ((b.exitDate||b.date)||"").localeCompare((a.exitDate||a.date)||""));
@@ -1081,6 +1101,151 @@ function Dashboard({ trades, settings, hideCapital, isMobile, setPage, setShowSe
           </div>
         ))}
       </div>
+
+      {/* Adherence + Discipline streak */}
+      {filtered.length > 0 && adherence !== null && (
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 10 }}>
+          <div style={{ background: C.surface, border: `1px solid ${adherence >= 80 ? C.green+"40" : adherence >= 60 ? C.amber+"40" : C.red+"40"}`, borderRadius: 8, padding: "14px 16px" }}>
+            <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1.5 }}>ADHERENCE</div>
+            <div style={{ fontSize: 28, fontFamily: F_MONO, fontWeight: 800, color: adherence >= 80 ? C.green : adherence >= 60 ? C.amber : C.red, marginTop: 4 }}>{adherence.toFixed(0)}%</div>
+            <div style={{ fontSize: 9, color: C.textD, marginTop: 2 }}>{cleanTrades.length}/{filtered.length} trades clean</div>
+          </div>
+          <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: "14px 16px" }}>
+            <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1.5 }}>DISCIPLINE STREAK</div>
+            <div style={{ fontSize: 28, fontFamily: F_MONO, fontWeight: 800, color: discStreak >= 5 ? C.green : discStreak > 0 ? C.text : C.textD, marginTop: 4 }}>🛡 {discStreak}</div>
+            <div style={{ fontSize: 9, color: C.textD, marginTop: 2 }}>clean trades in a row</div>
+          </div>
+        </div>
+      )}
+
+      {/* Clean vs Flagged truth table */}
+      {filtered.length > 0 && flaggedTrades.length > 0 && (
+        <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: 16, marginBottom: 10 }}>
+          <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1.5, marginBottom: 12 }}>CLEAN vs FLAGGED</div>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+            <div style={{ background: C.green+"10", border: `1px solid ${C.green}30`, borderRadius: 6, padding: 12 }}>
+              <div style={{ fontSize: 10, color: C.green, fontWeight: 700, marginBottom: 6 }}>CLEAN ({cleanTrades.length})</div>
+              <div style={{ fontSize: 18, fontFamily: F_MONO, fontWeight: 700, color: cleanPnl >= 0 ? C.green : C.red }}>{cleanPnl >= 0 ? "+" : ""}{dAmt(Math.abs(cleanPnl), "₹", hideCapital)}</div>
+              <div style={{ fontSize: 10, color: C.textD, marginTop: 3 }}>{cleanWR.toFixed(0)}% win rate</div>
+            </div>
+            <div style={{ background: C.red+"10", border: `1px solid ${C.red}30`, borderRadius: 6, padding: 12 }}>
+              <div style={{ fontSize: 10, color: C.red, fontWeight: 700, marginBottom: 6 }}>FLAGGED ({flaggedTrades.length})</div>
+              <div style={{ fontSize: 18, fontFamily: F_MONO, fontWeight: 700, color: flaggedPnl >= 0 ? C.green : C.red }}>{flaggedPnl >= 0 ? "+" : ""}{dAmt(Math.abs(flaggedPnl), "₹", hideCapital)}</div>
+              <div style={{ fontSize: 10, color: C.textD, marginTop: 3 }}>{flaggedWR.toFixed(0)}% win rate</div>
+            </div>
+          </div>
+          <div style={{ fontSize: 10, color: C.textD, marginTop: 10, lineHeight: 1.5 }}>
+            {flaggedPnl < cleanPnl ? "Your flagged trades drag down results — discipline pays." : "Flagged trades held up this period, but the sample may be luck. Watch the trend."}
+          </div>
+        </div>
+      )}
+
+      {/* Fear-cost mirror — your three-stage fear loop, in rupees */}
+      {filtered.length > 0 && (() => {
+        const totalFear = leftOnTable + stopLeak + tiltLoss;
+        return (
+          <div style={{ background: C.surface, border: `1px solid ${C.red}30`, borderRadius: 8, padding: 16, marginBottom: 10 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 12 }}>
+              <div style={{ fontSize: 9, color: C.red, letterSpacing: 1.5 }}>FEAR COST — WHAT IT COST YOU</div>
+              {totalFear > 0 && <div style={{ fontSize: 14, fontFamily: F_MONO, fontWeight: 800, color: C.red }}>-{dAmt(totalFear, "₹", hideCapital)}</div>}
+            </div>
+            {tiltLoss > 0 && (
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "8px 0", borderBottom: `1px solid ${C.border}` }}>
+                <div><div style={{ fontSize: 12, color: C.text }}>Tilt re-entries (after stop-out)</div><div style={{ fontSize: 10, color: C.textD }}>{tiltCount} aggressive re-entr{tiltCount !== 1 ? "ies" : "y"} that lost</div></div>
+                <div style={{ fontSize: 15, fontFamily: F_MONO, fontWeight: 700, color: C.red }}>-{dAmt(tiltLoss, "₹", hideCapital)}</div>
+              </div>
+            )}
+            {leftOnTable > 0 && (
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "8px 0", borderBottom: (stopLeak>0||missedCount>0) ? `1px solid ${C.border}` : "none" }}>
+                <div><div style={{ fontSize: 12, color: C.text }}>Cutting winners early (fear of giving back)</div><div style={{ fontSize: 10, color: C.textD }}>{earlyCount} trade{earlyCount !== 1 ? "s" : ""} closed short of target</div></div>
+                <div style={{ fontSize: 15, fontFamily: F_MONO, fontWeight: 700, color: C.amber }}>-{dAmt(leftOnTable, "₹", hideCapital)}</div>
+              </div>
+            )}
+            {stopLeak > 0 && (
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "8px 0", borderBottom: missedCount>0 ? `1px solid ${C.border}` : "none" }}>
+                <div><div style={{ fontSize: 12, color: C.text }}>Ignoring stops</div><div style={{ fontSize: 10, color: C.textD }}>{stopCount} trade{stopCount !== 1 ? "s" : ""} lost beyond planned stop</div></div>
+                <div style={{ fontSize: 15, fontFamily: F_MONO, fontWeight: 700, color: C.red }}>-{dAmt(stopLeak, "₹", hideCapital)}</div>
+              </div>
+            )}
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "8px 0" }}>
+              <div><div style={{ fontSize: 12, color: C.text }}>Setups missed (over-caution)</div><div style={{ fontSize: 10, color: C.textD }}>hesitation before entry — tap to log</div></div>
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <button onClick={() => saveSettings({ ...settings, missedSetups: Math.max(0, missedCount - 1) })} style={{ width: 26, height: 26, borderRadius: 5, cursor: "pointer", background: C.surface2, border: `1px solid ${C.border}`, color: C.textM, fontSize: 15, fontWeight: 700 }}>−</button>
+                <div style={{ fontSize: 15, fontFamily: F_MONO, fontWeight: 700, color: C.textM, minWidth: 20, textAlign: "center" }}>{missedCount}</div>
+                <button onClick={() => saveSettings({ ...settings, missedSetups: missedCount + 1 })} style={{ width: 26, height: 26, borderRadius: 5, cursor: "pointer", background: C.surface2, border: `1px solid ${C.border}`, color: C.textM, fontSize: 15, fontWeight: 700 }}>+</button>
+              </div>
+            </div>
+            <div style={{ fontSize: 10, color: C.textD, marginTop: 10, lineHeight: 1.5, fontStyle: "italic" }}>Your fear shows up three ways: too timid to enter, too aggressive after a stop, too quick to exit a winner.</div>
+          </div>
+        );
+      })()}
+
+      {/* Mood → R mirror */}
+      {filtered.length > 0 && Object.keys(moodAgg).length > 0 && (
+        <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: 16, marginBottom: 10 }}>
+          <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1.5, marginBottom: 12 }}>HOW YOU FELT → WHAT YOU MADE</div>
+          {Object.entries(moodAgg).sort((a,b)=> (b[1].rCount? b[1].rSum/b[1].rCount : -99) - (a[1].rCount? a[1].rSum/a[1].rCount : -99)).map(([mood, m]) => {
+            const avgR = m.rCount ? m.rSum/m.rCount : null;
+            const col = m.pnl >= 0 ? C.green : C.red;
+            return (
+              <div key={mood} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "7px 0" }}>
+                <div style={{ fontSize: 12, color: C.text, width: 90 }}>{mood}</div>
+                <div style={{ fontSize: 10, color: C.textD, fontFamily: F_MONO }}>{m.n} trade{m.n!==1?"s":""}</div>
+                {avgR != null && <div style={{ fontSize: 12, fontFamily: F_MONO, color: avgR >= 0 ? C.green : C.red }}>avg {avgR >= 0 ? "+" : ""}{avgR.toFixed(2)}R</div>}
+                <div style={{ fontSize: 13, fontFamily: F_MONO, fontWeight: 700, color: col, width: 90, textAlign: "right" }}>{m.pnl >= 0 ? "+" : ""}{dAmt(Math.abs(m.pnl), "₹", hideCapital)}</div>
+              </div>
+            );
+          })}
+          <div style={{ fontSize: 10, color: C.textD, marginTop: 8, lineHeight: 1.5, fontStyle: "italic" }}>Tag how you felt on each trade (in the trade view) to see which state actually makes you money.</div>
+        </div>
+      )}
+
+      {/* Setup Performance Ranking */}
+      {filtered.length > 0 && (() => {
+        const bySetup = {};
+        filtered.forEach(t => {
+          const k = t.setupTag || 'No Tag';
+          if (!bySetup[k]) bySetup[k] = { trades: 0, wins: 0, pnl: 0, rSum: 0, rCount: 0 };
+          const p = getNetPnl(t);
+          bySetup[k].trades++;
+          if (p > 0) bySetup[k].wins++;
+          bySetup[k].pnl += p;
+          const m = calcMetrics(t);
+          const sd = Math.abs(+t.entry - +(t.stopLoss||0));
+          if (sd > 0 && t.exitPrice) {
+            const isLong = t.direction === 'Long';
+            const r = (isLong ? +t.exitPrice - +t.entry : +t.entry - +t.exitPrice) / sd;
+            bySetup[k].rSum += r; bySetup[k].rCount++;
+          }
+        });
+        const rows = Object.entries(bySetup).map(([name, d]) => ({
+          name, ...d,
+          winRate: d.trades ? d.wins/d.trades*100 : 0,
+          avgR: d.rCount ? d.rSum/d.rCount : 0,
+          expectancy: d.trades ? d.pnl/d.trades : 0,
+        })).sort((a,b) => b.pnl - a.pnl);
+        return (
+          <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: 16, marginBottom: 10 }}>
+            <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1.5, marginBottom: 12 }}>SETUP PERFORMANCE</div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {rows.map(r => (
+                <div key={r.name} style={{ padding: '10px 12px', background: C.surface2, borderRadius: 6, borderLeft: `3px solid ${r.pnl >= 0 ? C.green : C.red}` }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                    <span style={{ fontSize: 13, fontWeight: 700, color: C.text }}>{r.name}</span>
+                    <span style={{ fontSize: 14, fontFamily: F_MONO, fontWeight: 700, color: r.pnl >= 0 ? C.green : C.red }}>{r.pnl >= 0 ? '+' : ''}{dAmt(Math.abs(r.pnl), '₹', hideCapital)}</span>
+                  </div>
+                  <div style={{ display: 'flex', gap: 14, fontSize: 10, color: C.textD, fontFamily: F_MONO }}>
+                    <span>{r.trades} trades</span>
+                    <span style={{ color: r.winRate >= 50 ? C.green : C.amber }}>{r.winRate.toFixed(0)}% win</span>
+                    <span style={{ color: r.avgR >= 0 ? C.green : C.red }}>avg {r.avgR >= 0 ? '+' : ''}{r.avgR.toFixed(2)}R</span>
+                    <span style={{ color: r.expectancy >= 0 ? C.green : C.red }}>exp {r.expectancy >= 0 ? '+' : ''}{dAmt(Math.abs(r.expectancy), '₹', hideCapital)}/trade</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Equity curve */}
       {equityData.length > 1 && (
@@ -1173,36 +1338,6 @@ function Dashboard({ trades, settings, hideCapital, isMobile, setPage, setShowSe
         );
       })()}
 
-      {/* Calendar heatmap */}
-      <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: 16, marginBottom: 10 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-          <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1.5 }}>CALENDAR</div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <button onClick={() => { const d = new Date(calY, calM-2, 1); setCalMonth(d.toISOString().slice(0,7)); }} style={{ background: 'none', border: 'none', color: C.textD, cursor: 'pointer', fontSize: 16 }}>‹</button>
-            <span style={{ fontSize: 12, color: C.text, fontWeight: 600 }}>{new Date(calY, calM-1).toLocaleString('default',{month:'long',year:'numeric'})}</span>
-            <button onClick={() => { const d = new Date(calY, calM, 1); setCalMonth(d.toISOString().slice(0,7)); }} style={{ background: 'none', border: 'none', color: C.textD, cursor: 'pointer', fontSize: 16 }}>›</button>
-          </div>
-        </div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7,1fr)', gap: 3, marginBottom: 4 }}>
-          {['S','M','T','W','T','F','S'].map((d,i) => <div key={i} style={{ textAlign: 'center', fontSize: 9, color: C.textD, padding: '2px 0' }}>{d}</div>)}
-        </div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7,1fr)', gap: 3 }}>
-          {Array.from({ length: firstDay }).map((_,i) => <div key={`e${i}`} />)}
-          {Array.from({ length: daysInMonth }).map((_,i) => {
-            const day = i+1;
-            const dateStr = `${calY}-${String(calM).padStart(2,'0')}-${String(day).padStart(2,'0')}`;
-            const pnl = calData[dateStr];
-            const isToday = dateStr === today();
-            return (
-              <div key={day} title={pnl ? `${dateStr}: ₹${Math.round(pnl).toLocaleString('en-IN')}` : dateStr} style={{ aspectRatio: '1', borderRadius: 4, background: pnl > 0 ? C.green+'40' : pnl < 0 ? C.red+'40' : C.surface2, border: isToday ? `1px solid ${C.accent}` : `1px solid transparent`, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', cursor: pnl ? 'pointer' : 'default' }}>
-                <div style={{ fontSize: 9, color: pnl ? (pnl > 0 ? C.green : C.red) : C.textD, fontWeight: 600 }}>{day}</div>
-                {pnl && <div style={{ fontSize: 7, color: pnl > 0 ? C.green : C.red, lineHeight: 1 }}>{pnl > 0 ? '+' : ''}{Math.abs(pnl) >= 1000 ? `${(pnl/1000).toFixed(0)}K` : Math.round(pnl)}</div>}
-              </div>
-            );
-          })}
-        </div>
-      </div>
-
       {/* Breakdown */}
       {bdRows.length > 0 && (
         <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: 16 }}>
@@ -1256,109 +1391,35 @@ function Dashboard({ trades, settings, hideCapital, isMobile, setPage, setShowSe
         );
       })()}
 
-      {/* Adherence + Discipline streak */}
-      {filtered.length > 0 && adherence !== null && (
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 10 }}>
-          <div style={{ background: C.surface, border: `1px solid ${adherence >= 80 ? C.green+"40" : adherence >= 60 ? C.amber+"40" : C.red+"40"}`, borderRadius: 8, padding: "14px 16px" }}>
-            <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1.5 }}>ADHERENCE</div>
-            <div style={{ fontSize: 28, fontFamily: F_MONO, fontWeight: 800, color: adherence >= 80 ? C.green : adherence >= 60 ? C.amber : C.red, marginTop: 4 }}>{adherence.toFixed(0)}%</div>
-            <div style={{ fontSize: 9, color: C.textD, marginTop: 2 }}>{cleanTrades.length}/{filtered.length} trades clean</div>
-          </div>
-          <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: "14px 16px" }}>
-            <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1.5 }}>DISCIPLINE STREAK</div>
-            <div style={{ fontSize: 28, fontFamily: F_MONO, fontWeight: 800, color: discStreak >= 5 ? C.green : discStreak > 0 ? C.text : C.textD, marginTop: 4 }}>🛡 {discStreak}</div>
-            <div style={{ fontSize: 9, color: C.textD, marginTop: 2 }}>clean trades in a row</div>
+      {/* Calendar heatmap */}
+      <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: 16, marginBottom: 10 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+          <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1.5 }}>CALENDAR</div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <button onClick={() => { const d = new Date(calY, calM-2, 1); setCalMonth(d.toISOString().slice(0,7)); }} style={{ background: 'none', border: 'none', color: C.textD, cursor: 'pointer', fontSize: 16 }}>‹</button>
+            <span style={{ fontSize: 12, color: C.text, fontWeight: 600 }}>{new Date(calY, calM-1).toLocaleString('default',{month:'long',year:'numeric'})}</span>
+            <button onClick={() => { const d = new Date(calY, calM, 1); setCalMonth(d.toISOString().slice(0,7)); }} style={{ background: 'none', border: 'none', color: C.textD, cursor: 'pointer', fontSize: 16 }}>›</button>
           </div>
         </div>
-      )}
-
-      {/* Clean vs Flagged truth table */}
-      {filtered.length > 0 && flaggedTrades.length > 0 && (
-        <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: 16, marginBottom: 10 }}>
-          <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1.5, marginBottom: 12 }}>CLEAN vs FLAGGED</div>
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-            <div style={{ background: C.green+"10", border: `1px solid ${C.green}30`, borderRadius: 6, padding: 12 }}>
-              <div style={{ fontSize: 10, color: C.green, fontWeight: 700, marginBottom: 6 }}>CLEAN ({cleanTrades.length})</div>
-              <div style={{ fontSize: 18, fontFamily: F_MONO, fontWeight: 700, color: cleanPnl >= 0 ? C.green : C.red }}>{cleanPnl >= 0 ? "+" : ""}{dAmt(Math.abs(cleanPnl), "₹", hideCapital)}</div>
-              <div style={{ fontSize: 10, color: C.textD, marginTop: 3 }}>{cleanWR.toFixed(0)}% win rate</div>
-            </div>
-            <div style={{ background: C.red+"10", border: `1px solid ${C.red}30`, borderRadius: 6, padding: 12 }}>
-              <div style={{ fontSize: 10, color: C.red, fontWeight: 700, marginBottom: 6 }}>FLAGGED ({flaggedTrades.length})</div>
-              <div style={{ fontSize: 18, fontFamily: F_MONO, fontWeight: 700, color: flaggedPnl >= 0 ? C.green : C.red }}>{flaggedPnl >= 0 ? "+" : ""}{dAmt(Math.abs(flaggedPnl), "₹", hideCapital)}</div>
-              <div style={{ fontSize: 10, color: C.textD, marginTop: 3 }}>{flaggedWR.toFixed(0)}% win rate</div>
-            </div>
-          </div>
-          <div style={{ fontSize: 10, color: C.textD, marginTop: 10, lineHeight: 1.5 }}>
-            {flaggedPnl < cleanPnl ? "Your flagged trades drag down results — discipline pays." : "Flagged trades held up this period, but the sample may be luck. Watch the trend."}
-          </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7,1fr)', gap: 3, marginBottom: 4 }}>
+          {['S','M','T','W','T','F','S'].map((d,i) => <div key={i} style={{ textAlign: 'center', fontSize: 9, color: C.textD, padding: '2px 0' }}>{d}</div>)}
         </div>
-      )}
-
-      {/* Leakage counterfactuals */}
-      {filtered.length > 0 && (leftOnTable > 0 || stopLeak > 0) && (
-        <div style={{ background: C.surface, border: `1px solid ${C.amber}30`, borderRadius: 8, padding: 16, marginBottom: 10 }}>
-          <div style={{ fontSize: 9, color: C.amber, letterSpacing: 1.5, marginBottom: 12 }}>LEAKAGE — WHAT IT COST</div>
-          {leftOnTable > 0 && (
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "8px 0", borderBottom: stopLeak > 0 ? `1px solid ${C.border}` : "none" }}>
-              <div><div style={{ fontSize: 12, color: C.text }}>Cutting winners early</div><div style={{ fontSize: 10, color: C.textD }}>{earlyCount} trade{earlyCount !== 1 ? "s" : ""} closed short of target</div></div>
-              <div style={{ fontSize: 16, fontFamily: F_MONO, fontWeight: 700, color: C.amber }}>-{dAmt(leftOnTable, "₹", hideCapital)}</div>
-            </div>
-          )}
-          {stopLeak > 0 && (
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "8px 0" }}>
-              <div><div style={{ fontSize: 12, color: C.text }}>Ignoring stops</div><div style={{ fontSize: 10, color: C.textD }}>{stopCount} trade{stopCount !== 1 ? "s" : ""} lost beyond planned stop</div></div>
-              <div style={{ fontSize: 16, fontFamily: F_MONO, fontWeight: 700, color: C.red }}>-{dAmt(stopLeak, "₹", hideCapital)}</div>
-            </div>
-          )}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7,1fr)', gap: 3 }}>
+          {Array.from({ length: firstDay }).map((_,i) => <div key={`e${i}`} />)}
+          {Array.from({ length: daysInMonth }).map((_,i) => {
+            const day = i+1;
+            const dateStr = `${calY}-${String(calM).padStart(2,'0')}-${String(day).padStart(2,'0')}`;
+            const pnl = calData[dateStr];
+            const isToday = dateStr === today();
+            return (
+              <div key={day} title={pnl ? `${dateStr}: ₹${Math.round(pnl).toLocaleString('en-IN')}` : dateStr} style={{ aspectRatio: '1', borderRadius: 4, background: pnl > 0 ? C.green+'40' : pnl < 0 ? C.red+'40' : C.surface2, border: isToday ? `1px solid ${C.accent}` : `1px solid transparent`, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', cursor: pnl ? 'pointer' : 'default' }}>
+                <div style={{ fontSize: 9, color: pnl ? (pnl > 0 ? C.green : C.red) : C.textD, fontWeight: 600 }}>{day}</div>
+                {pnl && <div style={{ fontSize: 7, color: pnl > 0 ? C.green : C.red, lineHeight: 1 }}>{pnl > 0 ? '+' : ''}{Math.abs(pnl) >= 1000 ? `${(pnl/1000).toFixed(0)}K` : Math.round(pnl)}</div>}
+              </div>
+            );
+          })}
         </div>
-      )}
-
-      {/* Setup Performance Ranking */}
-      {filtered.length > 0 && (() => {
-        const bySetup = {};
-        filtered.forEach(t => {
-          const k = t.setupTag || 'No Tag';
-          if (!bySetup[k]) bySetup[k] = { trades: 0, wins: 0, pnl: 0, rSum: 0, rCount: 0 };
-          const p = getNetPnl(t);
-          bySetup[k].trades++;
-          if (p > 0) bySetup[k].wins++;
-          bySetup[k].pnl += p;
-          const m = calcMetrics(t);
-          const sd = Math.abs(+t.entry - +(t.stopLoss||0));
-          if (sd > 0 && t.exitPrice) {
-            const isLong = t.direction === 'Long';
-            const r = (isLong ? +t.exitPrice - +t.entry : +t.entry - +t.exitPrice) / sd;
-            bySetup[k].rSum += r; bySetup[k].rCount++;
-          }
-        });
-        const rows = Object.entries(bySetup).map(([name, d]) => ({
-          name, ...d,
-          winRate: d.trades ? d.wins/d.trades*100 : 0,
-          avgR: d.rCount ? d.rSum/d.rCount : 0,
-          expectancy: d.trades ? d.pnl/d.trades : 0,
-        })).sort((a,b) => b.pnl - a.pnl);
-        return (
-          <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: 16, marginBottom: 10 }}>
-            <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1.5, marginBottom: 12 }}>SETUP PERFORMANCE</div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              {rows.map(r => (
-                <div key={r.name} style={{ padding: '10px 12px', background: C.surface2, borderRadius: 6, borderLeft: `3px solid ${r.pnl >= 0 ? C.green : C.red}` }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                    <span style={{ fontSize: 13, fontWeight: 700, color: C.text }}>{r.name}</span>
-                    <span style={{ fontSize: 14, fontFamily: F_MONO, fontWeight: 700, color: r.pnl >= 0 ? C.green : C.red }}>{r.pnl >= 0 ? '+' : ''}{dAmt(Math.abs(r.pnl), '₹', hideCapital)}</span>
-                  </div>
-                  <div style={{ display: 'flex', gap: 14, fontSize: 10, color: C.textD, fontFamily: F_MONO }}>
-                    <span>{r.trades} trades</span>
-                    <span style={{ color: r.winRate >= 50 ? C.green : C.amber }}>{r.winRate.toFixed(0)}% win</span>
-                    <span style={{ color: r.avgR >= 0 ? C.green : C.red }}>avg {r.avgR >= 0 ? '+' : ''}{r.avgR.toFixed(2)}R</span>
-                    <span style={{ color: r.expectancy >= 0 ? C.green : C.red }}>exp {r.expectancy >= 0 ? '+' : ''}{dAmt(Math.abs(r.expectancy), '₹', hideCapital)}/trade</span>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        );
-      })()}
+      </div>
 
       {/* R-Multiple Distribution + Week-over-Week */}
       {filtered.length > 0 && (() => {
@@ -1653,9 +1714,43 @@ function Journal({ trades, saveTrades, settings, hideCapital, isMobile }) {
                 {/* Expanded */}
                 {isOpen && (
                   <div style={{ padding: "0 16px 16px", borderTop: `1px solid ${C.border}` }}>
-                    {/* Trade details */}
-                    <div style={{ marginTop: 14, marginBottom: 14 }}>
-                      <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1, marginBottom: 8 }}>TRADE DETAILS</div>
+                    {/* Setup + Grade + Mistake */}
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8, marginBottom: 14 }}>
+                      <div>
+                        <div style={{ fontSize: 9, color: C.textD, marginBottom: 4 }}>SETUP</div>
+                        <select value={t.setupTag||"NSP"} onChange={e => update(t.id, { setupTag: e.target.value })} style={{ ...sel, width: "100%", fontSize: 11 }}>
+                          {SETUP_TAGS.map(s => <option key={s}>{s}</option>)}
+                        </select>
+                      </div>
+                      <div>
+                        <div style={{ fontSize: 9, color: C.textD, marginBottom: 4 }}>GRADE</div>
+                        <div style={{ display: "flex", gap: 4 }}>
+                          {["A","B","C"].map(g => (
+                            <button key={g} onClick={() => update(t.id, { grade: t.grade===g ? null : g })} style={{ flex: 1, padding: "6px 0", background: t.grade===g ? gradeColors[g]+"20" : C.surface2, border: `1px solid ${t.grade===g ? gradeColors[g] : C.border}`, borderRadius: 4, color: t.grade===g ? gradeColors[g] : C.textD, fontSize: 12, fontWeight: 700, cursor: "pointer" }}>{g}</button>
+                          ))}
+                        </div>
+                      </div>
+                      <div>
+                        <div style={{ fontSize: 9, color: C.textD, marginBottom: 4 }}>MISTAKE</div>
+                        <select value={t.mistakeTag||""} onChange={e => update(t.id, { mistakeTag: e.target.value })} style={{ ...sel, width: "100%", fontSize: 11 }}>
+                          <option value="">None</option>
+                          {MISTAKE_TAGS.map(tag => <option key={tag} value={tag}>{tag}</option>)}
+                        </select>
+                      </div>
+                    </div>
+
+                    {/* Emotional state — one tap, correlates with R */}
+                    <div style={{ marginBottom: 14 }}>
+                      <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1, marginBottom: 6 }}>HOW I FELT</div>
+                      <div style={{ display: "flex", gap: 5 }}>
+                        {[["Calm", C.green], ["Hesitant", C.amber], ["Tilt", C.red], ["Fear-exit", C.accent]].map(([mood, col]) => (
+                          <button key={mood} onClick={() => update(t.id, { mood: t.mood === mood ? null : mood })} style={{ flex: 1, padding: "7px 0", fontSize: 11, borderRadius: 4, cursor: "pointer", background: t.mood === mood ? col+"20" : C.surface2, border: `1px solid ${t.mood === mood ? col : C.border}`, color: t.mood === mood ? col : C.textD, fontWeight: 600 }}>{mood}</button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Fast inputs: stop & target */}
+                    <div style={{ marginBottom: 14 }}>
                       {/* Editable stop & target — fast entry to unlock R metrics */}
                       {(() => {
                         const entry = +t.entry || 0;
@@ -1700,23 +1795,50 @@ function Journal({ trades, saveTrades, settings, hideCapital, isMobile }) {
                           </div>
                         );
                       })()}
-                      <div style={{ display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: 6 }}>
-                        {[
-                          { label: "ENTRY DATE", val: t.date||"—" },
-                          { label: "ENTRY", val: t.entry||"—" },
-                          { label: "EXIT", val: t.exitPrice||"—" },
-                          { label: "EXIT DATE", val: t.exitDate||"—" },
-                          { label: "QTY", val: t.qty||"—" },
-                          { label: "GROSS P&L", val: `₹${Math.round(t.pnl||0).toLocaleString("en-IN")}` },
-                          { label: "NET P&L", val: `₹${Math.round(net).toLocaleString("en-IN")}`, color: net >= 0 ? C.green : C.red },
-                        ].map(s => (
-                          <div key={s.label} style={{ background: C.surface2, borderRadius: 5, padding: "8px 10px" }}>
-                            <div style={{ fontSize: 8, color: C.textD }}>{s.label}</div>
-                            <div style={{ fontSize: 12, fontWeight: 600, fontFamily: F_MONO, color: s.color||C.text, marginTop: 2 }}>{s.val}</div>
-                          </div>
-                        ))}
-                      </div>
                     </div>
+
+                    {/* Tilt re-entry confirm — only when flagged */}
+                    {(t.behaviourFlags||[]).some(f => f.startsWith("Tilt re-entry")) && (
+                      <div style={{ background: (t.reentryVerdict==="genuine"?C.green:C.red)+"10", border: `1px solid ${(t.reentryVerdict==="genuine"?C.green:C.red)}30`, borderRadius: 6, padding: "10px 12px", marginBottom: 14 }}>
+                        <div style={{ fontSize: 11, color: t.reentryVerdict==="genuine"?C.green:C.red, fontWeight: 700, marginBottom: 6 }}>⚠ Flagged as possible tilt re-entry</div>
+                        <div style={{ fontSize: 11, color: C.textM, marginBottom: 8, lineHeight: 1.5 }}>3rd+ entry on this instrument, soon after a stop. Was it a genuine fresh setup or tilt?</div>
+                        <div style={{ display: "flex", gap: 6 }}>
+                          <button onClick={() => update(t.id, { reentryVerdict: "genuine" })} style={{ flex: 1, padding: "7px 0", fontSize: 11, borderRadius: 4, cursor: "pointer", background: t.reentryVerdict==="genuine"?C.green+"20":C.surface2, border: `1px solid ${t.reentryVerdict==="genuine"?C.green:C.border}`, color: t.reentryVerdict==="genuine"?C.green:C.textM, fontWeight: 600 }}>Genuine setup</button>
+                          <button onClick={() => update(t.id, { reentryVerdict: "tilt" })} style={{ flex: 1, padding: "7px 0", fontSize: 11, borderRadius: 4, cursor: "pointer", background: t.reentryVerdict==="tilt"?C.red+"20":C.surface2, border: `1px solid ${t.reentryVerdict==="tilt"?C.red:C.border}`, color: t.reentryVerdict==="tilt"?C.red:C.textM, fontWeight: 600 }}>It was tilt</button>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Over-risk justification prompt */}
+                    {overDefault(t) && (
+                      <div style={{ background: (overMax(t) ? C.red : C.amber)+"12", border: `1px solid ${(overMax(t) ? C.red : C.amber)}30`, borderRadius: 6, padding: "10px 12px", marginBottom: 14 }}>
+                        <div style={{ fontSize: 11, color: overMax(t) ? C.red : C.amber, fontWeight: 700 }}>
+                          {overMax(t) ? `⛔ Risked ${tradeRiskPct(t)?.toFixed(1)}% — over max ${maxRisk}%` : `⚠ Risked ${tradeRiskPct(t)?.toFixed(1)}% — over default ${defRisk}%`}
+                        </div>
+                        <div style={{ fontSize: 11, color: C.textM, marginTop: 4, lineHeight: 1.5 }}>
+                          {t.grade === "A" ? "Graded A — justified as a premium setup." : "Was this an A+ setup that justified extra size? If yes, grade it A. If not, this is a discipline leak."}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Behaviour flags detail — with dismiss for false positives */}
+                    {(t.behaviourFlags||[]).length > 0 && (
+                      <div style={{ background: C.red+"10", border: `1px solid ${C.red}25`, borderRadius: 6, padding: "10px 12px", marginBottom: 14 }}>
+                        <div style={{ fontSize: 9, color: C.red, letterSpacing: 1, marginBottom: 8 }}>BEHAVIOUR FLAGS</div>
+                        {(t.behaviourFlags||[]).map(f => {
+                          const dismissed = (t.dismissedFlags||[]).includes(f);
+                          return (
+                            <div key={f} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginTop: 4 }}>
+                              <span style={{ fontSize: 11, color: dismissed ? C.textD : C.red, textDecoration: dismissed ? "line-through" : "none" }}>• {f}</span>
+                              <button onClick={() => toggleDismiss(t, f)} style={{ fontSize: 9, padding: "2px 8px", borderRadius: 4, cursor: "pointer", background: dismissed ? C.surface2 : "transparent", border: `1px solid ${dismissed ? C.border : C.red+"40"}`, color: dismissed ? C.textM : C.red }}>
+                                {dismissed ? "↺ restore" : "✕ not a mistake"}
+                              </button>
+                            </div>
+                          );
+                        })}
+                        {(t.dismissedFlags||[]).length > 0 && <div style={{ fontSize: 9, color: C.textD, marginTop: 8 }}>Dismissed flags don't count against your adherence score.</div>}
+                      </div>
+                    )}
 
                     {/* Scaled position review — entry + exit ladders */}
                     {((t.entryLegs||[]).length > 1 || (t.exitLegs||[]).length > 1) && (() => {
@@ -1789,59 +1911,24 @@ function Journal({ trades, saveTrades, settings, hideCapital, isMobile }) {
                       );
                     })()}
 
-                    {/* Behaviour flags detail — with dismiss for false positives */}
-                    {(t.behaviourFlags||[]).length > 0 && (
-                      <div style={{ background: C.red+"10", border: `1px solid ${C.red}25`, borderRadius: 6, padding: "10px 12px", marginBottom: 14 }}>
-                        <div style={{ fontSize: 9, color: C.red, letterSpacing: 1, marginBottom: 8 }}>BEHAVIOUR FLAGS</div>
-                        {(t.behaviourFlags||[]).map(f => {
-                          const dismissed = (t.dismissedFlags||[]).includes(f);
-                          return (
-                            <div key={f} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginTop: 4 }}>
-                              <span style={{ fontSize: 11, color: dismissed ? C.textD : C.red, textDecoration: dismissed ? "line-through" : "none" }}>• {f}</span>
-                              <button onClick={() => toggleDismiss(t, f)} style={{ fontSize: 9, padding: "2px 8px", borderRadius: 4, cursor: "pointer", background: dismissed ? C.surface2 : "transparent", border: `1px solid ${dismissed ? C.border : C.red+"40"}`, color: dismissed ? C.textM : C.red }}>
-                                {dismissed ? "↺ restore" : "✕ not a mistake"}
-                              </button>
-                            </div>
-                          );
-                        })}
-                        {(t.dismissedFlags||[]).length > 0 && <div style={{ fontSize: 9, color: C.textD, marginTop: 8 }}>Dismissed flags don't count against your adherence score.</div>}
-                      </div>
-                    )}
-
-                    {/* Over-risk justification prompt */}
-                    {overDefault(t) && (
-                      <div style={{ background: (overMax(t) ? C.red : C.amber)+"12", border: `1px solid ${(overMax(t) ? C.red : C.amber)}30`, borderRadius: 6, padding: "10px 12px", marginBottom: 14 }}>
-                        <div style={{ fontSize: 11, color: overMax(t) ? C.red : C.amber, fontWeight: 700 }}>
-                          {overMax(t) ? `⛔ Risked ${tradeRiskPct(t)?.toFixed(1)}% — over max ${maxRisk}%` : `⚠ Risked ${tradeRiskPct(t)?.toFixed(1)}% — over default ${defRisk}%`}
-                        </div>
-                        <div style={{ fontSize: 11, color: C.textM, marginTop: 4, lineHeight: 1.5 }}>
-                          {t.grade === "A" ? "Graded A — justified as a premium setup." : "Was this an A+ setup that justified extra size? If yes, grade it A. If not, this is a discipline leak."}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Setup + Grade + Mistake */}
-                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8, marginBottom: 14 }}>
-                      <div>
-                        <div style={{ fontSize: 9, color: C.textD, marginBottom: 4 }}>SETUP</div>
-                        <select value={t.setupTag||"NSP"} onChange={e => update(t.id, { setupTag: e.target.value })} style={{ ...sel, width: "100%", fontSize: 11 }}>
-                          {SETUP_TAGS.map(s => <option key={s}>{s}</option>)}
-                        </select>
-                      </div>
-                      <div>
-                        <div style={{ fontSize: 9, color: C.textD, marginBottom: 4 }}>GRADE</div>
-                        <div style={{ display: "flex", gap: 4 }}>
-                          {["A","B","C"].map(g => (
-                            <button key={g} onClick={() => update(t.id, { grade: t.grade===g ? null : g })} style={{ flex: 1, padding: "6px 0", background: t.grade===g ? gradeColors[g]+"20" : C.surface2, border: `1px solid ${t.grade===g ? gradeColors[g] : C.border}`, borderRadius: 4, color: t.grade===g ? gradeColors[g] : C.textD, fontSize: 12, fontWeight: 700, cursor: "pointer" }}>{g}</button>
-                          ))}
-                        </div>
-                      </div>
-                      <div>
-                        <div style={{ fontSize: 9, color: C.textD, marginBottom: 4 }}>MISTAKE</div>
-                        <select value={t.mistakeTag||""} onChange={e => update(t.id, { mistakeTag: e.target.value })} style={{ ...sel, width: "100%", fontSize: 11 }}>
-                          <option value="">None</option>
-                          {MISTAKE_TAGS.map(tag => <option key={tag} value={tag}>{tag}</option>)}
-                        </select>
+                    {/* Trade details */}
+                    <div style={{ marginTop: 14, marginBottom: 14 }}>
+                      <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1, marginBottom: 8, opacity: 0.7 }}>TRADE DETAILS · reference</div>
+                      <div style={{ display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: 6 }}>
+                        {[
+                          { label: "ENTRY DATE", val: t.date||"—" },
+                          { label: "ENTRY", val: t.entry||"—" },
+                          { label: "EXIT", val: t.exitPrice||"—" },
+                          { label: "EXIT DATE", val: t.exitDate||"—" },
+                          { label: "QTY", val: t.qty||"—" },
+                          { label: "GROSS P&L", val: `₹${Math.round(t.pnl||0).toLocaleString("en-IN")}` },
+                          { label: "NET P&L", val: `₹${Math.round(net).toLocaleString("en-IN")}`, color: net >= 0 ? C.green : C.red },
+                        ].map(s => (
+                          <div key={s.label} style={{ background: C.surface2, borderRadius: 5, padding: "8px 10px" }}>
+                            <div style={{ fontSize: 8, color: C.textD }}>{s.label}</div>
+                            <div style={{ fontSize: 12, fontWeight: 600, fontFamily: F_MONO, color: s.color||C.text, marginTop: 2 }}>{s.val}</div>
+                          </div>
+                        ))}
                       </div>
                     </div>
 
@@ -1950,6 +2037,21 @@ const detectBehaviourFlags = (newTrades, existingTrades, settings = {}) => {
           flags.push(`Closed early (${achievedR.toFixed(1)}R of ${plannedR.toFixed(1)}R)`);
         }
       }
+    }
+
+    // 6. TILT RE-ENTRY (conservative) — flags ONLY aggressive revenge re-entries, not genuine ones.
+    //    Conditions ALL required: same instrument, 3rd+ entry on it today, within ~60 min of a prior
+    //    loss on the same instrument. User confirms Genuine vs Tilt during review (reentryVerdict).
+    if (hasTimes) {
+      const sym = trade.stockName || trade.market;
+      const sameSymToday = all.filter(t => t.date === tradeDate && (t.stockName||t.market) === sym);
+      const priorSameSym = sameSymToday.filter(t => (t.entryTime||"00:00") < tradeTime && (t.entryTime||"00:00") !== "00:00");
+      const entryIndex = priorSameSym.length; // 0 = first, so >=2 means this is the 3rd+ entry
+      const recentLoss = priorSameSym.some(t => {
+        const gap = minsBetween(t.entryTime, tradeTime);
+        return getNet(t) < 0 && gap !== null && gap <= 60;
+      });
+      if (entryIndex >= 2 && recentLoss) flags.push(`Tilt re-entry (${entryIndex+1}th today)`);
     }
 
     return { ...trade, behaviourFlags: flags };
