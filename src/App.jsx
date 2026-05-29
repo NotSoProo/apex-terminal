@@ -11,6 +11,9 @@ const DEFAULT_SETTINGS = {
   totalCapital: 12000000,    // ₹1.2Cr total
   inrCapital: 8500000,       // AB ₹85L
   usdCapital: 35000,         // Exness $35,000
+  totalCapital: 12000000,    // single capital field for review app
+  defaultRiskPct: 1,         // default risk per trade %
+  maxRiskPct: 2.5,           // max risk per trade %
   fxRate: 100,               // 1 USD = ₹100
   // AB sub-buckets (₹)
   abStocks: 6500000,         // ₹65L
@@ -97,7 +100,7 @@ const CONTRACT_MULTIPLIERS = {
   "Stocks": 1,
   "Stock Futures": 0,         // manual override per stock
 };
-const SETUP_TAGS = ["NPS", "Mentor G", "Mentor Y", "Mentor J", "Other"];
+const SETUP_TAGS = ["NSP", "Gene", "Jackey", "Yuvraj", "Other"];
 const MISTAKE_TAGS = ["Setup didn't play out", "Broke a rule", "Random market noise", "Wrong timeframe", "News event", "FOMO entry", "Late entry", "Stop too wide", "Stop too tight"];
 
 const PRE_TRADE_CHECKLIST = [
@@ -113,6 +116,7 @@ const RULES_CHECKLIST = [
   { key: "waitedConfirm", label: "Waited for confirmation" },
   { key: "properRR", label: "Min 1:3 R:R met" },
   { key: "stopFirst", label: "Stop defined before entry" },
+  { key: "notAddingLoser", label: "Not adding to a loser" },
   { key: "noFOMO", label: "No FOMO — clean entry" },
   { key: "noAveraging", label: "Did not average down" },
   { key: "convictionHigh", label: "Conviction was high (7+/10)" },
@@ -167,6 +171,7 @@ const fmt = (n, cur = "₹") => {
 let _cap = 12000000; // updated by App on each render
 let _mtfRate = 8.5; // MTF annual interest rate %, updated by App
 let _exnessComm = 7; // Exness commission $ per lot round trip
+let _avgRiskInr = 0; // average ₹ risked per trade — updated by App, used for R-mode
 const dAmt = (n, cur, hideMode, totalCapForPct) => {
   if (hideMode === "hidden" || hideMode === true) return "•••";
   if (n === null || n === undefined) return "—";
@@ -174,11 +179,51 @@ const dAmt = (n, cur, hideMode, totalCapForPct) => {
     const cap = totalCapForPct || _cap;
     if (cap > 0) { const pct = (n / cap) * 100; return `${pct >= 0 ? "+" : ""}${pct.toFixed(1)}%`; }
   }
+  if (hideMode === "R") {
+    if (_avgRiskInr > 0) { const r = n / _avgRiskInr; return `${r >= 0 ? "+" : ""}${r.toFixed(2)}R`; }
+    return fmt(n, cur); // no risk basis yet -> fall back to ₹
+  }
   return fmt(n, cur);
 };
 const today = () => new Date().toISOString().split("T")[0];
 const weekStart = () => { const d = new Date(); const day = d.getDay() || 7; if (day !== 1) d.setHours(-24 * (day - 1)); return d.toISOString().split("T")[0]; };
 const monthStart = () => today().slice(0, 7) + "-01";
+
+// Derive scaling discipline flags from a trade's own entry/exit ladders
+const scalingFlagsOf = (t) => {
+  const flags = [];
+  const eLegs = t.entryLegs || [];
+  const xLegs = t.exitLegs || [];
+  const isLong = (t.direction||"Long") === "Long";
+  // Scale-in rules (only when >1 entry leg)
+  if (eLegs.length > 1) {
+    for (let i = 1; i < eLegs.length; i++) {
+      const better = isLong ? eLegs[i].price > eLegs[i-1].price : eLegs[i].price < eLegs[i-1].price;
+      if (!better) { flags.push("Added in loss"); break; }
+    }
+    for (let i = 1; i < eLegs.length; i++) {
+      if (eLegs[i].qty >= eLegs[i-1].qty) { flags.push("Size not decreasing"); break; }
+    }
+    if (!t.pyramidTrailed) flags.push("Stop not trailed after add");
+  }
+  // Scale-out rule: flag ONLY if the WHOLE runner was closed too early
+  // i.e. single exit leg (no partials) AND realised < 1R, on a position that had room.
+  if (xLegs.length === 1 && t.stopLoss && +t.stopLoss > 0 && t.exitPrice && t.entry) {
+    const stopDist = Math.abs(+t.entry - +t.stopLoss);
+    if (stopDist > 0) {
+      const achievedR = isLong ? (+t.exitPrice - +t.entry)/stopDist : (+t.entry - +t.exitPrice)/stopDist;
+      const minR = +t.firstPartialR || 1;
+      if (achievedR > 0 && achievedR < minR) flags.push(`Whole runner closed < ${minR}R`);
+    }
+  }
+  return flags;
+};
+const activeFlagsOf = (t) => {
+  const base = (t.behaviourFlags||[]).filter(f => !(t.dismissedFlags||[]).includes(f));
+  const dis = t.dismissedFlags || [];
+  const scaling = scalingFlagsOf(t).filter(f => !dis.includes(f));
+  return [...base, ...scaling];
+};
 
 const calcMetrics = (t) => {
   const entry = +t.entry, sl = +t.stopLoss, target = +t.target, qty = +t.qty;
@@ -263,103 +308,30 @@ const calcMTFInterest = (t) => {
   return { borrowed, days, dailyRate, interest, daily: borrowed * dailyRate };
 };
 const calcCharges = (t) => {
-  if (!t.entry || !t.qty) return null;
+  const qty = +t.qty || 0;
+  const entry = +t.entry || 0;
+  const exit_ = +t.exitPrice || 0;
   const mult = +t.multiplier || 1;
-  const qty = +t.qty;
-  const entry = +t.entry;
-  const exit = +(t.exitPrice || t.cmp || 0);
-  const mkt = t.market;
-  const isExness = t.platform === "Exness";
-
-  // ── Exness: commission only (Pro account, swap-free) ──
-  if (isExness) {
-    const commUsd = _exnessComm * qty; // $7/lot round trip × lots
-    const commInr = commUsd * (_cap > 0 ? 100 : 100); // use fxRate approx
-    return {
-      platform: "Exness",
-      commission: +commUsd.toFixed(2),
-      commissionInr: +commInr.toFixed(2),
-      swap: 0,
-      total: +commUsd.toFixed(2), // in USD
-      totalInr: +commInr.toFixed(2),
-      currency: "$",
-      note: `$${_exnessComm}/lot round trip · ${qty} lots · swap-free`,
-    };
-  }
-
-  // ── AB charges ──
-  const buyTurnover = entry * qty * mult;
-  const sellTurnover = exit > 0 ? exit * qty * mult : buyTurnover;
-  const totalTurnover = buyTurnover + sellTurnover;
-
-  const isStocks = mkt === "Stocks";
-  const isStockFut = mkt === "Stock Futures";
-  const isMCX = ["MCX Gold Mini","MCX Silver Mini","MCX Crude Oil","MCX Natural Gas","MCX Copper","MCX Aluminium"].includes(mkt);
-  const isNifty = ["Nifty 50","BankNifty"].includes(mkt);
-  const isFO = isStockFut || isNifty;
-
-  let brokerage = 0, stt = 0, ctt = 0, exchange = 0, sebi = 0, stamp = 0;
-
-  if (isStocks) {
-    brokerage = 0;
-    stt = totalTurnover * 0.001;
-    exchange = totalTurnover * 0.0000322;
-    sebi = totalTurnover * 0.0000001;
-    stamp = buyTurnover * 0.00015;
-  } else if (isFO) {
-    brokerage = 40;
-    stt = sellTurnover * 0.000125;
-    exchange = totalTurnover * 0.000019;
-    sebi = totalTurnover * 0.0000001;
-    stamp = buyTurnover * 0.00002;
-  } else if (isMCX) {
-    brokerage = 40;
-    ctt = sellTurnover * 0.0001;
-    exchange = totalTurnover * 0.000026;
-    sebi = totalTurnover * 0.00000001;
-    stamp = buyTurnover * 0.00002;
-  } else if (ALL_OPTIONS.includes(mkt) || t.isOption) {
-    // Options charges — based on PREMIUM turnover (not notional)
-    const isMCXOpt = mkt.includes("MCX") || (t.optionSubmarket || "").includes("MCX");
-    brokerage = 40; // ₹20/order × 2
-    if (isMCXOpt) {
-      ctt = sellTurnover * 0.0005; // 0.05% CTT on sell premium (MCX options)
-      exchange = totalTurnover * 0.0005; // 0.05% (MCX options)
-      sebi = totalTurnover * 0.00000001; // ₹1/cr
-    } else {
-      stt = sellTurnover * 0.000625; // 0.0625% on sell premium (NSE options)
-      exchange = totalTurnover * 0.0005; // 0.05% (NSE options — 26x higher than futures!)
-      sebi = totalTurnover * 0.0000001;
-    }
-    stamp = buyTurnover * 0.00003; // 0.003% on buy
+  const seg = t.segment || (t.isOption ? 'FO' : (t.market?.includes('Nifty') || t.market?.includes('BankNifty') || t.market?.includes('Futures') || t.market?.includes('MCX') ? 'FO' : 'EQ_INTRADAY'));
+  const buyVal = entry * qty * mult;
+  const sellVal = exit_ * qty * mult;
+  const turnover = buyVal + sellVal;
+  let brokerage = 0, stt = 0, exchange = 0;
+  if (seg === 'EQ_DELIVERY') {
+    brokerage = 0; stt = sellVal * 0.001; exchange = turnover * 0.0000345;
+  } else if (seg === 'EQ_INTRADAY') {
+    brokerage = Math.min(buyVal * 0.0003, 20) + Math.min(sellVal * 0.0003, 20);
+    stt = sellVal * 0.00025; exchange = turnover * 0.0000345;
   } else {
     brokerage = 40;
-    exchange = totalTurnover * 0.000019;
-    sebi = totalTurnover * 0.0000001;
-    stamp = buyTurnover * 0.00002;
+    stt = t.isOption ? sellVal * 0.000125 : sellVal * 0.0001;
+    exchange = turnover * 0.0005;
   }
-
+  const sebi = turnover * 0.0000001;
   const gst = (brokerage + exchange + sebi) * 0.18;
-  const mtf = isStocks ? calcMTFInterest(t) : null;
-  const mtfInterest = mtf ? mtf.interest : 0;
-  const total = brokerage + stt + ctt + exchange + sebi + gst + stamp + mtfInterest;
-
-  return {
-    platform: "AB",
-    brokerage: +brokerage.toFixed(2),
-    stt: +stt.toFixed(2),
-    ctt: +ctt.toFixed(2),
-    exchange: +exchange.toFixed(2),
-    sebi: +sebi.toFixed(2),
-    gst: +gst.toFixed(2),
-    stamp: +stamp.toFixed(2),
-    mtfInterest: +mtfInterest.toFixed(2),
-    total: +total.toFixed(2),
-    totalInr: +total.toFixed(2),
-    currency: "₹",
-    buyTurnover: +buyTurnover.toFixed(2),
-    sellTurnover: +sellTurnover.toFixed(2),
-  };
+  const stamp = buyVal * (seg === 'EQ_DELIVERY' ? 0.00015 : 0.00003);
+  const total = brokerage + stt + exchange + sebi + gst + stamp;
+  return { brokerage, stt, exchange, sebi, gst, stamp, totalInr: total };
 };
 
 const Bar_ = ({ pct, color = C.accent, height = 6 }) => <div style={{ width: "100%", height, background: C.dim, borderRadius: height, overflow: "hidden" }}><div style={{ width: `${Math.min(100, Math.max(0, pct))}%`, height: "100%", background: color, transition: "width 0.4s" }} /></div>;
@@ -374,17 +346,11 @@ export default function ApexTerminal() {
   const [page, setPage] = useState("dashboard");
   const [loaded, setLoaded] = useState(false);
   const [trades, setTrades] = useState([]);
-  const [templates, setTemplates] = useState([]);
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
-  const [preMarket, setPreMarket] = useState({});
   const [reviews, setReviews] = useState({});
-  const [showPreMarket, setShowPreMarket] = useState(false);
-  const [showBrief, setShowBrief] = useState(false);
   const [showReview, setShowReview] = useState(false);
+  const [showWeekly, setShowWeekly] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
-  const [editTrade, setEditTrade] = useState(null);
-  
-  const [closeTrade, setCloseTrade] = useState(null);
   const [hideMode, setHideMode] = useState("numbers"); // "numbers" | "pct" | "hidden"
   const hideCapital = hideMode; // pass string so dAmt pct mode works
   const [isMobile, setIsMobile] = useState(false);
@@ -419,9 +385,6 @@ export default function ApexTerminal() {
       if (_h) try { setHideMode(JSON.parse(_h)); } catch(e) {}
       const _r = localStorage.getItem("nsf_reviews");
       if (_r) try { setReviews(JSON.parse(_r)); } catch(e) {}
-      const _p = localStorage.getItem("nsf_premarket");
-      if (_p) { try { const data = JSON.parse(_p); setPreMarket(data); if (!data[today()]) setShowPreMarket(true); } catch(e) { setShowPreMarket(true); } }
-      else setShowPreMarket(true);
       const _rev = (() => { try { return _r ? JSON.parse(_r) : {}; } catch(e) { return {}; } })();
       const d = new Date();
       if (d.getDate() === 1) {
@@ -430,16 +393,19 @@ export default function ApexTerminal() {
         const todayStr = new Date().toISOString().split("T")[0];
         if (!_rev[lm] && _sett.reviewShownDate !== todayStr) setShowReview(true);
       }
+      // Sunday weekly review nudge — once per week, if not already done
+      if (d.getDay() === 0) {
+        const wk = weekStart();
+        if (!_rev["week_" + wk]) setShowWeekly(true);
+      }
       setLoaded(true);
     })();
   }, []);
 
   const saveTrades = (next) => { setTrades(next); try { localStorage.setItem("nsf_trades", JSON.stringify(next)); } catch (e) {} };
-  const saveTemplates = (next) => { setTemplates(next); try { localStorage.setItem("nsf_templates", JSON.stringify(next)); } catch (e) {} };
   const saveSettings = (next) => { setSettings(next); try { localStorage.setItem("nsf_settings", JSON.stringify(next)); } catch (e) {} };
-  const savePreMarket = (next) => { setPreMarket(next); try { localStorage.setItem("nsf_premarket", JSON.stringify(next)); } catch (e) {} };
   const saveReviews = (next) => { setReviews(next); try { localStorage.setItem("nsf_reviews", JSON.stringify(next)); } catch (e) {} };
-  const toggleHide = () => { const order = ["numbers", "pct", "hidden"]; const next = order[(order.indexOf(hideMode) + 1) % 3]; setHideMode(next); try { localStorage.setItem("nsf_hide", JSON.stringify(next)); } catch (e) {} };
+  const toggleHide = () => { const order = ["numbers", "R", "pct", "hidden"]; const next = order[(order.indexOf(hideMode) + 1) % 4]; setHideMode(next); try { localStorage.setItem("nsf_hide", JSON.stringify(next)); } catch (e) {} };
 
   // ════════════════ METRICS ════════════════
   const metrics = useMemo(() => {
@@ -534,29 +500,36 @@ export default function ApexTerminal() {
 
   // ── Pre-compute all trade metrics once (before any early return) ──
 
-  if (!loaded) return <div style={{ background: "#0a0a0a", color: "#525252", height: "100vh", display: "flex", alignItems: "center", justifyContent: "center", fontFamily: "monospace", fontSize: 13, letterSpacing: 2 }}>NSF</div>;
+  if (!loaded) return <div style={{ background: "#0a0a0a", color: "#525252", height: "100vh", display: "flex", alignItems: "center", justifyContent: "center", fontFamily: "monospace", fontSize: 13, letterSpacing: 2 }}>NSF<span style={{ fontSize: 8, verticalAlign: "super" }}>2</span></div>;
 
   const NAV = [
     { id: "dashboard", label: "Dashboard" },
-    { id: "positions", label: "Positions" },
-    { id: "holdings", label: "Holdings" },
-    { id: "returns", label: "Returns" },
-    { id: "addtrade", label: "Add Trade" },
     { id: "calculator", label: "Calculator" },
-    { id: "journal", label: "Journal" },
-    { id: "rules", label: "Rules" },
+    { id: "trades", label: "Trades" },
+    { id: "import", label: "Import" },
   ];
 
   const inrTotal = settings.inrCapital + metrics.inrPnl;
 
   _cap = metrics.totalCapInr || (settings.inrCapital + settings.usdCapital * settings.fxRate); // update global for dAmt % mode
+  // Average ₹ risked per closed trade — basis for R-mode display
+  (() => {
+    const cl = trades.filter(t => t.status === "Closed" && !t.isPaper);
+    const risks = cl.map(t => {
+      const entry = +t.entry, sl = +t.stopLoss, qty = +t.qty;
+      const mult = +t.multiplier || CONTRACT_MULTIPLIERS[t.market] || 1;
+      if (!entry || !sl || !qty) return null;
+      return Math.abs(entry - sl) * qty * mult * (t.platform === "Exness" ? (settings.fxRate || 100) : 1);
+    }).filter(r => r && r > 0);
+    _avgRiskInr = risks.length ? risks.reduce((a,b) => a+b, 0) / risks.length : 0;
+  })();
   _mtfRate = settings.mtfInterestRate || 8.5;
   _exnessComm = settings.exnessCommission || 7;
   const usdTotal = settings.usdCapital + metrics.usdPnl;
   const combined = inrTotal + usdTotal * settings.fxRate;
 
   const exportData = () => {
-    const data = { trades, settings, reviews, preMarket, exportedAt: new Date().toISOString(), version: 8 };
+    const data = { trades, settings, reviews, exportedAt: new Date().toISOString(), version: 10 };
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a"); a.href = url; a.download = `nsf-backup-${today()}.json`; a.click();
@@ -571,7 +544,6 @@ export default function ApexTerminal() {
         if (data.trades) saveTrades(data.trades);
         if (data.settings) saveSettings(data.settings);
         if (data.reviews) saveReviews(data.reviews);
-        if (data.preMarket) savePreMarket(data.preMarket);
         alert("Imported successfully.");
       } catch { alert("Invalid backup file."); }
     };
@@ -582,12 +554,9 @@ export default function ApexTerminal() {
 
   return (
     <div style={{ background: C.bg, minHeight: "100vh", color: C.text, fontFamily: F_UI, display: "flex", flexDirection: isMobile ? "column" : "row", overflow: isMobile ? "visible" : "hidden" }}>
-      {showPreMarket && <PreMarketModal preMarket={preMarket} savePreMarket={savePreMarket} setShowPreMarket={setShowPreMarket} setShowBrief={setShowBrief} />}
-      {showBrief && <DailyBriefModal metrics={metrics} settings={settings} trades={trades} hideCapital={hideCapital} setShowBrief={setShowBrief} />}
-      {showSettings && <SettingsModal settings={settings} saveSettings={saveSettings} setShowSettings={setShowSettings} exportData={exportData} importData={importData} />}
-      {closeTrade && <CloseTradeModal trade={closeTrade} setCloseTrade={setCloseTrade} trades={trades} saveTrades={saveTrades} hideCapital={hideCapital} />}
-      {showReview && <MonthlyReviewModal trades={trades} settings={settings} reviews={reviews} saveReviews={saveReviews} setShowReview={setShowReview} />}
-      {editTrade && <EditTradeModal trade={editTrade} setEditTrade={setEditTrade} trades={trades} saveTrades={saveTrades} />}
+      {showSettings && <SettingsModal settings={settings} saveSettings={saveSettings} setShowSettings={setShowSettings} exportData={exportData} importData={importData} trades={trades} saveTrades={saveTrades} />}
+      {showReview && <MonthlyReviewModal trades={trades} settings={settings} saveSettings={saveSettings} reviews={reviews} saveReviews={saveReviews} setShowReview={setShowReview} />}
+      {showWeekly && <WeeklyReviewModal trades={trades} settings={settings} reviews={reviews} saveReviews={saveReviews} setShowWeekly={setShowWeekly} />}
       
 
       {/* SIDEBAR (DESKTOP) */}
@@ -597,10 +566,10 @@ export default function ApexTerminal() {
           <div style={{ padding: "20px 20px 18px", borderBottom: `1px solid ${C.border}`, flexShrink: 0 }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
               <div>
-                <div style={{ fontSize: 20, fontWeight: 800, letterSpacing: 3, color: C.text }}>NSF</div>
+                <div style={{ fontSize: 20, fontWeight: 800, letterSpacing: 3, color: C.text }}>NSF<span style={{ fontSize: 12, verticalAlign: "super", color: C.accent }}>2</span></div>
                 <div style={{ fontSize: 9, letterSpacing: 2, color: C.textD, marginTop: 1 }}>NotSoFolio Alpha</div>
               </div>
-              <button onClick={toggleHide} title={hideMode === "numbers" ? "Show %" : hideMode === "pct" ? "Hide" : "Show numbers"} style={{ background: C.surface2, border: `1px solid ${C.border}`, borderRadius: 5, padding: "5px 10px", cursor: "pointer", color: hideMode !== "numbers" ? C.accent : C.textM, fontSize: 11, fontFamily: F_MONO, fontWeight: 600 }}>{hideMode === "numbers" ? "₹" : hideMode === "pct" ? "%" : "•••"}</button>
+              <button onClick={toggleHide} title={hideMode === "numbers" ? "Show in R" : hideMode === "R" ? "Show %" : hideMode === "pct" ? "Hide" : "Show ₹"} style={{ background: C.surface2, border: `1px solid ${C.border}`, borderRadius: 5, padding: "5px 10px", cursor: "pointer", color: hideMode !== "numbers" ? C.accent : C.textM, fontSize: 11, fontFamily: F_MONO, fontWeight: 600 }}>{hideMode === "numbers" ? "₹" : hideMode === "R" ? "R" : hideMode === "pct" ? "%" : "•••"}</button>
             </div>
           </div>
 
@@ -613,9 +582,10 @@ export default function ApexTerminal() {
                 {dAmt(metrics.inrPnl + metrics.usdPnl * (settings.fxRate||100), "₹", hideCapital)} all time
               </div>
             </div>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 6 }}>
               {[
                 { label: "Daily", val: metrics.dayDD, limit: settings.dailyDDLimit || 3 },
+                { label: "Weekly", val: metrics.weekDD, limit: settings.weeklyDDLimit || 6 },
                 { label: "Monthly", val: metrics.monthDD, limit: settings.monthlyDDLimit || 10 },
               ].map(({ label, val, limit }) => (
                 <div key={label} style={{ background: C.surface2, borderRadius: 5, padding: "7px 10px" }}>
@@ -633,10 +603,33 @@ export default function ApexTerminal() {
             )}
           </div>
 
+          {/* DD Bar */}
+          {(() => {
+            const dd = Math.abs(Math.min(0, metrics.dayDD));
+            const limit = settings.dailyDDLimit || 3;
+            const pct = Math.min(100, (dd / limit) * 100);
+            const color = pct > 80 ? C.red : pct > 50 ? C.amber : C.green;
+            return dd > 0 ? (
+              <div style={{ padding: "0 20px 10px" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
+                  <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1 }}>DAILY CIRCUIT</div>
+                  <div style={{ fontSize: 9, color, fontFamily: F_MONO }}>{dd.toFixed(1)}% / {limit}%</div>
+                </div>
+                <div style={{ height: 3, background: C.dim, borderRadius: 2, overflow: "hidden" }}>
+                  <div style={{ width: `${pct}%`, height: "100%", background: color, transition: "width 0.4s" }} />
+                </div>
+              </div>
+            ) : null;
+          })()}
+
           {/* Nav */}
           <div style={{ flex: 1, overflowY: "auto", padding: "10px 0" }}>
             {NAV.map(n => (
-              <button key={n.id} onClick={() => setPage(n.id)} style={{ display: "block", width: "100%", textAlign: "left", padding: "10px 20px", background: page === n.id ? C.surface2 : "transparent", border: "none", borderLeft: page === n.id ? `3px solid ${C.accent}` : "3px solid transparent", color: page === n.id ? C.text : C.textM, fontSize: 13, fontFamily: F_UI, cursor: "pointer", fontWeight: page === n.id ? 600 : 400, transition: "all 0.1s" }}>{n.label}</button>
+              <button key={n.id} onClick={() => setPage(n.id)} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", width: "100%", textAlign: "left", padding: "10px 20px", background: page === n.id ? C.surface2 : "transparent", border: "none", borderLeft: page === n.id ? `3px solid ${C.accent}` : "3px solid transparent", color: page === n.id ? C.text : C.textM, fontSize: 13, fontFamily: F_UI, cursor: "pointer", fontWeight: page === n.id ? 600 : 400, transition: "all 0.1s", boxSizing: "border-box" }}>
+                {n.label}
+                {n.id === "trades" && metrics.openCount > 0 && <span style={{ background: C.accent + "25", color: C.accent, fontSize: 10, fontFamily: F_MONO, fontWeight: 700, padding: "1px 6px", borderRadius: 10 }}>{metrics.openCount}</span>}
+                {n.id === "rules" && metrics.breaches.length > 0 && <span style={{ background: C.red + "25", color: C.red, fontSize: 10, fontFamily: F_MONO, fontWeight: 700, padding: "1px 6px", borderRadius: 10 }}>!</span>}
+              </button>
             ))}
           </div>
 
@@ -668,8 +661,9 @@ export default function ApexTerminal() {
 
           {/* Bottom buttons */}
           <div style={{ padding: "12px 20px", borderTop: `1px solid ${C.border}`, flexShrink: 0, display: "flex", flexDirection: "column", gap: 6 }}>
+            <button onClick={() => setShowWeekly(true)} style={{ background: C.accent+"15", border: `1px solid ${C.accent}40`, color: C.accent, padding: "8px 12px", borderRadius: 5, fontSize: 12, fontWeight: 600, fontFamily: F_UI, cursor: "pointer", textAlign: "left" }}>🗓 Weekly Review</button>
             <button onClick={() => setShowReview(true)} style={{ background: "transparent", border: `1px solid ${C.border}`, color: C.textM, padding: "7px 12px", borderRadius: 5, fontSize: 11, fontFamily: F_UI, cursor: "pointer", textAlign: "left" }}>📋 Monthly Review</button>
-            <button onClick={() => setShowSettings(true)} style={{ background: "transparent", border: `1px solid ${C.border}`, color: C.textM, padding: "7px 12px", borderRadius: 5, fontSize: 11, fontFamily: F_UI, cursor: "pointer", textAlign: "left" }}>⚙ Settings · Export</button>
+            <button onClick={() => setShowSettings(true)} style={{ background: "transparent", border: `1px solid ${C.border}`, color: C.textM, padding: "7px 12px", borderRadius: 5, fontSize: 11, fontFamily: F_UI, cursor: "pointer", textAlign: "left" }}>⚙ Settings</button>
           </div>
         </div>
       )}
@@ -679,12 +673,12 @@ export default function ApexTerminal() {
         <div style={{ background: C.surface, borderBottom: `1px solid ${C.border}`, position: "sticky", top: 0, zIndex: 50 }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "12px 16px" }}>
             <div>
-              <div style={{ fontSize: 15, fontWeight: 700, letterSpacing: 3, color: C.text }}>NSF</div>
-              <div style={{ fontSize: 8, letterSpacing: 2, color: C.textD }}>ALPHA</div>
+              <div style={{ fontSize: 15, fontWeight: 700, letterSpacing: 3, color: C.text }}>NSF<span style={{ fontSize: 9, verticalAlign: "super", color: C.accent }}>2</span></div>
+              <div style={{ fontSize: 8, letterSpacing: 2, color: C.textD }}>NOTSOFOLIO</div>
             </div>
             <div style={{ display: "flex", gap: 6 }}>
-              <button onClick={toggleHide} style={{ background: "transparent", border: `1px solid ${C.border}`, color: C.textM, padding: "6px 10px", borderRadius: 5, cursor: "pointer", display: "flex", alignItems: "center" }}><Eye open={!hideCapital} size={12} /></button>
-              <button onClick={() => setShowReview(true)} style={{ background: "transparent", border: `1px solid ${C.border}`, color: C.textM, padding: "6px 10px", borderRadius: 5, cursor: "pointer", fontSize: 11, fontFamily: F_UI }}>Review</button>
+              <button onClick={toggleHide} style={{ background: "transparent", border: `1px solid ${C.border}`, color: hideMode !== "numbers" ? C.accent : C.textM, padding: "6px 10px", borderRadius: 5, cursor: "pointer", fontSize: 12, fontFamily: F_MONO, fontWeight: 700, minWidth: 30 }}>{hideMode === "numbers" ? "₹" : hideMode === "R" ? "R" : hideMode === "pct" ? "%" : "•••"}</button>
+              <button onClick={() => setShowWeekly(true)} style={{ background: C.accent+"15", border: `1px solid ${C.accent}40`, color: C.accent, padding: "6px 10px", borderRadius: 5, cursor: "pointer", fontSize: 11, fontWeight: 600, fontFamily: F_UI }}>Review</button>
               <button onClick={() => setShowSettings(true)} style={{ background: "transparent", border: `1px solid ${C.border}`, color: C.textM, padding: "6px 10px", borderRadius: 5, cursor: "pointer", fontSize: 11, fontFamily: F_UI }}>⚙</button>
             </div>
           </div>
@@ -704,6 +698,23 @@ export default function ApexTerminal() {
             <div style={{ fontSize: 10, color: C.textD, marginTop: 2, fontFamily: F_MONO }}>{new Date().toLocaleDateString("en-GB", { weekday: isMobile ? "short" : "long", day: "numeric", month: isMobile ? "short" : "long", year: "numeric" })}</div>
           </div>
           <div style={{ display: "flex", gap: 14, alignItems: "center" }}>
+            {(() => {
+              const cs = [...trades].filter(x => x.status === "Closed" && !x.isPaper).sort((a,b) => (a.exitDate||a.date).localeCompare(b.exitDate||b.date));
+              if (cs.length === 0) return null;
+              const last = calcMetrics(cs[cs.length-1]).pnl || 0;
+              let s2 = 0;
+              for (let i = cs.length-1; i >= 0; i--) {
+                const p = calcMetrics(cs[i]).pnl || 0;
+                if ((last > 0 && p > 0) || (last <= 0 && p <= 0)) s2++; else break;
+              }
+              const isWin = last > 0;
+              return (
+                <div style={{ textAlign: "right" }}>
+                  <Label style={{ fontSize: 9 }}>Streak</Label>
+                  <div style={{ fontSize: 13, fontWeight: 700, fontFamily: F_MONO, color: isWin ? C.green : C.red, marginTop: 2 }}>{isWin ? "+" : "-"}{s2} {isWin ? "W" : "L"}</div>
+                </div>
+              );
+            })()}
             <div style={{ textAlign: "right" }}>
               <Label style={{ fontSize: 9 }}>Today P&L</Label>
               <div style={{ fontSize: 13, fontWeight: 600, fontFamily: F_MONO, color: (metrics.todayInrPnl + metrics.todayUsdPnl * settings.fxRate) >= 0 ? C.green : C.red, marginTop: 2 }}>{dAmt(metrics.todayInrPnl + metrics.todayUsdPnl * settings.fxRate, "₹", hideCapital)}</div>
@@ -716,13 +727,9 @@ export default function ApexTerminal() {
         </div>
 
         <div style={{ padding: isMobile ? "16px" : "28px", minHeight: isMobile ? "calc(100vh - 160px)" : "auto" }}>
-          {page === "dashboard" && <Dashboard metrics={metrics} settings={settings} trades={trades} hideCapital={hideCapital} hideMode={hideMode} combined={combined} inrTotal={inrTotal} usdTotal={usdTotal} isMobile={isMobile} />}
-          {page === "positions" && <Positions trades={trades} saveTrades={saveTrades} setEditTrade={setEditTrade} setCloseTrade={setCloseTrade} hideCapital={hideCapital} isMobile={isMobile} metrics={metrics} settings={settings} />}
-          {page === "holdings" && <Holdings settings={settings} saveSettings={saveSettings} setPage={setPage} hideCapital={hideCapital} isMobile={isMobile} />}
-          {page === "addtrade" && <AddTrade trades={trades} saveTrades={saveTrades} settings={settings} setPage={setPage} hideCapital={hideCapital} isMobile={isMobile} recommendedRisk={metrics.recommendedRisk} templates={templates} saveTemplates={saveTemplates} />}
-          {page === "journal" && <Journal trades={trades} saveTrades={saveTrades} hideCapital={hideCapital} isMobile={isMobile} />}
-          {page === "returns" && <Returns trades={trades} settings={settings} hideCapital={hideCapital} isMobile={isMobile} />}
-          {page === "rules" && <Rules metrics={metrics} settings={settings} />}
+          {page === "dashboard" && <Dashboard metrics={metrics} settings={settings} trades={trades} hideCapital={hideCapital} hideMode={hideMode} combined={combined} inrTotal={inrTotal} usdTotal={usdTotal} isMobile={isMobile} setPage={setPage} setShowSettings={setShowSettings} />}
+          {page === "trades" && <Journal trades={trades} saveTrades={saveTrades} settings={settings} hideCapital={hideCapital} isMobile={isMobile} />}
+          {page === "import" && <Import trades={trades} saveTrades={saveTrades} setPage={setPage} settings={settings} />}
           {page === "calculator" && <Calculator settings={settings} trades={trades} saveTrades={saveTrades} setPage={setPage} hideCapital={hideCapital} isMobile={isMobile} recommendedRisk={metrics.recommendedRisk} />}
         </div>
       </div>
@@ -731,150 +738,27 @@ export default function ApexTerminal() {
 }
 
 // ════════════════ PRE-MARKET MODAL ════════════════
-function PreMarketModal({ preMarket, savePreMarket, setShowPreMarket, setShowBrief }) {
-  const t = today();
-  const [s, setS] = useState(preMarket[t] || PRE_MARKET_CHECKLIST.reduce((a, c) => ({ ...a, [c.key]: false }), {}));
-  const allDone = PRE_MARKET_CHECKLIST.every(c => s[c.key]);
-  const submit = () => {
-    savePreMarket({ ...preMarket, [t]: s });
-    setShowPreMarket(false);
-    setShowBrief(true);
-  };
-
-  return (
-    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.85)", zIndex: 100, display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
-      <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: 28, maxWidth: 520, width: "100%", maxHeight: "90vh", overflow: "auto" }}>
-        <div style={{ fontSize: 11, letterSpacing: 3, color: C.accent, textTransform: "uppercase", marginBottom: 6 }}>Pre-Market · Step 1 of 2</div>
-        <div style={{ fontSize: 18, fontWeight: 600, color: C.text, marginBottom: 6 }}>Ready to trade?</div>
-        <div style={{ fontSize: 12, color: C.textM, marginBottom: 22, lineHeight: 1.6 }}>30 seconds. Done once daily.</div>
-        {PRE_MARKET_CHECKLIST.map(c => (
-          <div key={c.key} onClick={() => setS({ ...s, [c.key]: !s[c.key] })} style={{ display: "flex", alignItems: "center", padding: "11px 0", borderTop: `1px solid ${C.border}`, cursor: "pointer" }}>
-            <div style={{ width: 18, height: 18, border: `1.5px solid ${s[c.key] ? C.accent : C.borderH}`, background: s[c.key] ? C.accent : "transparent", borderRadius: 3, marginRight: 14, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>{s[c.key] && <span style={{ color: C.bg, fontSize: 12, fontWeight: 700 }}>✓</span>}</div>
-            <span style={{ fontSize: 13, color: s[c.key] ? C.text : C.textM }}>{c.label}</span>
-          </div>
-        ))}
-        <div style={{ display: "flex", gap: 8, marginTop: 22 }}>
-          <Btn variant="ghost" onClick={() => setShowPreMarket(false)} size="lg" style={{ flex: 1 }}>Skip</Btn>
-          <Btn variant="primary" onClick={submit} size="lg" disabled={!allDone} style={{ flex: 2 }}>{allDone ? "Continue →" : `${PRE_MARKET_CHECKLIST.filter(c => s[c.key]).length}/${PRE_MARKET_CHECKLIST.length}`}</Btn>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 // ════════════════ DAILY BRIEF MODAL ════════════════
-function DailyBriefModal({ metrics, settings, trades, hideCapital, setShowBrief }) {
-  const dailyHeadroom = 3 + metrics.dayDD; // how much % left before 3% daily limit
-  const weeklyHeadroom = 5 + metrics.weekDD;
-  const monthlyHeadroom = 10 + metrics.monthDD;
-  const open = trades.filter(t => t.status === "Open");
-  const lastJournal = trades.filter(t => t.notes && t.notes.length > 0).sort((a, b) => (b.date || "").localeCompare(a.date || ""))[0];
-
-  return (
-    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.85)", zIndex: 100, display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
-      <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: 28, maxWidth: 600, width: "100%", maxHeight: "90vh", overflow: "auto" }}>
-        <div style={{ fontSize: 11, letterSpacing: 3, color: C.accent, textTransform: "uppercase", marginBottom: 6 }}>Daily Brief · Step 2 of 2</div>
-        <div style={{ fontSize: 18, fontWeight: 600, color: C.text, marginBottom: 20 }}>Today's setup</div>
-
-        {/* Headroom */}
-        <Label>Circuit Headroom</Label>
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8, marginTop: 8, marginBottom: 18 }}>
-          <div style={{ background: C.surface2, borderRadius: 5, padding: 10 }}>
-            <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1.5 }}>DAILY</div>
-            <div style={{ fontSize: 16, color: dailyHeadroom > 2 ? C.green : dailyHeadroom > 1 ? C.amber : C.red, fontFamily: F_MONO, fontWeight: 600, marginTop: 4 }}>{dailyHeadroom.toFixed(1)}%</div>
-            <div style={{ fontSize: 9, color: C.textD, marginTop: 2 }}>left of -3%</div>
-          </div>
-          <div style={{ background: C.surface2, borderRadius: 5, padding: 10 }}>
-            <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1.5 }}>WEEKLY</div>
-            <div style={{ fontSize: 16, color: weeklyHeadroom > 3 ? C.green : weeklyHeadroom > 1.5 ? C.amber : C.red, fontFamily: F_MONO, fontWeight: 600, marginTop: 4 }}>{weeklyHeadroom.toFixed(1)}%</div>
-            <div style={{ fontSize: 9, color: C.textD, marginTop: 2 }}>left of -5%</div>
-          </div>
-          <div style={{ background: C.surface2, borderRadius: 5, padding: 10 }}>
-            <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1.5 }}>MONTHLY</div>
-            <div style={{ fontSize: 16, color: monthlyHeadroom > 6 ? C.green : monthlyHeadroom > 3 ? C.amber : C.red, fontFamily: F_MONO, fontWeight: 600, marginTop: 4 }}>{monthlyHeadroom.toFixed(1)}%</div>
-            <div style={{ fontSize: 9, color: C.textD, marginTop: 2 }}>left of -10%</div>
-          </div>
-        </div>
-
-        {/* Recommended risk */}
-        <div style={{ background: metrics.recommendedRisk < 1 ? C.amber + "10" : C.green + "10", border: `1px solid ${metrics.recommendedRisk < 1 ? C.amber : C.green}30`, borderRadius: 5, padding: 12, marginBottom: 18 }}>
-          <div style={{ fontSize: 10, letterSpacing: 1.5, color: metrics.recommendedRisk < 1 ? C.amber : C.green, marginBottom: 4 }}>RECOMMENDED RISK TODAY</div>
-          <div style={{ fontSize: 22, color: metrics.recommendedRisk < 1 ? C.amber : C.green, fontFamily: F_MONO, fontWeight: 600 }}>{metrics.recommendedRisk}% per trade</div>
-          {metrics.recommendedRisk < 1 && <div style={{ fontSize: 11, color: C.textM, marginTop: 4 }}>Drawdown active — reduce size until recovered</div>}
-        </div>
-
-        {/* Open positions */}
-        {open.length > 0 && (
-          <div style={{ marginBottom: 18 }}>
-            <Label>Open Positions ({open.length}/5)</Label>
-            <div style={{ marginTop: 8 }}>
-              {open.map(t => {
-                const m = calcMetrics(t);
-                const cur = t.platform === "AB" ? "₹" : "$";
-                return (
-                  <div key={t.id} style={{ display: "flex", justifyContent: "space-between", padding: "8px 10px", background: C.surface2, borderRadius: 4, marginBottom: 4 }}>
-                    <div>
-                      <div style={{ fontSize: 12, color: C.text }}>{t.market} · {t.direction === "Long" ? "L" : "S"}</div>
-                      <div style={{ fontSize: 10, color: C.textD, fontFamily: F_MONO }}>Entry {t.entry} · SL {t.stopLoss}</div>
-                    </div>
-                    <div style={{ fontSize: 11, color: C.textM, fontFamily: F_MONO, textAlign: "right" }}>
-                      <div>Risk {dAmt(m.riskAmt, cur, hideCapital)}</div>
-                      <div style={{ color: m.rr >= 3 ? C.green : C.amber, fontSize: 10 }}>1:{(+m.rr).toFixed(1)}</div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {/* Last journal lesson */}
-        {lastJournal && (
-          <div style={{ marginBottom: 18 }}>
-            <Label>Last Journal Entry</Label>
-            <div style={{ marginTop: 8, padding: 12, background: C.surface2, borderRadius: 5, borderLeft: `2px solid ${C.accent}` }}>
-              <div style={{ fontSize: 10, color: C.textD, fontFamily: F_MONO, marginBottom: 6 }}>{lastJournal.date} · {lastJournal.market}</div>
-              <div style={{ fontSize: 12, color: C.textM, lineHeight: 1.6, fontStyle: "italic" }}>"{lastJournal.notes.slice(0, 220)}{lastJournal.notes.length > 220 ? "..." : ""}"</div>
-            </div>
-          </div>
-        )}
-
-        <Btn variant="primary" onClick={() => setShowBrief(false)} size="lg" style={{ width: "100%" }}>Start Trading</Btn>
-      </div>
-    </div>
-  );
-}
-
 // ════════════════ SETTINGS MODAL ════════════════
-function SettingsModal({ settings, saveSettings, setShowSettings, exportData, importData }) {
+function SettingsModal({ settings, saveSettings, setShowSettings, exportData, importData, trades, saveTrades }) {
   const [s, setS] = useState(settings);
   const importRef = useRef();
   return (
     <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.88)", zIndex: 100, display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
       <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: 24, maxWidth: 560, width: "100%", maxHeight: "90vh", overflow: "auto" }}>
-        <div style={{ fontSize: 11, letterSpacing: 3, color: C.accent, textTransform: "uppercase", marginBottom: 18 }}>Settings</div>
-        <div style={{ marginBottom: 14 }}><Label style={{ marginBottom: 6 }}>Total Capital (₹)</Label><Input type="number" value={s.totalCapital || 12000000} onChange={e => setS({ ...s, totalCapital: +e.target.value })} /></div>
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 14 }}>
-          <div><Label style={{ marginBottom: 6 }}>AB Capital (₹)</Label><Input type="number" value={s.inrCapital || 8500000} onChange={e => setS({ ...s, inrCapital: +e.target.value })} /></div>
-          <div><Label style={{ marginBottom: 6 }}>Exness Capital ($)</Label><Input type="number" value={s.usdCapital || 35000} onChange={e => setS({ ...s, usdCapital: +e.target.value })} /></div>
-        </div>
-        <div style={{ marginBottom: 14 }}><Label style={{ marginBottom: 6 }}>USD/INR Rate</Label><Input type="number" value={s.fxRate || 100} onChange={e => setS({ ...s, fxRate: +e.target.value })} /></div>
-        <div style={{ marginBottom: 14 }}><Label style={{ marginBottom: 6 }}>Net Pledge Margin (₹) — after haircut</Label><Input type="number" value={s.pledgeMargin || ""} onChange={e => setS({ ...s, pledgeMargin: +e.target.value })} placeholder="Usable margin amount" />{s.pledgeMargin > 0 && <div style={{ fontSize: 11, color: C.green, fontFamily: F_MONO, marginTop: 6 }}>₹{(+s.pledgeMargin).toLocaleString("en-IN")} usable</div>}</div>
-        <div style={{ marginTop: 14, paddingTop: 14, borderTop: `1px solid ${C.border}` }}>
-          <Label style={{ marginBottom: 10 }}>AB Sub-Buckets (₹)</Label>
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-            <div><Label style={{ marginBottom: 5, fontSize: 9 }}>Stocks Target</Label><Input type="number" value={s.abStocks || 6500000} onChange={e => setS({ ...s, abStocks: +e.target.value })} /></div>
-            <div><Label style={{ marginBottom: 5, fontSize: 9 }}>Trading Capital</Label><Input type="number" value={s.abTrading || 1200000} onChange={e => setS({ ...s, abTrading: +e.target.value })} /></div>
-            <div><Label style={{ marginBottom: 5, fontSize: 9 }}>Dry Powder</Label><Input type="number" value={s.abDryPowder || 800000} onChange={e => setS({ ...s, abDryPowder: +e.target.value })} /></div>
-            <div><Label style={{ marginBottom: 5, fontSize: 9 }}>Dry Powder Used</Label><Input type="number" value={s.dryPowderUsed || 0} onChange={e => setS({ ...s, dryPowderUsed: +e.target.value })} /></div>
+        <div style={{ fontSize: 11, letterSpacing: 3, color: C.accent, textTransform: "uppercase", marginBottom: 4 }}>Settings</div>
+        <div style={{ fontSize: 9, color: C.textD, fontFamily: F_MONO, letterSpacing: 1.5, marginBottom: 18 }}>NSF² · v11</div>
+
+        <Label style={{ marginBottom: 10 }}>Capital</Label>
+        <div style={{ marginBottom: 14 }}><Label style={{ marginBottom: 6, fontSize: 9 }}>Total Capital (₹)</Label><Input type="number" value={s.totalCapital || ""} onChange={e => setS({ ...s, totalCapital: +e.target.value, inrCapital: +e.target.value, usdCapital: 0 })} placeholder="e.g. 1200000" /></div>
+
+        <div style={{ marginTop: 18, paddingTop: 18, borderTop: `1px solid ${C.border}` }}>
+          <Label style={{ marginBottom: 10 }}>Risk Per Trade</Label>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 4 }}>
+            <div><Label style={{ marginBottom: 6, fontSize: 9 }}>Default Risk (%)</Label><Input type="number" value={s.defaultRiskPct ?? 1} onChange={e => setS({ ...s, defaultRiskPct: +e.target.value })} placeholder="e.g. 1" /></div>
+            <div><Label style={{ marginBottom: 6, fontSize: 9 }}>Max Risk (%)</Label><Input type="number" value={s.maxRiskPct ?? 2.5} onChange={e => setS({ ...s, maxRiskPct: +e.target.value })} placeholder="e.g. 2.5" /></div>
           </div>
-        </div>
-        <div style={{ marginTop: 14, paddingTop: 14, borderTop: `1px solid ${C.border}` }}>
-          <Label style={{ marginBottom: 10 }}>Stocks Split (₹)</Label>
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-            <div><Label style={{ marginBottom: 5, fontSize: 9 }}>Pledged Value</Label><Input type="number" value={s.stocksPledged || 4500000} onChange={e => setS({ ...s, stocksPledged: +e.target.value })} /></div>
-            <div><Label style={{ marginBottom: 5, fontSize: 9 }}>Unpledged Value</Label><Input type="number" value={s.stocksUnpledged || 2000000} onChange={e => setS({ ...s, stocksUnpledged: +e.target.value })} /></div>
-          </div>
+          <div style={{ fontSize: 10, color: C.textD, lineHeight: 1.5 }}>Used by the Calculator to size positions and flag over-risk trades.</div>
         </div>
         <div style={{ marginTop: 20, paddingTop: 20, borderTop: `1px solid ${C.border}` }}>
           <Label style={{ marginBottom: 12 }}>Data Backup</Label>
@@ -894,7 +778,7 @@ function SettingsModal({ settings, saveSettings, setShowSettings, exportData, im
   );
 }
 
-function MonthlyReviewModal({ trades, settings, reviews, saveReviews, setShowReview }) {
+function MonthlyReviewModal({ trades, settings, saveSettings, reviews, saveReviews, setShowReview }) {
   const d = new Date(); d.setDate(0);
   const month = d.toISOString().slice(0, 7);
   const monthName = d.toLocaleDateString("en-GB", { month: "long", year: "numeric" });
@@ -942,724 +826,617 @@ function MonthlyReviewModal({ trades, settings, reviews, saveReviews, setShowRev
   );
 }
 
-// ════════════════ HOLDINGS ════════════════
-function Holdings({ settings, saveSettings, setPage, hideCapital, isMobile }) {
-  const [holdings, setHoldings] = useState(settings.holdings || []);
-  const [form, setForm] = useState({ name: "", qty: "", avgPrice: "", cmp: "", pledged: false });
-  const [editId, setEditId] = useState(null);
 
-  const save = (list) => {
-    setHoldings(list);
-    saveSettings({ ...settings, holdings: list });
-  };
+function WeeklyReviewModal({ trades, settings, reviews, saveReviews, setShowWeekly }) {
+  const ws = weekStart();
+  const wsDate = new Date(ws + "T00:00:00");
+  const weDate = new Date(wsDate); weDate.setDate(weDate.getDate() + 6);
+  const label = `${wsDate.toLocaleDateString("en-GB",{day:"numeric",month:"short"})} – ${weDate.toLocaleDateString("en-GB",{day:"numeric",month:"short"})}`;
+  const key = "week_" + ws;
+  const ex = reviews[key] || {};
+  const [form, setForm] = useState({ best: ex.best || "", worst: ex.worst || "", mistake: ex.mistake || "", enforce: ex.enforce || "", notes: ex.notes || "" });
 
-  const addOrUpdate = () => {
-    if (!form.name || !form.qty) return;
-    if (editId) {
-      save(holdings.map(h => h.id === editId ? { ...form, id: editId } : h));
-      setEditId(null);
-    } else {
-      save([...holdings, { ...form, id: "h_" + Date.now() }]);
-    }
-    setForm({ name: "", qty: "", avgPrice: "", cmp: "", pledged: false });
-  };
+  const closed = trades.filter(t => t.status === "Closed" && !t.isPaper && (t.exitDate || t.date) >= ws);
+  const getNet = t => { const m = calcMetrics(t); const p = t.platform === "AB" ? (m.pnl||0) : (m.pnl||0)*settings.fxRate; return p - (calcCharges(t)?.totalInr||0); };
+  const totalCapInr = settings.inrCapital + settings.usdCapital * settings.fxRate;
+  const pnl = closed.reduce((a,t)=>a+getNet(t),0);
+  const wins = closed.filter(t => getNet(t) > 0);
+  const winRate = closed.length ? (wins.length/closed.length*100) : 0;
+  const returnPct = totalCapInr > 0 ? (pnl/totalCapInr*100) : 0;
+  const avgRR = closed.length ? closed.reduce((a,t)=>a+calcMetrics(t).rr,0)/closed.length : 0;
 
-  const remove = (id) => save(holdings.filter(h => h.id !== id));
-  const startEdit = (h) => { setForm({ name: h.name, qty: h.qty, avgPrice: h.avgPrice, cmp: h.cmp || "", pledged: h.pledged || false }); setEditId(h.id); };
-  const updateCMP = (id, val) => save(holdings.map(h => h.id === id ? { ...h, cmp: val } : h));
-  const togglePledge = (id) => save(holdings.map(h => h.id === id ? { ...h, pledged: !h.pledged } : h));
+  // Auto-surface behaviour-flag patterns this week
+  const flagCounts = {};
+  closed.forEach(t => activeFlagsOf(t).forEach(f => { const base = f.split(" (")[0]; flagCounts[base] = (flagCounts[base]||0)+1; }));
+  // Over-default-risk trades not graded A (discipline leak)
+  const wTotalCap = (settings.totalCapital || settings.inrCapital || 0) + (settings.usdCapital || 0) * (settings.fxRate || 100);
+  const wDefRisk = settings.defaultRiskPct ?? 1;
+  const overRiskCount = closed.filter(t => {
+    const entry = +t.entry, sl = +t.stopLoss, qty = +t.qty;
+    const mult = +t.multiplier || CONTRACT_MULTIPLIERS[t.market] || 1;
+    if (!entry || !sl || !qty || wTotalCap <= 0) return false;
+    const riskInr = Math.abs(entry - sl) * qty * mult * (t.platform === "Exness" ? (settings.fxRate || 100) : 1);
+    return (riskInr / wTotalCap) * 100 > wDefRisk + 0.05 && t.grade !== "A";
+  }).length;
+  if (overRiskCount > 0) flagCounts["Over default risk (not A-setup)"] = overRiskCount;
+  const topFlags = Object.entries(flagCounts).sort((a,b)=>b[1]-a[1]).slice(0,4);
 
-  const totalValue = holdings.reduce((a, h) => a + (+h.qty * (+h.cmp || +h.avgPrice)), 0);
-  const totalPnl = holdings.reduce((a, h) => a + ((+h.cmp || +h.avgPrice) - +h.avgPrice) * +h.qty, 0);
-  const pledgedValue = holdings.filter(h => h.pledged).reduce((a, h) => a + (+h.qty * (+h.cmp || +h.avgPrice)), 0);
-  const g2 = isMobile ? "1fr" : "1fr 1fr";
+  // Best / worst trade
+  const sorted = [...closed].sort((a,b)=>getNet(b)-getNet(a));
+  const bestT = sorted[0], worstT = sorted[sorted.length-1];
+  const tName = t => t ? `${t.stockName||t.market} ${getNet(t)>=0?"+":""}₹${Math.round(getNet(t)).toLocaleString("en-IN")}` : "—";
 
-  return (
-    <div>
-      {/* Summary bar */}
-      <div style={{ display: "grid", gridTemplateColumns: isMobile ? "repeat(2,1fr)" : "repeat(4,1fr)", gap: 12, marginBottom: 16 }}>
-        <Stat label="Portfolio Value" value={dAmt(totalValue, "₹", hideCapital)} sub={`${holdings.length} stocks`} />
-        <Stat label="Unrealized P&L" value={dAmt(totalPnl, "₹", hideCapital)} color={totalPnl >= 0 ? C.green : C.red} sub={totalValue > 0 ? `${((totalPnl/totalValue)*100).toFixed(1)}%` : ""} />
-        <Stat label="Pledged Value" value={dAmt(pledgedValue, "₹", hideCapital)} sub={`${holdings.filter(h=>h.pledged).length} stocks pledged`} color={C.amber} />
-        <Stat label="Net Margin" value={dAmt(settings.pledgeMargin || 0, "₹", hideCapital)} sub="From settings" color={C.green} />
-      </div>
-
-      {/* Add / Edit form */}
-      <Card style={{ marginBottom: 16 }}>
-        <Label style={{ marginBottom: 14 }}>{editId ? "Edit Holding" : "Add Holding"}</Label>
-        <div style={{ display: "grid", gridTemplateColumns: g2, gap: 10, marginBottom: 10 }}>
-          <div><Label style={{ marginBottom: 5 }}>Stock Name</Label><Input value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} placeholder="e.g. HDFC Bank" /></div>
-          <div><Label style={{ marginBottom: 5 }}>Quantity (shares)</Label><Input type="number" value={form.qty} onChange={e => setForm({ ...form, qty: e.target.value })} placeholder="0" /></div>
-          <div><Label style={{ marginBottom: 5 }}>Avg Buy Price (₹)</Label><Input type="number" value={form.avgPrice} onChange={e => setForm({ ...form, avgPrice: e.target.value })} placeholder="0.00" /></div>
-          <div><Label style={{ marginBottom: 5 }}>Current Price (₹)</Label><Input type="number" value={form.cmp} onChange={e => setForm({ ...form, cmp: e.target.value })} placeholder="0.00" /></div>
-        </div>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-          <div onClick={() => setForm({ ...form, pledged: !form.pledged })} style={{ display: "flex", alignItems: "center", cursor: "pointer", gap: 8 }}>
-            <div style={{ width: 16, height: 16, border: `1.5px solid ${form.pledged ? C.amber : C.borderH}`, background: form.pledged ? C.amber + "30" : "transparent", borderRadius: 3, display: "flex", alignItems: "center", justifyContent: "center" }}>{form.pledged && <span style={{ color: C.amber, fontSize: 11, fontWeight: 700 }}>✓</span>}</div>
-            <span style={{ fontSize: 12, color: form.pledged ? C.amber : C.textM }}>Pledged for margin</span>
-          </div>
-          <div style={{ display: "flex", gap: 8 }}>
-            {editId && <Btn variant="ghost" onClick={() => { setEditId(null); setForm({ name: "", qty: "", avgPrice: "", cmp: "", pledged: false }); }} size="md">Cancel</Btn>}
-            <Btn variant="primary" onClick={addOrUpdate} size="md" disabled={!form.name || !form.qty}>{editId ? "Save Changes" : "+ Add Stock"}</Btn>
-          </div>
-        </div>
-      </Card>
-
-      {/* Holdings list */}
-      {holdings.length === 0 ? (
-        <Card><div style={{ padding: 40, textAlign: "center", color: C.textD, fontSize: 13 }}>No holdings yet — add your first stock above</div></Card>
-      ) : (
-        <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-          {holdings.map(h => {
-            const cmp = +h.cmp || +h.avgPrice;
-            const pnl = (cmp - +h.avgPrice) * +h.qty;
-            const pnlPct = +h.avgPrice > 0 ? ((cmp - +h.avgPrice) / +h.avgPrice) * 100 : 0;
-            const value = cmp * +h.qty;
-            return (
-              <Card key={h.id} padding={14}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 10 }}>
-                  <div>
-                    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                      <div style={{ fontSize: 15, fontWeight: 600, color: C.text }}>{h.name}</div>
-                      {h.pledged && <span style={{ fontSize: 9, padding: "2px 7px", background: C.amber + "20", color: C.amber, borderRadius: 3, fontWeight: 600, letterSpacing: 1 }}>PLEDGED</span>}
-                    </div>
-                    <div style={{ fontSize: 11, color: C.textD, fontFamily: F_MONO, marginTop: 2 }}>{h.qty} shares · Avg ₹{h.avgPrice}</div>
-                  </div>
-                  <div style={{ textAlign: "right" }}>
-                    <div style={{ fontSize: 16, color: pnl >= 0 ? C.green : C.red, fontFamily: F_MONO, fontWeight: 600 }}>{dAmt(pnl, "₹", hideCapital)}</div>
-                    <div style={{ fontSize: 11, color: pnl >= 0 ? C.green : C.red, fontFamily: F_MONO }}>{pnlPct >= 0 ? "+" : ""}{pnlPct.toFixed(1)}%</div>
-                  </div>
-                </div>
-
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8, marginBottom: 12 }}>
-                  <div style={{ background: C.surface2, borderRadius: 4, padding: "7px 10px" }}>
-                    <div style={{ fontSize: 9, color: C.textD }}>AVG PRICE</div>
-                    <div style={{ fontSize: 13, color: C.text, fontFamily: F_MONO }}>₹{h.avgPrice}</div>
-                  </div>
-                  <div style={{ background: C.surface2, borderRadius: 4, padding: "7px 10px" }}>
-                    <div style={{ fontSize: 9, color: C.textD }}>CMP</div>
-                    <input type="number" value={h.cmp || ""} onChange={e => updateCMP(h.id, e.target.value)} placeholder="Update" style={{ background: "transparent", border: "none", color: C.text, fontSize: 13, fontFamily: F_MONO, width: "100%", outline: "none", padding: 0, marginTop: 2 }} />
-                  </div>
-                  <div style={{ background: C.surface2, borderRadius: 4, padding: "7px 10px" }}>
-                    <div style={{ fontSize: 9, color: C.textD }}>VALUE</div>
-                    <div style={{ fontSize: 13, color: C.text, fontFamily: F_MONO }}>{dAmt(value, "₹", hideCapital)}</div>
-                  </div>
-                </div>
-
-                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-                  <Btn variant="primary" onClick={() => setPage("addtrade")} size="sm">+ Add Trade</Btn>
-                  <Btn onClick={() => togglePledge(h.id)} size="sm" style={{ color: h.pledged ? C.amber : C.textM, borderColor: h.pledged ? C.amber + "60" : C.border }}>{h.pledged ? "✓ Pledged" : "Mark Pledged"}</Btn>
-                  <Btn onClick={() => startEdit(h)} size="sm">Edit</Btn>
-                  <Btn variant="danger" onClick={() => remove(h.id)} size="sm">×</Btn>
-                </div>
-              </Card>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Bottom CTA if no holdings but want to add trade anyway */}
-      <div style={{ marginTop: 16, padding: 14, background: C.surface2, borderRadius: 6, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-        <span style={{ fontSize: 12, color: C.textM }}>Trading a market not in your holdings?</span>
-        <Btn variant="primary" onClick={() => setPage("addtrade")} size="sm">Add Trade Directly</Btn>
-      </div>
-    </div>
-  );
-}
-
-function CloseTradeModal({ trade, setCloseTrade, trades, saveTrades, hideCapital }) {
-  const [closeType, setCloseType] = useState("");
-  const [customPrice, setCustomPrice] = useState(trade.cmp || "");
-  const [exitDate, setExitDate] = useState(today());
-  const cur = trade.platform === "AB" ? "₹" : "$";
-  const isLong = trade.direction === "Long";
-  const slPrice = trade.currentSL || trade.stopLoss;
-  const targetPrice = trade.target;
-  const finalExit = closeType === "sl" ? slPrice : closeType === "target" ? targetPrice : customPrice;
-  const m = calcMetrics({ ...trade, exitPrice: finalExit, status: "Closed" });
-  const stopDist = Math.abs(+trade.entry - +(trade.stopLoss || 0));
-  const achievedR = finalExit && stopDist > 0
-    ? +(( isLong ? +finalExit - +trade.entry : +trade.entry - +finalExit ) / stopDist).toFixed(1)
-    : null;
-
-  const OPTIONS = [
-    { id: "sl", label: "Hit Stop Loss", price: slPrice, color: C.red, sub: `SL at ${slPrice}` },
-    { id: "target", label: "Hit Target", price: targetPrice, color: C.green, sub: targetPrice ? `Target at ${targetPrice}` : "No target set", disabled: !targetPrice },
-    { id: "custom", label: "Custom Exit", price: customPrice, color: C.accent, sub: trade.isOption ? "Enter net premium received" : "Enter price manually" },
+  const QUESTIONS = [
+    { key: "best", label: "Best trade this week — why did it work?", placeholder: bestT ? `e.g. ${tName(bestT)}` : "What went right?" },
+    { key: "worst", label: "Worst trade — what went wrong?", placeholder: worstT ? `e.g. ${tName(worstT)}` : "What hurt the most?" },
+    { key: "mistake", label: "Biggest repeated mistake", placeholder: topFlags[0] ? `Detected: "${topFlags[0][0]}" ${topFlags[0][1]}x` : "What pattern showed up?" },
+    { key: "enforce", label: "One rule to enforce next week", placeholder: "One concrete change, not a list" },
+    { key: "notes", label: "Anything else", placeholder: "Other observations" },
   ];
 
-  const doClose = () => {
-    if (!finalExit) return;
-    const exitReason = closeType === "sl" ? "Hit stop loss" : closeType === "target" ? "Hit target" : "Custom exit";
-    saveTrades(trades.map(t => t.id === trade.id ? { ...t, status: "Closed", exitPrice: finalExit, exitDate, exitReason } : t));
-    setCloseTrade(null);
-  };
-
   return (
     <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.88)", zIndex: 100, display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
-      <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 10, padding: 24, maxWidth: 420, width: "100%", maxHeight: "90vh", overflow: "auto" }}>
-        <div style={{ fontSize: 11, letterSpacing: 3, color: C.accent, textTransform: "uppercase", marginBottom: 4 }}>Close Trade</div>
-        <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 4 }}>{trade.stockName ? `${trade.stockName} Fut` : trade.market} · {trade.direction}</div>
-        <div style={{ fontSize: 11, color: C.textD, fontFamily: F_MONO, marginBottom: 20 }}>Entry {trade.entry} · SL {slPrice}{targetPrice ? ` · Target ${targetPrice}` : ""}</div>
-        <Label style={{ marginBottom: 10 }}>How did it close?</Label>
-        <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 18 }}>
-          {OPTIONS.map(opt => (
-            <div key={opt.id} onClick={() => !opt.disabled && setCloseType(opt.id)} style={{ display: "flex", alignItems: "center", gap: 12, padding: "12px 14px", background: closeType === opt.id ? opt.color + "12" : C.surface2, border: `1px solid ${closeType === opt.id ? opt.color + "50" : C.border}`, borderRadius: 6, cursor: opt.disabled ? "not-allowed" : "pointer", opacity: opt.disabled ? 0.5 : 1 }}>
-              <div style={{ width: 12, height: 12, borderRadius: "50%", border: `2px solid ${closeType === opt.id ? opt.color : C.borderH}`, background: closeType === opt.id ? opt.color : "transparent", flexShrink: 0 }} />
-              <div style={{ flex: 1 }}>
-                <div style={{ fontSize: 13, color: closeType === opt.id ? C.text : C.textM, fontWeight: 600 }}>{opt.label}</div>
-                <div style={{ fontSize: 11, color: C.textD, marginTop: 1 }}>{opt.sub}</div>
-              </div>
-              {opt.price && closeType === opt.id && opt.id !== "custom" && (
-                <div style={{ fontSize: 15, color: opt.color, fontFamily: F_MONO, fontWeight: 700 }}>{opt.price}</div>
-              )}
+      <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: 28, maxWidth: 600, width: "100%", maxHeight: "90vh", overflow: "auto" }}>
+        <div style={{ fontSize: 11, letterSpacing: 3, color: C.accent, textTransform: "uppercase", marginBottom: 6 }}>Weekly Review</div>
+        <div style={{ fontSize: 18, fontWeight: 600, marginBottom: 20 }}>{label}</div>
+
+        {closed.length === 0 ? (
+          <div style={{ textAlign: "center", color: C.textD, padding: "30px 0", fontSize: 13 }}>No closed trades this week yet. Import your week first.</div>
+        ) : (
+          <>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 16 }}>
+              {[["Net P&L", `${pnl>=0?"+":""}₹${Math.round(Math.abs(pnl)).toLocaleString("en-IN")}`, pnl>=0?C.green:C.red],
+                ["Trades / Win", `${closed.length} · ${winRate.toFixed(0)}%`, C.text],
+                ["Avg R:R", `1:${avgRR.toFixed(1)}`, avgRR>=3?C.green:C.amber],
+                ["Adherence", closed.length ? `${(closed.filter(t=>activeFlagsOf(t).length===0).length/closed.length*100).toFixed(0)}%` : "—", (closed.length && closed.filter(t=>activeFlagsOf(t).length===0).length/closed.length>=0.8)?C.green:C.amber]].map(([l,v,col]) => (
+                <div key={l} style={{ background: C.surface2, borderRadius: 5, padding: 12 }}><Label>{l}</Label><div style={{ fontSize: 18, color: col, fontFamily: F_MONO, fontWeight: 600, marginTop: 4 }}>{v}</div></div>
+              ))}
             </div>
-          ))}
-        </div>
-        {closeType === "custom" && (
-          <div style={{ marginBottom: 14 }}>
-            <Label style={{ marginBottom: 6 }}>Exit Price</Label>
-            <Input type="number" value={customPrice} onChange={e => setCustomPrice(e.target.value)} placeholder="Your exit price" />
-          </div>
-        )}
-        <div style={{ marginBottom: 16 }}>
-          <Label style={{ marginBottom: 6 }}>Exit Date</Label>
-          <Input type="date" value={exitDate} onChange={e => setExitDate(e.target.value)} />
-        </div>
-        {finalExit && closeType && (
-          <div style={{ background: (m.pnl || 0) >= 0 ? C.green + "15" : C.red + "15", border: `1px solid ${(m.pnl || 0) >= 0 ? C.green : C.red}40`, borderRadius: 6, padding: 14, marginBottom: 16 }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <div>
-                <div style={{ fontSize: 11, color: C.textD }}>Realized P&L</div>
-                <div style={{ fontSize: 26, color: (m.pnl || 0) >= 0 ? C.green : C.red, fontFamily: F_MONO, fontWeight: 700, marginTop: 4 }}>{dAmt(m.pnl, cur, false)}</div>
+
+            {/* Best / Worst */}
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 16 }}>
+              <div style={{ background: C.green+"12", border: `1px solid ${C.green}30`, borderRadius: 5, padding: 12 }}>
+                <Label style={{ color: C.green }}>Best Trade</Label>
+                <div style={{ fontSize: 13, color: C.text, fontFamily: F_MONO, marginTop: 4 }}>{tName(bestT)}</div>
               </div>
-              {achievedR !== null && (
-                <div style={{ textAlign: "right" }}>
-                  <div style={{ fontSize: 11, color: C.textD }}>Achieved</div>
-                  <div style={{ fontSize: 22, color: achievedR >= 1 ? C.green : achievedR >= 0 ? C.amber : C.red, fontFamily: F_MONO, fontWeight: 700, marginTop: 4 }}>{achievedR > 0 ? "+" : ""}{achievedR}R</div>
-                </div>
-              )}
+              <div style={{ background: C.red+"12", border: `1px solid ${C.red}30`, borderRadius: 5, padding: 12 }}>
+                <Label style={{ color: C.red }}>Worst Trade</Label>
+                <div style={{ fontSize: 13, color: C.text, fontFamily: F_MONO, marginTop: 4 }}>{tName(worstT)}</div>
+              </div>
             </div>
-          </div>
+
+            {/* Auto-detected patterns */}
+            {topFlags.length > 0 && (
+              <div style={{ background: C.amber+"10", border: `1px solid ${C.amber}30`, borderRadius: 6, padding: 14, marginBottom: 18 }}>
+                <Label style={{ color: C.amber, marginBottom: 8 }}>⚠ Patterns Detected This Week</Label>
+                {topFlags.map(([f,n]) => (
+                  <div key={f} style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: C.text, padding: "4px 0" }}>
+                    <span>{f}</span><span style={{ fontFamily: F_MONO, color: C.amber, fontWeight: 700 }}>{n}x</span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {QUESTIONS.map(q => (
+              <div key={q.key} style={{ marginBottom: 14 }}>
+                <Label style={{ marginBottom: 8 }}>{q.label}</Label>
+                <textarea value={form[q.key]} onChange={e => setForm({ ...form, [q.key]: e.target.value })} placeholder={q.placeholder} style={{ width: "100%", minHeight: 56, background: C.surface2, border: `1px solid ${C.border}`, color: C.text, borderRadius: 5, padding: 12, fontSize: 13, fontFamily: F_UI, resize: "vertical", outline: "none", boxSizing: "border-box", lineHeight: 1.6 }} />
+              </div>
+            ))}
+          </>
         )}
-        <div style={{ display: "flex", gap: 8 }}>
-          <Btn variant="ghost" onClick={() => setCloseTrade(null)} size="lg" style={{ flex: 1 }}>Cancel</Btn>
-          <Btn variant="primary" onClick={doClose} size="lg" style={{ flex: 2 }} disabled={!finalExit || !closeType}>
-            {closeType === "sl" ? "Close at Stop" : closeType === "target" ? "Close at Target" : "Close Trade"}
-          </Btn>
+
+        <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+          <Btn variant="ghost" onClick={() => setShowWeekly(false)} size="lg" style={{ flex: 1 }}>Later</Btn>
+          <Btn variant="primary" onClick={() => { saveReviews({ ...reviews, [key]: { ...form, completedAt: new Date().toISOString() } }); setShowWeekly(false); }} size="lg" style={{ flex: 2 }}>Save Review</Btn>
         </div>
       </div>
     </div>
   );
 }
 
-function Dashboard({ metrics, settings, trades, hideCapital, hideMode, combined, inrTotal, usdTotal, isMobile }) {
-  const curve = useMemo(() => {
-    const closed = trades.filter(t => t.status === "Closed" && t.exitDate);
-    const byDate = {};
-    closed.forEach(t => { const p = t.platform === "AB" ? calcMetrics(t).pnl : (calcMetrics(t).pnl || 0) * settings.fxRate; byDate[t.exitDate] = (byDate[t.exitDate] || 0) + (p || 0); });
-    const dates = Object.keys(byDate).sort().slice(-30);
-    let cum = 0;
-    return dates.map(d => { cum += byDate[d]; return { date: d.slice(5), pnl: cum }; });
-  }, [trades, settings]);
+function Dashboard({ trades, settings, hideCapital, isMobile, setPage, setShowSettings }) {
+  const [period, setPeriod] = useState("month");
+  const [breakdownTab, setBreakdownTab] = useState("instrument");
+  const [calMonth, setCalMonth] = useState(new Date().toISOString().slice(0,7));
 
-  // Deployment = marginPerLot × lots if entered (real capital), else riskAmt (avoid showing notional)
-  const inrDep = trades.filter(t => t.status === "Open" && t.platform === "AB").reduce((a, t) => {
-    const m = calcMetrics(t);
-    const margin = +t.marginPerLot || 0;
-    return a + (margin > 0 ? +t.qty * margin : m.riskAmt);
-  }, 0);
-  const usdDep = trades.filter(t => t.status === "Open" && t.platform === "Exness").reduce((a, t) => {
-    const m = calcMetrics(t);
-    const margin = +t.marginPerLot || 0;
-    return a + (margin > 0 ? +t.qty * margin : m.riskAmt);
-  }, 0);
-  const g2 = isMobile ? "1fr" : "1fr 1fr";
-  const g3 = isMobile ? "1fr" : "1fr 1fr 1fr";
+  const closedTrades = trades.filter(t => t.status === "Closed" && !t.isPaper);
 
-  const totalCap = settings.totalCapital || 12000000;
-  const abTarget = settings.inrCapital || 8500000;
-  const exCapUsd = settings.usdCapital || 35000;
-  const exTarget = exCapUsd * (settings.fxRate || 100);
-  const abStocks = settings.abStocks || 6500000;
-  const abTrading = settings.abTrading || 1200000;
-  const abDryPowder = settings.abDryPowder || 800000;
-  const stocksPledged = settings.stocksPledged || 4500000;
-  const stocksUnpledged = settings.stocksUnpledged || 2000000;
-  const tradingDeployed = inrDep;
-  const pledgeNet = settings.pledgeMargin || 0;
-  const dryPowderUsed = settings.dryPowderUsed || 0;
-  const annualLossLimit = totalCap * (settings.annualDDLimit || 30) / 100;
-  // Annual DD — current year only
-  const currentYear = new Date().getFullYear().toString();
-  const yearTrades = trades.filter(t => t.status === "Closed" && !t.isPaper && (t.exitDate || "").startsWith(currentYear));
-  const yearInrPnl = yearTrades.filter(t => t.platform === "AB").reduce((a, t) => a + (calcMetrics(t).pnl || 0), 0);
-  const yearUsdPnl = yearTrades.filter(t => t.platform === "Exness").reduce((a, t) => a + (calcMetrics(t).pnl || 0), 0);
-  const totalPnlInr = yearInrPnl + yearUsdPnl * (settings.fxRate || 100);
-  const annualDDUsed = Math.min(0, totalPnlInr);
-  const annualDDPct = totalCap > 0 ? Math.abs(annualDDUsed) / totalCap * 100 : 0;
+  // Period filter
+  const now = new Date();
+  const periodStart = { today: today(), week: new Date(now - 7*864e5).toISOString().slice(0,10), month: now.toISOString().slice(0,7)+"-01", "3m": new Date(now - 90*864e5).toISOString().slice(0,10), ytd: now.getFullYear()+"-01-01", all: "2000-01-01" }[period];
+  const filtered = closedTrades.filter(t => (t.exitDate || t.date) >= periodStart);
 
-  // ── ABNORMALITIES DETECTION ──
-  const abnormalities = [];
+  // Stats
+  const getNetPnl = t => {
+    const gross = (t.pnl || 0);
+    const ch = calcCharges(t);
+    return gross - (ch?.totalInr || 0);
+  };
+  const totalNet = filtered.reduce((s, t) => s + getNetPnl(t), 0);
+  const totalGross = filtered.reduce((s, t) => s + (t.pnl || 0), 0);
+  const totalCharges = filtered.reduce((s, t) => s + (calcCharges(t)?.totalInr || 0), 0);
+  const wins = filtered.filter(t => getNetPnl(t) > 0);
+  const losses = filtered.filter(t => getNetPnl(t) < 0);
+  const winRate = filtered.length > 0 ? (wins.length / filtered.length * 100).toFixed(1) : 0;
+  const avgWin = wins.length > 0 ? wins.reduce((s,t) => s + getNetPnl(t), 0) / wins.length : 0;
+  const avgLoss = losses.length > 0 ? Math.abs(losses.reduce((s,t) => s + getNetPnl(t), 0) / losses.length) : 0;
+  const profitFactor = avgLoss > 0 && losses.length > 0 ? (wins.reduce((s,t) => s+getNetPnl(t),0) / Math.abs(losses.reduce((s,t)=>s+getNetPnl(t),0))).toFixed(2) : wins.length > 0 ? "∞" : "0";
+  const expectancy = ((+winRate/100 * avgWin) - ((1 - +winRate/100) * avgLoss)).toFixed(0);
 
-  // Capital bucket overuse
-  const tradingOver = tradingDeployed - abTrading;
-  const dryPowderOver = dryPowderUsed - abDryPowder;
-  if (tradingOver > 0) abnormalities.push({ type: "capital", msg: `Trading cap exceeded by ${dAmt(tradingOver, "₹", false)} — ₹${(tradingDeployed/100000).toFixed(1)}L deployed vs ₹${(abTrading/100000).toFixed(0)}L target`, color: C.red });
-  if (dryPowderOver > 0) abnormalities.push({ type: "capital", msg: `Dry powder exceeded by ${dAmt(dryPowderOver, "₹", false)}`, color: C.red });
-  const abBucketsTotal = abStocks + abTrading + abDryPowder;
-  if (abBucketsTotal > abTarget + 1000) abnormalities.push({ type: "capital", msg: `AB sub-buckets total ₹${(abBucketsTotal/100000).toFixed(1)}L exceeds AB capital ₹${(abTarget/100000).toFixed(0)}L by ${dAmt(abBucketsTotal - abTarget, "₹", false)}`, color: C.amber });
-  const stocksTotal = stocksPledged + stocksUnpledged;
-  if (stocksTotal > abStocks + 1000) abnormalities.push({ type: "capital", msg: `Pledged + Unpledged stocks total ₹${(stocksTotal/100000).toFixed(1)}L exceeds stocks bucket ₹${(abStocks/100000).toFixed(0)}L`, color: C.amber });
+  // ── Adherence (flag-based) ──
+  const cleanTrades = filtered.filter(t => activeFlagsOf(t).length === 0);
+  const flaggedTrades = filtered.filter(t => activeFlagsOf(t).length > 0);
+  const adherence = filtered.length > 0 ? (cleanTrades.length / filtered.length * 100) : null;
+  const cleanPnl = cleanTrades.reduce((s,t) => s + getNetPnl(t), 0);
+  const flaggedPnl = flaggedTrades.reduce((s,t) => s + getNetPnl(t), 0);
+  const cleanWR = cleanTrades.length ? (cleanTrades.filter(t => getNetPnl(t) > 0).length / cleanTrades.length * 100) : 0;
+  const flaggedWR = flaggedTrades.length ? (flaggedTrades.filter(t => getNetPnl(t) > 0).length / flaggedTrades.length * 100) : 0;
 
-  // Risk violations
-  if (metrics.totalRiskPct > 2.5) abnormalities.push({ type: "risk", msg: `Total open risk ${metrics.totalRiskPct.toFixed(1)}% exceeds 2.5% max`, color: C.red });
-  if (metrics.openWithRiskCount >= 5) abnormalities.push({ type: "risk", msg: `5 trades with active risk — at maximum`, color: C.amber });
-  if (metrics.dayDD <= -(settings.dailyDDLimit || 3)) abnormalities.push({ type: "circuit", msg: `Daily circuit breached (${metrics.dayDD.toFixed(1)}%)`, color: C.red });
-  if (metrics.weekDD <= -(settings.weeklyDDLimit || 6)) abnormalities.push({ type: "circuit", msg: `Weekly circuit breached (${metrics.weekDD.toFixed(1)}%)`, color: C.red });
-  if (metrics.monthDD <= -(settings.monthlyDDLimit || 10)) abnormalities.push({ type: "circuit", msg: `Monthly circuit breached (${metrics.monthDD.toFixed(1)}%)`, color: C.red });
-  if (annualDDPct > (settings.annualDDLimit || 30) * 0.7) abnormalities.push({ type: "circuit", msg: `Annual drawdown at ${annualDDPct.toFixed(1)}% — ${((settings.annualDDLimit || 30) - annualDDPct).toFixed(1)}% remaining`, color: annualDDPct > (settings.annualDDLimit || 30) ? C.red : C.amber });
+  // ── Leakage counterfactuals ──
+  // Closed early: winner exited short of planned target -> ₹ left on table
+  let leftOnTable = 0, earlyCount = 0, stopLeak = 0, stopCount = 0;
+  filtered.forEach(t => {
+    const entry = +t.entry, sl = +t.stopLoss, exit_ = +t.exitPrice, qty = +t.qty;
+    const mult = +t.multiplier || CONTRACT_MULTIPLIERS[t.market] || 1;
+    const isLong = t.direction === "Long";
+    const fxMul = t.platform === "Exness" ? (settings.fxRate || 100) : 1;
+    if (activeFlagsOf(t).some(f => f.startsWith("Closed early")) && entry && exit_ && t.target) {
+      const target = +t.target;
+      const captured = isLong ? exit_ - entry : entry - exit_;
+      const potential = isLong ? target - entry : entry - target;
+      if (potential > captured && captured > 0) { leftOnTable += (potential - captured) * qty * mult * fxMul; earlyCount++; }
+    }
+    if (activeFlagsOf(t).includes("SL not followed") && entry && sl && exit_) {
+      const plannedLoss = Math.abs(entry - sl) * qty * mult * fxMul;
+      const actualLoss = Math.max(0, -getNetPnl(t));
+      if (actualLoss > plannedLoss) { stopLeak += (actualLoss - plannedLoss); stopCount++; }
+    }
+  });
 
-  // Trade issues — open positions
-  const openTrades = trades.filter(t => t.status === "Open");
-  const paperTrades = trades.filter(t => t.status === "Paper");
-  const noSL = openTrades.filter(t => !t.stopLoss);
-  if (noSL.length > 0) abnormalities.push({ type: "trade", msg: `${noSL.length} open trade${noSL.length > 1 ? "s" : ""} without stop loss`, color: C.red });
-  const lowConviction = openTrades.filter(t => t.conviction && +t.conviction < 6);
-  if (lowConviction.length > 0) abnormalities.push({ type: "trade", msg: `${lowConviction.length} trade${lowConviction.length > 1 ? "s" : ""} entered with conviction below 6`, color: C.amber });
-  const mentorTrades = openTrades.filter(t => t.setupTag === "Mentor Trade");
-  const noStockName = trades.filter(t => t.market === "Stock Futures" && !t.stockName);
-  if (noStockName.length > 0) abnormalities.push({ type: "trade", msg: `${noStockName.length} Stock Futures trade${noStockName.length > 1 ? "s" : ""} missing stock name`, color: C.textD });
-  const badRR = openTrades.filter(t => { const m = calcMetrics(t); return m.rr > 0 && m.rr < 2.99; });
-  if (badRR.length > 0) abnormalities.push({ type: "trade", msg: `${badRR.length} open trade${badRR.length > 1 ? "s" : ""} with R:R below 1:3`, color: C.amber });
-  const dDLimit = settings.dailyDDLimit || 3;
-  const wDLimit = settings.weeklyDDLimit || 6;
-  const mDLimit = settings.monthlyDDLimit || 10;
+  // ── Discipline streak (most recent consecutive clean trades) ──
+  const recentSorted = [...closedTrades].sort((a,b) => ((b.exitDate||b.date)||"").localeCompare((a.exitDate||a.date)||""));
+  let discStreak = 0;
+  for (const t of recentSorted) { if (activeFlagsOf(t).length === 0) discStreak++; else break; }
 
-  // deployment % for top cards
-  const combinedDeployed = inrDep + usdDep * (settings.fxRate || 100);
-  const combinedDepPct = combined > 0 ? (combinedDeployed / combined) * 100 : 0;
-  const abDepPct = abTarget > 0 ? (inrDep / abTarget) * 100 : 0;
-  const exDepPct = exTarget > 0 ? (usdDep * (settings.fxRate||100) / exTarget) * 100 : 0;
+  // Streak
+  const sorted = [...closedTrades].sort((a,b) => (a.exitDate||a.date).localeCompare(b.exitDate||b.date));
+  let curStreak = 0, maxWin = 0, maxLoss = 0, tempW = 0, tempL = 0;
+  sorted.forEach(t => {
+    const p = getNetPnl(t);
+    if (p > 0) { tempW++; tempL = 0; maxWin = Math.max(maxWin, tempW); }
+    else { tempL++; tempW = 0; maxLoss = Math.max(maxLoss, tempL); }
+  });
+  const lastTrade = sorted[sorted.length-1];
+  if (lastTrade) {
+    const lastP = getNetPnl(lastTrade);
+    let streak = 0;
+    for (let i = sorted.length-1; i >= 0; i--) {
+      const p = getNetPnl(sorted[i]);
+      if ((lastP > 0 && p > 0) || (lastP <= 0 && p <= 0)) streak++;
+      else break;
+    }
+    curStreak = lastP > 0 ? streak : -streak;
+  }
 
-  const pnlColor = (n) => n > 0 ? C.green : n < 0 ? C.red : C.textM;
+  // Equity curve data
+  const equityData = [];
+  let running = 0;
+  const allSorted = [...closedTrades].sort((a,b) => (a.exitDate||a.date).localeCompare(b.exitDate||b.date));
+  allSorted.forEach(t => { running += getNetPnl(t); equityData.push({ date: t.exitDate||t.date, pnl: Math.round(running) }); });
+
+  // Calendar data
+  const calData = {};
+  filtered.forEach(t => { const d = t.exitDate||t.date; if (d) { calData[d] = (calData[d]||0) + getNetPnl(t); }});
+
+  // Breakdown data
+  const breakdown = {};
+  const bKey = breakdownTab === 'instrument' ? (t => t.stockName || t.market)
+    : breakdownTab === 'setup' ? (t => t.setupTag || 'No Tag')
+    : (t => t.segment || (t.isOption ? 'F&O Options' : t.market?.includes('Nifty') || t.market?.includes('BankNifty') ? 'F&O Futures' : 'Equity'));
+  filtered.forEach(t => {
+    const k = bKey(t);
+    if (!breakdown[k]) breakdown[k] = { trades: 0, wins: 0, pnl: 0 };
+    breakdown[k].trades++;
+    const p = getNetPnl(t);
+    if (p > 0) breakdown[k].wins++;
+    breakdown[k].pnl += p;
+  });
+  const bdRows = Object.entries(breakdown).sort((a,b) => b[1].pnl - a[1].pnl);
+
+  // Calendar helpers
+  const [calY, calM] = calMonth.split('-').map(Number);
+  const daysInMonth = new Date(calY, calM, 0).getDate();
+  const firstDay = new Date(calY, calM-1, 1).getDay();
+
+  const PERIODS = [['today','Today'],['week','7D'],['month','MTD'],['3m','3M'],['ytd','YTD'],['all','All']];
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+    <div style={{ maxWidth: 720 }}>
 
-      {/* ── ABNORMALITIES PANEL ── */}
-      {abnormalities.length > 0 && (
-        <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, overflow: "hidden", marginBottom: 2 }}>
-          <div style={{ padding: "10px 16px", background: C.surface2, borderBottom: `1px solid ${C.border}`, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <span style={{ fontSize: 11, fontWeight: 600, color: abnormalities.some(a => a.color === C.red) ? C.red : C.amber, letterSpacing: 1 }}>⚠ {abnormalities.length} ISSUE{abnormalities.length > 1 ? "S" : ""} DETECTED</span>
-            <span style={{ fontSize: 10, color: C.textD }}>{["capital","risk","circuit","trade"].map(type => { const count = abnormalities.filter(a => a.type === type).length; return count > 0 ? `${count} ${type}` : null; }).filter(Boolean).join(" · ")}</span>
-          </div>
-          <div>
-            {abnormalities.map((a, i) => (
-              <div key={i} style={{ display: "flex", alignItems: "flex-start", gap: 10, padding: "10px 16px", borderBottom: i < abnormalities.length - 1 ? `1px solid ${C.border}` : "none" }}>
-                <div style={{ width: 6, height: 6, borderRadius: "50%", background: a.color, flexShrink: 0, marginTop: 5 }} />
-                <div>
-                  <div style={{ fontSize: 12, color: a.color === C.red ? C.text : C.textM }}>{a.msg}</div>
-                  <div style={{ fontSize: 10, color: C.textD, marginTop: 1, textTransform: "capitalize" }}>{a.type}</div>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* ── ALERTS ── */}
-      {(metrics.dayDD <= -dDLimit || metrics.weekDD <= -wDLimit || metrics.monthDD <= -mDLimit || metrics.weekLockdownActive || metrics.monthLockdownActive) && (
-        <div style={{ background: C.redD + "30", border: `1px solid ${C.red}50`, borderRadius: 8, padding: 14 }}>
-          <div style={{ fontSize: 10, letterSpacing: 2, color: C.red, textTransform: "uppercase", marginBottom: 8, fontWeight: 600 }}>⚠ Circuit / HWM Alert</div>
-          {metrics.dayDD <= -dDLimit && <div style={{ fontSize: 12, color: C.text, padding: "3px 0" }}>Daily circuit ({metrics.dayDD.toFixed(1)}%) — stop today</div>}
-          {metrics.weekDD <= -wDLimit && <div style={{ fontSize: 12, color: C.text, padding: "3px 0" }}>Weekly circuit ({metrics.weekDD.toFixed(1)}%) — stop this week</div>}
-          {metrics.monthDD <= -mDLimit && <div style={{ fontSize: 12, color: C.text, padding: "3px 0" }}>Monthly circuit ({metrics.monthDD.toFixed(1)}%) — full stop</div>}
-          {metrics.weekLockdownActive && <div style={{ fontSize: 12, color: C.text, padding: "3px 0" }}>Weekly HWM lockdown — no new trades</div>}
-          {metrics.monthLockdownActive && <div style={{ fontSize: 12, color: C.text, padding: "3px 0" }}>Monthly HWM lockdown — no new trades</div>}
-        </div>
-      )}
-      {metrics.recommendedRisk < 1 && (
-        <div style={{ background: C.amber + "12", border: `1px solid ${C.amber}40`, borderRadius: 8, padding: 12 }}>
-          <span style={{ fontSize: 11, color: C.amber, fontWeight: 600 }}>Size cut active — </span>
-          <span style={{ fontSize: 11, color: C.textM }}>Monthly DD {metrics.monthDD.toFixed(1)}% → use </span>
-          <span style={{ fontSize: 11, color: C.amber, fontWeight: 600 }}>{metrics.recommendedRisk}% risk per trade</span>
-        </div>
-      )}
-      {metrics.breaches.filter(b => !b.msg.includes("circuit") && !b.msg.includes("HWM")).map((b, i) => (
-        <div key={i} style={{ background: C.redD + "20", border: `1px solid ${C.red}35`, borderRadius: 8, padding: "10px 14px", fontSize: 12, color: C.text }}>⚠ {b.msg}</div>
-      ))}
-
-      {/* ── PORTFOLIO OVERVIEW — 3 big cards ── */}
-      <div style={{ display: "grid", gridTemplateColumns: g3, gap: 10 }}>
-        {/* Combined */}
-        <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: 16 }}>
-          <Label style={{ marginBottom: 8 }}>Total Portfolio</Label>
-          <div style={{ fontSize: isMobile ? 22 : 26, fontWeight: 700, color: C.text, fontFamily: F_MONO, lineHeight: 1.1 }}>{dAmt(combined, "₹", hideCapital)}</div>
-          <div style={{ fontSize: 11, color: pnlColor(totalPnlInr), fontFamily: F_MONO, marginTop: 4 }}>{totalPnlInr >= 0 ? "+" : ""}{dAmt(totalPnlInr, "₹", hideCapital)} all time</div>
-          <div style={{ marginTop: 10 }}>
-            <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 5 }}>
-              <span style={{ fontSize: 10, color: C.textD }}>Deployed in trades</span>
-              <span style={{ fontSize: 10, color: C.textM, fontFamily: F_MONO }}>{combinedDepPct.toFixed(1)}%</span>
-            </div>
-            <Bar_ pct={combinedDepPct} color={C.accent} height={5} />
-          </div>
-        </div>
-
-        {/* Aditya Birla */}
-        <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: 16 }}>
-          <Label style={{ marginBottom: 8 }}>Aditya Birla</Label>
-          <div style={{ fontSize: isMobile ? 22 : 26, fontWeight: 700, color: C.text, fontFamily: F_MONO, lineHeight: 1.1 }}>{dAmt(inrTotal, "₹", hideCapital)}</div>
-          <div style={{ fontSize: 11, color: pnlColor(metrics.inrPnl), fontFamily: F_MONO, marginTop: 4 }}>{metrics.inrPnl >= 0 ? "+" : ""}{dAmt(metrics.inrPnl, "₹", hideCapital)} P&L</div>
-          <div style={{ marginTop: 10 }}>
-            <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 5 }}>
-              <span style={{ fontSize: 10, color: C.textD }}>Deployed</span>
-              <span style={{ fontSize: 10, color: C.textM, fontFamily: F_MONO }}>{abDepPct.toFixed(1)}% · {dAmt(inrDep, "₹", hideCapital)}</span>
-            </div>
-            <Bar_ pct={abDepPct} color={C.green} height={5} />
-          </div>
-        </div>
-
-        {/* Exness */}
-        <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: 16 }}>
-          <Label style={{ marginBottom: 8 }}>Exness</Label>
-          <div style={{ fontSize: isMobile ? 22 : 26, fontWeight: 700, color: C.text, fontFamily: F_MONO, lineHeight: 1.1 }}>{dAmt(usdTotal, "$", hideCapital)}</div>
-          <div style={{ fontSize: 11, color: pnlColor(metrics.usdPnl), fontFamily: F_MONO, marginTop: 4 }}>{metrics.usdPnl >= 0 ? "+" : ""}{dAmt(metrics.usdPnl, "$", hideCapital)} P&L</div>
-          <div style={{ marginTop: 10 }}>
-            <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 5 }}>
-              <span style={{ fontSize: 10, color: C.textD }}>Deployed</span>
-              <span style={{ fontSize: 10, color: C.textM, fontFamily: F_MONO }}>{exDepPct.toFixed(1)}% · {dAmt(usdDep, "$", hideCapital)}</span>
-            </div>
-            <Bar_ pct={exDepPct} color={C.green} height={5} />
-          </div>
-        </div>
+      {/* Period selector */}
+      <div style={{ display: 'flex', gap: 4, marginBottom: 14, background: C.surface, borderRadius: 8, padding: 4, border: `1px solid ${C.border}` }}>
+        {PERIODS.map(([id, label]) => (
+          <button key={id} onClick={() => setPeriod(id)} style={{ flex: 1, padding: '8px 0', background: period === id ? C.accent : 'transparent', color: period === id ? C.bg : C.textD, border: 'none', borderRadius: 5, fontSize: 11, fontWeight: 700, fontFamily: F_UI, cursor: 'pointer' }}>{label}</button>
+        ))}
       </div>
 
-      {/* ── CIRCUIT GAUGES — inline compact row ── */}
-      <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: 16 }}>
-        <Label style={{ marginBottom: 12 }}>Drawdown Gauges</Label>
-        <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-          {[[`Daily`, metrics.dayDD, dDLimit], [`Weekly`, metrics.weekDD, wDLimit], [`Monthly`, metrics.monthDD, mDLimit]].map(([label, dd, lim]) => {
-            const pct = Math.min(100, Math.abs(dd) / lim * 100);
-            const color = dd <= -lim ? C.red : dd <= -lim * 0.66 ? C.amber : C.green;
-            return (
-              <div key={label}>
-                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 5 }}>
-                  <span style={{ fontSize: 11, color: C.textM }}>{label} <span style={{ color: C.textD, fontSize: 10 }}>limit -{lim}%</span></span>
-                  <span style={{ fontSize: 12, color, fontFamily: F_MONO, fontWeight: 600 }}>{dd >= 0 ? "+" : ""}{dd.toFixed(1)}% <span style={{ fontSize: 10, color: C.textD }}>({pct.toFixed(0)}% used)</span></span>
+      {/* Top 4 stats */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2,1fr)', gap: 8, marginBottom: 10 }}>
+        {[
+          { label: 'NET P&L', value: dAmt(Math.abs(totalNet), '₹', hideCapital), color: totalNet >= 0 ? C.green : C.red, prefix: totalNet < 0 ? '-' : '+' },
+          { label: 'WIN RATE', value: `${winRate}%`, color: +winRate >= 55 ? C.green : +winRate >= 40 ? C.amber : C.red },
+          { label: 'PROFIT FACTOR', value: profitFactor, color: +profitFactor >= 1.5 ? C.green : +profitFactor >= 1 ? C.amber : C.red },
+          { label: 'TRADES', value: String(filtered.length), color: C.text },
+        ].map(s => (
+          <div key={s.label} style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: '14px 16px' }}>
+            <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1.5 }}>{s.label}</div>
+            <div style={{ fontSize: 24, fontFamily: F_MONO, fontWeight: 700, color: s.color, marginTop: 4 }}>{s.prefix || ''}{s.value}</div>
+          </div>
+        ))}
+      </div>
+
+      {/* Equity curve */}
+      {equityData.length > 1 && (
+        <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: 16, marginBottom: 10 }}>
+          <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1.5, marginBottom: 12 }}>EQUITY CURVE</div>
+          <ResponsiveContainer width="100%" height={140}>
+            <LineChart data={equityData} margin={{ top: 4, right: 4, bottom: 0, left: 0 }}>
+              <defs><linearGradient id="eq" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={C.green} stopOpacity={0.3}/><stop offset="100%" stopColor={C.green} stopOpacity={0}/></linearGradient></defs>
+              <CartesianGrid strokeDasharray="2 4" stroke={C.border} vertical={false} />
+              <XAxis dataKey="date" tick={{ fontSize: 9, fill: C.textD }} tickLine={false} axisLine={false} interval="preserveStartEnd" tickFormatter={d => d?.slice(5)} />
+              <YAxis tick={{ fontSize: 9, fill: C.textD }} tickLine={false} axisLine={false} tickFormatter={v => v >= 100000 ? `₹${(v/100000).toFixed(1)}L` : v >= 1000 ? `₹${(v/1000).toFixed(0)}K` : `₹${v}`} width={52} />
+              <Tooltip contentStyle={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 6, fontSize: 11 }} labelStyle={{ color: C.textD }} formatter={(v) => [dAmt(Math.abs(v), '₹', hideCapital), 'Net P&L']} />
+              <Line type="monotone" dataKey="pnl" stroke={equityData[equityData.length-1]?.pnl >= 0 ? C.green : C.red} strokeWidth={2} dot={false} />
+            </LineChart>
+          </ResponsiveContainer>
+        </div>
+      )}
+
+      {/* Stats grid */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: 6, marginBottom: 10 }}>
+        {[
+          { label: 'AVG WINNER', value: dAmt(avgWin, '₹', hideCapital), color: C.green },
+          { label: 'AVG LOSER', value: dAmt(avgLoss, '₹', hideCapital), color: C.red },
+          { label: 'EXPECTANCY', value: `₹${parseInt(expectancy).toLocaleString('en-IN')}`, color: +expectancy >= 0 ? C.green : C.red },
+          { label: 'MAX W STREAK', value: String(maxWin), color: C.green },
+          { label: 'MAX L STREAK', value: String(maxLoss), color: C.red },
+          { label: 'CUR STREAK', value: curStreak >= 0 ? `+${curStreak}W` : `${Math.abs(curStreak)}L`, color: curStreak > 0 ? C.green : C.red },
+          { label: 'GROSS P&L', value: dAmt(Math.abs(totalGross), '₹', hideCapital), color: totalGross >= 0 ? C.green : C.red },
+          { label: 'CHARGES', value: dAmt(totalCharges, '₹', hideCapital), color: C.amber },
+          { label: 'CHARGES %', value: totalGross > 0 ? `${(totalCharges/totalGross*100).toFixed(1)}%` : '—', color: C.amber },
+        ].map(s => (
+          <div key={s.label} style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 6, padding: '10px 10px' }}>
+            <div style={{ fontSize: 8, color: C.textD, letterSpacing: 1 }}>{s.label}</div>
+            <div style={{ fontSize: 14, fontFamily: F_MONO, fontWeight: 700, color: s.color, marginTop: 3 }}>{s.value}</div>
+          </div>
+        ))}
+      </div>
+
+      {/* Monthly consistency score */}
+      {(() => {
+        const byMonth = {};
+        closedTrades.forEach(t => {
+          const m = (t.exitDate||t.date||"").slice(0,7);
+          if (!m) return;
+          if (!byMonth[m]) byMonth[m] = 0;
+          byMonth[m] += getNetPnl(t);
+        });
+        const months = Object.entries(byMonth).sort((a,b)=>a[0].localeCompare(b[0]));
+        if (months.length < 2) return null;
+        const profitableMonths = months.filter(([,p]) => p > 0).length;
+        const score = Math.round(profitableMonths / months.length * 100);
+        const color = score >= 70 ? C.green : score >= 50 ? C.amber : C.red;
+        return (
+          <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: 14, marginBottom: 10, display: "flex", alignItems: "center", gap: 16 }}>
+            <div style={{ flex: 1 }}>
+              <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1.5 }}>MONTHLY CONSISTENCY</div>
+              <div style={{ fontSize: 11, color: C.textD, marginTop: 3 }}>{profitableMonths} of {months.length} months profitable</div>
+            </div>
+            <div style={{ fontSize: 32, fontFamily: F_MONO, fontWeight: 700, color }}>{score}%</div>
+            <div style={{ display: "flex", gap: 3 }}>
+              {months.slice(-6).map(([m, p]) => (
+                <div key={m} title={`${m}: ${p >= 0 ? '+' : ''}₹${Math.round(p).toLocaleString('en-IN')}`} style={{ width: 8, height: 28, borderRadius: 3, background: p >= 0 ? C.green : C.red, opacity: 0.7 }} />
+              ))}
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Behaviour flags summary */}
+      {(() => {
+        const flagged = filtered.filter(t => t.behaviourFlags?.length > 0);
+        if (flagged.length === 0) return null;
+        const counts = {};
+        flagged.forEach(t => t.behaviourFlags.forEach(f => { counts[f] = (counts[f]||0)+1; }));
+        return (
+          <div style={{ background: C.red+"08", border: `1px solid ${C.red}25`, borderRadius: 8, padding: "12px 16px", marginBottom: 10 }}>
+            <div style={{ fontSize: 9, color: C.red, letterSpacing: 1.5, marginBottom: 8 }}>BEHAVIOUR FLAGS</div>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              {Object.entries(counts).map(([flag, count]) => (
+                <div key={flag} style={{ background: C.red+"15", borderRadius: 5, padding: "6px 12px", display: "flex", gap: 6, alignItems: "center" }}>
+                  <span style={{ fontSize: 12, color: C.red, fontWeight: 700 }}>{count}×</span>
+                  <span style={{ fontSize: 11, color: C.red }}>{flag}</span>
                 </div>
-                <Bar_ pct={pct} color={color} height={6} />
+              ))}
+            </div>
+            <div style={{ fontSize: 10, color: C.textD, marginTop: 6 }}>
+              {flagged.length} trade{flagged.length !== 1 ? 's' : ''} flagged · Tap trades tab to review
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Calendar heatmap */}
+      <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: 16, marginBottom: 10 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+          <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1.5 }}>CALENDAR</div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <button onClick={() => { const d = new Date(calY, calM-2, 1); setCalMonth(d.toISOString().slice(0,7)); }} style={{ background: 'none', border: 'none', color: C.textD, cursor: 'pointer', fontSize: 16 }}>‹</button>
+            <span style={{ fontSize: 12, color: C.text, fontWeight: 600 }}>{new Date(calY, calM-1).toLocaleString('default',{month:'long',year:'numeric'})}</span>
+            <button onClick={() => { const d = new Date(calY, calM, 1); setCalMonth(d.toISOString().slice(0,7)); }} style={{ background: 'none', border: 'none', color: C.textD, cursor: 'pointer', fontSize: 16 }}>›</button>
+          </div>
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7,1fr)', gap: 3, marginBottom: 4 }}>
+          {['S','M','T','W','T','F','S'].map((d,i) => <div key={i} style={{ textAlign: 'center', fontSize: 9, color: C.textD, padding: '2px 0' }}>{d}</div>)}
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7,1fr)', gap: 3 }}>
+          {Array.from({ length: firstDay }).map((_,i) => <div key={`e${i}`} />)}
+          {Array.from({ length: daysInMonth }).map((_,i) => {
+            const day = i+1;
+            const dateStr = `${calY}-${String(calM).padStart(2,'0')}-${String(day).padStart(2,'0')}`;
+            const pnl = calData[dateStr];
+            const isToday = dateStr === today();
+            return (
+              <div key={day} title={pnl ? `${dateStr}: ₹${Math.round(pnl).toLocaleString('en-IN')}` : dateStr} style={{ aspectRatio: '1', borderRadius: 4, background: pnl > 0 ? C.green+'40' : pnl < 0 ? C.red+'40' : C.surface2, border: isToday ? `1px solid ${C.accent}` : `1px solid transparent`, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', cursor: pnl ? 'pointer' : 'default' }}>
+                <div style={{ fontSize: 9, color: pnl ? (pnl > 0 ? C.green : C.red) : C.textD, fontWeight: 600 }}>{day}</div>
+                {pnl && <div style={{ fontSize: 7, color: pnl > 0 ? C.green : C.red, lineHeight: 1 }}>{pnl > 0 ? '+' : ''}{Math.abs(pnl) >= 1000 ? `${(pnl/1000).toFixed(0)}K` : Math.round(pnl)}</div>}
               </div>
             );
           })}
         </div>
       </div>
 
-      {/* ── CAPITAL ARCHITECTURE ── */}
-      <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: 16 }}>
-        <Label style={{ marginBottom: 16 }}>Capital Architecture</Label>
-
-        {/* AB Section */}
-        <div style={{ marginBottom: 20 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 12 }}>
-            <span style={{ fontSize: 14, fontWeight: 700, color: C.text }}>Aditya Birla</span>
-            <span style={{ fontSize: 13, color: C.textM, fontFamily: F_MONO }}>{dAmt(abTarget, "₹", hideCapital)}</span>
+      {/* Breakdown */}
+      {bdRows.length > 0 && (
+        <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: 16 }}>
+          <div style={{ display: 'flex', gap: 6, marginBottom: 12 }}>
+            {[['instrument','By Instrument'],['setup','By Setup'],['segment','By Segment']].map(([id,label]) => (
+              <button key={id} onClick={() => setBreakdownTab(id)} style={{ flex: 1, padding: '7px 0', background: breakdownTab === id ? C.accent : C.surface2, color: breakdownTab === id ? C.bg : C.textD, border: 'none', borderRadius: 5, fontSize: 11, fontWeight: 600, fontFamily: F_UI, cursor: 'pointer' }}>{label}</button>
+            ))}
           </div>
-
-          {/* Stacked breakdown bar */}
-          <div style={{ height: 8, borderRadius: 4, overflow: "hidden", display: "flex", marginBottom: 8 }}>
-            <div style={{ width: `${(abStocks/abTarget)*100}%`, background: C.accent, opacity: 0.9 }} />
-            <div style={{ width: `${(abTrading/abTarget)*100}%`, background: C.green, opacity: 0.9 }} />
-            <div style={{ width: `${(abDryPowder/abTarget)*100}%`, background: C.amber, opacity: 0.9 }} />
-          </div>
-
-          {/* Legend */}
-          <div style={{ display: "flex", gap: 12, marginBottom: 14, flexWrap: "wrap" }}>
-            {[{label:"Stocks", val: abStocks, color: C.accent},{label:"Trading", val: abTrading, color: C.green},{label:"Dry Powder", val: abDryPowder, color: C.amber}].map(b => (
-              <div key={b.label} style={{ display: "flex", alignItems: "center", gap: 5 }}>
-                <div style={{ width: 8, height: 8, borderRadius: 2, background: b.color }} />
-                <span style={{ fontSize: 10, color: C.textM }}>{b.label}</span>
-                <span style={{ fontSize: 10, color: b.color, fontFamily: F_MONO }}>{dAmt(b.val, "₹", hideCapital)}</span>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            {bdRows.slice(0,8).map(([name, d]) => (
+              <div key={name} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 10px', background: C.surface2, borderRadius: 5 }}>
+                <div style={{ flex: 1, fontSize: 12, fontWeight: 600 }}>{name}</div>
+                <div style={{ fontSize: 10, color: C.textD, width: 60, textAlign: 'center' }}>{d.trades}T · {d.trades > 0 ? (d.wins/d.trades*100).toFixed(0) : 0}%W{d.grades ? ` · ${d.grades}` : ''}</div>
+                <div style={{ fontSize: 13, fontFamily: F_MONO, fontWeight: 700, color: d.pnl >= 0 ? C.green : C.red, width: 70, textAlign: 'right' }}>{d.pnl >= 0 ? '+' : ''}{dAmt(Math.abs(d.pnl), '₹', hideCapital)}</div>
               </div>
             ))}
           </div>
+        </div>
+      )}
 
-          {/* Individual bucket rows */}
-          {(() => {
-            const tradingOverflow = Math.max(0, tradingDeployed - abTrading);
-            const effectiveDryUsed = dryPowderUsed + tradingOverflow;
-            const buckets = [
-              { label: "Stocks", target: abStocks, deployed: pledgeNet > 0 ? pledgeNet : 0, color: C.accent, sub: `Pledged ₹${(stocksPledged/100000).toFixed(0)}L · Unpledged ₹${(stocksUnpledged/100000).toFixed(0)}L`, overflow: 0 },
-              { label: "Trading Capital", target: abTrading, deployed: Math.min(tradingDeployed, abTrading), color: C.green, sub: "Active futures / options", overflow: tradingOverflow },
-              { label: "Dry Powder", target: abDryPowder, deployed: effectiveDryUsed, color: C.amber, sub: tradingOverflow > 0 ? `${dAmt(tradingOverflow, "₹", false)} absorbed from trading overflow` : "For new opportunities", overflow: 0 },
-            ];
-            return (
-              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                {buckets.map(b => {
-                  const free = b.target - b.deployed - b.overflow;
-                  const isOver = b.overflow > 0 || b.deployed + b.overflow > b.target;
-                  const barPct = Math.min(120, b.target > 0 ? ((b.deployed + b.overflow) / b.target) * 100 : 0);
-                  return (
-                    <div key={b.label} style={{ background: C.surface2, borderRadius: 6, padding: "10px 12px", border: `1px solid ${isOver ? C.red + "50" : "transparent"}` }}>
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 6 }}>
+      {/* Best & Worst 3 trades */}
+      {filtered.length >= 3 && (() => {
+        const sorted = [...filtered].sort((a,b) => getNetPnl(b) - getNetPnl(a));
+        const best = sorted.slice(0,3);
+        const worst = sorted.slice(-3).reverse();
+        return (
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 10 }}>
+            {[['BEST TRADES', best, C.green], ['WORST TRADES', worst, C.red]].map(([label, list, col]) => (
+              <div key={label} style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: 14 }}>
+                <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1.5, marginBottom: 8 }}>{label}</div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                  {list.map((t,i) => {
+                    const p = getNetPnl(t);
+                    return (
+                      <div key={t.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                         <div>
-                          <span style={{ fontSize: 12, color: C.text, fontWeight: 500 }}>{b.label}</span>
-                          <div style={{ fontSize: 10, color: isOver ? C.red : C.textD, marginTop: 1 }}>{b.sub}</div>
-                          {b.overflow > 0 && <div style={{ fontSize: 10, color: C.red, marginTop: 2, fontWeight: 600 }}>⚠ {dAmt(b.overflow, "₹", hideCapital)} over limit — using dry powder</div>}
+                          <div style={{ fontSize: 11, fontWeight: 600, color: C.text }}>{(t.stockName||t.market||'').slice(0,14)}</div>
+                          <div style={{ fontSize: 9, color: C.textD }}>{t.exitDate||t.date}</div>
                         </div>
-                        <div style={{ textAlign: "right" }}>
-                          <div style={{ fontSize: 13, color: isOver ? C.red : b.color, fontFamily: F_MONO, fontWeight: 600 }}>{b.overflow > 0 ? dAmt(tradingDeployed, "₹", hideCapital) : dAmt(b.target, "₹", hideCapital)}</div>
-                          <div style={{ fontSize: 9, fontFamily: F_MONO, color: isOver ? C.red : C.textD }}>
-                            {b.overflow > 0 ? `${dAmt(b.overflow, "₹", hideCapital)} over` : free >= 0 ? `${dAmt(free, "₹", hideCapital)} free` : `${dAmt(Math.abs(free), "₹", hideCapital)} over`}
-                          </div>
+                        <div style={{ textAlign: 'right' }}>
+                          <div style={{ fontSize: 12, fontFamily: F_MONO, fontWeight: 700, color: col }}>{p >= 0 ? '+' : ''}₹{Math.round(p).toLocaleString('en-IN')}</div>
+                          {t.grade && <div style={{ fontSize: 9, color: C.textD }}>Grade {t.grade}</div>}
                         </div>
                       </div>
-                      <Bar_ pct={Math.min(100, b.target > 0 ? (b.deployed / b.target) * 100 : 0)} color={b.color} height={4} />
-                      {b.overflow > 0 && <Bar_ pct={Math.min(100, b.target > 0 ? (b.overflow / b.target) * 100 : 0)} color={C.red} height={3} style={{ marginTop: 2 }} />}
-                    </div>
-                  );
-                })}
-              </div>
-            );
-          })()}
-
-          {/* Stocks pledge detail */}
-          <div style={{ marginTop: 8, padding: "10px 12px", background: C.dim, borderRadius: 6, borderLeft: `3px solid ${C.accent}` }}>
-            <div style={{ fontSize: 10, color: C.textD, letterSpacing: 1, marginBottom: 8 }}>STOCKS DETAIL</div>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8 }}>
-              <div><div style={{ fontSize: 9, color: C.textD }}>PLEDGED</div><div style={{ fontSize: 13, color: C.amber, fontFamily: F_MONO, fontWeight: 600, marginTop: 2 }}>{dAmt(stocksPledged, "₹", hideCapital)}</div></div>
-              <div><div style={{ fontSize: 9, color: C.textD }}>NET MARGIN</div><div style={{ fontSize: 13, color: C.green, fontFamily: F_MONO, fontWeight: 600, marginTop: 2 }}>{dAmt(pledgeNet, "₹", hideCapital)}</div></div>
-              <div><div style={{ fontSize: 9, color: C.textD }}>UNPLEDGED</div><div style={{ fontSize: 13, color: C.text, fontFamily: F_MONO, fontWeight: 600, marginTop: 2 }}>{dAmt(stocksUnpledged, "₹", hideCapital)}</div></div>
-            </div>
-          </div>
-        </div>
-
-        {/* Divider */}
-        <div style={{ height: 1, background: C.border, marginBottom: 20 }} />
-
-        {/* Exness Section */}
-        <div>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 12 }}>
-            <span style={{ fontSize: 14, fontWeight: 700, color: C.text }}>Exness</span>
-            <span style={{ fontSize: 13, color: C.textM, fontFamily: F_MONO }}>{dAmt(exCapUsd, "$", hideCapital)} = {dAmt(exTarget, "₹", hideCapital)}</span>
-          </div>
-          <div style={{ background: C.surface2, borderRadius: 6, padding: "10px 12px" }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-              <div>
-                <span style={{ fontSize: 12, color: C.text, fontWeight: 500 }}>Open Positions</span>
-                <div style={{ fontSize: 10, color: C.textD, marginTop: 1 }}>Forex, metals, commodities</div>
-              </div>
-              <div style={{ textAlign: "right" }}>
-                <div style={{ fontSize: 13, color: C.green, fontFamily: F_MONO, fontWeight: 600 }}>{dAmt(usdDep, "$", hideCapital)}</div>
-                <div style={{ fontSize: 9, color: C.textD, fontFamily: F_MONO }}>{dAmt(Math.max(0, exCapUsd - usdDep), "$", hideCapital)} free</div>
-              </div>
-            </div>
-            <Bar_ pct={exCapUsd > 0 ? (usdDep / exCapUsd) * 100 : 0} color={C.green} height={4} />
-          </div>
-        </div>
-      </div>
-
-      {/* ── RISK + ANNUAL DD ── */}
-      <div style={{ display: "grid", gridTemplateColumns: g2, gap: 10 }}>
-        <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: 16 }}>
-          <Label style={{ marginBottom: 12 }}>Risk Exposure</Label>
-          <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6 }}>
-            <span style={{ fontSize: 13, color: C.text, fontWeight: 600 }}>Combined</span>
-            <span style={{ fontSize: 16, color: metrics.totalRiskPct > 5 ? C.red : metrics.totalRiskPct > 3 ? C.amber : C.green, fontFamily: F_MONO, fontWeight: 700 }}>{metrics.totalRiskPct.toFixed(1)}%</span>
-          </div>
-          <Bar_ pct={metrics.totalRiskPct * 10} color={metrics.totalRiskPct > 5 ? C.red : metrics.totalRiskPct > 3 ? C.amber : C.green} height={7} />
-          <div style={{ marginTop: 12, display: "flex", flexDirection: "column", gap: 4 }}>
-            <div style={{ display: "flex", justifyContent: "space-between" }}><span style={{ fontSize: 11, color: C.textD }}>AB · {metrics.inrRiskPct.toFixed(1)}%</span><span style={{ fontSize: 11, color: C.textD, fontFamily: F_MONO }}>{dAmt(metrics.openInrRisk, "₹", hideCapital)}</span></div>
-            <div style={{ display: "flex", justifyContent: "space-between" }}><span style={{ fontSize: 11, color: C.textD }}>Exness · {metrics.usdRiskPct.toFixed(1)}%</span><span style={{ fontSize: 11, color: C.textD, fontFamily: F_MONO }}>{dAmt(metrics.openUsdRisk, "$", hideCapital)}</span></div>
-          </div>
-          <div style={{ marginTop: 10, fontSize: 10, color: C.textD }}>Active risk / 5 trades · BE excluded</div>
-          <div style={{ marginTop: 8, display: "flex", alignItems: "center", gap: 6 }}>
-            <div style={{ fontSize: 13, color: metrics.openWithRiskCount >= 5 ? C.red : C.text, fontFamily: F_MONO, fontWeight: 700 }}>{metrics.openWithRiskCount}/5</div>
-            <span style={{ fontSize: 11, color: C.textD }}>trades with active risk</span>
-          </div>
-        </div>
-
-        <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: 16 }}>
-          <Label style={{ marginBottom: 12 }}>Annual Drawdown · {settings.annualDDLimit || 30}% limit</Label>
-          <div style={{ fontSize: 22, color: annualDDPct > 20 ? C.red : annualDDPct > 15 ? C.amber : C.text, fontFamily: F_MONO, fontWeight: 700 }}>{dAmt(Math.abs(annualDDUsed), "₹", hideCapital)}</div>
-          <div style={{ fontSize: 11, color: C.textM, marginTop: 4 }}>{annualDDPct.toFixed(1)}% of {dAmt(annualLossLimit, "₹", hideCapital)} used</div>
-          <div style={{ marginTop: 10 }}><Bar_ pct={annualDDPct / (settings.annualDDLimit || 30) * 100} color={annualDDPct > 20 ? C.red : annualDDPct > 15 ? C.amber : C.green} height={7} /></div>
-          <div style={{ marginTop: 8, fontSize: 11, color: annualDDUsed < 0 ? C.textM : C.green }}>{annualDDUsed < 0 ? `${dAmt(Math.max(0, annualLossLimit - Math.abs(annualDDUsed)), "₹", hideCapital)} remaining this year` : "No losses recorded this year"}</div>
-        </div>
-      </div>
-
-      {/* ── EQUITY CURVE ── */}
-      <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: 16 }}>
-        <Label style={{ marginBottom: 14 }}>Equity Curve · Last 30 Days</Label>
-        <div style={{ height: 180 }}>
-          {curve.length > 1 ? (
-            <ResponsiveContainer><LineChart data={curve} margin={{ top: 5, right: 10, left: -10, bottom: 0 }}><CartesianGrid stroke={C.border} strokeDasharray="2 2" vertical={false} /><XAxis dataKey="date" tick={{ fill: C.textD, fontSize: 10, fontFamily: F_MONO }} stroke={C.border} /><YAxis tick={{ fill: C.textD, fontSize: 10, fontFamily: F_MONO }} stroke={C.border} tickFormatter={v => hideCapital ? "•" : fmt(v)} /><Tooltip contentStyle={{ background: C.surface2, border: `1px solid ${C.border}`, fontSize: 11, fontFamily: F_MONO }} formatter={v => [dAmt(v, "₹", hideCapital), "Cum P&L"]} /><Line type="monotone" dataKey="pnl" stroke={C.accent} strokeWidth={2} dot={false} /></LineChart></ResponsiveContainer>
-          ) : <div style={{ display: "flex", alignItems: "center", justifyContent: "center", height: "100%", fontSize: 12, color: C.textD }}>No closed trades yet</div>}
-        </div>
-      </div>
-
-      {/* ── PERFORMANCE SUMMARY ── */}
-      <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: 16 }}>
-        <Label style={{ marginBottom: 14 }}>Performance</Label>
-        <div style={{ display: "grid", gridTemplateColumns: isMobile ? "repeat(2,1fr)" : "repeat(4,1fr)", gap: 14 }}>
-          {[
-            { label: "Monthly Return", value: hideCapital ? "•••" : `${metrics.monthReturnPct >= 0 ? "+" : ""}${metrics.monthReturnPct.toFixed(1)}%`, sub: "Target 6–10%", color: metrics.monthReturnPct >= 6 ? C.green : metrics.monthReturnPct >= 0 ? C.text : C.red },
-            { label: "Weekly P&L", value: dAmt((metrics.weekInrPnl||0)+(metrics.weekUsdPnl||0)*(settings.fxRate||100),"₹",hideCapital), sub: `AB ${dAmt(metrics.weekInrPnl||0,"₹",hideCapital)} · Ex ${dAmt(metrics.weekUsdPnl||0,"$",hideCapital)}`, color: (metrics.weekInrPnl||0)+(metrics.weekUsdPnl||0)*(settings.fxRate||100) >= 0 ? C.green : C.red },
-            { label: "Month ₹ P&L", value: dAmt(metrics.monthInrPnl,"₹",hideCapital), sub: "AB platform", color: metrics.monthInrPnl >= 0 ? C.green : C.red },
-            { label: "Losses Today", value: String(metrics.todayLosses), sub: "3 = stop trading", color: metrics.todayLosses >= 3 ? C.red : metrics.todayLosses >= 2 ? C.amber : C.text },
-          ].map(s => (
-            <div key={s.label}>
-              <div style={{ fontSize: 10, color: C.textD, marginBottom: 6, letterSpacing: 1, textTransform: "uppercase" }}>{s.label}</div>
-              <div style={{ fontSize: 20, color: s.color, fontFamily: F_MONO, fontWeight: 700 }}>{s.value}</div>
-              <div style={{ fontSize: 10, color: C.textD, marginTop: 3 }}>{s.sub}</div>
-            </div>
-          ))}
-        </div>
-      </div>
-
-    </div>
-  );
-}
-
-function AddToPositionModal({ trade, setAddToPosition, trades, saveTrades, settings }) {
-  const [addType, setAddType] = useState(""); // "scale" | "pyramid"
-  const [lots, setLots] = useState("");
-  const [newEntry, setNewEntry] = useState(trade.cmp || "");
-  const [newSL, setNewSL] = useState(trade.currentSL || trade.stopLoss || "");
-  const [newTarget, setNewTarget] = useState(trade.target || "");
-  const [conviction, setConviction] = useState(7);
-  const m = calcMetrics(trade);
-  const cur = trade.platform === "AB" ? "₹" : "$";
-  const totalCap = settings.totalCapital || 12000000;
-  const mult = +trade.multiplier || 1;
-
-  // New trade risk
-  const newStopDist = newEntry && newSL ? Math.abs(+newEntry - +newSL) : 0;
-  const newRiskAmt = newStopDist > 0 && lots ? +lots * mult * newStopDist : 0;
-  const newRiskPct = totalCap > 0 ? (newRiskAmt / totalCap) * 100 : 0;
-
-  // Combined after add
-  const totalLots = +trade.qty + (+lots || 0);
-  const avgEntry = lots && newEntry ? ((+trade.qty * +trade.entry) + (+lots * +newEntry)) / totalLots : +trade.entry;
-
-  const isPyramid = addType === "pyramid";
-  const isScale = addType === "scale";
-
-  const validPyramid = isPyramid && (trade.direction === "Long" ? +newEntry > +trade.entry : +newEntry < +trade.entry);
-  const validScale = isScale && +newEntry !== 0;
-  const canAdd = (validPyramid || validScale) && lots > 0 && newEntry && newSL;
-
-  const doAdd = () => {
-    if (!canAdd) return;
-    // Create a new linked trade entry
-    const addedTrade = {
-      ...trade,
-      id: "trade_" + Date.now(),
-      qty: lots.toString(),
-      entry: newEntry,
-      stopLoss: newSL,
-      currentSL: newSL,
-      target: newTarget || trade.target,
-      conviction,
-      status: "Open",
-      date: today(),
-      setupTag: isPyramid ? "Pyramid Add" : "Scale In",
-      parentId: trade.id,
-      pnl: null, exitPrice: null, exitDate: null,
-    };
-    // If pyramid — update original trade's SL to new tighter SL
-    const updatedTrades = isPyramid
-      ? trades.map(t => t.id === trade.id ? { ...t, currentSL: newSL } : t)
-      : trades;
-    saveTrades([addedTrade, ...updatedTrades]);
-    setAddToPosition(null);
-  };
-
-  return (
-    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.88)", zIndex: 100, display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
-      <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 10, padding: 24, maxWidth: 460, width: "100%", maxHeight: "90vh", overflow: "auto" }}>
-        <div style={{ fontSize: 11, letterSpacing: 3, color: C.accent, textTransform: "uppercase", marginBottom: 4 }}>Add to Position</div>
-        <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 4 }}>{trade.market} · {trade.direction}</div>
-        <div style={{ fontSize: 12, color: C.textD, fontFamily: F_MONO, marginBottom: 20 }}>Current: {trade.qty} lots @ {trade.entry} · SL {trade.currentSL || trade.stopLoss}</div>
-
-        {/* Type selector */}
-        <div style={{ marginBottom: 20 }}>
-          <Label style={{ marginBottom: 10 }}>Why are you adding?</Label>
-          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            <div onClick={() => setAddType("scale")} style={{ padding: "12px 16px", background: isScale ? C.green + "12" : C.surface2, border: `1px solid ${isScale ? C.green + "50" : C.border}`, borderRadius: 6, cursor: "pointer" }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                <div style={{ width: 10, height: 10, borderRadius: "50%", border: `2px solid ${isScale ? C.green : C.borderH}`, background: isScale ? C.green : "transparent" }} />
-                <div>
-                  <div style={{ fontSize: 13, color: isScale ? C.text : C.textM, fontWeight: 600 }}>Scale In</div>
-                  <div style={{ fontSize: 11, color: C.textD, marginTop: 2 }}>Planned from start — adding the second half at your intended price</div>
+                    );
+                  })}
                 </div>
               </div>
+            ))}
+          </div>
+        );
+      })()}
+
+      {/* Adherence + Discipline streak */}
+      {filtered.length > 0 && adherence !== null && (
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 10 }}>
+          <div style={{ background: C.surface, border: `1px solid ${adherence >= 80 ? C.green+"40" : adherence >= 60 ? C.amber+"40" : C.red+"40"}`, borderRadius: 8, padding: "14px 16px" }}>
+            <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1.5 }}>ADHERENCE</div>
+            <div style={{ fontSize: 28, fontFamily: F_MONO, fontWeight: 800, color: adherence >= 80 ? C.green : adherence >= 60 ? C.amber : C.red, marginTop: 4 }}>{adherence.toFixed(0)}%</div>
+            <div style={{ fontSize: 9, color: C.textD, marginTop: 2 }}>{cleanTrades.length}/{filtered.length} trades clean</div>
+          </div>
+          <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: "14px 16px" }}>
+            <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1.5 }}>DISCIPLINE STREAK</div>
+            <div style={{ fontSize: 28, fontFamily: F_MONO, fontWeight: 800, color: discStreak >= 5 ? C.green : discStreak > 0 ? C.text : C.textD, marginTop: 4 }}>🛡 {discStreak}</div>
+            <div style={{ fontSize: 9, color: C.textD, marginTop: 2 }}>clean trades in a row</div>
+          </div>
+        </div>
+      )}
+
+      {/* Clean vs Flagged truth table */}
+      {filtered.length > 0 && flaggedTrades.length > 0 && (
+        <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: 16, marginBottom: 10 }}>
+          <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1.5, marginBottom: 12 }}>CLEAN vs FLAGGED</div>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+            <div style={{ background: C.green+"10", border: `1px solid ${C.green}30`, borderRadius: 6, padding: 12 }}>
+              <div style={{ fontSize: 10, color: C.green, fontWeight: 700, marginBottom: 6 }}>CLEAN ({cleanTrades.length})</div>
+              <div style={{ fontSize: 18, fontFamily: F_MONO, fontWeight: 700, color: cleanPnl >= 0 ? C.green : C.red }}>{cleanPnl >= 0 ? "+" : ""}{dAmt(Math.abs(cleanPnl), "₹", hideCapital)}</div>
+              <div style={{ fontSize: 10, color: C.textD, marginTop: 3 }}>{cleanWR.toFixed(0)}% win rate</div>
             </div>
-            <div onClick={() => setAddType("pyramid")} style={{ padding: "12px 16px", background: isPyramid ? C.amber + "12" : C.surface2, border: `1px solid ${isPyramid ? C.amber + "50" : C.border}`, borderRadius: 6, cursor: "pointer" }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                <div style={{ width: 10, height: 10, borderRadius: "50%", border: `2px solid ${isPyramid ? C.amber : C.borderH}`, background: isPyramid ? C.amber : "transparent" }} />
-                <div>
-                  <div style={{ fontSize: 13, color: isPyramid ? C.text : C.textM, fontWeight: 600 }}>Pyramid</div>
-                  <div style={{ fontSize: 11, color: C.textD, marginTop: 2 }}>Trade is working — adding at a better price with tighter SL</div>
-                </div>
-              </div>
+            <div style={{ background: C.red+"10", border: `1px solid ${C.red}30`, borderRadius: 6, padding: 12 }}>
+              <div style={{ fontSize: 10, color: C.red, fontWeight: 700, marginBottom: 6 }}>FLAGGED ({flaggedTrades.length})</div>
+              <div style={{ fontSize: 18, fontFamily: F_MONO, fontWeight: 700, color: flaggedPnl >= 0 ? C.green : C.red }}>{flaggedPnl >= 0 ? "+" : ""}{dAmt(Math.abs(flaggedPnl), "₹", hideCapital)}</div>
+              <div style={{ fontSize: 10, color: C.textD, marginTop: 3 }}>{flaggedWR.toFixed(0)}% win rate</div>
             </div>
           </div>
-          {isPyramid && !validPyramid && lots && newEntry && (
-            <div style={{ fontSize: 11, color: C.red, marginTop: 8 }}>
-              ⚠ Pyramid entry must be {trade.direction === "Long" ? "above" : "below"} your original entry ({trade.entry}). This looks like averaging down.
+          <div style={{ fontSize: 10, color: C.textD, marginTop: 10, lineHeight: 1.5 }}>
+            {flaggedPnl < cleanPnl ? "Your flagged trades drag down results — discipline pays." : "Flagged trades held up this period, but the sample may be luck. Watch the trend."}
+          </div>
+        </div>
+      )}
+
+      {/* Leakage counterfactuals */}
+      {filtered.length > 0 && (leftOnTable > 0 || stopLeak > 0) && (
+        <div style={{ background: C.surface, border: `1px solid ${C.amber}30`, borderRadius: 8, padding: 16, marginBottom: 10 }}>
+          <div style={{ fontSize: 9, color: C.amber, letterSpacing: 1.5, marginBottom: 12 }}>LEAKAGE — WHAT IT COST</div>
+          {leftOnTable > 0 && (
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "8px 0", borderBottom: stopLeak > 0 ? `1px solid ${C.border}` : "none" }}>
+              <div><div style={{ fontSize: 12, color: C.text }}>Cutting winners early</div><div style={{ fontSize: 10, color: C.textD }}>{earlyCount} trade{earlyCount !== 1 ? "s" : ""} closed short of target</div></div>
+              <div style={{ fontSize: 16, fontFamily: F_MONO, fontWeight: 700, color: C.amber }}>-{dAmt(leftOnTable, "₹", hideCapital)}</div>
+            </div>
+          )}
+          {stopLeak > 0 && (
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "8px 0" }}>
+              <div><div style={{ fontSize: 12, color: C.text }}>Ignoring stops</div><div style={{ fontSize: 10, color: C.textD }}>{stopCount} trade{stopCount !== 1 ? "s" : ""} lost beyond planned stop</div></div>
+              <div style={{ fontSize: 16, fontFamily: F_MONO, fontWeight: 700, color: C.red }}>-{dAmt(stopLeak, "₹", hideCapital)}</div>
             </div>
           )}
         </div>
+      )}
 
-        {addType && (
-          <>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 14 }}>
-              <div><Label style={{ marginBottom: 6 }}>Lots to Add</Label><Input type="number" value={lots} onChange={e => setLots(e.target.value)} placeholder="e.g. 2" /></div>
-              <div><Label style={{ marginBottom: 6 }}>Entry Price</Label><Input type="number" value={newEntry} onChange={e => setNewEntry(e.target.value)} placeholder="0.00" /></div>
-              <div>
-                <Label style={{ marginBottom: 6 }}>New Stop Loss {isPyramid && <span style={{ fontSize: 9, color: C.amber }}>tighter for both</span>}</Label>
-                <Input type="number" value={newSL} onChange={e => setNewSL(e.target.value)} placeholder="0.00" style={{ borderColor: isPyramid ? C.amber + "60" : undefined }} />
-                {isPyramid && <div style={{ fontSize: 10, color: C.amber, marginTop: 4 }}>Will update original trade SL to this</div>}
-              </div>
-              <div><Label style={{ marginBottom: 6 }}>Target</Label><Input type="number" value={newTarget} onChange={e => setNewTarget(e.target.value)} placeholder={trade.target || "0.00"} /></div>
+      {/* Setup Performance Ranking */}
+      {filtered.length > 0 && (() => {
+        const bySetup = {};
+        filtered.forEach(t => {
+          const k = t.setupTag || 'No Tag';
+          if (!bySetup[k]) bySetup[k] = { trades: 0, wins: 0, pnl: 0, rSum: 0, rCount: 0 };
+          const p = getNetPnl(t);
+          bySetup[k].trades++;
+          if (p > 0) bySetup[k].wins++;
+          bySetup[k].pnl += p;
+          const m = calcMetrics(t);
+          const sd = Math.abs(+t.entry - +(t.stopLoss||0));
+          if (sd > 0 && t.exitPrice) {
+            const isLong = t.direction === 'Long';
+            const r = (isLong ? +t.exitPrice - +t.entry : +t.entry - +t.exitPrice) / sd;
+            bySetup[k].rSum += r; bySetup[k].rCount++;
+          }
+        });
+        const rows = Object.entries(bySetup).map(([name, d]) => ({
+          name, ...d,
+          winRate: d.trades ? d.wins/d.trades*100 : 0,
+          avgR: d.rCount ? d.rSum/d.rCount : 0,
+          expectancy: d.trades ? d.pnl/d.trades : 0,
+        })).sort((a,b) => b.pnl - a.pnl);
+        return (
+          <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: 16, marginBottom: 10 }}>
+            <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1.5, marginBottom: 12 }}>SETUP PERFORMANCE</div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {rows.map(r => (
+                <div key={r.name} style={{ padding: '10px 12px', background: C.surface2, borderRadius: 6, borderLeft: `3px solid ${r.pnl >= 0 ? C.green : C.red}` }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                    <span style={{ fontSize: 13, fontWeight: 700, color: C.text }}>{r.name}</span>
+                    <span style={{ fontSize: 14, fontFamily: F_MONO, fontWeight: 700, color: r.pnl >= 0 ? C.green : C.red }}>{r.pnl >= 0 ? '+' : ''}{dAmt(Math.abs(r.pnl), '₹', hideCapital)}</span>
+                  </div>
+                  <div style={{ display: 'flex', gap: 14, fontSize: 10, color: C.textD, fontFamily: F_MONO }}>
+                    <span>{r.trades} trades</span>
+                    <span style={{ color: r.winRate >= 50 ? C.green : C.amber }}>{r.winRate.toFixed(0)}% win</span>
+                    <span style={{ color: r.avgR >= 0 ? C.green : C.red }}>avg {r.avgR >= 0 ? '+' : ''}{r.avgR.toFixed(2)}R</span>
+                    <span style={{ color: r.expectancy >= 0 ? C.green : C.red }}>exp {r.expectancy >= 0 ? '+' : ''}{dAmt(Math.abs(r.expectancy), '₹', hideCapital)}/trade</span>
+                  </div>
+                </div>
+              ))}
             </div>
+          </div>
+        );
+      })()}
 
-            {/* Conviction */}
-            <div style={{ marginBottom: 14 }}>
-              <Label style={{ marginBottom: 8 }}>Conviction</Label>
-              <div style={{ display: "flex", gap: 4 }}>
-                {[1,2,3,4,5,6,7,8,9,10].map(n => (
-                  <button key={n} onClick={() => setConviction(n)} style={{ flex: 1, padding: "7px 0", background: conviction >= n ? (n >= 8 ? C.green + "30" : n >= 6 ? C.amber + "20" : C.red + "20") : C.surface2, color: conviction >= n ? (n >= 8 ? C.green : n >= 6 ? C.amber : C.red) : C.textD, border: `1px solid ${conviction >= n ? (n >= 8 ? C.green : n >= 6 ? C.amber : C.red) + "50" : C.border}`, borderRadius: 4, fontSize: 11, fontFamily: F_MONO, cursor: "pointer" }}>{n}</button>
+      {/* R-Multiple Distribution + Week-over-Week */}
+      {filtered.length > 0 && (() => {
+        // R-multiple buckets
+        const buckets = [
+          { label: '≤-2R', min: -Infinity, max: -2, color: C.red },
+          { label: '-2 to -1R', min: -2, max: -1, color: C.red+'cc' },
+          { label: '-1 to 0R', min: -1, max: 0, color: C.red+'88' },
+          { label: '0 to 1R', min: 0, max: 1, color: C.green+'88' },
+          { label: '1 to 2R', min: 1, max: 2, color: C.green+'cc' },
+          { label: '2 to 3R', min: 2, max: 3, color: C.green },
+          { label: '≥3R', min: 3, max: Infinity, color: C.green },
+        ].map(b => ({ ...b, count: 0 }));
+        filtered.forEach(t => {
+          const sd = Math.abs(+t.entry - +(t.stopLoss||0));
+          if (sd > 0 && t.exitPrice) {
+            const isLong = t.direction === 'Long';
+            const r = (isLong ? +t.exitPrice - +t.entry : +t.entry - +t.exitPrice) / sd;
+            const bk = buckets.find(b => r > b.min && r <= b.max) || (r <= -2 ? buckets[0] : buckets[buckets.length-1]);
+            bk.count++;
+          }
+        });
+        const maxCount = Math.max(1, ...buckets.map(b => b.count));
+
+        // Week over week (last 4 weeks)
+        const now = new Date();
+        const weeks = [];
+        for (let w = 0; w < 4; w++) {
+          const start = new Date(now); start.setDate(start.getDate() - now.getDay() - w*7);
+          start.setHours(0,0,0,0);
+          const end = new Date(start); end.setDate(end.getDate() + 7);
+          const ws = start.toISOString().slice(0,10), we = end.toISOString().slice(0,10);
+          const wt = closedTrades.filter(t => { const d = t.exitDate||t.date; return d >= ws && d < we; });
+          const pnl = wt.reduce((a,t) => a + getNetPnl(t), 0);
+          weeks.push({ label: w === 0 ? 'This wk' : w === 1 ? 'Last wk' : `${w}w ago`, pnl, trades: wt.length });
+        }
+        weeks.reverse();
+        const maxAbs = Math.max(1, ...weeks.map(w => Math.abs(w.pnl)));
+
+        return (
+          <>
+            <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: 16, marginBottom: 10 }}>
+              <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1.5, marginBottom: 12 }}>R-MULTIPLE DISTRIBUTION</div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                {buckets.map(b => (
+                  <div key={b.label} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <span style={{ fontSize: 10, color: C.textD, width: 64, fontFamily: F_MONO, textAlign: 'right' }}>{b.label}</span>
+                    <div style={{ flex: 1, height: 16, background: C.surface2, borderRadius: 3, overflow: 'hidden' }}>
+                      <div style={{ width: `${b.count/maxCount*100}%`, height: '100%', background: b.color, transition: 'width 0.4s', minWidth: b.count > 0 ? 3 : 0 }} />
+                    </div>
+                    <span style={{ fontSize: 11, color: C.text, fontFamily: F_MONO, width: 24, textAlign: 'right' }}>{b.count}</span>
+                  </div>
                 ))}
               </div>
             </div>
 
-            {/* Preview */}
-            {lots && newEntry && (
-              <div style={{ background: C.surface2, borderRadius: 6, padding: 12, marginBottom: 14 }}>
-                <div style={{ fontSize: 10, color: C.textD, letterSpacing: 1, marginBottom: 8 }}>AFTER ADDING</div>
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8 }}>
-                  <div><div style={{ fontSize: 9, color: C.textD }}>TOTAL LOTS</div><div style={{ fontSize: 14, color: C.text, fontFamily: F_MONO, fontWeight: 600, marginTop: 2 }}>{totalLots}</div></div>
-                  <div><div style={{ fontSize: 9, color: C.textD }}>AVG ENTRY</div><div style={{ fontSize: 14, color: C.text, fontFamily: F_MONO, fontWeight: 600, marginTop: 2 }}>{avgEntry.toFixed(2)}</div></div>
-                  <div><div style={{ fontSize: 9, color: C.textD }}>NEW RISK</div><div style={{ fontSize: 14, color: newRiskPct > 2 ? C.red : C.textM, fontFamily: F_MONO, fontWeight: 600, marginTop: 2 }}>{dAmt(newRiskAmt, cur, false)}</div></div>
-                </div>
-                {newRiskPct > 2 && <div style={{ fontSize: 11, color: C.red, marginTop: 8 }}>⚠ This add puts {newRiskPct.toFixed(1)}% at risk — above 2% threshold</div>}
+            <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: 16, marginBottom: 10 }}>
+              <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1.5, marginBottom: 12 }}>WEEK OVER WEEK (last 4)</div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {weeks.map(w => (
+                  <div key={w.label} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <span style={{ fontSize: 11, color: C.textD, width: 56 }}>{w.label}</span>
+                    <div style={{ flex: 1, height: 18, background: C.surface2, borderRadius: 3, position: 'relative', display: 'flex', alignItems: 'center' }}>
+                      <div style={{ width: `${Math.abs(w.pnl)/maxAbs*100}%`, height: '100%', background: w.pnl >= 0 ? C.green : C.red, borderRadius: 3, transition: 'width 0.4s' }} />
+                    </div>
+                    <span style={{ fontSize: 11, fontFamily: F_MONO, fontWeight: 700, color: w.pnl >= 0 ? C.green : C.red, width: 70, textAlign: 'right' }}>{w.pnl >= 0 ? '+' : ''}{dAmt(Math.abs(w.pnl), '₹', hideCapital)}</span>
+                  </div>
+                ))}
               </div>
-            )}
+            </div>
           </>
-        )}
+        );
+      })()}
 
-        <div style={{ display: "flex", gap: 8, marginTop: 4 }}>
-          <Btn variant="ghost" onClick={() => setAddToPosition(null)} size="lg" style={{ flex: 1 }}>Cancel</Btn>
-          <Btn variant="primary" onClick={doAdd} size="lg" style={{ flex: 2 }} disabled={!canAdd}>
-            Add {lots || "?"} Lots
-          </Btn>
+      {filtered.length === 0 && (
+        <div style={{ textAlign: 'center', color: C.textD, fontSize: 13, padding: 40 }}>
+          No closed trades for this period.<br/>
+          <button onClick={() => setPage('import')} style={{ marginTop: 12, background: C.accent, color: C.bg, border: 'none', borderRadius: 6, padding: '8px 16px', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}>Import from Kite →</button>
         </div>
-      </div>
+      )}
     </div>
   );
 }
+
 
 function PreTradeChecklistPopup({ trade, onConfirm, onCancel, isPaper }) {
   const [preTrade, setPreTrade] = useState(PRE_TRADE_CHECKLIST.reduce((a, c) => ({ ...a, [c.key]: false }), {}));
@@ -1716,1003 +1493,6 @@ function PreTradeChecklistPopup({ trade, onConfirm, onCancel, isPaper }) {
 
 const PARTIAL_REASONS = ["Hit partial target", "Protecting profit", "Reducing size before news", "Trailing stop hit", "Uncertain — just reducing"];
 
-function PartialCloseModal({ trade, setPartialClose, trades, saveTrades, hideCapital }) {
-  const [lots, setLots] = useState("");
-  const [exitPrice, setExitPrice] = useState(trade.cmp || "");
-  const [exitDate, setExitDate] = useState(today());
-  const [reason, setReason] = useState("");
-  const m = calcMetrics(trade);
-  const cur = trade.platform === "AB" ? "₹" : "$";
-  const maxLots = +trade.qty;
-  const closingLots = Math.min(+lots || 0, maxLots - 1);
-  const remainingLots = maxLots - closingLots;
-  const isLong = trade.direction === "Long";
-  const partialPnl = exitPrice && trade.entry && closingLots > 0
-    ? (isLong ? +exitPrice - +trade.entry : +trade.entry - +exitPrice) * closingLots * (+trade.multiplier || 1)
-    : null;
-  const achievedR = partialPnl !== null && m.stopDist > 0
-    ? (partialPnl / (closingLots * (+trade.multiplier || 1))) / m.stopDist
-    : null;
-
-  const doPartialClose = () => {
-    if (!exitPrice || closingLots <= 0 || closingLots >= maxLots) return;
-    const closedTrade = {
-      ...trade, id: "trade_" + Date.now(), qty: closingLots.toString(),
-      status: "Closed", exitPrice, exitDate, pnl: partialPnl,
-      exitReason: reason || "Partial close", parentId: trade.id + "_partial",
-    };
-    const remainingTrade = { ...trade, qty: remainingLots.toString() };
-    saveTrades([closedTrade, ...trades.map(t => t.id === trade.id ? remainingTrade : t)]);
-    setPartialClose(null);
-  };
-
-  return (
-    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.88)", zIndex: 100, display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
-      <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 10, padding: 24, maxWidth: 420, width: "100%", maxHeight: "90vh", overflow: "auto" }}>
-        <div style={{ fontSize: 11, letterSpacing: 3, color: C.accent, textTransform: "uppercase", marginBottom: 4 }}>Partial Close</div>
-        <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 20 }}>{trade.market} · {trade.direction} · {maxLots} lots</div>
-        <div style={{ marginBottom: 14 }}>
-          <Label style={{ marginBottom: 6 }}>Lots to close (max {maxLots - 1})</Label>
-          <Input type="number" value={lots} onChange={e => setLots(Math.min(+e.target.value, maxLots - 1).toString())} placeholder={`1 – ${maxLots - 1}`} />
-          {closingLots > 0 && <div style={{ fontSize: 11, color: C.textD, marginTop: 5 }}>{closingLots} lots closed · {remainingLots} lots remain open</div>}
-        </div>
-        <div style={{ marginBottom: 14 }}>
-          <Label style={{ marginBottom: 6 }}>Exit Price</Label>
-          <Input type="number" value={exitPrice} onChange={e => setExitPrice(e.target.value)} placeholder="0.00" />
-        </div>
-        <div style={{ marginBottom: 14 }}>
-          <Label style={{ marginBottom: 6 }}>Exit Date</Label>
-          <Input type="date" value={exitDate} onChange={e => setExitDate(e.target.value)} />
-        </div>
-        <div style={{ marginBottom: 16 }}>
-          <Label style={{ marginBottom: 8 }}>Why are you closing partial?</Label>
-          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-            {PARTIAL_REASONS.map(r => (
-              <div key={r} onClick={() => setReason(r)} style={{ display: "flex", alignItems: "center", gap: 10, padding: "9px 12px", background: reason === r ? C.accent + "15" : C.surface2, border: `1px solid ${reason === r ? C.accent + "50" : C.border}`, borderRadius: 5, cursor: "pointer" }}>
-                <div style={{ width: 10, height: 10, borderRadius: "50%", border: `2px solid ${reason === r ? C.accent : C.borderH}`, background: reason === r ? C.accent : "transparent", flexShrink: 0 }} />
-                <span style={{ fontSize: 12, color: reason === r ? C.text : C.textM }}>{r}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-        {partialPnl !== null && (
-          <div style={{ background: partialPnl >= 0 ? C.green + "15" : C.red + "15", border: `1px solid ${partialPnl >= 0 ? C.green : C.red}40`, borderRadius: 6, padding: 12, marginBottom: 16 }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <div>
-                <div style={{ fontSize: 11, color: C.textD }}>Realized P&L · {closingLots} lots</div>
-                <div style={{ fontSize: 22, color: partialPnl >= 0 ? C.green : C.red, fontFamily: F_MONO, fontWeight: 700, marginTop: 4 }}>{dAmt(partialPnl, cur, false)}</div>
-              </div>
-              {achievedR !== null && <div style={{ textAlign: "right" }}>
-                <div style={{ fontSize: 11, color: C.textD }}>Achieved</div>
-                <div style={{ fontSize: 18, color: achievedR >= 1 ? C.green : achievedR >= 0 ? C.amber : C.red, fontFamily: F_MONO, fontWeight: 700, marginTop: 4 }}>{achievedR > 0 ? "+" : ""}{achievedR.toFixed(1)}R</div>
-              </div>}
-            </div>
-          </div>
-        )}
-        <div style={{ display: "flex", gap: 8 }}>
-          <Btn variant="ghost" onClick={() => setPartialClose(null)} size="lg" style={{ flex: 1 }}>Cancel</Btn>
-          <Btn variant="primary" onClick={doPartialClose} size="lg" style={{ flex: 2 }} disabled={!exitPrice || closingLots <= 0}>
-            Close {closingLots > 0 ? closingLots : "?"} Lots
-          </Btn>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function Positions({ trades, saveTrades, setEditTrade, setCloseTrade, hideCapital, isMobile, metrics, settings }) {
-  const [filter, setFilter] = useState("All");
-  const [showClosed, setShowClosed] = useState(false);
-  const [pf, setPf] = useState("All");
-  const [mktCat, setMktCat] = useState("All"); // All / Stocks / Commodities / Nifty / Forex
-  const [partialClose, setPartialClose] = useState(null);
-  const [addToPosition, setAddToPosition] = useState(null);
-  const [batchCMP, setBatchCMP] = useState({});
-  const STOCK_MARKETS = ["Stocks", "Stock Futures"];
-  const COMMODITY_MARKETS = ["MCX Gold Mini", "MCX Silver Mini", "MCX Crude Oil", "MCX Natural Gas", "MCX Copper", "MCX Aluminium", "XAU/USD (Gold)", "XAG/USD (Silver)", "Oil (WTI/USOIL)", "Natural Gas"];
-  const NIFTY_MARKETS = ["Nifty 50", "BankNifty"];
-  const FOREX_MARKETS = ["EUR/USD", "GBP/USD", "USD/JPY", "AUD/USD", "NZD/USD", "USD/CHF", "USD/CAD", "GBP/JPY", "EUR/JPY", "EUR/GBP"];
-
-  const allFiltered = trades.filter(t => {
-    if (t.status === "Closed") return false; // Closed always goes to bottom section
-    if (filter !== "All" && t.status !== filter) return false;
-    if (pf !== "All" && t.platform !== pf) return false;
-    if (mktCat === "Stocks" && !STOCK_MARKETS.includes(t.market)) return false;
-    if (mktCat === "Commodities" && !COMMODITY_MARKETS.includes(t.market)) return false;
-    if (mktCat === "Nifty" && !NIFTY_MARKETS.includes(t.market)) return false;
-    if (mktCat === "Forex" && !FOREX_MARKETS.includes(t.market)) return false;
-    return true;
-  });
-  const filtered = allFiltered.filter(t => t.status !== "Closed");
-  const closedTrades = trades.filter(t => {
-    if (filter !== "All" && filter !== "Closed" && filter !== "Active") return false;
-    if (pf !== "All" && t.platform !== pf) return false;
-    if (mktCat === "Stocks" && !STOCK_MARKETS.includes(t.market)) return false;
-    if (mktCat === "Commodities" && !COMMODITY_MARKETS.includes(t.market)) return false;
-    if (mktCat === "Nifty" && !t.market?.includes("Nifty") && !t.market?.includes("Bank")) return false;
-    if (mktCat === "Forex" && !FOREX_PAIRS.includes(t.market)) return false;
-    return t.status === "Closed";
-  });
-  const del = (id) => { if (confirm("Delete this trade?")) saveTrades(trades.filter(t => t.id !== id)); };
-  const activate = (id) => saveTrades(trades.map(t => t.id === id ? { ...t, status: "Open" } : t));
-  const updateCMP = (id, val) => saveTrades(trades.map(t => t.id === id ? { ...t, cmp: val } : t));
-  const updateSL = (id, val) => saveTrades(trades.map(t => t.id === id ? { ...t, currentSL: val } : t));
-  const totalCap = settings.totalCapital || 12000000;
-
-  const FilterBar = () => (
-    <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 14 }}>
-      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
-        <span style={{ fontSize: 10, color: C.textD, letterSpacing: 1 }}>STATUS</span>
-        {["All", "Open", "Pending", "Paper"].map(f => <Btn key={f} variant={filter === f ? "primary" : "ghost"} onClick={() => setFilter(f)} size="sm" style={f === "Paper" ? { color: filter === f ? C.bg : C.textD, borderColor: C.textD + "40" } : {}}>{f}</Btn>)}
-        <div style={{ width: 1, background: C.border, margin: "0 4px", height: 20 }} />
-        <span style={{ fontSize: 10, color: C.textD, letterSpacing: 1 }}>PLATFORM</span>
-        {["All", "AB", "Exness"].map(p => <Btn key={p} variant={pf === p ? "primary" : "ghost"} onClick={() => setPf(p)} size="sm">{p}</Btn>)}
-      </div>
-      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
-        <span style={{ fontSize: 10, color: C.textD, letterSpacing: 1 }}>MARKET</span>
-        {["All", "Stocks", "Commodities", "Nifty", "Forex"].map(m => <Btn key={m} variant={mktCat === m ? "primary" : "ghost"} onClick={() => setMktCat(m)} size="sm">{m}</Btn>)}
-      </div>
-    </div>
-  );
-
-  const openTrades = trades.filter(t => t.status === "Open");
-  const paperTrades = trades.filter(t => t.status === "Paper");
-  const totalLivePnl = openTrades.reduce((a, t) => { const m = calcMetrics(t); return a + (m.livePnl !== null ? (t.platform === "AB" ? m.livePnl : m.livePnl * (settings.fxRate||100)) : 0); }, 0);
-  const hasCMP = openTrades.some(t => t.cmp);
-
-  const SummaryBar = () => openTrades.length > 0 ? (
-    <div style={{ display: "grid", gridTemplateColumns: isMobile ? "repeat(3, 1fr)" : "repeat(4, 1fr)", gap: 8, marginBottom: 14 }}>
-      <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 6, padding: "10px 14px" }}>
-        <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1 }}>OPEN</div>
-        <div style={{ fontSize: 20, fontWeight: 700, color: C.text, fontFamily: F_MONO, marginTop: 4 }}>{openTrades.length}</div>
-        <div style={{ fontSize: 9, color: C.textD }}>trades</div>
-      </div>
-      <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 6, padding: "10px 14px" }}>
-        <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1 }}>AT RISK</div>
-        <div style={{ fontSize: 20, fontWeight: 700, color: metrics.openWithRiskCount >= 5 ? C.red : metrics.openWithRiskCount >= 3 ? C.amber : C.text, fontFamily: F_MONO, marginTop: 4 }}>{metrics.openWithRiskCount}/5</div>
-        <div style={{ fontSize: 9, color: C.textD }}>active risk</div>
-      </div>
-      <div style={{ background: C.surface, border: `1px solid ${hasCMP ? (totalLivePnl >= 0 ? C.green + "40" : C.red + "40") : C.border}`, borderRadius: 6, padding: "10px 14px" }}>
-        <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1 }}>LIVE P&L</div>
-        <div style={{ fontSize: 20, fontWeight: 700, color: !hasCMP ? C.textD : totalLivePnl >= 0 ? C.green : C.red, fontFamily: F_MONO, marginTop: 4 }}>{hasCMP ? dAmt(totalLivePnl, "₹", false) : "—"}</div>
-        <div style={{ fontSize: 9, color: C.textD }}>{hasCMP ? "combined ₹" : "enter CMP"}</div>
-      </div>
-      {!isMobile && <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 6, padding: "10px 14px" }}>
-        <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1 }}>RISK ₹</div>
-        <div style={{ fontSize: 20, fontWeight: 700, color: C.text, fontFamily: F_MONO, marginTop: 4 }}>{dAmt(metrics.openInrRisk, "₹", false)}</div>
-        <div style={{ fontSize: 9, color: C.textD }}>{metrics.totalRiskPct.toFixed(1)}% of cap</div>
-      </div>}
-    </div>
-  ) : null;
-
-  // CMP Batch Update
-  const openTradesForCMP = trades.filter(t => t.status === "Open");
-  const applyBatchCMP = () => {
-    if (Object.keys(batchCMP).length === 0) return;
-    saveTrades(trades.map(t => batchCMP[t.id] !== undefined ? { ...t, cmp: batchCMP[t.id] } : t));
-    setBatchCMP({});
-  };
-
-
-
-  if (filtered.length === 0) return <div><SummaryBar /><FilterBar /><div style={{ padding: 40, textAlign: "center", color: C.textD, fontSize: 13 }}>No trades match these filters</div></div>;
-
-  // MOBILE card layout
-  if (isMobile) return (
-    <div>
-      {partialClose && <PartialCloseModal trade={partialClose} setPartialClose={setPartialClose} trades={trades} saveTrades={saveTrades} hideCapital={hideCapital} />}
-      {addToPosition && <AddToPositionModal trade={addToPosition} setAddToPosition={setAddToPosition} trades={trades} saveTrades={saveTrades} settings={settings} />}
-      <SummaryBar />
-      <FilterBar />
-      <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-        {filtered.map(t => {
-          const m = calcMetrics(t);
-          const cur = t.platform === "AB" ? "₹" : "$";
-          const isOpen = t.status === "Open";
-          const isPending = t.status === "Pending";
-          const isClosed = t.status === "Closed";
-          const isPaper = t.status === 'Paper';
-          const sColor = isOpen ? C.green : isClosed ? C.textD : isPaper ? C.textD : C.amber;
-          const _fxMult = t.platform === "Exness" ? (settings.fxRate || 1) : 1;
-          const displayPnl = isClosed ? (m.pnl || 0) * _fxMult : m.livePnl;
-          const pnlColor = (displayPnl || 0) > 0 ? C.green : (displayPnl || 0) < 0 ? C.red : C.textD;
-          const capUsed = t.capitalUsed ? +t.capitalUsed : (+t.marginPerLot > 0 ? +t.qty * +t.marginPerLot : null);
-          const oneRLevel = m.bePrice > 0 ? (t.direction === "Long" ? m.bePrice + m.stopDist : m.bePrice - m.stopDist) : null;
-          const finalTargetAmt = t.isOption && +t.optionTargetAmt > 0 ? +t.optionTargetAmt : (m.rr > 0 ? m.riskAmt * m.rr : null);
-
-          return (
-            <div key={t.id} style={{ background: C.surface, border: `1px solid ${isOpen ? C.border : C.dim}`, borderRadius: 10, overflow: "hidden" }}>
-
-              {/* ── HEADER: market + status + P&L ── */}
-              <div style={{ padding: "13px 16px", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                <div>
-                  <div style={{ fontSize: 17, fontWeight: 700, color: C.text }}>{t.stockName ? `${t.stockName} Fut` : t.market}{t.parentId && <span style={{ color: C.amber, fontSize: 10, marginLeft: 6 }}>↗</span>}</div>
-                  <div style={{ display: "flex", gap: 6, marginTop: 3, flexWrap: "wrap", alignItems: "center" }}>
-                    <span style={{ fontSize: 12, color: t.direction === "Long" ? C.green : C.red, fontWeight: 600 }}>{t.direction}</span>
-                    <span style={{ fontSize: 10, color: C.textD }}>·</span>
-                    <span style={{ fontSize: 11, color: C.textD }}>{t.platform === "AB" ? "AB" : "Exness"}</span>
-                    <span style={{ fontSize: 10, color: C.textD }}>·</span>
-                    <span style={{ fontSize: 11, color: C.textD, fontFamily: F_MONO }}>{t.date.slice(5)}{isOpen ? ` · ${timeSince(t.date)}` : ""}</span>
-                    {isPaper && <span style={{ fontSize: 9, padding: "2px 7px", background: C.textD + "20", color: C.textD, borderRadius: 3, letterSpacing: 1, fontWeight: 600 }}>PAPER</span>}{t.setupTag && <span style={{ fontSize: 10, color: t.setupTag.includes("Mentor") ? C.amber : C.textD, padding: "1px 5px", background: t.setupTag.includes("Mentor") ? C.amber + "15" : C.surface2, borderRadius: 3 }}>{t.setupTag}</span>}
-                  </div>
-                </div>
-                <div style={{ textAlign: "right" }}>
-                  <span style={{ fontSize: 10, padding: "3px 10px", borderRadius: 20, background: sColor + "20", color: sColor, fontWeight: 600 }}>{t.status}</span>
-                  {displayPnl !== null && displayPnl !== undefined && (
-                    <div style={{ fontSize: 16, fontFamily: F_MONO, fontWeight: 700, color: pnlColor, marginTop: 4 }}>{dAmt(displayPnl, cur, false)}</div>
-                  )}
-                </div>
-              </div>
-
-              {/* ── KEY NUMBERS: Entry/SL/Target/CapUsed/1R/FinalAmt ── */}
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 1, background: C.border }}>
-                {[
-                  { label: "ENTRY", val: t.entry, color: C.text },
-                  { label: "STOP", val: `${t.currentSL || t.stopLoss}${m.slAtBE ? " ✓" : ""}`, color: m.slAtBE ? C.green : C.textM },
-                  { label: "TARGET", val: t.target || "—", color: C.textM },
-                  { label: "CAP USED", val: capUsed ? dAmt(capUsed, cur, hideCapital) : "—", color: capUsed ? C.amber : C.textD, sub: capUsed ? null : "enter margin/lot" },
-                  { label: "RISK AMT", val: m.slAtBE ? "0 (BE)" : m.riskAmt > 0 ? dAmt(m.riskAmt, cur, hideCapital) : "—", color: m.slAtBE ? C.green : C.textM },
-                  { label: "TARGET AMT", val: finalTargetAmt ? dAmt(finalTargetAmt, cur, hideCapital) : "—", color: C.accent },
-                ].map(({ label, val, color, sub }) => (
-                  <div key={label} style={{ background: C.surface2, padding: "9px 12px" }}>
-                    <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1, marginBottom: 3 }}>{label}</div>
-                    <div style={{ fontSize: 14, color, fontFamily: F_MONO, fontWeight: 600 }}>{val}</div>
-                    {sub && <div style={{ fontSize: 9, color: C.textD, marginTop: 1 }}>{sub}</div>}
-                  </div>
-                ))}
-              </div>
-
-              {/* ── METADATA: R:R · Lots · Risk (small, below grid) ── */}
-              <div style={{ padding: "7px 16px", background: C.dim, display: "flex", gap: 16, flexWrap: "wrap" }}>
-                <span style={{ fontSize: 11, color: C.textD, fontFamily: F_MONO }}>R:R <span style={{ color: m.rr >= 3 ? C.green : m.rr > 0 ? C.amber : C.textD }}>1:{m.rr ? (+m.rr).toFixed(1) : "—"}</span></span>
-                <span style={{ fontSize: 11, color: C.textD, fontFamily: F_MONO }}>1R <span style={{ color: C.green }}>{oneRLevel ? oneRLevel.toFixed(1) : "—"}</span></span>
-                <span style={{ fontSize: 11, color: C.textD, fontFamily: F_MONO }}>{t.market === "Stocks" ? "Shares" : "Lots"} <span style={{ color: C.text }}>{t.qty}</span></span>
-                {t.conviction && <span style={{ fontSize: 11, color: C.textD, fontFamily: F_MONO }}>Conv <span style={{ color: +t.conviction >= 8 ? C.green : +t.conviction >= 6 ? C.amber : C.red }}>{t.conviction}/10</span></span>}
-              </div>
-              {(() => { const mtf = calcMTFInterest(t); return mtf ? (
-                <div style={{ padding: "7px 16px", background: C.amber + "08", borderTop: `1px solid ${C.amber}25`, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <div>
-                    <span style={{ fontSize: 10, color: C.amber, fontWeight: 600 }}>MTF Interest</span>
-                    <span style={{ fontSize: 10, color: C.textD, marginLeft: 8 }}>{mtf.days}d · ₹{mtf.daily.toFixed(1)}/day</span>
-                  </div>
-                  <div style={{ textAlign: "right" }}>
-                    <span style={{ fontSize: 13, color: C.amber, fontFamily: F_MONO, fontWeight: 700 }}>−₹{mtf.interest.toFixed(2)}</span>
-                    {(m.livePnl !== null || m.pnl !== null) && <div style={{ fontSize: 9, color: C.textD }}>Net P&L: {dAmt((m.livePnl ?? m.pnl ?? 0) - mtf.interest, "₹", hideCapital)}</div>}
-                  </div>
-                </div>
-              ) : null; })()}
-
-              {/* ── MULTI-LEG CMP for options spreads (2-col, compact) ── */}
-              {isOpen && t.isOption && t.legPremiums && t.legPremiums.length > 1 && (
-                <div style={{ padding: "10px 16px", borderTop: `1px solid ${C.border}` }}>
-                  <div style={{ fontSize: 9, color: C.accent, letterSpacing: 1, marginBottom: 8 }}>CURRENT PREMIUMS</div>
-                  <div style={{ display: "grid", gridTemplateColumns: `repeat(${Math.min(t.legPremiums.length, 2)}, 1fr)`, gap: 8 }}>
-                    {t.legPremiums.map((entryPrem, li) => {
-                      const legLabelsMap = { naked: ["CE/PE"], bcs: ["Buy CE", "Sell CE"], bps: ["Buy PE", "Sell PE"], bups: ["Sell PE", "Buy PE"], becs: ["Sell CE", "Buy CE"], bwb: ["Buy CE", "Sell 2×CE", "Protect"], ratio: ["Buy CE", "Sell 2×CE"] };
-                      const legName = (legLabelsMap[t.optionStrategy] || [])[li] || `Leg ${li+1}`;
-                      const strike = t.legStrikes ? t.legStrikes[li] : "";
-                      const curCMP = t.legCMPs && t.legCMPs[li] != null ? String(t.legCMPs[li]) : "";
-                      const legPnl = curCMP ? (li === 0 ? (+curCMP - entryPrem) : (entryPrem - +curCMP)) * +t.qty * (+t.multiplier || 1) : null;
-                      return (
-                        <div key={li} style={{ background: C.surface2, borderRadius: 6, padding: "8px 10px" }}>
-                          <div style={{ fontSize: 11, color: li === 0 ? C.green : C.red, fontWeight: 600, marginBottom: 2 }}>{legName}{strike ? ` ${strike}` : ""}</div>
-                          <div style={{ fontSize: 10, color: C.textD, marginBottom: 6 }}>Entry ₹{entryPrem}</div>
-                          <input type="number" value={curCMP} onChange={e => {
-                            const newCMPs = [...(t.legCMPs || t.legPremiums.map(() => null))];
-                            newCMPs[li] = e.target.value || null;
-                            saveTrades(trades.map(x => x.id === t.id ? { ...x, legCMPs: newCMPs } : x));
-                          }} placeholder={`₹${entryPrem}`} style={{ ...INPUT_BASE, fontSize: 16, padding: "8px 10px" }} />
-                          {legPnl !== null && <div style={{ fontSize: 12, fontFamily: F_MONO, fontWeight: 700, color: legPnl >= 0 ? C.green : C.red, marginTop: 4 }}>{legPnl >= 0 ? "+" : ""}₹{Math.abs(legPnl).toFixed(0)}</div>}
-                        </div>
-                      );
-                    })}
-                  </div>
-                  {t.legCMPs && t.legCMPs.some(x => x != null && x !== "") && (() => {
-                    const totalLegPnl = t.legPremiums.reduce((sum, entryPrem, li) => {
-                      const cur = t.legCMPs[li];
-                      if (!cur) return sum;
-                      return sum + (li === 0 ? (+cur - entryPrem) : (entryPrem - +cur)) * +t.qty * (+t.multiplier || 1);
-                    }, 0);
-                    return <div style={{ marginTop: 8, padding: "8px 12px", background: totalLegPnl >= 0 ? C.green+"10" : C.red+"10", borderRadius: 6, display: "flex", justifyContent: "space-between" }}>
-                      <span style={{ fontSize: 12, color: C.textD }}>Net Spread P&L</span>
-                      <span style={{ fontSize: 16, fontFamily: F_MONO, fontWeight: 700, color: totalLegPnl >= 0 ? C.green : C.red }}>{totalLegPnl >= 0 ? "+" : ""}₹{Math.abs(totalLegPnl).toFixed(0)}</span>
-                    </div>;
-                  })()}
-                </div>
-              )}
-
-              {/* ── LIVE TRACKING (single-leg or non-options only) ── */}
-              {isOpen && !(t.isOption && t.legPremiums && t.legPremiums.length > 1) && (
-                <div style={{ padding: "12px 16px", borderTop: `1px solid ${C.border}` }}>
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-                    <div>
-                      <div style={{ fontSize: 11, color: C.textD, marginBottom: 5 }}>Current Price (CMP)</div>
-                      <input type="number" value={t.cmp || ""} onChange={e => updateCMP(t.id, e.target.value)} placeholder="Enter for live P&L" style={{ ...INPUT_BASE, fontSize: 14 }} />
-                      {m.liveR !== null && (
-                        <div style={{ display: "flex", gap: 8, marginTop: 5 }}>
-                          <span style={{ fontSize: 12, color: m.liveR >= 0 ? C.green : C.red, fontFamily: F_MONO, fontWeight: 600 }}>{m.liveR >= 0 ? "+" : ""}{m.liveR}R</span>
-                          <span style={{ fontSize: 12, color: pnlColor, fontFamily: F_MONO }}>{dAmt(displayPnl, cur, false)}</span>
-                        </div>
-                      )}
-                    </div>
-                    <div>
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 5 }}>
-                        <span style={{ fontSize: 11, color: C.textD }}>Current SL</span>
-                        {!m.slAtBE && m.bePrice > 0 && (
-                          <button onClick={() => updateSL(t.id, m.bePrice.toFixed(2))} style={{ fontSize: 10, padding: "3px 8px", background: C.amber + "25", border: `1px solid ${C.amber}50`, color: C.amber, borderRadius: 4, cursor: "pointer", fontWeight: 700 }}>→ BE</button>
-                        )}
-                      </div>
-                      <input type="number" value={t.currentSL || ""} onChange={e => updateSL(t.id, e.target.value)} placeholder={m.bePrice > 0 ? `Entry: ${m.bePrice.toFixed(2)}` : "Update SL"} style={{ ...INPUT_BASE, fontSize: 14, border: `1.5px solid ${m.slAtBE ? C.green : C.border}` }} />
-                      {m.slAtBE && <div style={{ fontSize: 11, color: C.green, marginTop: 5, fontWeight: 600 }}>✓ Free trade — no loss possible</div>}
-                      {!m.slAtBE && m.oneRLevel > 0 && t.cmp && +t.cmp >= m.oneRLevel && (
-                        <div style={{ fontSize: 11, color: C.amber, marginTop: 5 }}>Price at 1R — move SL to entry</div>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {/* ── ACTIONS ── */}
-              <div style={{ padding: "10px 16px", borderTop: `1px solid ${C.border}`, display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-                {isPending && <Btn variant="success" onClick={() => activate(t.id)} size="md" style={{ flex: 1 }}>Activate</Btn>}
-                  {isPending && <Btn onClick={() => saveTrades(trades.map(tr => tr.id === t.id ? { ...tr, isPaper: true, status: "Paper" } : tr))} size="md" style={{ flex: 1, color: C.textD, borderColor: C.border + "80", fontSize: 11 }}>→ Paper</Btn>}
-                {isPaper && <Btn onClick={() => saveTrades(trades.map(tr => tr.id === t.id ? { ...tr, status: "Pending", isPaper: false } : tr))} size="md" style={{ flex: 1, color: C.accent, borderColor: C.accent + "50" }}>→ Go Real</Btn>}
-                {isOpen && <Btn variant="danger" onClick={() => setCloseTrade(t)} size="md" style={{ flex: 1, minWidth: 90 }}>Close All</Btn>}
-                {isOpen && +t.qty > 1 && <Btn onClick={() => setPartialClose(t)} size="md" style={{ flex: 1, minWidth: 110, color: C.amber, borderColor: C.amber + "50" }}>Partial Close</Btn>}
-                {isOpen && !t.parentId && <Btn onClick={() => setAddToPosition(t)} size="md" style={{ flex: 1, minWidth: 90, color: C.textM }}>+ Pyramid</Btn>}
-                <div style={{ display: "flex", gap: 6, marginLeft: "auto" }}>
-                  <Btn onClick={() => setEditTrade(t)} size="sm" style={{ padding: "5px 12px", fontSize: 11 }}>Edit</Btn>
-                  <Btn variant="danger" onClick={() => del(t.id)} size="sm" style={{ padding: "5px 10px", fontSize: 11 }}>✕</Btn>
-                </div>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
-
-  // DESKTOP table
-  return (
-    <div>
-      {partialClose && <PartialCloseModal trade={partialClose} setPartialClose={setPartialClose} trades={trades} saveTrades={saveTrades} hideCapital={hideCapital} />}
-      {addToPosition && <AddToPositionModal trade={addToPosition} setAddToPosition={setAddToPosition} trades={trades} saveTrades={saveTrades} settings={settings} />}
-      <SummaryBar />
-      <FilterBar />
-      <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, overflow: "hidden" }}>
-        {filtered.length === 0 ? (
-          <div style={{ padding: 40, textAlign: "center", color: C.textD, fontSize: 13 }}>No trades match these filters</div>
-        ) : filtered.map((t, idx) => {
-          const m = calcMetrics(t); const cur = t.platform === "AB" ? "₹" : "$";
-          const isOpen = t.status === "Open"; const isClosed = t.status === "Closed"; const isPending = t.status === "Pending";
-          const _fxMult = t.platform === "Exness" ? (settings.fxRate || 1) : 1;
-          const displayPnl = isClosed ? (m.pnl || 0) * _fxMult : m.livePnl;
-          const pnlColor = (displayPnl || 0) > 0 ? C.green : (displayPnl || 0) < 0 ? C.red : C.textD;
-          const isPaper = t.status === 'Paper';
-          const sColor = isOpen ? C.green : isClosed ? C.textD : isPaper ? C.textD : C.amber;
-          return (
-            <div key={t.id} style={{ borderBottom: idx < filtered.length - 1 ? `1px solid ${C.border}` : "none" }}>
-              {/* ROW 1 — key info */}
-              <div style={{ display: "grid", gridTemplateColumns: "200px 90px 95px 95px 80px 80px 90px 1fr", alignItems: "center", padding: "10px 16px", background: idx % 2 === 1 ? C.surface2 + "30" : "transparent", gap: 4 }}>
-                <div>
-                  <div style={{ fontSize: 14, fontWeight: 700, color: C.text }}>{t.stockName || t.market.replace("MCX ", "").replace("/USD (Gold)", " Gold").replace("/USD (Silver)", " Silver")}</div>
-                  <div style={{ display: "flex", gap: 8, marginTop: 3, alignItems: "center" }}>
-                    <span style={{ fontSize: 11, color: t.direction === "Long" ? C.green : C.red, fontWeight: 600 }}>{t.direction}</span>
-                    <span style={{ fontSize: 10, color: C.textD, fontFamily: F_MONO }}>{t.date.slice(5)}</span>
-                    <span style={{ fontSize: 10, padding: "1px 6px", borderRadius: 10, background: sColor + "20", color: sColor, fontWeight: 600 }}>{t.status}</span>
-                    {t.setupTag?.includes("Mentor") && <span style={{ fontSize: 9, color: C.amber, background: C.amber + "15", padding: "1px 5px", borderRadius: 3 }}>{t.setupTag}</span>}
-                  </div>
-                </div>
-                <div><div style={{ fontSize: 9, color: C.textD, marginBottom: 2 }}>ENTRY</div><div style={{ fontSize: 13, fontFamily: F_MONO, fontWeight: 600 }}>{t.entry}</div></div>
-                <div><div style={{ fontSize: 9, color: C.textD, marginBottom: 2 }}>SL{m.slAtBE ? " ✓BE" : ""}</div><div style={{ fontSize: 13, fontFamily: F_MONO, color: m.slAtBE ? C.green : C.textM }}>{t.currentSL || t.stopLoss}</div></div>
-                <div><div style={{ fontSize: 9, color: C.textD, marginBottom: 2 }}>TARGET</div><div style={{ fontSize: 13, fontFamily: F_MONO, color: C.textM }}>{t.target || "—"}</div></div>
-                <div><div style={{ fontSize: 9, color: C.textD, marginBottom: 2 }}>LOTS</div><div style={{ fontSize: 13, fontFamily: F_MONO }}>{t.qty}</div></div>
-                <div><div style={{ fontSize: 9, color: C.textD, marginBottom: 2 }}>R:R</div><div style={{ fontSize: 13, fontFamily: F_MONO, color: m.rr >= 3 ? C.green : m.rr > 0 ? C.amber : C.textD }}>{m.rr ? `1:${(+m.rr).toFixed(1)}` : "—"}</div></div>
-                <div><div style={{ fontSize: 9, color: C.textD, marginBottom: 2 }}>RISK</div><div style={{ fontSize: 13, fontFamily: F_MONO, color: m.slAtBE ? C.green : C.textM }}>{m.slAtBE ? "BE ✓" : dAmt(m.riskAmt, cur, hideCapital)}</div></div>
-                <div style={{ textAlign: "right" }}>
-                  <div style={{ fontSize: 9, color: C.textD, marginBottom: 2 }}>P&L{m.liveR !== null ? ` (${m.liveR >= 0 ? "+" : ""}${m.liveR}R)` : ""}</div>
-                  <div style={{ fontSize: 15, fontFamily: F_MONO, fontWeight: 700, color: pnlColor }}>{displayPnl !== null && displayPnl !== undefined ? dAmt(displayPnl, cur, hideCapital) : "—"}</div>
-                  {(() => { const mtf = calcMTFInterest(t); return mtf ? <div style={{ fontSize: 9, color: C.amber, marginTop: 1 }}>−₹{mtf.interest.toFixed(0)} MTF</div> : null; })()}
-                </div>
-              </div>
-              {/* ROW 2 — inputs + actions */}
-              <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "5px 16px 10px", background: idx % 2 === 1 ? C.surface2 + "30" : "transparent" }}>
-                {isOpen && <>
-                  <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
-                    <span style={{ fontSize: 10, color: C.textD }}>CMP</span>
-                    <input type="number" value={t.cmp || ""} onChange={e => updateCMP(t.id, e.target.value)} placeholder="—" style={{ ...INPUT_BASE, fontSize: 12, width: 100, padding: "5px 8px" }} />
-                  </div>
-                  <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
-                    <span style={{ fontSize: 10, color: C.textD }}>SL</span>
-                    <input type="number" value={t.currentSL || ""} onChange={e => updateSL(t.id, e.target.value)} placeholder="update" style={{ ...INPUT_BASE, fontSize: 12, width: 90, padding: "5px 8px", border: `1.5px solid ${m.slAtBE ? C.green : C.border}` }} />
-                    {!m.slAtBE && m.bePrice > 0 && <button onClick={() => updateSL(t.id, m.bePrice.toFixed(2))} style={{ fontSize: 10, padding: "3px 8px", background: C.amber + "20", border: `1px solid ${C.amber}40`, color: C.amber, borderRadius: 3, cursor: "pointer", fontWeight: 700 }}>→ BE</button>}
-                  </div>
-                </>}
-                <div style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
-                  {isPending && <Btn variant="success" onClick={() => activate(t.id)} size="sm">Activate</Btn>}
-                  {isOpen && <Btn variant="danger" onClick={() => setCloseTrade(t)} size="sm">Close</Btn>}
-                  {isOpen && +t.qty > 1 && <Btn onClick={() => setPartialClose(t)} size="sm" style={{ color: C.amber, borderColor: C.amber + "50" }}>Partial</Btn>}
-                  {isOpen && <Btn onClick={() => setAddToPosition(t)} size="sm" style={{ color: C.green, borderColor: C.green + "50" }}>+Add</Btn>}
-                  <Btn onClick={() => setEditTrade(t)} size="sm">Edit</Btn>
-                  <Btn variant="danger" onClick={() => del(t.id)} size="sm">✕</Btn>
-                </div>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-
-      {/* ── CMP BATCH UPDATE (bottom) ── */}
-      {openTradesForCMP.length > 0 && (
-        <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: 14, marginTop: 8 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
-            <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1 }}>UPDATE ALL CMP</div>
-            <Btn variant="primary" onClick={applyBatchCMP} size="sm" disabled={Object.keys(batchCMP).length === 0}>Apply {Object.keys(batchCMP).length > 0 ? `(${Object.keys(batchCMP).length})` : ""}</Btn>
-          </div>
-          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            {openTradesForCMP.map(t => {
-              const sl = t.currentSL || t.stopLoss;
-              const val = batchCMP[t.id] !== undefined ? batchCMP[t.id] : (t.cmp || "");
-              const liveR = val && t.entry && sl ? +(((t.direction === "Long" ? +val - +t.entry : +t.entry - +val) / Math.abs(+t.entry - +sl)).toFixed(1)) : null;
-              return (
-                <div key={t.id} style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontSize: 13, color: C.text, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{t.stockName || t.market.replace("MCX ","")}</div>
-                    <div style={{ fontSize: 11, color: C.textD, fontFamily: F_MONO }}>Entry {t.entry} · SL {sl}</div>
-                  </div>
-                  <input type="number" value={val} onChange={e => { const v = e.target.value; setBatchCMP(prev => ({ ...prev, [t.id]: v })); }} placeholder={t.cmp || "CMP"} style={{ background: C.surface2, border: `1px solid ${C.border}`, color: C.text, borderRadius: 6, padding: "10px 12px", fontSize: 16, fontFamily: F_MONO, outline: "none", width: 110, boxSizing: "border-box" }} />
-                  {liveR !== null && <span style={{ fontSize: 12, fontFamily: F_MONO, fontWeight: 700, color: liveR >= 0 ? C.green : C.red, width: 38, textAlign: "right", flexShrink: 0 }}>{liveR >= 0 ? "+" : ""}{liveR}R</span>}
-                </div>
-              );
-            })}
-          </div>
-          <div style={{ height: 40 }} />
-        </div>
-      )}
-
-      {/* ── CLOSED TRADES SECTION ── */}
-      {closedTrades.length > 0 && (
-        <div style={{ marginTop: 8 }}>
-          <button onClick={() => setShowClosed(v => !v)} style={{ width: "100%", background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: "12px 16px", display: "flex", justifyContent: "space-between", alignItems: "center", cursor: "pointer" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-              <span style={{ fontSize: 13, color: C.textD, fontWeight: 600 }}>Closed Trades</span>
-              <span style={{ fontSize: 11, background: C.surface2, color: C.textD, borderRadius: 10, padding: "2px 8px" }}>{closedTrades.length}</span>
-            </div>
-            <span style={{ fontSize: 14, color: C.textD }}>{showClosed ? "▲" : "▼"}</span>
-          </button>
-
-          {showClosed && (
-            <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 8 }}>
-              {[...closedTrades].sort((a, b) => (b.exitDate || b.date || "").localeCompare(a.exitDate || a.date || "")).map(t => {
-                const m = calcMetrics(t);
-                const _fxMult = t.platform === "Exness" ? (settings.fxRate || 1) : 1;
-                const pnl = (m.pnl || 0) * _fxMult;
-                const cur = t.platform === "Exness" ? "$" : "₹";
-                return (
-                  <div key={t.id} style={{ background: C.surface, border: `1px solid ${pnl >= 0 ? C.green+"30" : C.red+"30"}`, borderRadius: 8, padding: "12px 16px" }}>
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 8 }}>
-                      <div>
-                        <div style={{ fontSize: 14, fontWeight: 700, color: C.text }}>{t.stockName || t.market}</div>
-                        <div style={{ fontSize: 11, color: C.textD, marginTop: 2 }}>{t.direction} · {t.platform} · {t.exitDate || t.date}</div>
-                      </div>
-                      <div style={{ textAlign: "right" }}>
-                        <div style={{ fontSize: 16, fontFamily: F_MONO, fontWeight: 700, color: pnl >= 0 ? C.green : C.red }}>{pnl >= 0 ? "+" : ""}{dAmt(Math.abs(pnl), cur, hideCapital)}</div>
-                        {m.rr > 0 && <div style={{ fontSize: 10, color: C.textD }}>1:{(+m.rr).toFixed(1)} R:R</div>}
-                      </div>
-                    </div>
-                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 6 }}>
-                      {[
-                        { label: "ENTRY", val: t.entry },
-                        { label: "EXIT", val: t.exitPrice || "—" },
-                        { label: "LOTS", val: t.qty },
-                      ].map(s => (
-                        <div key={s.label} style={{ background: C.surface2, borderRadius: 5, padding: "6px 8px" }}>
-                          <div style={{ fontSize: 9, color: C.textD }}>{s.label}</div>
-                          <div style={{ fontSize: 13, fontWeight: 600 }}>{s.val}</div>
-                        </div>
-                      ))}
-                    </div>
-                    <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 8 }}>
-                      <button onClick={() => saveTrades(trades.filter(x => x.id !== t.id))} style={{ padding: "6px 14px", background: C.red+"15", border: `1px solid ${C.red}40`, borderRadius: 5, color: C.red, fontSize: 11, cursor: "pointer" }}>Delete</button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      )}
-
-    </div>
-  );
-}
-
-function AddTrade({ trades, saveTrades, settings, setPage, hideCapital, isMobile, recommendedRisk, templates = [], saveTemplates }) {
-  const [platform, setPlatform] = useState("AB");
-  const [tradeType, setTradeType] = useState("futures"); // "futures" | "options" | "stocks"
-  const [t, setT] = useState({
-    date: today(), market: "MCX Gold Mini", platform: "AB", direction: "Long",
-    entry: "", stopLoss: "", target: "", qty: "", marginPerLot: "", conviction: 7,
-    status: "Pending", setupTag: SETUP_TAGS[0], multiplier: CONTRACT_MULTIPLIERS["MCX Gold Mini"],
-    stockName: "", customSetup: "", capitalUsed: "",
-    // Options fields
-    optionSubmarket: "Nifty Options", strike: "", optionSide: "CE",
-    expiry: "", isWriter: false, marginBlocked: "", maxLossLevel: "",
-  });
-  const [preTrade, setPreTrade] = useState(PRE_TRADE_CHECKLIST.reduce((a, c) => ({ ...a, [c.key]: false }), {}));
-  const [tmplName, setTmplName] = useState("");
-  const [showTmplInput, setShowTmplInput] = useState(false);
-
-  const isAB = platform === "AB";
-  const isExness = platform === "Exness";
-  const isOptions = isAB && tradeType === "options";
-  const isFutures = isAB && tradeType === "futures" || isExness;
-  const isStocksType = isAB && tradeType === "stocks";
-  const isStocks = t.market === "Stocks";
-  const isStockFut = t.market === "Stock Futures";
-
-  const onPlatformChange = (p) => {
-    setPlatform(p);
-    if (p === "Exness") {
-      const mkt = MARKETS_USD[0];
-      setT({ ...t, platform: "Exness", market: mkt, multiplier: EXNESS_MULTIPLIERS[mkt] || 1 });
-    } else {
-      const mkt = tradeType === "options" ? "Nifty Options" : tradeType === "stocks" ? "Stocks" : MARKETS_INR[0];
-      const mult = tradeType === "options" ? (OPTIONS_MULTIPLIERS[mkt] || 0) : (CONTRACT_MULTIPLIERS[mkt] || 1);
-      setT({ ...t, platform: "AB", market: mkt, multiplier: mult });
-    }
-  };
-
-  const onTradeTypeChange = (type) => {
-    setTradeType(type);
-    if (type === "options") {
-      setT({ ...t, market: "Nifty Options", multiplier: OPTIONS_MULTIPLIERS["Nifty Options"], optionSubmarket: "Nifty Options" });
-    } else if (type === "stocks") {
-      setT({ ...t, market: "Stocks", multiplier: 1 });
-    } else {
-      const mkt = MARKETS_INR[0];
-      setT({ ...t, market: mkt, multiplier: CONTRACT_MULTIPLIERS[mkt] || 1 });
-    }
-  };
-
-  const onMarketChange = (mkt) => {
-    let mult;
-    if (isOptions) mult = OPTIONS_MULTIPLIERS[mkt] || 0;
-    else if (isExness) mult = EXNESS_MULTIPLIERS[mkt] !== undefined ? EXNESS_MULTIPLIERS[mkt] : 1;
-    else mult = mkt === "Stocks" ? 1 : (CONTRACT_MULTIPLIERS[mkt] !== undefined ? CONTRACT_MULTIPLIERS[mkt] : 1);
-    setT({ ...t, market: mkt, multiplier: mult, stockName: "", optionSubmarket: isOptions ? mkt : t.optionSubmarket });
-  };
-
-  const m = calcMetrics({ ...t, stopLoss: isOptions && !t.isWriter ? t.entry : t.stopLoss }); // options buyer: full premium at risk
-  const cur = platform === "AB" ? "₹" : "$";
-  const totalCap = settings.totalCapital || 12000000;
-
-  // For options buyers — risk = premium × lots × mult
-  // For options writers — risk = undefined (margin-based)
-  // Derived display metrics (Exness uses correct multiplier for display)
-  const _tDisplay = {...t, multiplier: t.platform === "Exness" ? (EXNESS_MULTIPLIERS[t.market] || t.multiplier || 1) : (t.multiplier || 1)};
-  const _mDisplay = calcMetrics(_tDisplay);
-
-  const optionPremiumRisk = isOptions && !t.isWriter && t.entry && t.qty
-    ? +t.entry * +t.qty * (+t.multiplier || 1) : 0;
-  const riskInr = isOptions
-    ? (t.isWriter ? (+t.marginBlocked || 0) : optionPremiumRisk)
-    : (platform === "AB" ? (_mDisplay.riskAmt || 0) : (_mDisplay.riskAmt || 0) * settings.fxRate);
-  const actualRiskPct = totalCap > 0 ? (riskInr / totalCap) * 100 : 0;
-
-  const warnRR = !isOptions && (calcMetrics(t).rr > 0 && calcMetrics(t).rr < 2.99);
-  const warnRisk = actualRiskPct > 2.5;
-  const multLocked = ["MCX Gold Mini","MCX Silver Mini","MCX Crude Oil","MCX Natural Gas","MCX Copper","MCX Aluminium","Nifty 50","BankNifty"].includes(t.market);
-  const capRequired = +t.marginPerLot > 0 ? +t.qty * +t.marginPerLot : null;
-  const finalTargetAmt = _mDisplay.rr > 0 && _mDisplay.riskAmt > 0 ? _mDisplay.riskAmt * _mDisplay.rr : null;
-  const checklistCount = Object.values(preTrade).filter(Boolean).length;
-  const g2 = isMobile ? "1fr" : "1fr 1fr";
-
-  // Effective market name for options trades
-  const optionsMarketName = isOptions && t.strike && t.optionSide
-    ? `${t.optionSubmarket.replace(" Options","")} ${t.strike} ${t.optionSide}`
-    : (t.optionSubmarket || "Nifty Options");
-
-  const submit = () => {
-    if (!t.entry || !t.stopLoss && !isOptions || !t.qty) { alert("Fill required fields"); return; }
-    if (isOptions && !t.strike) { alert("Strike price required for options"); return; }
-    const finalTag = t.setupTag === "Other" && t.customSetup ? t.customSetup : t.setupTag;
-    const finalCapitalUsed = isStocks ? (t.capitalUsed || (t.qty && t.entry ? +t.qty * +t.entry : "")) : "";
-    const finalMarket = isOptions ? optionsMarketName : t.market;
-    saveTrades([{
-      ...t, id: "trade_" + Date.now(), market: finalMarket,
-      setupTag: finalTag, capitalUsed: finalCapitalUsed,
-      isOption: isOptions, optionSubmarket: isOptions ? t.optionSubmarket : undefined,
-      checklist: RULES_CHECKLIST.reduce((a, c) => ({ ...a, [c.key]: false }), {}),
-      pnl: null, exitPrice: null, exitDate: null, preTrade, mistakeTag: null, exitReason: null,
-    }, ...trades]);
-    setPage("positions");
-  };
-
-  const applyTemplate = (tmpl) => {
-    setPlatform(tmpl.platform);
-    setTradeType(tmpl.tradeType || "futures");
-    setT(prev => ({ ...prev, ...tmpl.fields, entry: "", stopLoss: "", target: "", qty: "", capitalUsed: "" }));
-  };
-  const saveAsTemplate = () => {
-    if (!tmplName.trim()) return;
-    const tmpl = {
-      id: "tmpl_" + Date.now(), name: tmplName.trim(), platform, tradeType,
-      fields: { market: t.market, multiplier: t.multiplier, direction: t.direction, setupTag: t.setupTag, optionSubmarket: t.optionSubmarket, optionSide: t.optionSide, conviction: t.conviction }
-    };
-    saveTemplates([tmpl, ...templates]);
-    setTmplName(""); setShowTmplInput(false);
-  };
-  const deleteTemplate = (id) => saveTemplates(templates.filter(t => t.id !== id));
-
-  return (
-    <div style={{ maxWidth: 720 }}>
-      {/* ── TEMPLATES ── */}
-      {templates.length > 0 && (
-        <div style={{ marginBottom: 12 }}>
-          <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1, marginBottom: 8 }}>TEMPLATES</div>
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            {templates.map(tmpl => (
-              <div key={tmpl.id} style={{ display: "flex", alignItems: "center", gap: 0, background: C.surface, border: `1px solid ${C.border}`, borderRadius: 6, overflow: "hidden" }}>
-                <button onClick={() => applyTemplate(tmpl)} style={{ padding: "7px 12px", background: "transparent", border: "none", color: C.text, fontSize: 12, fontFamily: F_UI, cursor: "pointer", fontWeight: 500 }}>{tmpl.name}</button>
-                <button onClick={() => deleteTemplate(tmpl.id)} style={{ padding: "7px 8px", background: "transparent", border: "none", color: C.textD, fontSize: 11, cursor: "pointer" }}>×</button>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-      {/* ── STEP 1: PLATFORM ── */}
-      <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: 16, marginBottom: 12 }}>
-        <Label style={{ marginBottom: 10 }}>Platform</Label>
-        <div style={{ display: "flex", gap: 8 }}>
-          {[["AB", "Aditya Birla"], ["Exness", "Exness"]].map(([val, label]) => (
-            <button key={val} onClick={() => onPlatformChange(val)} style={{ flex: 1, padding: "12px 0", background: platform === val ? C.accent : C.surface2, color: platform === val ? C.bg : C.textM, border: `1px solid ${platform === val ? C.accent : C.border}`, borderRadius: 6, fontSize: 14, fontWeight: 700, fontFamily: F_UI, cursor: "pointer" }}>{label}</button>
-          ))}
-        </div>
-      </div>
-
-      {/* ── STEP 2: TRADE TYPE (AB only) ── */}
-      {isAB && (
-        <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: 16, marginBottom: 12 }}>
-          <Label style={{ marginBottom: 10 }}>Trade Type</Label>
-          <div style={{ display: "flex", gap: 8 }}>
-            {[["futures", "Futures"], ["options", "Options"], ["stocks", "Stocks"]].map(([val, label]) => (
-              <button key={val} onClick={() => onTradeTypeChange(val)} style={{ flex: 1, padding: "10px 0", background: tradeType === val ? C.accent + "20" : C.surface2, color: tradeType === val ? C.accent : C.textM, border: `1.5px solid ${tradeType === val ? C.accent : C.border}`, borderRadius: 6, fontSize: 13, fontWeight: tradeType === val ? 700 : 400, fontFamily: F_UI, cursor: "pointer" }}>{label}</button>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* ── STEP 3: TRADE DETAILS ── */}
-      <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: 18, marginBottom: 14 }}>
-        <Label style={{ marginBottom: 16 }}>Trade Details</Label>
-        <div style={{ display: "grid", gridTemplateColumns: g2, gap: 14 }}>
-
-          {/* MARKET */}
-          <div style={{ gridColumn: isMobile ? "auto" : "span 2" }}>
-            <Label style={{ marginBottom: 6 }}>Market</Label>
-            <Select value={t.market} onChange={e => onMarketChange(e.target.value)} options={
-              isExness ? MARKETS_USD :
-              isOptions ? [...OPTIONS_NSE, ...OPTIONS_MCX] :
-              isStocksType ? ["Stocks"] :
-              MARKETS_INR
-            } />
-          </div>
-
-          {/* DIRECTION — Long/Short for futures/stocks/exness */}
-          {!isOptions && (
-            <div style={{ gridColumn: isMobile ? "auto" : "span 2" }}>
-              <Label style={{ marginBottom: 6 }}>Direction</Label>
-              <div style={{ display: "flex", gap: 8 }}>
-                {["Long", "Short"].map(dir => (
-                  <button key={dir} onClick={() => setT({ ...t, direction: dir })} style={{ flex: 1, padding: "12px 0", background: t.direction === dir ? (dir === "Long" ? C.green+"20" : C.red+"20") : C.surface2, color: t.direction === dir ? (dir === "Long" ? C.green : C.red) : C.textD, border: `1.5px solid ${t.direction === dir ? (dir === "Long" ? C.green : C.red) : C.border}`, borderRadius: 6, fontSize: 14, fontWeight: 700, fontFamily: F_UI, cursor: "pointer" }}>{dir}</button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* OPTIONS-SPECIFIC FIELDS */}
-          {isOptions && <>
-            {(t.market === "Stock Options" || t.market === "MCX Gold Options" || t.market === "MCX Silver Options" || t.market === "MCX Crude Options") && (
-              <div style={{ gridColumn: isMobile ? "auto" : "span 2" }}>
-                <Label style={{ marginBottom: 6 }}>Underlying Name</Label>
-                <Input value={t.stockName || ""} onChange={e => setT({ ...t, stockName: e.target.value })} placeholder="e.g. Reliance, HDFC Bank" />
-              </div>
-            )}
-            <div>
-              <Label style={{ marginBottom: 6 }}>Strike Price</Label>
-              <Input type="number" value={t.strike || ""} onChange={e => setT({ ...t, strike: e.target.value })} placeholder="e.g. 24000" />
-            </div>
-            <div>
-              <Label style={{ marginBottom: 6 }}>Option Type</Label>
-              <div style={{ display: "flex", gap: 8 }}>
-                {["CE", "PE"].map(side => (
-                  <button key={side} onClick={() => setT({ ...t, optionSide: side })} style={{ flex: 1, padding: "10px 0", background: t.optionSide === side ? (side === "CE" ? C.green + "20" : C.red + "20") : C.surface2, color: t.optionSide === side ? (side === "CE" ? C.green : C.red) : C.textD, border: `1.5px solid ${t.optionSide === side ? (side === "CE" ? C.green : C.red) : C.border}`, borderRadius: 6, fontSize: 14, fontWeight: 700, fontFamily: F_MONO, cursor: "pointer" }}>{side}</button>
-                ))}
-              </div>
-              <div style={{ fontSize: 10, color: C.textD, marginTop: 4 }}>CE = Call (buy right to buy) · PE = Put (buy right to sell)</div>
-            </div>
-            <div>
-              <Label style={{ marginBottom: 6 }}>Expiry Date</Label>
-              <Input type="date" value={t.expiry || ""} onChange={e => setT({ ...t, expiry: e.target.value })} />
-            </div>
-            <div>
-              <Label style={{ marginBottom: 6 }}>Action</Label>
-              <div style={{ display: "flex", gap: 8 }}>
-                {[["false", "Buy (Long)"], ["true", "Write (Sell)"]].map(([val, label]) => (
-                  <button key={val} onClick={() => setT({ ...t, isWriter: val === "true", direction: val === "true" ? "Short" : "Long" })} style={{ flex: 1, padding: "9px 0", background: String(t.isWriter) === val ? C.amber + "20" : C.surface2, color: String(t.isWriter) === val ? C.amber : C.textD, border: `1.5px solid ${String(t.isWriter) === val ? C.amber : C.border}`, borderRadius: 6, fontSize: 12, fontWeight: 600, fontFamily: F_UI, cursor: "pointer" }}>{label}</button>
-                ))}
-              </div>
-            </div>
-            {t.isWriter && (
-              <div style={{ gridColumn: isMobile ? "auto" : "span 2", background: C.amber + "10", border: `1px solid ${C.amber}30`, borderRadius: 6, padding: 12 }}>
-                <div style={{ fontSize: 11, color: C.amber, fontWeight: 600, marginBottom: 8 }}>⚠ Option Writing — Undefined Risk</div>
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-                  <div>
-                    <Label style={{ marginBottom: 5 }}>Margin Blocked (₹)</Label>
-                    <Input type="number" value={t.marginBlocked || ""} onChange={e => setT({ ...t, marginBlocked: e.target.value })} placeholder="Broker margin" />
-                  </div>
-                  <div>
-                    <Label style={{ marginBottom: 5 }}>Max Loss Level (premium)</Label>
-                    <Input type="number" value={t.maxLossLevel || ""} onChange={e => setT({ ...t, maxLossLevel: e.target.value })} placeholder="Buyback at?" />
-                    <div style={{ fontSize: 10, color: C.textD, marginTop: 3 }}>Premium at which you'd close</div>
-                  </div>
-                </div>
-              </div>
-            )}
-            {t.multiplier === 0 && (
-              <div>
-                <Label style={{ marginBottom: 6 }}>Lot Size <span style={{ color: C.red, fontSize: 9 }}>required</span></Label>
-                <Input type="number" value={t.multiplier || ""} onChange={e => setT({ ...t, multiplier: +e.target.value || 0 })} placeholder="Check NSE/MCX" />
-              </div>
-            )}
-          </>}
-
-          {/* STOCKS-SPECIFIC */}
-          {isStocksType && <>
-            <div style={{ gridColumn: isMobile ? "auto" : "span 2" }}>
-              <Label style={{ marginBottom: 6 }}>Stock Name</Label>
-              <Input value={t.stockName || ""} onChange={e => setT({ ...t, stockName: e.target.value })} placeholder="e.g. Reliance, HDFC Bank, TCS" />
-            </div>
-          </>}
-
-          {/* STOCK FUTURES name */}
-          {isStockFut && (
-            <div style={{ gridColumn: isMobile ? "auto" : "span 2" }}>
-              <Label style={{ marginBottom: 6 }}>Stock Name</Label>
-              <Input value={t.stockName || ""} onChange={e => setT({ ...t, stockName: e.target.value })} placeholder="e.g. Reliance, HDFC Bank" />
-            </div>
-          )}
-
-          {/* COMMON FIELDS */}
-          <div style={{ gridColumn: isMobile ? "auto" : "span 2" }}>
-            <Label style={{ marginBottom: 6 }}>Status</Label>
-            <Select value={t.status} onChange={e => setT({ ...t, status: e.target.value })} options={["Pending", "Open"]} />
-            <div style={{ marginTop: 8, display: "flex", alignItems: "center", gap: 8 }}>
-              <span style={{ fontSize: 11, color: C.textD }}>Date: {t.date}</span>
-              <button onClick={() => setT({ ...t, _showDate: !t._showDate })} style={{ fontSize: 10, color: C.accent, background: "transparent", border: "none", cursor: "pointer", padding: 0, textDecoration: "underline" }}>{t._showDate ? "hide" : "change date"}</button>
-            </div>
-            {t._showDate && <Input type="date" value={t.date} onChange={e => setT({ ...t, date: e.target.value })} style={{ marginTop: 6 }} />}
-          </div>
-          <div>
-            <Label style={{ marginBottom: 6 }}>{isOptions ? "Premium (per unit)" : isStocksType ? "Entry Price" : "Entry Price"}</Label>
-            <Input type="number" value={t.entry} onChange={e => {
-              const entry = e.target.value;
-              const autoCapital = isStocksType && entry && t.qty ? (+t.qty * +entry).toFixed(2) : t.capitalUsed;
-              setT({ ...t, entry, capitalUsed: autoCapital });
-            }} placeholder="0.00" />
-            {isOptions && !t.isWriter && <div style={{ fontSize: 10, color: C.textD, marginTop: 3 }}>Max loss = premium × lots × {t.multiplier || "lot size"}</div>}
-          </div>
-          {(!isOptions || !t.isWriter) && (
-            <div>
-              <Label style={{ marginBottom: 6 }}>{isOptions ? "Exit Premium (target)" : "Stop Loss"}</Label>
-              <Input type="number" value={t.stopLoss} onChange={e => setT({ ...t, stopLoss: e.target.value })} placeholder="0.00" />
-            </div>
-          )}
-          <div><Label style={{ marginBottom: 6 }}>Target {isOptions ? "Premium" : "Price"}</Label><Input type="number" value={t.target || ""} onChange={e => setT({ ...t, target: e.target.value })} placeholder="0.00" /></div>
-          <div>
-            <Label style={{ marginBottom: 6 }}>{isStocksType ? "Number of Shares" : isOptions ? "Number of Lots" : "Number of Lots"}</Label>
-            <Input type="number" value={t.qty} onChange={e => {
-              const qty = e.target.value;
-              const autoCapital = isStocksType && qty && t.entry ? (+qty * +t.entry).toFixed(2) : t.capitalUsed;
-              setT({ ...t, qty, capitalUsed: autoCapital });
-            }} placeholder={isStocksType ? "e.g. 100" : "e.g. 4"} />
-          </div>
-
-          {/* STOCKS: Capital Used */}
-          {isStocksType && (
-            <div>
-              <Label style={{ marginBottom: 6 }}>Capital Used (₹) <span style={{ color: C.textD, fontSize: 9 }}>edit for MTF</span></Label>
-              <Input type="number" value={t.capitalUsed || ""} onChange={e => setT({ ...t, capitalUsed: e.target.value })} placeholder={t.qty && t.entry ? (+t.qty * +t.entry).toFixed(0) : "Auto: shares × price"} />
-              {t.qty && t.entry && (
-                <div style={{ fontSize: 10, color: C.textD, marginTop: 3 }}>
-                  Full value: ₹{(+t.qty * +t.entry).toLocaleString("en-IN")}
-                  {t.capitalUsed && +t.capitalUsed < +t.qty * +t.entry && <span style={{ color: C.amber, marginLeft: 6 }}>MTF — {(+t.capitalUsed / (+t.qty * +t.entry) * 100).toFixed(0)}% margin</span>}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* FUTURES: Margin per lot */}
-          {isFutures && !isExness && !isStocksType && (
-            <div>
-              <Label style={{ marginBottom: 6 }}>Margin per Lot <span style={{ color: C.textD, fontSize: 9 }}>optional</span></Label>
-              <Input type="number" value={t.marginPerLot || ""} onChange={e => setT({ ...t, marginPerLot: e.target.value })} placeholder="e.g. 55000" />
-            </div>
-          )}
-
-          {/* CONTRACT MULTIPLIER (AB futures + options with 0 multiplier) */}
-          {isAB && !isStocksType && !isOptions && (
-            <div style={{ gridColumn: isMobile ? "auto" : "span 2" }}>
-              <Label style={{ marginBottom: 6 }}>Contract Multiplier {multLocked && <span style={{ color: C.textD, fontSize: 9 }}>auto-set</span>}{isStockFut && <span style={{ color: C.red, fontSize: 9 }}>required</span>}</Label>
-              <Input type="number" value={t.multiplier} onChange={e => setT({ ...t, multiplier: +e.target.value || 1 })} style={{ opacity: multLocked ? 0.7 : 1 }} />
-            </div>
-          )}
-
-          {/* CONVICTION */}
-          <div style={{ gridColumn: isMobile ? "auto" : "span 2" }}>
-            <Label style={{ marginBottom: 6 }}>Conviction (1–10)</Label>
-            <div style={{ display: "flex", gap: 4 }}>
-              {[1,2,3,4,5,6,7,8,9,10].map(n => (
-                <button key={n} onClick={() => setT({ ...t, conviction: n })} style={{ flex: 1, padding: "8px 0", background: t.conviction >= n ? (n >= 8 ? C.green + "30" : n >= 6 ? C.amber + "20" : C.red + "20") : C.surface2, color: t.conviction >= n ? (n >= 8 ? C.green : n >= 6 ? C.amber : C.red) : C.textD, border: `1px solid ${t.conviction >= n ? (n >= 8 ? C.green : n >= 6 ? C.amber : C.red) + "50" : C.border}`, borderRadius: 4, fontSize: 11, fontFamily: F_MONO, cursor: "pointer", fontWeight: 600 }}>{n}</button>
-              ))}
-            </div>
-            <div style={{ fontSize: 10, marginTop: 5, color: t.conviction >= 8 ? C.green : t.conviction >= 6 ? C.amber : C.red }}>{t.conviction >= 8 ? "High conviction — go ahead" : t.conviction >= 6 ? "Medium — double-check setup" : "Low — consider skipping"}</div>
-          </div>
-
-          {/* SETUP TYPE */}
-          <div style={{ gridColumn: isMobile ? "auto" : "span 2" }}>
-            <Label style={{ marginBottom: 6 }}>Setup Type</Label>
-            <Select value={t.setupTag} onChange={e => setT({ ...t, setupTag: e.target.value, customSetup: "" })} options={SETUP_TAGS} />
-            {t.setupTag === "Other" && <Input value={t.customSetup || ""} onChange={e => setT({ ...t, customSetup: e.target.value })} placeholder="Describe your setup..." style={{ marginTop: 8 }} />}
-          </div>
-        </div>
-      </div>
-
-      {/* PRE-TRADE CHECKLIST */}
-      <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: 16, marginBottom: 14 }}>
-        <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 12 }}>
-          <Label>Pre-Trade Checklist</Label>
-          <span style={{ fontSize: 10, color: checklistCount === PRE_TRADE_CHECKLIST.length ? C.green : C.textD, fontFamily: F_MONO }}>{checklistCount}/{PRE_TRADE_CHECKLIST.length}</span>
-        </div>
-        <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr 1fr" : "repeat(5,1fr)", gap: 8 }}>
-          {PRE_TRADE_CHECKLIST.map(c => (
-            <div key={c.key} onClick={() => setPreTrade({ ...preTrade, [c.key]: !preTrade[c.key] })} style={{ display: "flex", alignItems: "center", padding: "8px 10px", background: preTrade[c.key] ? C.green + "10" : C.surface2, border: `1px solid ${preTrade[c.key] ? C.green + "40" : C.border}`, borderRadius: 4, cursor: "pointer" }}>
-              <div style={{ width: 12, height: 12, border: `1.5px solid ${preTrade[c.key] ? C.green : C.borderH}`, background: preTrade[c.key] ? C.green : "transparent", borderRadius: 2, marginRight: 8, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center" }}>{preTrade[c.key] && <span style={{ color: C.bg, fontSize: 8, fontWeight: 700 }}>✓</span>}</div>
-              <span style={{ fontSize: 11, color: preTrade[c.key] ? C.text : C.textM }}>{c.label}</span>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* BOTTOM STATS */}
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 14 }}>
-        <div style={{ background: C.surface, border: `1px solid ${warnRisk ? C.red + "60" : C.border}`, borderRadius: 8, padding: 14 }}>
-          <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1, marginBottom: 6 }}>RISK</div>
-          <div style={{ fontSize: 20, color: warnRisk ? C.red : riskInr > 0 ? C.text : C.textD, fontFamily: F_MONO, fontWeight: 700 }}>{riskInr > 0 ? dAmt(riskInr, cur, hideCapital) : "—"}</div>
-          <div style={{ fontSize: 10, color: C.textD, marginTop: 3, fontFamily: F_MONO }}>{actualRiskPct.toFixed(1)}%{isOptions && !t.isWriter ? " · full premium" : isOptions && t.isWriter ? " · margin blocked" : ""}</div>
-          {!isOptions && <div style={{ marginTop: 6, display: "flex", gap: 6, alignItems: "center" }}>
-            <span style={{ fontSize: 11, color: C.textD }}>R:R</span>
-            <span style={{ fontSize: 14, color: warnRR ? C.red : calcMetrics(t).rr >= 3 ? C.green : C.textD, fontFamily: F_MONO, fontWeight: 600 }}>{calcMetrics(t).rr ? `1:${calcMetrics(t).rr}` : "—"}</span>
-            {warnRR && <span style={{ fontSize: 10, color: C.red }}>below min</span>}
-          </div>}
-        </div>
-        <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: 14 }}>
-          <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1, marginBottom: 6 }}>CAPITAL</div>
-          {isOptions ? (
-            <>
-              <div style={{ fontSize: 20, color: C.amber, fontFamily: F_MONO, fontWeight: 700 }}>{t.entry && t.qty ? dAmt(+t.entry * +t.qty * (+t.multiplier||1), cur, hideCapital) : "—"}</div>
-              <div style={{ fontSize: 10, color: C.textD, marginTop: 3 }}>{t.isWriter ? "margin blocked" : "premium paid"}</div>
-            </>
-          ) : isExness ? (
-            <>
-              <div style={{ fontSize: 20, color: riskInr > 0 ? C.accent : C.textD, fontFamily: F_MONO, fontWeight: 700 }}>{riskInr > 0 ? dAmt(calcMetrics({...t, stopLoss: t.stopLoss, multiplier: EXNESS_MULTIPLIERS[t.market] || t.multiplier || 1}).riskAmt, cur, hideCapital) : "—"}</div>
-              <div style={{ fontSize: 10, color: C.textD, marginTop: 3 }}>capital = risk (unlimited leverage)</div>
-              {finalTargetAmt && <div style={{ marginTop: 6, display: "flex", gap: 6, alignItems: "center" }}>
-                <span style={{ fontSize: 11, color: C.textD }}>Target</span>
-                <span style={{ fontSize: 14, color: C.accent, fontFamily: F_MONO, fontWeight: 600 }}>{dAmt(finalTargetAmt, cur, hideCapital)}</span>
-              </div>}
-            </>
-          ) : (
-            <>
-              <div style={{ fontSize: 20, color: capRequired ? C.amber : C.textD, fontFamily: F_MONO, fontWeight: 700 }}>{capRequired ? dAmt(capRequired, cur, hideCapital) : "—"}</div>
-              <div style={{ fontSize: 10, color: C.textD, marginTop: 3 }}>{capRequired ? `${+t.qty} lots × margin` : "enter margin above"}</div>
-              {finalTargetAmt && <div style={{ marginTop: 6, display: "flex", gap: 6, alignItems: "center" }}>
-                <span style={{ fontSize: 11, color: C.textD }}>Target</span>
-                <span style={{ fontSize: 14, color: C.accent, fontFamily: F_MONO, fontWeight: 600 }}>{dAmt(finalTargetAmt, cur, hideCapital)}</span>
-              </div>}
-            </>
-          )}
-        </div>
-      </div>
-
-      {(warnRR || warnRisk) && (
-        <div style={{ background: C.red + "15", border: `1px solid ${C.red}40`, borderRadius: 6, padding: 12, marginBottom: 14 }}>
-          {warnRisk && <div style={{ fontSize: 12, color: C.red, marginBottom: 2 }}>⚠ Risk exceeds 2.5%</div>}
-          {warnRR && <div style={{ fontSize: 12, color: C.red }}>⚠ R:R below 1:3</div>}
-        </div>
-      )}
-
-      <div style={{ display: "flex", gap: 8 }}>
-        <Btn variant="ghost" onClick={() => setPage("dashboard")} size="lg">Cancel</Btn>
-        {showTmplInput ? (
-          <div style={{ display: "flex", gap: 6, flex: 1 }}>
-            <Input value={tmplName} onChange={e => setTmplName(e.target.value)} placeholder="Template name..." style={{ fontSize: 12 }} />
-            <Btn variant="primary" onClick={saveAsTemplate} size="lg" disabled={!tmplName.trim()}>Save</Btn>
-            <Btn variant="ghost" onClick={() => { setShowTmplInput(false); setTmplName(""); }} size="lg">✕</Btn>
-          </div>
-        ) : (
-          <Btn variant="ghost" onClick={() => setShowTmplInput(true)} size="lg" style={{ color: C.textD }}>+ Template</Btn>
-        )}
-        <Btn variant="primary" onClick={submit} size="lg" style={{ flex: 1 }}>Save Trade</Btn>
-      </div>
-    </div>
-  );
-}
-
-function EditTradeModal({ trade, setEditTrade, trades, saveTrades }) {
-  const [t, setT] = useState({ ...trade });
-  const m = calcMetrics(t);
-  const cur = t.platform === "AB" ? "₹" : "$";
-  const isStockFut = t.market === "Stock Futures" || t.market === "Stocks";
-  const isStocks = t.market === "Stocks"; // pure equity — shares, no multiplier, no margin
-  const save = () => {
-    const updated = { ...t };
-    if (updated.status === "Closed" && !updated.exitDate) updated.exitDate = today();
-    if (updated.status === "Closed" && updated.exitPrice) {
-      const isLong = updated.direction === "Long";
-      const mult = +updated.multiplier || 1;
-      const diff = isLong ? +updated.exitPrice - +updated.entry : +updated.entry - +updated.exitPrice;
-      updated.pnl = diff * +updated.qty * mult;
-    }
-    saveTrades(trades.map(tr => tr.id === t.id ? updated : tr));
-    setEditTrade(null);
-  };
-
-  return (
-    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.85)", zIndex: 100, display: "flex", alignItems: "center", justifyContent: "center", padding: 16, overflow: "auto" }}>
-      <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 10, padding: 24, maxWidth: 620, width: "100%", maxHeight: "90vh", overflow: "auto" }}>
-        <div style={{ fontSize: 11, letterSpacing: 3, color: C.accent, textTransform: "uppercase", marginBottom: 4 }}>Edit Trade</div>
-        <div style={{ fontSize: 15, fontWeight: 700, color: C.text, marginBottom: 20 }}>{t.stockName || t.market} · {t.platform}</div>
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 14 }}>
-          <div><Label style={{ marginBottom: 6 }}>Status</Label><Select value={t.status} onChange={e => setT({ ...t, status: e.target.value })} options={["Pending", "Open", "Closed"]} /></div>
-          <div><Label style={{ marginBottom: 6 }}>Direction</Label><Select value={t.direction} onChange={e => setT({ ...t, direction: e.target.value })} options={["Long", "Short"]} /></div>
-          <div><Label style={{ marginBottom: 6 }}>Date</Label><Input type="date" value={t.date} onChange={e => setT({ ...t, date: e.target.value })} /></div>
-          <div><Label style={{ marginBottom: 6 }}>Lots / Qty</Label><Input type="number" value={t.qty} onChange={e => setT({ ...t, qty: e.target.value })} /></div>
-          <div><Label style={{ marginBottom: 6 }}>Entry</Label><Input type="number" value={t.entry} onChange={e => setT({ ...t, entry: e.target.value })} /></div>
-          <div><Label style={{ marginBottom: 6 }}>Stop Loss</Label><Input type="number" value={t.stopLoss} onChange={e => setT({ ...t, stopLoss: e.target.value })} /></div>
-          <div><Label style={{ marginBottom: 6 }}>Target</Label><Input type="number" value={t.target || ""} onChange={e => setT({ ...t, target: e.target.value })} /></div>
-          {t.platform === "AB" && <div><Label style={{ marginBottom: 6 }}>Multiplier</Label><Input type="number" value={t.multiplier ?? CONTRACT_MULTIPLIERS[t.market] ?? 1} onChange={e => setT({ ...t, multiplier: +e.target.value || 1 })} /></div>}
-          {isStockFut && <div style={{ gridColumn: "span 2" }}><Label style={{ marginBottom: 6 }}>Stock Name</Label><Input value={t.stockName || ""} onChange={e => setT({ ...t, stockName: e.target.value })} placeholder="e.g. HDFC Bank" /></div>}
-          <div><Label style={{ marginBottom: 6 }}>Setup Type</Label><Select value={t.setupTag || SETUP_TAGS[0]} onChange={e => setT({ ...t, setupTag: e.target.value })} options={SETUP_TAGS} /></div>
-          <div>
-            <Label style={{ marginBottom: 6 }}>Conviction</Label>
-            <div style={{ display: "flex", gap: 3 }}>
-              {[1,2,3,4,5,6,7,8,9,10].map(n => (
-                <button key={n} onClick={() => setT({ ...t, conviction: n })} style={{ flex: 1, padding: "6px 0", background: (t.conviction || 7) >= n ? C.accent + "30" : C.surface2, color: (t.conviction || 7) >= n ? C.accent : C.textD, border: `1px solid ${(t.conviction || 7) >= n ? C.accent + "50" : C.border}`, borderRadius: 3, fontSize: 10, fontFamily: F_MONO, cursor: "pointer" }}>{n}</button>
-              ))}
-            </div>
-          </div>
-          {t.status === "Closed" && <>
-            <div><Label style={{ marginBottom: 6 }}>Exit Price</Label><Input type="number" value={t.exitPrice ?? ""} onChange={e => setT({ ...t, exitPrice: e.target.value })} /></div>
-            <div><Label style={{ marginBottom: 6 }}>Exit Date</Label><Input type="date" value={t.exitDate ?? today()} onChange={e => setT({ ...t, exitDate: e.target.value })} /></div>
-          </>}
-        </div>
-        {t.status === "Closed" && m.pnl !== null && (
-          <div style={{ background: m.pnl >= 0 ? C.green + "15" : C.red + "15", border: `1px solid ${m.pnl >= 0 ? C.green : C.red}40`, borderRadius: 6, padding: 12, marginBottom: 14 }}>
-            <Label>Realized P&L</Label>
-            <div style={{ fontSize: 22, color: m.pnl >= 0 ? C.green : C.red, fontFamily: F_MONO, fontWeight: 700, marginTop: 4 }}>{fmt(m.pnl, cur)}</div>
-          </div>
-        )}
-        <div style={{ display: "flex", gap: 8 }}>
-          <Btn variant="ghost" onClick={() => setEditTrade(null)} size="lg" style={{ flex: 1 }}>Cancel</Btn>
-          <Btn variant="primary" onClick={save} size="lg" style={{ flex: 2 }}>Save Changes</Btn>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 const JOURNAL_QUESTIONS = [
   { key: "whyEntered", label: "Why did you enter?", placeholder: "Setup, trigger, bias…" },
   { key: "whatWentWrong", label: "What went wrong / right?", placeholder: "Execution, timing, size…" },
@@ -2723,36 +1503,67 @@ function Journal({ trades, saveTrades, settings, hideCapital, isMobile }) {
   const [search, setSearch] = useState("");
   const [filterSetup, setFilterSetup] = useState("All");
   const [filterResult, setFilterResult] = useState("All");
-  const [dateFrom, setDateFrom] = useState("");
-  const [dateTo, setDateTo] = useState("");
+  const [filterFlag, setFilterFlag] = useState("All");
+  const [reviewOnly, setReviewOnly] = useState(false);
+  const [overRiskOnly, setOverRiskOnly] = useState(false);
   const [expanded, setExpanded] = useState(null);
 
   const update = (id, fields) => saveTrades(trades.map(t => t.id === id ? { ...t, ...fields } : t));
+  // Active flags = detected flags the user has NOT dismissed as false positives
+  const activeFlags = (t) => activeFlagsOf(t);
+  const toggleDismiss = (t, f) => {
+    const dis = t.dismissedFlags || [];
+    update(t.id, { dismissedFlags: dis.includes(f) ? dis.filter(x => x !== f) : [...dis, f] });
+  };
 
-  const list = trades.filter(t => {
-    if (!["Closed","Open","Pending"].includes(t.status)) return false;
-    if (search && !t.market?.toLowerCase().includes(search.toLowerCase()) && !(t.stockName || "").toLowerCase().includes(search.toLowerCase())) return false;
+  const closedTrades = trades.filter(t => t.status === "Closed" && !t.isPaper);
+
+  // Risk taken on a trade as % of total capital (entry-SL distance × qty × mult)
+  const totalCap = (settings.totalCapital || settings.inrCapital || 0) + (settings.usdCapital || 0) * (settings.fxRate || 100);
+  const defRisk = settings.defaultRiskPct ?? 1;
+  const maxRisk = settings.maxRiskPct ?? 2.5;
+  const tradeRiskPct = (t) => {
+    const entry = +t.entry, sl = +t.stopLoss, qty = +t.qty;
+    const mult = +t.multiplier || CONTRACT_MULTIPLIERS[t.market] || 1;
+    if (!entry || !sl || !qty || totalCap <= 0) return null;
+    const riskInr = Math.abs(entry - sl) * qty * mult * (t.platform === "Exness" ? (settings.fxRate || 100) : 1);
+    return (riskInr / totalCap) * 100;
+  };
+  const overDefault = (t) => { const r = tradeRiskPct(t); return r != null && r > defRisk + 0.05; };
+  const overMax = (t) => { const r = tradeRiskPct(t); return r != null && r > maxRisk; };
+
+  const list = closedTrades.filter(t => {
+    if (search && !(t.stockName||t.market||"").toLowerCase().includes(search.toLowerCase())) return false;
     if (filterSetup !== "All" && t.setupTag !== filterSetup) return false;
-    if (filterResult === "Win" && (t.pnl || 0) <= 0) return false;
-    if (filterResult === "Loss" && (t.pnl || 0) >= 0) return false;
-    if (dateFrom && t.date < dateFrom) return false;
-    if (dateTo && t.date > dateTo) return false;
+    if (filterResult === "Win" && (t.pnl||0) <= 0) return false;
+    if (filterResult === "Loss" && (t.pnl||0) >= 0) return false;
+    if (filterFlag !== "All" && !activeFlags(t).includes(filterFlag)) return false;
+    if (reviewOnly && t.grade) return false;
+    if (overRiskOnly && !overDefault(t)) return false;
     return true;
-  }).sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+  }).sort((a,b) => ((b.exitDate||b.date)||"").localeCompare((a.exitDate||a.date)||""));
 
-  // Mistake frequency for top insight
+  const needsReviewCount = closedTrades.filter(t => !t.grade).length;
+  const overRiskUnjustified = closedTrades.filter(t => overDefault(t) && t.grade !== "A").length;
+
+  // All unique flags for filter
+  const allFlags = [...new Set(closedTrades.flatMap(t => activeFlags(t)))];
+
+  // Top mistakes
   const mistakeCounts = {};
-  trades.filter(t => t.status === "Closed" && t.mistakeTag).forEach(t => {
-    const tags = Array.isArray(t.mistakeTag) ? t.mistakeTag : [t.mistakeTag];
-    tags.forEach(tag => { if (tag) mistakeCounts[tag] = (mistakeCounts[tag] || 0) + 1; });
+  closedTrades.filter(t => t.mistakeTag).forEach(t => {
+    const tag = t.mistakeTag;
+    if (tag) mistakeCounts[tag] = (mistakeCounts[tag]||0)+1;
   });
-  const topMistakes = Object.entries(mistakeCounts).sort((a,b) => b[1]-a[1]).slice(0, 3);
+  const topMistakes = Object.entries(mistakeCounts).sort((a,b)=>b[1]-a[1]).slice(0,3);
 
+  const getNet = t => (t.pnl||0) - (calcCharges(t)?.totalInr||0);
+  const gradeColors = { A: C.green, B: C.amber, C: C.red };
   const sel = { background: C.surface, color: C.text, border: `1px solid ${C.border}`, borderRadius: 5, padding: "6px 10px", fontSize: 12, fontFamily: F_UI };
 
   return (
     <div style={{ maxWidth: 720 }}>
-      {/* Top mistakes insight bar */}
+      {/* Top mistakes */}
       {topMistakes.length > 0 && (
         <div style={{ background: C.red+"10", border: `1px solid ${C.red}30`, borderRadius: 8, padding: "10px 14px", marginBottom: 12, display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
           <span style={{ fontSize: 10, color: C.red, fontWeight: 700, letterSpacing: 1 }}>TOP MISTAKES</span>
@@ -2763,142 +1574,239 @@ function Journal({ trades, saveTrades, settings, hideCapital, isMobile }) {
       )}
 
       {/* Filters */}
-      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 10, alignItems: "center" }}>
-        <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search market…" style={{ ...sel, flex: 1, minWidth: 120 }} />
+      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 10 }}>
+        <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search symbol…" style={{ ...sel, flex: 1, minWidth: 120 }} />
         <select value={filterSetup} onChange={e => setFilterSetup(e.target.value)} style={sel}>
           <option value="All">All setups</option>
-          {SETUP_TAGS.map(s => <option key={s} value={s}>{s}</option>)}
+          {SETUP_TAGS.map(s => <option key={s}>{s}</option>)}
         </select>
         <select value={filterResult} onChange={e => setFilterResult(e.target.value)} style={sel}>
           <option value="All">All results</option>
           <option value="Win">Wins</option>
           <option value="Loss">Losses</option>
         </select>
-        <Input type="date" value={dateFrom} onChange={e => setDateFrom(e.target.value)} style={{ fontSize: 11, padding: "6px 8px", width: 120 }} />
-        <Input type="date" value={dateTo} onChange={e => setDateTo(e.target.value)} style={{ fontSize: 11, padding: "6px 8px", width: 120 }} />
-        {(search || filterSetup !== "All" || filterResult !== "All" || dateFrom || dateTo) && (
-          <Btn size="sm" onClick={() => { setSearch(""); setFilterSetup("All"); setFilterResult("All"); setDateFrom(""); setDateTo(""); }}>Clear</Btn>
+        {allFlags.length > 0 && (
+          <select value={filterFlag} onChange={e => setFilterFlag(e.target.value)} style={sel}>
+            <option value="All">All flags</option>
+            {allFlags.map(f => <option key={f} value={f}>{f}</option>)}
+          </select>
         )}
-        <span style={{ fontSize: 11, color: C.textD }}>{list.length} trade{list.length !== 1 ? "s" : ""}</span>
+        <button onClick={() => setReviewOnly(!reviewOnly)} style={{ ...sel, cursor: "pointer", background: reviewOnly ? C.accent : C.surface, color: reviewOnly ? C.bg : (needsReviewCount > 0 ? C.accent : C.textD), border: `1px solid ${reviewOnly || needsReviewCount > 0 ? C.accent : C.border}`, fontWeight: 600 }}>
+          Needs review{needsReviewCount > 0 ? ` (${needsReviewCount})` : ""}
+        </button>
+        <button onClick={() => setOverRiskOnly(!overRiskOnly)} style={{ ...sel, cursor: "pointer", background: overRiskOnly ? C.amber : C.surface, color: overRiskOnly ? C.bg : (overRiskUnjustified > 0 ? C.amber : C.textD), border: `1px solid ${overRiskOnly || overRiskUnjustified > 0 ? C.amber : C.border}`, fontWeight: 600 }}>
+          Over risk{overRiskUnjustified > 0 ? ` (${overRiskUnjustified})` : ""}
+        </button>
+        <span style={{ fontSize: 11, color: C.textD, alignSelf: "center" }}>{list.length} trades</span>
       </div>
 
-      {list.length === 0 ? <Card><div style={{ padding: 40, textAlign: "center", color: C.textD, fontSize: 13 }}>No trades match these filters</div></Card> : (
+      {list.length === 0 ? (
+        <div style={{ textAlign: "center", color: C.textD, padding: 40, fontSize: 13 }}>No trades match — import from Kite CSV to populate journal</div>
+      ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           {list.map(t => {
-            const m = calcMetrics(t);
-            const cur = t.platform === "AB" ? "₹" : "$";
+            const net = getNet(t);
             const isOpen = expanded === t.id;
-            const isClosed = t.status === "Closed";
-            const isLongTrade = t.direction === "Long";
-            const achievedR = isClosed && t.exitPrice && t.entry && (t.currentSL || t.stopLoss)
-              ? (() => {
-                const diff = isLongTrade ? +t.exitPrice - +t.entry : +t.entry - +t.exitPrice;
-                const stopDist = Math.abs(+t.entry - +(t.currentSL || t.stopLoss));
-                return stopDist > 0 ? Math.round(diff / stopDist * 10) / 10 : null;
-              })() : null;
-            const checklistDone = Object.values(t.checklist || {}).filter(Boolean).length;
-            // Days held
-            const daysHeld = isClosed && t.exitDate && t.date
-              ? Math.round((new Date(t.exitDate) - new Date(t.date)) / 86400000)
-              : t.date ? Math.round((new Date() - new Date(t.date)) / 86400000) : null;
-            const _fxMult = t.platform === "Exness" ? (settings.fxRate || 1) : 1;
-            const displayPnl = isClosed ? (m.pnl || 0) * _fxMult : null;
+            const daysHeld = t.exitDate && t.date ? Math.round((new Date(t.exitDate)-new Date(t.date))/864e5) : null;
+            const achievedR = t.entry && t.exitPrice && t.stopLoss && +t.stopLoss > 0 ? (() => {
+              const sd = Math.abs(+t.entry - +t.stopLoss);
+              return sd > 0 ? ((t.direction==="Long" ? +t.exitPrice-+t.entry : +t.entry-+t.exitPrice)/sd).toFixed(1) : null;
+            })() : null;
 
             return (
-              <Card key={t.id} padding={0}>
-                {/* ── HEADER (always visible) ── */}
+              <div key={t.id} style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, overflow: "hidden" }}>
+                {/* Header */}
                 <div onClick={() => setExpanded(isOpen ? null : t.id)} style={{ padding: "14px 16px", cursor: "pointer" }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                        <span style={{ fontSize: 14, fontWeight: 700, color: C.text }}>{t.stockName || t.market}</span>
-                        <span style={{ fontSize: 10, color: t.direction === "Long" ? C.green : C.red, fontWeight: 700 }}>{t.direction}</span>
-                        {t.setupTag && <span style={{ fontSize: 10, background: C.accent+"20", color: C.accent, borderRadius: 4, padding: "1px 6px" }}>{t.setupTag}</span>}
-                        {t.mistakeTag && <span style={{ fontSize: 10, background: C.red+"20", color: C.red, borderRadius: 4, padding: "1px 6px" }}>{Array.isArray(t.mistakeTag) ? t.mistakeTag[0] : t.mistakeTag}</span>}
+                    <div style={{ flex: 1 }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                        <span style={{ fontSize: 14, fontWeight: 700 }}>{t.stockName||t.market}</span>
+                        <span style={{ fontSize: 10, color: t.direction==="Long" ? C.green : C.red, fontWeight: 700 }}>{t.direction}</span>
+                        {t.setupTag && <span style={{ fontSize: 9, background: C.accent+"20", color: C.accent, borderRadius: 3, padding: "1px 6px" }}>{t.setupTag}</span>}
+                        {t.grade && <span style={{ fontSize: 9, background: gradeColors[t.grade]+"20", color: gradeColors[t.grade], borderRadius: 3, padding: "1px 6px", fontWeight: 700 }}>Grade {t.grade}</span>}
+                        {activeFlags(t).map(f => <span key={f} style={{ fontSize: 8, background: C.red+"20", color: C.red, borderRadius: 3, padding: "1px 5px" }}>{f.split('(')[0].trim()}</span>)}
+                        {((t.entryLegs||[]).length > 1 || (t.exitLegs||[]).length > 1) && <span style={{ fontSize: 8, background: C.accent+"20", color: C.accent, borderRadius: 3, padding: "1px 5px", fontWeight: 700 }}>⛰ scaled</span>}
+                        {overMax(t) ? <span style={{ fontSize: 8, background: C.red+"30", color: C.red, borderRadius: 3, padding: "1px 5px", fontWeight: 700 }}>OVER MAX {tradeRiskPct(t)?.toFixed(1)}%</span>
+                          : overDefault(t) ? <span style={{ fontSize: 8, background: C.amber+"25", color: C.amber, borderRadius: 3, padding: "1px 5px", fontWeight: 700 }}>{tradeRiskPct(t)?.toFixed(1)}% risk{t.grade === "A" ? " ✓" : ""}</span> : null}
                       </div>
-                      <div style={{ fontSize: 10, color: C.textD, fontFamily: F_MONO, marginTop: 4, display: "flex", gap: 10, flexWrap: "wrap" }}>
-                        <span>{t.date}</span>
-                        <span>{t.platform}</span>
-                        {daysHeld !== null && <span>{isClosed ? `${daysHeld}d held` : `${daysHeld}d open`}</span>}
-                        {checklistDone > 0 && <span style={{ color: checklistDone === RULES_CHECKLIST.length ? C.green : C.amber }}>✓ {checklistDone}/{RULES_CHECKLIST.length}</span>}
+                      <div style={{ fontSize: 10, color: C.textD, marginTop: 4, display: "flex", gap: 10, flexWrap: "wrap" }}>
+                        <span>{t.date}{t.exitDate && t.exitDate !== t.date ? ` → ${t.exitDate}` : ""}</span>
+                        {daysHeld !== null && <span>{daysHeld}d held</span>}
+                        <span>{t.platform||"Kite"}</span>
                       </div>
                     </div>
-                    <div style={{ textAlign: "right", flexShrink: 0, marginLeft: 12 }}>
-                      {displayPnl !== null && (
-                        <div style={{ fontSize: 15, fontWeight: 700, fontFamily: F_MONO, color: displayPnl >= 0 ? C.green : C.red }}>
-                          {displayPnl >= 0 ? "+" : ""}{dAmt(Math.abs(displayPnl), cur, hideCapital)}
-                        </div>
-                      )}
-                      <div style={{ fontSize: 11, color: C.textD, marginTop: 2, display: "flex", gap: 8, justifyContent: "flex-end" }}>
-                        {m.rr > 0 && <span>Plan 1:{(+m.rr).toFixed(1)}</span>}
-                        {achievedR !== null && (
-                          <span style={{ color: achievedR >= m.rr ? C.green : achievedR >= 0 ? C.amber : C.red, fontWeight: 700 }}>
-                            Got {achievedR >= 0 ? "+" : ""}{achievedR}R
-                          </span>
-                        )}
+                    <div style={{ textAlign: "right" }}>
+                      <div style={{ fontSize: 15, fontWeight: 700, fontFamily: F_MONO, color: net >= 0 ? C.green : C.red }}>{net >= 0 ? "+" : ""}₹{Math.round(net).toLocaleString("en-IN")}</div>
+                      <div style={{ fontSize: 10, color: C.textD, marginTop: 2 }}>
+                        {achievedR !== null && <span style={{ color: +achievedR >= 3 ? C.green : +achievedR >= 0 ? C.amber : C.red }}>Got {achievedR}R</span>}
                       </div>
                     </div>
                   </div>
                 </div>
 
-                {/* ── EXPANDED ── */}
+                {/* Expanded */}
                 {isOpen && (
                   <div style={{ padding: "0 16px 16px", borderTop: `1px solid ${C.border}` }}>
-
-                    {/* Trade details grid */}
-                    <div style={{ marginTop: 14 }}>
+                    {/* Trade details */}
+                    <div style={{ marginTop: 14, marginBottom: 14 }}>
                       <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1, marginBottom: 8 }}>TRADE DETAILS</div>
-                      <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 6 }}>
+                      <div style={{ display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: 6 }}>
                         {[
-                          { label: "ENTRY DATE", val: t.date || "—" },
-                          { label: "ENTRY", val: t.entry || "—" },
-                          { label: "STOP LOSS", val: t.stopLoss || "—" },
-                          { label: "TARGET", val: t.target || "—" },
-                          { label: "EXIT PRICE", val: t.exitPrice || "—" },
-                          { label: isClosed ? "EXIT DATE" : "LOTS", val: isClosed ? (t.exitDate || "—") : (t.qty || "—") },
+                          { label: "ENTRY DATE", val: t.date||"—" },
+                          { label: "ENTRY", val: t.entry||"—" },
+                          { label: "STOP LOSS", val: t.stopLoss||"—" },
+                          { label: "TARGET", val: t.target||"—" },
+                          { label: "EXIT", val: t.exitPrice||"—" },
+                          { label: "EXIT DATE", val: t.exitDate||"—" },
+                          { label: "QTY", val: t.qty||"—" },
+                          { label: "GROSS P&L", val: `₹${Math.round(t.pnl||0).toLocaleString("en-IN")}` },
+                          { label: "NET P&L", val: `₹${Math.round(net).toLocaleString("en-IN")}`, color: net >= 0 ? C.green : C.red },
                         ].map(s => (
                           <div key={s.label} style={{ background: C.surface2, borderRadius: 5, padding: "8px 10px" }}>
-                            <div style={{ fontSize: 9, color: C.textD, letterSpacing: 0.5 }}>{s.label}</div>
-                            <div style={{ fontSize: 13, fontWeight: 600, fontFamily: F_MONO, marginTop: 3 }}>{s.val}</div>
+                            <div style={{ fontSize: 8, color: C.textD }}>{s.label}</div>
+                            <div style={{ fontSize: 12, fontWeight: 600, fontFamily: F_MONO, color: s.color||C.text, marginTop: 2 }}>{s.val}</div>
                           </div>
                         ))}
                       </div>
                     </div>
 
-                    {/* Conviction */}
-                    {t.conviction && (
-                      <div style={{ marginTop: 14 }}>
-                        <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1, marginBottom: 6 }}>CONVICTION AT ENTRY</div>
-                        <div style={{ display: "flex", gap: 3 }}>
-                          {[1,2,3,4,5,6,7,8,9,10].map(n => (
-                            <div key={n} style={{ flex: 1, height: 6, borderRadius: 2, background: n <= +t.conviction ? (+t.conviction >= 8 ? C.green : +t.conviction >= 5 ? C.amber : C.red) : C.surface2 }} />
-                          ))}
+                    {/* Scaled position review — entry + exit ladders */}
+                    {((t.entryLegs||[]).length > 1 || (t.exitLegs||[]).length > 1) && (() => {
+                      const isLong = (t.direction||"Long") === "Long";
+                      const eLegs = t.entryLegs || [];
+                      const xLegs = t.exitLegs || [];
+                      const sFlags = scalingFlagsOf(t);
+                      const addedInLoss = sFlags.includes("Added in loss");
+                      const sizeBad = sFlags.includes("Size not decreasing");
+                      const notTrailed = sFlags.includes("Stop not trailed after add");
+                      const scaledIn = eLegs.length > 1;
+                      const trailed = t.pyramidTrailed;
+                      const allGood = sFlags.filter(f => !(t.dismissedFlags||[]).includes(f)).length === 0;
+                      const Rule = ({ ok, label }) => (
+                        <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11, color: ok ? C.green : C.red }}>
+                          <span>{ok ? "✓" : "✗"}</span><span>{label}</span>
                         </div>
-                        <div style={{ fontSize: 10, color: C.textD, marginTop: 4 }}>{+t.conviction}/10 — {+t.conviction >= 8 ? "High conviction" : +t.conviction >= 5 ? "Medium — double-check setup" : "Low — consider skipping"}</div>
+                      );
+                      const fmtP = p => (+p).toLocaleString("en-IN");
+                      return (
+                        <div style={{ background: C.accent+"08", border: `1px solid ${allGood ? C.green : C.accent}30`, borderRadius: 6, padding: "12px 14px", marginBottom: 14 }}>
+                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+                            <div style={{ fontSize: 9, color: C.accent, letterSpacing: 1.5, fontWeight: 700 }}>SCALED POSITION · {eLegs.length} in / {xLegs.length} out</div>
+                            <div style={{ fontSize: 10, fontWeight: 700, color: allGood ? C.green : C.amber }}>{allGood ? "DISCIPLINED" : "REVIEW"}</div>
+                          </div>
+                          {/* Entry ladder */}
+                          <div style={{ marginBottom: 8 }}>
+                            <div style={{ fontSize: 8, color: C.textD, letterSpacing: 1, marginBottom: 3 }}>ENTRIES ({isLong ? "long" : "short"})</div>
+                            {eLegs.map((l, i) => {
+                              const smaller = i===0 || l.qty < eLegs[i-1].qty;
+                              const better = i===0 || (isLong ? l.price > eLegs[i-1].price : l.price < eLegs[i-1].price);
+                              return (
+                                <div key={i} style={{ display: "flex", justifyContent: "space-between", fontSize: 11, fontFamily: F_MONO, color: C.text, padding: "2px 0" }}>
+                                  <span style={{ color: C.textD, width: 50 }}>{i===0 ? "Base" : `Add ${i}`}</span>
+                                  <span>{l.qty} @ {fmtP(l.price)}</span>
+                                  <span style={{ color: i>0 && !smaller ? C.red : C.textD, fontSize: 9 }}>{i>0 ? (smaller ? "smaller ✓" : "bigger ✗") : ""}</span>
+                                  <span style={{ color: i>0 && !better ? C.red : C.green, fontSize: 9 }}>{i>0 ? (better ? "in profit" : "in loss") : ""}</span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                          {/* Exit ladder */}
+                          {xLegs.length > 0 && (
+                            <div style={{ marginBottom: 8 }}>
+                              <div style={{ fontSize: 8, color: C.textD, letterSpacing: 1, marginBottom: 3 }}>EXITS {xLegs.length > 1 ? "(scaled out)" : ""}</div>
+                              {xLegs.map((l, i) => (
+                                <div key={i} style={{ display: "flex", justifyContent: "space-between", fontSize: 11, fontFamily: F_MONO, color: C.text, padding: "2px 0" }}>
+                                  <span style={{ color: C.textD, width: 50 }}>{xLegs.length===1 ? "Exit" : i===xLegs.length-1 ? "Final" : `Partial ${i+1}`}</span>
+                                  <span>{l.qty} @ {fmtP(l.price)}</span>
+                                  <span style={{ fontSize: 9, color: C.textD }}>{l.date}</span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                          {/* Rule checks */}
+                          <div style={{ display: "flex", flexDirection: "column", gap: 4, paddingTop: 8, borderTop: `1px solid ${C.border}` }}>
+                            {scaledIn && <Rule ok={!addedInLoss} label="All adds in profit (never averaged down)" />}
+                            {scaledIn && <Rule ok={!sizeBad} label="Each add smaller than the last (pyramid)" />}
+                            {scaledIn && (
+                              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
+                                <Rule ok={!!trailed} label="Trailed stop after adding" />
+                                <button onClick={() => update(t.id, { pyramidTrailed: !trailed })} style={{ fontSize: 9, padding: "3px 10px", borderRadius: 4, cursor: "pointer", background: trailed ? C.green+"20" : "transparent", border: `1px solid ${trailed ? C.green : C.border}`, color: trailed ? C.green : C.textM }}>
+                                  {trailed ? "✓ Yes" : "Mark trailed"}
+                                </button>
+                              </div>
+                            )}
+                            {xLegs.length > 1 && <Rule ok={true} label={`Took ${xLegs.length-1} partial${xLegs.length>2?"s":""} — scaled out`} />}
+                          </div>
+                        </div>
+                      );
+                    })()}
+
+                    {/* Behaviour flags detail — with dismiss for false positives */}
+                    {(t.behaviourFlags||[]).length > 0 && (
+                      <div style={{ background: C.red+"10", border: `1px solid ${C.red}25`, borderRadius: 6, padding: "10px 12px", marginBottom: 14 }}>
+                        <div style={{ fontSize: 9, color: C.red, letterSpacing: 1, marginBottom: 8 }}>BEHAVIOUR FLAGS</div>
+                        {(t.behaviourFlags||[]).map(f => {
+                          const dismissed = (t.dismissedFlags||[]).includes(f);
+                          return (
+                            <div key={f} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginTop: 4 }}>
+                              <span style={{ fontSize: 11, color: dismissed ? C.textD : C.red, textDecoration: dismissed ? "line-through" : "none" }}>• {f}</span>
+                              <button onClick={() => toggleDismiss(t, f)} style={{ fontSize: 9, padding: "2px 8px", borderRadius: 4, cursor: "pointer", background: dismissed ? C.surface2 : "transparent", border: `1px solid ${dismissed ? C.border : C.red+"40"}`, color: dismissed ? C.textM : C.red }}>
+                                {dismissed ? "↺ restore" : "✕ not a mistake"}
+                              </button>
+                            </div>
+                          );
+                        })}
+                        {(t.dismissedFlags||[]).length > 0 && <div style={{ fontSize: 9, color: C.textD, marginTop: 8 }}>Dismissed flags don't count against your adherence score.</div>}
                       </div>
                     )}
 
-                    {/* Mistake tag (losses only) */}
-                    {isClosed && (
-                      <div style={{ marginTop: 14 }}>
-                        <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1, marginBottom: 6 }}>MISTAKE TAG</div>
-                        <select value={t.mistakeTag || ""} onChange={e => update(t.id, { mistakeTag: e.target.value })} style={{ ...sel, width: "100%" }}>
+                    {/* Over-risk justification prompt */}
+                    {overDefault(t) && (
+                      <div style={{ background: (overMax(t) ? C.red : C.amber)+"12", border: `1px solid ${(overMax(t) ? C.red : C.amber)}30`, borderRadius: 6, padding: "10px 12px", marginBottom: 14 }}>
+                        <div style={{ fontSize: 11, color: overMax(t) ? C.red : C.amber, fontWeight: 700 }}>
+                          {overMax(t) ? `⛔ Risked ${tradeRiskPct(t)?.toFixed(1)}% — over max ${maxRisk}%` : `⚠ Risked ${tradeRiskPct(t)?.toFixed(1)}% — over default ${defRisk}%`}
+                        </div>
+                        <div style={{ fontSize: 11, color: C.textM, marginTop: 4, lineHeight: 1.5 }}>
+                          {t.grade === "A" ? "Graded A — justified as a premium setup." : "Was this an A+ setup that justified extra size? If yes, grade it A. If not, this is a discipline leak."}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Setup + Grade + Mistake */}
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8, marginBottom: 14 }}>
+                      <div>
+                        <div style={{ fontSize: 9, color: C.textD, marginBottom: 4 }}>SETUP</div>
+                        <select value={t.setupTag||"NSP"} onChange={e => update(t.id, { setupTag: e.target.value })} style={{ ...sel, width: "100%", fontSize: 11 }}>
+                          {SETUP_TAGS.map(s => <option key={s}>{s}</option>)}
+                        </select>
+                      </div>
+                      <div>
+                        <div style={{ fontSize: 9, color: C.textD, marginBottom: 4 }}>GRADE</div>
+                        <div style={{ display: "flex", gap: 4 }}>
+                          {["A","B","C"].map(g => (
+                            <button key={g} onClick={() => update(t.id, { grade: t.grade===g ? null : g })} style={{ flex: 1, padding: "6px 0", background: t.grade===g ? gradeColors[g]+"20" : C.surface2, border: `1px solid ${t.grade===g ? gradeColors[g] : C.border}`, borderRadius: 4, color: t.grade===g ? gradeColors[g] : C.textD, fontSize: 12, fontWeight: 700, cursor: "pointer" }}>{g}</button>
+                          ))}
+                        </div>
+                      </div>
+                      <div>
+                        <div style={{ fontSize: 9, color: C.textD, marginBottom: 4 }}>MISTAKE</div>
+                        <select value={t.mistakeTag||""} onChange={e => update(t.id, { mistakeTag: e.target.value })} style={{ ...sel, width: "100%", fontSize: 11 }}>
                           <option value="">None</option>
                           {MISTAKE_TAGS.map(tag => <option key={tag} value={tag}>{tag}</option>)}
                         </select>
                       </div>
-                    )}
+                    </div>
 
-                    {/* Journal questions */}
+                    {/* Journal notes */}
                     {JOURNAL_QUESTIONS.map(q => (
-                      <div key={q.key} style={{ marginTop: 14 }}>
-                        <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1, marginBottom: 6 }}>{q.label.toUpperCase()}</div>
-                        <textarea value={t[q.key] || ""} onChange={e => update(t.id, { [q.key]: e.target.value })} rows={2} placeholder={q.placeholder || "Add notes…"} style={{ width: "100%", background: C.surface2, border: `1px solid ${C.border}`, borderRadius: 5, padding: "8px 10px", color: C.text, fontSize: 12, fontFamily: F_UI, resize: "vertical", boxSizing: "border-box" }} />
+                      <div key={q.key} style={{ marginBottom: 10 }}>
+                        <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1, marginBottom: 4 }}>{q.label.toUpperCase()}</div>
+                        <textarea value={t[q.key]||""} onChange={e => update(t.id, { [q.key]: e.target.value })} rows={2} placeholder={q.placeholder} style={{ width: "100%", background: C.surface2, border: `1px solid ${C.border}`, borderRadius: 5, padding: "8px 10px", color: C.text, fontSize: 12, fontFamily: F_UI, resize: "vertical", boxSizing: "border-box" }} />
                       </div>
                     ))}
                   </div>
                 )}
-              </Card>
+              </div>
             );
           })}
         </div>
@@ -2908,373 +1816,294 @@ function Journal({ trades, saveTrades, settings, hideCapital, isMobile }) {
 }
 
 
-function Returns({ trades, settings, hideCapital, isMobile }) {
-  const [view, setView] = useState("market");
-  const [fromDate, setFromDate] = useState("");
-  const [toDate, setToDate] = useState("");
-  const [showReport, setShowReport] = useState(false);
-  const [showChargesFor, setShowChargesFor] = useState(null); // trade id for breakdown popup
 
-  const closed = trades.filter(t => t.status === "Closed" && !t.isPaper); // real trades only
+const detectBehaviourFlags = (newTrades, existingTrades, settings = {}) => {
+  // Run on all trades combined (new + existing) to detect cross-trade patterns.
+  // Rules are TIGHTENED to minimise false positives — when data is ambiguous, we do NOT flag.
+  const all = [...existingTrades.filter(t => t.status === "Closed"), ...newTrades]
+    .sort((a,b) => (a.date+' '+(a.entryTime||'00:00')).localeCompare(b.date+' '+(b.entryTime||'00:00')));
 
-  const reportTrades = closed.filter(t => {
-    const d = t.exitDate || t.date;
-    if (fromDate && d < fromDate) return false;
-    if (toDate && d > toDate) return false;
-    return true;
+  const getNet = t => (t.pnl||0) - (calcCharges(t)?.totalInr||0);
+  const maxPerDay = +settings.maxTradesDay > 0 ? +settings.maxTradesDay : 3;
+  // Minutes between two HH:MM times (null if either missing)
+  const minsBetween = (a, b) => {
+    if (!a || !b || a === "00:00" || b === "00:00") return null;
+    const [ah,am] = a.split(":").map(Number), [bh,bm] = b.split(":").map(Number);
+    if ([ah,am,bh,bm].some(isNaN)) return null;
+    return Math.abs((bh*60+bm) - (ah*60+am));
+  };
+
+  return newTrades.map(trade => {
+    const flags = [];
+    const tradeDate = trade.date;
+    const tradeTime = trade.entryTime || "00:00";
+    const tradesOnDay = all.filter(t => t.date === tradeDate && t.id !== trade.id);
+    const net = getNet(trade);
+    const hasTimes = tradeTime !== "00:00";
+
+    // 1. REVENGE TRADE — tightened: needs a real prior LOSS, entry within 30 min, and we have timestamps.
+    //    Without timestamps we cannot tell ordering reliably -> do NOT flag.
+    if (hasTimes) {
+      const priorLosses = tradesOnDay.filter(t => {
+        const tt = t.entryTime || "00:00";
+        return getNet(t) < 0 && tt !== "00:00" && tt < tradeTime;
+      });
+      const recentRevenge = priorLosses.some(t => {
+        const gap = minsBetween(t.entryTime, tradeTime);
+        return gap !== null && gap <= 30;
+      });
+      if (recentRevenge) flags.push("Revenge trade");
+    }
+
+    // 2. OVERTRADING — strictly above the user's max trades/day (default 3).
+    const dayCount = all.filter(t => t.date === tradeDate).length;
+    if (dayCount > maxPerDay) flags.push(`Overtrading (${dayCount} trades)`);
+
+    // 3. ADDING TO LOSER — same symbol re-entered same day after a prior loss (needs ordering).
+    if (hasTimes) {
+      const prevLossSameSym = tradesOnDay.filter(t =>
+        (t.stockName||t.market) === (trade.stockName||trade.market) &&
+        getNet(t) < 0 && (t.entryTime||"00:00") !== "00:00" && (t.entryTime||"00:00") < tradeTime
+      );
+      if (prevLossSameSym.length > 0) flags.push("Added to loser");
+    }
+
+    // 4. SL NOT FOLLOWED — ONLY when a real stop is recorded AND exit clearly breached it.
+    //    Removed the inferred "exceeded planned risk / 1:3" variants (too many false positives on CSV imports).
+    if (trade.stopLoss && +trade.stopLoss > 0 && trade.exitPrice && trade.entry) {
+      const isLong = trade.direction === "Long";
+      const sl = +trade.stopLoss, exit_ = +trade.exitPrice, entry_ = +trade.entry;
+      const stopDist = Math.abs(entry_ - sl);
+      // require breach beyond a 5% tolerance of the stop distance to avoid rounding noise
+      const tol = stopDist * 0.05;
+      const slViolated = isLong ? exit_ < (sl - tol) : exit_ > (sl + tol);
+      if (slViolated && net < 0) flags.push("SL not followed");
+    }
+
+    // 5. CLOSED EARLY — winner that exited well short of its OWN planned target.
+    //    Uses the trade's real target; only assumes 1:3 if no target recorded. Requires a clear gap.
+    if (trade.entry && trade.stopLoss && +trade.stopLoss > 0 && trade.exitPrice && net > 0) {
+      const isLong = trade.direction === "Long";
+      const entry_ = +trade.entry, sl = +trade.stopLoss, exit_ = +trade.exitPrice;
+      const stopDist = Math.abs(entry_ - sl);
+      if (stopDist > 0) {
+        const achievedR = isLong ? (exit_ - entry_) / stopDist : (entry_ - exit_) / stopDist;
+        const hasTarget = trade.target && +trade.target > 0;
+        const plannedR = hasTarget ? Math.abs(+trade.target - entry_) / stopDist : 3;
+        // Only flag if planned target was meaningful (>=2R) and we captured <60% of it
+        if (plannedR >= 2 && achievedR > 0 && achievedR < plannedR * 0.6) {
+          flags.push(`Closed early (${achievedR.toFixed(1)}R of ${plannedR.toFixed(1)}R)`);
+        }
+      }
+    }
+
+    return { ...trade, behaviourFlags: flags };
   });
+};
 
-  const data = useMemo(() => {
-    const src = showReport ? reportTrades : closed;
-    const groups = {};
-    src.forEach(t => {
-      const m = calcMetrics(t);
-      const ch = calcCharges(t);
-      const pnlInr = t.platform === "AB" ? (m.pnl || 0) : (m.pnl || 0) * (settings.fxRate || 100);
-      const charges = ch ? (ch.totalInr || ch.total) : 0;
-      const k = view === "market" ? (t.stockName || t.market)
-              : view === "platform" ? (t.platform === "AB" ? "Aditya Birla" : "Exness")
-              : view === "setup" ? (t.setupTag || "Unknown")
-              : (t.exitDate || t.date || "").slice(0, 7);
-      if (!groups[k]) groups[k] = { name: k, pnl: 0, netPnl: 0, charges: 0, trades: 0, wins: 0, totalR: 0 };
-      groups[k].pnl += pnlInr;
-      groups[k].charges += charges;
-      groups[k].netPnl += pnlInr - charges;
-      groups[k].trades += 1;
-      if ((m.pnl || 0) > 0) groups[k].wins += 1;
-      groups[k].totalR += m.rr || 0;
+function Import({ trades, saveTrades, setPage, compact, settings = {} }) {
+  const [tab, setTab] = useState("kite");
+  const [status, setStatus] = useState(null);
+  const [preview, setPreview] = useState([]);
+
+  const parseKiteTradebook = (csvText) => {
+    const lines = csvText.trim().split('\n');
+    const headers = lines[0].split(',').map(h => h.trim().replace(/"/g,'').toLowerCase().replace(/ /g,'_'));
+    const rows = lines.slice(1).map(line => {
+      const vals = line.split(',').map(v => v.trim().replace(/"/g,''));
+      return Object.fromEntries(headers.map((h,i) => [h, vals[i] || '']));
     });
-    return Object.values(groups).sort((a, b) => view === "month" ? a.name.localeCompare(b.name) : b.pnl - a.pnl);
-  }, [view, closed, settings, showReport, fromDate, toDate]);
 
-  const totalCap = settings.totalCapital || 12000000;
-  const rPnl = reportTrades.reduce((a, t) => { const m = calcMetrics(t); return a + (t.platform === "AB" ? (m.pnl || 0) : (m.pnl || 0) * (settings.fxRate || 100)); }, 0);
-  const rCharges = reportTrades.reduce((a, t) => { const ch = calcCharges(t); return a + (ch ? ch.total : 0); }, 0);
-  const rNetPnl = rPnl - rCharges;
-  const rWins = reportTrades.filter(t => (calcMetrics(t).pnl || 0) > 0).length;
-  const rWinRate = reportTrades.length > 0 ? (rWins / reportTrades.length * 100).toFixed(0) : 0;
-  const rReturnPct = totalCap > 0 ? (rNetPnl / totalCap * 100).toFixed(2) : "0";
-  const rAvgRR = reportTrades.length > 0 ? (reportTrades.reduce((a, t) => a + (calcMetrics(t).rr || 0), 0) / reportTrades.length).toFixed(1) : "—";
-  const bestTrade = reportTrades.reduce((best, t) => { const p = calcMetrics(t).pnl || 0; return !best || p > (calcMetrics(best).pnl || 0) ? t : best; }, null);
-  const worstTrade = reportTrades.reduce((worst, t) => { const p = calcMetrics(t).pnl || 0; return !worst || p < (calcMetrics(worst).pnl || 0) ? t : worst; }, null);
+    const getLotSize = (s) => {
+      const base = s.replace(/\d{2}[A-Z]{3}.+$/, '').toUpperCase();
+      const lots = { 'NIFTY':25,'BANKNIFTY':15,'FINNIFTY':40,'MIDCPNIFTY':75,'SENSEX':10 };
+      return lots[base] || 1;
+    };
+    const isOpt = (s) => /\d+(CE|PE)$/i.test(s);
 
-  // All-time total charges
-  const totalChargesAllTime = closed.reduce((a, t) => { const ch = calcCharges(t); return a + (ch ? (ch.totalInr || ch.total) : 0); }, 0);
+    // 1. Aggregate fills by order_id (collapse broker splits into one logical leg)
+    const orders = {};
+    rows.forEach(r => {
+      const sym = r.symbol || r.trading_symbol || '';
+      if (!sym) return;
+      const qty = Math.abs(+r.quantity || 0);
+      const price = +r.price || 0;
+      if (!qty || !price) return;
+      const tt = (r.trade_type || r.transaction_type || '').toUpperCase();
+      const side = (tt === 'B' || tt === 'BUY') ? 'buy' : 'sell';
+      const oid = r.order_id || r.trade_id || Math.random().toString(36);
+      const dt = (r.order_execution_time || r.trade_date || '');
+      const date = (r.trade_date || dt).slice(0,10);
+      const time = dt.length > 10 ? dt.slice(11,16) : '00:00';
+      const key = sym + '|' + oid + '|' + side;
+      if (!orders[key]) orders[key] = { sym, side, qty: 0, val: 0, date, time, oid };
+      orders[key].qty += qty;
+      orders[key].val += qty * price;
+      if ((date + time) < (orders[key].date + orders[key].time)) { orders[key].date = date; orders[key].time = time; }
+    });
 
-  const ChargesPopup = ({ tradeId }) => {
-    const t = trades.find(x => x.id === tradeId);
-    if (!t) return null;
-    const ch = calcCharges(t);
-    if (!ch) return null;
-    const isEx = ch.platform === "Exness";
-    const grossPnl = calcMetrics(t).pnl || 0;
-    const grossPnlInr = t.platform === "Exness" ? grossPnl * (settings.fxRate || 100) : grossPnl;
-    const netPnlInr = grossPnlInr - ch.totalInr;
+    // 2. Build chronological legs per symbol
+    const bySym = {};
+    Object.values(orders).forEach(o => {
+      const leg = { sym: o.sym, side: o.side, qty: o.qty, price: o.val / o.qty, date: o.date, time: o.time };
+      (bySym[o.sym] = bySym[o.sym] || []).push(leg);
+    });
 
-    const abRows = !isEx ? [
-      { label: "Brokerage", val: ch.brokerage, hide: ch.brokerage === 0, note: ch.brokerage === 0 ? "Free (delivery)" : "₹20 × 2" },
-      { label: "STT", val: ch.stt },
-      { label: "CTT (Commodity)", val: ch.ctt, hide: ch.ctt === 0 },
-      { label: "Exchange charges", val: ch.exchange },
-      { label: "SEBI charges", val: ch.sebi },
-      { label: "GST (18%)", val: ch.gst },
-      { label: "Stamp duty", val: ch.stamp },
-      { label: "MTF Interest (8.5% p.a.)", val: ch.mtfInterest, hide: ch.mtfInterest === 0 },
-    ].filter(r => !r.hide) : [];
+    const newTrades = [];
+    const existingTradeIds = new Set(trades.map(t => t.tradeId).filter(Boolean));
 
-    return (
-      <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.88)", zIndex: 100, display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
-        <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 10, padding: 24, maxWidth: 400, width: "100%", maxHeight: "90vh", overflow: "auto" }}>
-          <div style={{ fontSize: 11, color: C.accent, letterSpacing: 2, marginBottom: 4 }}>CHARGES BREAKDOWN</div>
-          <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 2 }}>{t.stockName || t.market}</div>
-          <div style={{ fontSize: 11, color: C.textD, marginBottom: 16 }}>{t.platform} · {t.qty} lots · {t.direction}</div>
+    // 3. FIFO position reconstruction per symbol
+    Object.entries(bySym).forEach(([sym, legs]) => {
+      legs.sort((a,b) => (a.date + a.time).localeCompare(b.date + b.time));
+      const lot = isOpt(sym) ? getLotSize(sym) : 1;
+      let pos = null;
+      const flush = () => {
+        if (!pos || pos.entryLadder.length === 0) { pos = null; return; }
+        const dir = pos.dir;
+        const totEntryQty = pos.entryLadder.reduce((s,l)=>s+l.qty,0);
+        const totExitQty = pos.exitLadder.reduce((s,l)=>s+l.qty,0);
+        const avgEntry = pos.entryLadder.reduce((s,l)=>s+l.qty*l.price,0)/totEntryQty;
+        const avgExit = totExitQty>0 ? pos.exitLadder.reduce((s,l)=>s+l.qty*l.price,0)/totExitQty : 0;
+        const closedQty = Math.min(totEntryQty, totExitQty);
+        const pnlPerUnit = dir === 'Long' ? (avgExit - avgEntry) : (avgEntry - avgExit);
+        const pnl = avgExit ? pnlPerUnit * closedQty * lot : 0;
+        const tradeId = (dir==='Long'?'L':'S') + '_' + sym + '_' + pos.entryLadder[0].date + '_' + pos.entryLadder[0].time + '_' + Math.round(avgEntry);
+        if (!existingTradeIds.has(tradeId)) {
+          newTrades.push({
+            id: 'kite_' + Date.now() + '_' + Math.random().toString(36).slice(2),
+            tradeId,
+            date: pos.entryLadder[0].date,
+            exitDate: pos.exitLadder.length ? pos.exitLadder[pos.exitLadder.length-1].date : pos.entryLadder[0].date,
+            market: sym, stockName: sym, segment: isOpt(sym)?'FO':'COM',
+            direction: dir,
+            entry: String(Math.round(avgEntry*100)/100),
+            exitPrice: avgExit ? String(Math.round(avgExit*100)/100) : '',
+            stopLoss: '', target: '',
+            qty: String(totEntryQty),
+            multiplier: lot,
+            setupTag: 'NSP', status: avgExit ? 'Closed' : 'Open',
+            pnl: Math.round(pnl*100)/100,
+            isOption: isOpt(sym), source: 'kite_import', platform: 'AB',
+            conviction: 7, checklist: {}, mistakeTag: null, exitReason: 'Kite import',
+            entryLegs: pos.entryLadder.map(l => ({ qty: l.qty, price: Math.round(l.price*100)/100, date: l.date, time: l.time })),
+            exitLegs: pos.exitLadder.map(l => ({ qty: l.qty, price: Math.round(l.price*100)/100, date: l.date, time: l.time })),
+            entryTime: pos.entryLadder[0].time,
+          });
+        }
+        pos = null;
+      };
+      legs.forEach(leg => {
+        if (!pos) { pos = { dir: leg.side === 'buy' ? 'Long' : 'Short', entryLadder: [leg], exitLadder: [], openQty: leg.qty }; return; }
+        const adding = (pos.dir === 'Long' && leg.side === 'buy') || (pos.dir === 'Short' && leg.side === 'sell');
+        if (adding) { pos.entryLadder.push(leg); pos.openQty += leg.qty; }
+        else {
+          pos.exitLadder.push(leg); pos.openQty -= leg.qty;
+          if (pos.openQty <= 0.0000001) {
+            const leftover = -pos.openQty;
+            flush();
+            if (leftover > 0.0000001) pos = { dir: leg.side === 'buy' ? 'Long' : 'Short', entryLadder: [{ ...leg, qty: leftover }], exitLadder: [], openQty: leftover };
+          }
+        }
+      });
+      flush();
+    });
 
-          {isEx ? (
-            <div style={{ display: "flex", flexDirection: "column", gap: 0, marginBottom: 16 }}>
-              <div style={{ background: C.surface2, borderRadius: 8, padding: 14, marginBottom: 10 }}>
-                <div style={{ fontSize: 10, color: C.textD, letterSpacing: 1, marginBottom: 6 }}>EXNESS PRO ACCOUNT · SWAP-FREE</div>
-                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6 }}>
-                  <span style={{ fontSize: 12, color: C.textM }}>Commission rate</span>
-                  <span style={{ fontSize: 12, fontFamily: F_MONO }}>${_exnessComm}/lot round trip</span>
-                </div>
-                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6 }}>
-                  <span style={{ fontSize: 12, color: C.textM }}>Lots</span>
-                  <span style={{ fontSize: 12, fontFamily: F_MONO }}>{t.qty}</span>
-                </div>
-                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6 }}>
-                  <span style={{ fontSize: 12, color: C.textM }}>Overnight swap</span>
-                  <span style={{ fontSize: 12, fontFamily: F_MONO, color: C.green }}>$0 (swap-free)</span>
-                </div>
-                <div style={{ height: 1, background: C.border, margin: "8px 0" }} />
-                <div style={{ display: "flex", justifyContent: "space-between" }}>
-                  <span style={{ fontSize: 13, fontWeight: 700 }}>Total Commission</span>
-                  <span style={{ fontSize: 15, fontFamily: F_MONO, color: C.red, fontWeight: 700 }}>${ch.commission.toFixed(2)} (₹{ch.totalInr.toFixed(0)})</span>
-                </div>
-              </div>
-            </div>
-          ) : (
-            <>
-              <div style={{ fontSize: 10, color: C.textD, fontFamily: F_MONO, marginBottom: 12 }}>
-                Buy: ₹{ch.buyTurnover.toLocaleString("en-IN")} · Sell: ₹{ch.sellTurnover.toLocaleString("en-IN")}
-              </div>
-              <div style={{ display: "flex", flexDirection: "column", gap: 0, marginBottom: 16 }}>
-                {abRows.map((r, i) => (
-                  <div key={r.label} style={{ display: "flex", justifyContent: "space-between", padding: "8px 0", borderBottom: `1px solid ${C.border}` }}>
-                    <div>
-                      <span style={{ fontSize: 12, color: C.textM }}>{r.label}</span>
-                      {r.note && <span style={{ fontSize: 10, color: C.textD, marginLeft: 8 }}>{r.note}</span>}
-                    </div>
-                    <span style={{ fontSize: 12, fontFamily: F_MONO, color: C.text }}>₹{r.val.toFixed(2)}</span>
-                  </div>
-                ))}
-                <div style={{ display: "flex", justifyContent: "space-between", padding: "10px 0" }}>
-                  <span style={{ fontSize: 13, fontWeight: 700 }}>Total Charges</span>
-                  <span style={{ fontSize: 15, fontFamily: F_MONO, color: C.red, fontWeight: 700 }}>₹{ch.total.toFixed(2)}</span>
-                </div>
-              </div>
-            </>
-          )}
+    return newTrades;
+  };
 
-          <div style={{ background: C.surface2, borderRadius: 6, padding: 14, marginBottom: 16 }}>
-            <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6 }}>
-              <span style={{ fontSize: 11, color: C.textD }}>Gross P&L</span>
-              <span style={{ fontSize: 13, fontFamily: F_MONO, color: grossPnlInr >= 0 ? C.green : C.red }}>{dAmt(grossPnlInr, "₹", false)}</span>
-            </div>
-            <div style={{ display: "flex", justifyContent: "space-between", paddingTop: 6, borderTop: `1px solid ${C.border}` }}>
-              <span style={{ fontSize: 12, color: C.text, fontWeight: 600 }}>Net P&L (after charges)</span>
-              <span style={{ fontSize: 16, fontFamily: F_MONO, fontWeight: 700, color: netPnlInr >= 0 ? C.green : C.red }}>{dAmt(netPnlInr, "₹", false)}</span>
-            </div>
-          </div>
-          <Btn variant="primary" onClick={() => setShowChargesFor(null)} size="lg" style={{ width: "100%" }}>Close</Btn>
-        </div>
-      </div>
-    );
+  const handleFile = (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      try {
+        const text = ev.target.result;
+        const parsed = parseKiteTradebook(text);
+        setPreview(parsed);
+        setStatus(parsed.length > 0 ? `Found ${parsed.length} new trades to import` : 'No new trades found (duplicates skipped)');
+      } catch(err) {
+        setStatus('Error reading file: ' + err.message);
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  const doImport = () => {
+    if (preview.length === 0) return;
+    const flagged = detectBehaviourFlags(preview, trades, settings);
+    saveTrades([...flagged, ...trades]);
+    setStatus(`✓ Imported ${preview.length} trades successfully`);
+    setPreview([]);
+    if (setPage) setTimeout(() => setPage('dashboard'), 1500);
   };
 
   return (
-    <div>
-      {showChargesFor && <ChargesPopup tradeId={showChargesFor} />}
-
-      {/* Total charges banner */}
-      {totalChargesAllTime > 0 && (
-        <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: "12px 16px", marginBottom: 14, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-          <div>
-            <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1 }}>TOTAL CHARGES (ALL TIME)</div>
-            <div style={{ fontSize: 18, color: C.red, fontFamily: F_MONO, fontWeight: 700, marginTop: 3 }}>₹{totalChargesAllTime.toFixed(2)}</div>
+    <div style={{ maxWidth: compact ? "100%" : 720 }}>
+      <div style={{ background: compact ? "transparent" : C.surface, border: compact ? "none" : `1px solid ${C.border}`, borderRadius: 8, padding: compact ? 0 : 20, marginBottom: 12 }}>
+        {!compact && <div style={{ fontSize: 14, fontWeight: 700, color: C.text, marginBottom: 6 }}>Import from Zerodha Kite</div>}
+        <div style={{ fontSize: 12, color: C.textD, marginBottom: 16, lineHeight: 1.6 }}>
+          1. Open Zerodha Console → Reports → Tradebook<br/>
+          2. Select date range → Download CSV<br/>
+          3. Upload the CSV file below
+        </div>
+        <label style={{ display: 'block', padding: '20px', border: `2px dashed ${C.border}`, borderRadius: 8, textAlign: 'center', cursor: 'pointer', background: C.surface2 }}>
+          <div style={{ fontSize: 13, color: C.textD, marginBottom: 8 }}>📁 Tap to select Kite Tradebook CSV</div>
+          <div style={{ fontSize: 10, color: C.textD }}>tradebook.csv</div>
+          <input type="file" accept=".csv,.txt" onChange={handleFile} style={{ display: 'none' }} />
+        </label>
+        {status && (
+          <div style={{ marginTop: 12, padding: '10px 14px', background: status.includes('✓') ? C.green+'15' : status.includes('Error') ? C.red+'15' : C.amber+'15', border: `1px solid ${status.includes('✓') ? C.green : status.includes('Error') ? C.red : C.amber}40`, borderRadius: 6, fontSize: 12, color: status.includes('✓') ? C.green : status.includes('Error') ? C.red : C.amber }}>
+            {status}
           </div>
-          <div style={{ textAlign: "right" }}>
-            <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1 }}>{closed.length} CLOSED TRADES</div>
-            <div style={{ fontSize: 11, color: C.textD, marginTop: 3 }}>avg ₹{(totalChargesAllTime / Math.max(closed.length, 1)).toFixed(0)}/trade</div>
+        )}
+      </div>
+
+      {preview.length > 0 && (
+        <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: 16, marginBottom: 12 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+            <div style={{ fontSize: 12, color: C.textD }}>{preview.length} trades ready to import</div>
+            <button onClick={doImport} style={{ background: C.green, color: '#fff', border: 'none', borderRadius: 6, padding: '10px 20px', fontSize: 13, fontWeight: 700, cursor: 'pointer' }}>Import All</button>
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 300, overflowY: 'auto' }}>
+            {preview.slice(0, 20).map((t, i) => (
+              <div key={i} style={{ display: 'flex', gap: 10, padding: '8px 10px', background: C.surface2, borderRadius: 5, fontSize: 11 }}>
+                <span style={{ flex: 1, fontWeight: 600 }}>{t.stockName}</span>
+                <span style={{ color: t.direction === 'Long' ? C.green : C.red }}>{t.direction}</span>
+                <span style={{ color: C.textD }}>{t.date}</span>
+                <span style={{ fontFamily: F_MONO, color: (t.pnl||0) >= 0 ? C.green : C.red, fontWeight: 700 }}>{(t.pnl||0) >= 0 ? '+' : ''}₹{Math.round(t.pnl||0).toLocaleString('en-IN')}</span>
+              </div>
+            ))}
+            {preview.length > 20 && <div style={{ textAlign: 'center', color: C.textD, fontSize: 11, padding: 8 }}>+{preview.length - 20} more trades</div>}
           </div>
         </div>
       )}
 
-      {/* View toggles */}
-      <div style={{ display: "flex", gap: 6, marginBottom: 14, flexWrap: "wrap" }}>
-        {[["market","By Market"],["platform","By Platform"],["setup","By Setup"],["month","By Month"]].map(([v,l]) => (
-          <Btn key={v} variant={view === v ? "primary" : "ghost"} onClick={() => setView(v)} size="md">{l}</Btn>
-        ))}
-      </div>
-
-      {/* Date range report */}
-      <div style={{ background: C.surface, border: `1px solid ${showReport ? C.accent + "50" : C.border}`, borderRadius: 8, padding: 16, marginBottom: 14 }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
-          <Label>Date Range Report</Label>
-          {showReport && <Btn variant="ghost" size="sm" onClick={() => { setShowReport(false); setFromDate(""); setToDate(""); }}>Clear</Btn>}
+      <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: 16 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+          <div style={{ fontSize: 12, fontWeight: 700, color: C.text }}>Existing data</div>
+          <button onClick={() => {
+            const closed = trades.filter(t => t.status === "Closed");
+            const flagged = detectBehaviourFlags(closed, [], settings);
+            saveTrades([...flagged, ...trades.filter(t => t.status !== "Closed")]);
+            setStatus("✓ Behaviour flags re-analysed");
+          }} style={{ fontSize: 11, background: C.amber+"15", border: `1px solid ${C.amber}30`, color: C.amber, borderRadius: 5, padding: "5px 12px", cursor: "pointer" }}>Re-analyse flags</button>
         </div>
-        <div style={{ marginTop: 4 }}>
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 10 }}>
-            <div>
-              <Label style={{ marginBottom: 6, fontSize: 10 }}>FROM</Label>
-              <Input type="date" value={fromDate} onChange={e => setFromDate(e.target.value)} />
-            </div>
-            <div>
-              <Label style={{ marginBottom: 6, fontSize: 10 }}>TO</Label>
-              <Input type="date" value={toDate} onChange={e => setToDate(e.target.value)} />
-            </div>
+        <div style={{ display: 'flex', gap: 8 }}>
+          <div style={{ flex: 1, background: C.surface2, borderRadius: 6, padding: '10px 14px' }}>
+            <div style={{ fontSize: 9, color: C.textD }}>TOTAL TRADES</div>
+            <div style={{ fontSize: 20, fontFamily: F_MONO, fontWeight: 700, color: C.text }}>{trades.length}</div>
           </div>
-          <Btn variant="primary" onClick={() => setShowReport(true)} size="lg" disabled={!fromDate && !toDate} style={{ width: "100%" }}>Generate Report</Btn>
+          <div style={{ flex: 1, background: C.surface2, borderRadius: 6, padding: '10px 14px' }}>
+            <div style={{ fontSize: 9, color: C.textD }}>FROM KITE</div>
+            <div style={{ fontSize: 20, fontFamily: F_MONO, fontWeight: 700, color: C.accent }}>{trades.filter(t => t.source === 'kite_import').length}</div>
+          </div>
+          <button onClick={() => { if (window.confirm('Delete all Kite imported trades?')) { saveTrades(trades.filter(t => t.source !== 'kite_import')); setStatus('Kite imports cleared'); }}} style={{ padding: '10px 14px', background: C.red+'15', border: `1px solid ${C.red}30`, borderRadius: 6, color: C.red, fontSize: 11, cursor: 'pointer' }}>Clear imports</button>
         </div>
-
-        {showReport && reportTrades.length > 0 && (
-          <div style={{ marginTop: 16 }}>
-            <div style={{ fontSize: 11, color: C.textD, marginBottom: 10 }}>{fromDate || "Start"} → {toDate || "Today"} · {reportTrades.length} trades</div>
-            <div style={{ display: "grid", gridTemplateColumns: isMobile ? "repeat(2,1fr)" : "repeat(4,1fr)", gap: 10, marginBottom: 10 }}>
-              {[
-                { label: "Gross P&L", value: dAmt(rPnl, "₹", hideCapital), color: rPnl >= 0 ? C.green : C.red },
-                { label: "Total Charges", value: `−₹${rCharges.toFixed(0)}`, color: C.red },
-                { label: "Net P&L", value: dAmt(rNetPnl, "₹", hideCapital), color: rNetPnl >= 0 ? C.green : C.red },
-                { label: "Return %", value: `${rReturnPct >= 0 ? "+" : ""}${(+rReturnPct).toFixed(1)}%`, color: +rReturnPct >= 0 ? C.green : C.red },
-              ].map(s => (
-                <div key={s.label} style={{ background: C.surface2, borderRadius: 6, padding: "10px 12px" }}>
-                  <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1 }}>{s.label}</div>
-                  <div style={{ fontSize: 16, color: s.color, fontFamily: F_MONO, fontWeight: 700, marginTop: 4 }}>{s.value}</div>
-                </div>
-              ))}
-            </div>
-            <div style={{ display: "grid", gridTemplateColumns: isMobile ? "repeat(2,1fr)" : "repeat(4,1fr)", gap: 10, marginBottom: 12 }}>
-              {[
-                { label: "Win Rate", value: `${rWinRate}%`, color: +rWinRate >= 50 ? C.green : C.amber },
-                { label: "Avg R:R", value: `1:${rAvgRR}`, color: +rAvgRR >= 3 ? C.green : C.amber },
-              ].map(s => (
-                <div key={s.label} style={{ background: C.surface2, borderRadius: 6, padding: "10px 12px" }}>
-                  <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1 }}>{s.label}</div>
-                  <div style={{ fontSize: 16, color: s.color, fontFamily: F_MONO, fontWeight: 700, marginTop: 4 }}>{s.value}</div>
-                </div>
-              ))}
-              {bestTrade && <div style={{ background: C.green + "10", border: `1px solid ${C.green}30`, borderRadius: 6, padding: "10px 12px" }}>
-                <div style={{ fontSize: 9, color: C.textD }}>BEST TRADE</div>
-                <div style={{ fontSize: 12, color: C.text, fontWeight: 600, marginTop: 2 }}>{bestTrade.stockName || bestTrade.market}</div>
-                <div style={{ fontSize: 13, color: C.green, fontFamily: F_MONO, fontWeight: 700 }}>{dAmt(calcMetrics(bestTrade).pnl, "₹", hideCapital)}</div>
-              </div>}
-              {worstTrade && <div style={{ background: C.red + "10", border: `1px solid ${C.red}30`, borderRadius: 6, padding: "10px 12px" }}>
-                <div style={{ fontSize: 9, color: C.textD }}>WORST TRADE</div>
-                <div style={{ fontSize: 12, color: C.text, fontWeight: 600, marginTop: 2 }}>{worstTrade.stockName || worstTrade.market}</div>
-                <div style={{ fontSize: 13, color: C.red, fontFamily: F_MONO, fontWeight: 700 }}>{dAmt(calcMetrics(worstTrade).pnl, "₹", hideCapital)}</div>
-              </div>}
-            </div>
-          </div>
-        )}
-        {showReport && reportTrades.length === 0 && (
-          <div style={{ fontSize: 12, color: C.textD, marginTop: 12, textAlign: "center" }}>No closed trades in this date range</div>
-        )}
-      </div>
-
-      {/* Chart */}
-      <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: 16, marginBottom: 14 }}>
-        <Label style={{ marginBottom: 14 }}>Net P&L (after charges) {showReport && <span style={{ fontSize: 10, color: C.accent }}>· filtered</span>}</Label>
-        {data.length > 0 ? (
-          <div style={{ height: 220 }}>
-            <ResponsiveContainer><BarChart data={data} margin={{ top: 0, right: 10, left: -10, bottom: 0 }}>
-              <CartesianGrid stroke={C.border} strokeDasharray="2 2" vertical={false} />
-              <XAxis dataKey="name" tick={{ fill: C.textD, fontSize: 10, fontFamily: F_MONO }} stroke={C.border} />
-              <YAxis tick={{ fill: C.textD, fontSize: 10, fontFamily: F_MONO }} stroke={C.border} tickFormatter={v => hideCapital ? "•" : fmt(v)} />
-              <Tooltip contentStyle={{ background: C.surface2, border: `1px solid ${C.border}`, fontSize: 11, fontFamily: F_MONO }} formatter={(v, name) => [dAmt(v, "₹", hideCapital), name]} cursor={{ fill: C.surface3 }} />
-              <Bar dataKey="netPnl" name="Net P&L" radius={[3,3,0,0]}>{data.map((d,i) => <Cell key={i} fill={d.netPnl >= 0 ? C.green : C.red} />)}</Bar>
-            </BarChart></ResponsiveContainer>
-          </div>
-        ) : <div style={{ padding: 40, textAlign: "center", color: C.textD, fontSize: 13 }}>No closed trades yet</div>}
-      </div>
-
-      {/* Table */}
-      <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, overflow: "hidden" }}>
-        {isMobile ? (
-          <div>
-            {data.map((d, i) => (
-              <div key={d.name} style={{ padding: "12px 16px", borderBottom: i < data.length - 1 ? `1px solid ${C.border}` : "none" }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
-                  <div>
-                    <div style={{ fontSize: 13, color: C.text, fontWeight: 600 }}>{d.name}</div>
-                    <div style={{ fontSize: 11, color: C.textD, fontFamily: F_MONO, marginTop: 2 }}>{d.trades} trades · {((d.wins/d.trades)*100).toFixed(0)}% win · 1:{d.trades > 0 ? (d.totalR/d.trades).toFixed(1) : "—"}</div>
-                    <div style={{ fontSize: 10, color: C.red, fontFamily: F_MONO, marginTop: 2 }}>Charges: ₹{d.charges.toFixed(0)}</div>
-                  </div>
-                  <div style={{ textAlign: "right" }}>
-                    <div style={{ fontSize: 11, color: C.textD, fontFamily: F_MONO }}>Gross: {dAmt(d.pnl, "₹", hideCapital)}</div>
-                    <div style={{ fontSize: 16, color: d.netPnl >= 0 ? C.green : C.red, fontFamily: F_MONO, fontWeight: 700 }}>{dAmt(d.netPnl, "₹", hideCapital)}</div>
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
-            <thead><tr style={{ background: C.surface2, borderBottom: `1px solid ${C.border}` }}>
-              {["Category", "Trades", "Win Rate", "Avg R:R", "Gross P&L", "Charges", "Net P&L", ""].map(h => (
-                <th key={h} style={{ padding: "11px 14px", textAlign: "left", color: C.textM, fontWeight: 500, fontSize: 10, textTransform: "uppercase", letterSpacing: 1 }}>{h}</th>
-              ))}
-            </tr></thead>
-            <tbody>
-              {data.map(d => (
-                <tr key={d.name} style={{ borderBottom: `1px solid ${C.border}` }}>
-                  <td style={{ padding: "11px 14px", color: C.text, fontWeight: 600 }}>{d.name}</td>
-                  <td style={{ padding: "11px 14px", color: C.textM, fontFamily: F_MONO }}>{d.trades}</td>
-                  <td style={{ padding: "11px 14px", color: C.textM, fontFamily: F_MONO }}>{((d.wins/d.trades)*100).toFixed(0)}%</td>
-                  <td style={{ padding: "11px 14px", color: C.textM, fontFamily: F_MONO }}>1:{d.trades > 0 ? (d.totalR/d.trades).toFixed(1) : "—"}</td>
-                  <td style={{ padding: "11px 14px", fontFamily: F_MONO, color: d.pnl >= 0 ? C.green : C.red }}>{dAmt(d.pnl, "₹", hideCapital)}</td>
-                  <td style={{ padding: "11px 14px", fontFamily: F_MONO, color: C.red }}>−₹{d.charges.toFixed(0)}</td>
-                  <td style={{ padding: "11px 14px", fontFamily: F_MONO, fontWeight: 700, color: d.netPnl >= 0 ? C.green : C.red }}>{dAmt(d.netPnl, "₹", hideCapital)}</td>
-                  <td style={{ padding: "11px 14px" }}>
-                    <button onClick={() => {
-                      const tradesToShow = (showReport ? reportTrades : closed).filter(t => (view === "market" ? (t.stockName || t.market) : view === "platform" ? (t.platform === "AB" ? "Aditya Birla" : "Exness") : view === "setup" ? (t.setupTag || "Unknown") : (t.exitDate || t.date || "").slice(0,7)) === d.name);
-                      if (tradesToShow.length === 1) setShowChargesFor(tradesToShow[0].id);
-                    }} style={{ fontSize: 10, color: C.accent, background: "transparent", border: `1px solid ${C.accent}40`, borderRadius: 4, padding: "3px 8px", cursor: "pointer" }}>Details</button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
       </div>
     </div>
   );
 }
 
-function Rules({ metrics, settings }) {
-  const dLimit = settings?.dailyDDLimit || 3;
-  const wLimit = settings?.weeklyDDLimit || 6;
-  const mLimit = settings?.monthlyDDLimit || 10;
-  const checks = [
-    { label: "Risk per trade ≤ 2.5%", ok: !metrics.breaches.find(b => b.msg.includes("2.5%")), val: `${metrics.totalRiskPct.toFixed(1)}% open` },
-    { label: "Losses today < 3", ok: metrics.todayLosses < 3, val: `${metrics.todayLosses} today` },
-    { label: `Daily DD > -${dLimit}%`, ok: metrics.dayDD > -dLimit, val: `${metrics.dayDD.toFixed(1)}%` },
-    { label: `Weekly DD > -${wLimit}%`, ok: metrics.weekDD > -wLimit, val: `${metrics.weekDD.toFixed(1)}%` },
-    { label: `Monthly DD > -${mLimit}%`, ok: metrics.monthDD > -mLimit, val: `${metrics.monthDD.toFixed(1)}%` },
-    { label: "Active risk trades < 5", ok: metrics.openWithRiskCount < 5, val: `${metrics.openWithRiskCount}/5` },
-    { label: "Weekly HWM clear", ok: !metrics.weekLockdownActive, val: metrics.weekLockdownActive ? "LOCKED" : "clear" },
-    { label: "Monthly HWM clear", ok: !metrics.monthLockdownActive, val: metrics.monthLockdownActive ? "LOCKED" : "clear" },
-  ];
-  return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-      <Card>
-        <Label>Live Rule Status</Label>
-        <div style={{ marginTop: 14 }}>
-          {checks.map((c, i) => (
-            <div key={i} style={{ display: "flex", alignItems: "center", padding: "10px 0", borderBottom: i < checks.length - 1 ? `1px solid ${C.border}` : "none" }}>
-              <Dot ok={c.ok} /><span style={{ fontSize: 12, color: c.ok ? C.text : C.red, flex: 1 }}>{c.label}</span>
-              <div style={{ textAlign: "right" }}>
-                <div style={{ fontSize: 11, fontFamily: F_MONO, color: c.ok ? C.textD : C.red }}>{c.val}</div>
-                <div style={{ fontSize: 9, color: c.ok ? C.green : C.red, letterSpacing: 1, marginTop: 1 }}>{c.ok ? "OK" : "BREACH"}</div>
-              </div>
-            </div>
-          ))}
-        </div>
-      </Card>
-      <Card>
-        <Label>The Laws</Label>
-        <div style={{ marginTop: 14 }}>
-          {LAWS.map((l, i) => (
-            <div key={i} style={{ display: "flex", padding: "9px 0", borderBottom: i < LAWS.length - 1 ? `1px solid ${C.border}` : "none" }}>
-              <span style={{ color: C.accent, fontFamily: F_MONO, fontSize: 11, minWidth: 28, fontWeight: 600 }}>{String(i + 1).padStart(2, "0")}</span>
-              <span style={{ fontSize: 12, color: C.text, lineHeight: 1.5 }}>{l}</span>
-            </div>
-          ))}
-        </div>
-      </Card>
-      <Card>
-        <Label>Optional Tactics</Label>
-        <div style={{ marginTop: 14 }}>
-          {OPTIONAL_TACTICS.map((t, i) => (
-            <div key={i} style={{ display: "flex", padding: "9px 0", borderBottom: i < OPTIONAL_TACTICS.length - 1 ? `1px solid ${C.border}` : "none" }}>
-              <span style={{ color: C.textD, fontFamily: F_MONO, fontSize: 11, minWidth: 28 }}>{String(i + 1).padStart(2, "0")}</span>
-              <span style={{ fontSize: 12, color: C.textM, lineHeight: 1.5 }}>{t}</span>
-            </div>
-          ))}
-        </div>
-      </Card>
-      <Card>
-        <Label>Trader's Mantras</Label>
-        <div style={{ marginTop: 14 }}>
-          {TRADER_MANTRAS.map((m, i) => (
-            <div key={i} style={{ display: "flex", padding: "9px 0", borderBottom: i < TRADER_MANTRAS.length - 1 ? `1px solid ${C.border}` : "none" }}>
-              <span style={{ color: C.textD, fontFamily: F_MONO, fontSize: 11, minWidth: 28 }}>{String(i + 1).padStart(2, "0")}</span>
-              <span style={{ fontSize: 12, color: C.textM, lineHeight: 1.5, fontStyle: "italic" }}>{m}</span>
-            </div>
-          ))}
-        </div>
-      </Card>
-    </div>
-  );
-}
 
 function OptionsCalculator({ settings, hideCapital, isMobile, trades, saveTrades, setPage }) {
   const INSTRUMENTS = {
@@ -4008,7 +2837,7 @@ function Calculator({ settings, trades, saveTrades, setPage, hideCapital, isMobi
   const [mode, setMode] = useState(() => { try { return JSON.parse(localStorage.getItem("nsf_calc_mode") || '"auto"'); } catch(e) { return "auto"; } });
   const [c, setC] = useState(() => {
     const def = {
-      entry: "", sl: "", target: "", riskPct: recommendedRisk, rr: 3,
+      entry: "", sl: "", target: "", riskPct: settings.defaultRiskPct ?? recommendedRisk ?? 1, rr: 3,
       market: "MCX Gold Mini", direction: "Long",
       multiplier: CONTRACT_MULTIPLIERS["MCX Gold Mini"], marginPerLot: "",
       manualLots: "", stockName: "", customMarket: "", exnessCustomMult: 1,
@@ -4120,7 +2949,7 @@ function Calculator({ settings, trades, saveTrades, setPage, hideCapital, isMobi
     qty: needsWholeLot ? qty.toString() : qty.toFixed(2),
     marginPerLot: c.marginPerLot || "",
     stockName: c.stockName || (isCustom ? c.customMarket : "") || "",
-    riskPct: c.riskPct, multiplier: mult, conviction: 7, setupTag: calcSetupTag,
+    riskPct: c.riskPct, multiplier: mult, conviction: 7, setupTag: calcSetupTag, segment: c.segment || "EQ_INTRADAY",
     status: asPaper ? "Paper" : "Pending",
     isPaper: asPaper, isOption: isOptions,
     optionSubmarket: isOptions ? c.optionSubmarket : undefined,
