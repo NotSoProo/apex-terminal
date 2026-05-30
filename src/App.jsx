@@ -893,6 +893,38 @@ function WeeklyReviewModal({ trades, settings, reviews, saveReviews, setShowWeek
           <div style={{ textAlign: "center", color: C.textD, padding: "30px 0", fontSize: 13 }}>No closed trades this week yet. Import your week first.</div>
         ) : (
           <>
+            {/* Session progress checklist */}
+            {(() => {
+              const graded = closed.filter(t => t.grade).length;
+              const withStop = closed.filter(t => t.stopLoss && +t.stopLoss > 0).length;
+              const moodTagged = closed.filter(t => t.mood).length;
+              const Row = ({ done, total, label }) => {
+                const complete = done >= total;
+                return (
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "6px 0" }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                      <span style={{ color: complete ? C.green : C.amber, fontSize: 13 }}>{complete ? "✓" : "○"}</span>
+                      <span style={{ fontSize: 12, color: C.text }}>{label}</span>
+                    </div>
+                    <span style={{ fontSize: 12, fontFamily: F_MONO, color: complete ? C.green : C.textM }}>{done}/{total}</span>
+                  </div>
+                );
+              };
+              const allDone = graded >= closed.length && withStop >= closed.length;
+              return (
+                <div style={{ background: C.surface2, border: `1px solid ${allDone ? C.green+"40" : C.border}`, borderRadius: 6, padding: "12px 14px", marginBottom: 16 }}>
+                  <div style={{ fontSize: 9, color: C.textD, letterSpacing: 1.5, marginBottom: 8 }}>SESSION PROGRESS</div>
+                  <Row done={graded} total={closed.length} label="Trades graded" />
+                  <Row done={withStop} total={closed.length} label="Stops set (unlocks R)" />
+                  <Row done={moodTagged} total={closed.length} label="Mood tagged" />
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "6px 0", borderTop: `1px solid ${C.border}`, marginTop: 4 }}>
+                    <span style={{ fontSize: 12, color: C.text }}>Missed setups logged this week</span>
+                    <span style={{ fontSize: 12, fontFamily: F_MONO, color: C.textM }}>{+settings.missedSetups || 0}</span>
+                  </div>
+                  {!allDone && <div style={{ fontSize: 10, color: C.amber, marginTop: 6 }}>Finish grading + stops in the Trades tab for accurate review.</div>}
+                </div>
+              );
+            })()}
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 16 }}>
               {[["Net P&L", `${pnl>=0?"+":""}₹${Math.round(Math.abs(pnl)).toLocaleString("en-IN")}`, pnl>=0?C.green:C.red],
                 ["Trades / Win", `${closed.length} · ${winRate.toFixed(0)}%`, C.text],
@@ -1707,6 +1739,12 @@ function Journal({ trades, saveTrades, settings, hideCapital, isMobile }) {
                       <div style={{ fontSize: 10, color: C.textD, marginTop: 2 }}>
                         {achievedR !== null && <span style={{ color: +achievedR >= 3 ? C.green : +achievedR >= 0 ? C.amber : C.red }}>Got {achievedR}R</span>}
                       </div>
+                      {/* Quick-grade — no need to expand */}
+                      <div onClick={e => e.stopPropagation()} style={{ display: "flex", gap: 4, justifyContent: "flex-end", marginTop: 6 }}>
+                        {["A","B","C"].map(g => (
+                          <button key={g} onClick={() => update(t.id, { grade: t.grade === g ? null : g })} style={{ width: 24, height: 24, borderRadius: 4, cursor: "pointer", fontSize: 11, fontWeight: 700, background: t.grade === g ? gradeColors[g]+"25" : C.surface2, border: `1px solid ${t.grade === g ? gradeColors[g] : C.border}`, color: t.grade === g ? gradeColors[g] : C.textD }}>{g}</button>
+                        ))}
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -2198,6 +2236,17 @@ function Import({ trades, saveTrades, setPage, compact, settings = {} }) {
     <div style={{ maxWidth: compact ? "100%" : 720 }}>
       <div style={{ background: compact ? "transparent" : C.surface, border: compact ? "none" : `1px solid ${C.border}`, borderRadius: 8, padding: compact ? 0 : 20, marginBottom: 12 }}>
         {!compact && <div style={{ fontSize: 14, fontWeight: 700, color: C.text, marginBottom: 6 }}>Import from Zerodha Kite</div>}
+        {(() => {
+          const imported = trades.filter(t => t.source === "kite_import");
+          if (imported.length === 0) return null;
+          const dates = imported.map(t => t.exitDate || t.date).filter(Boolean).sort();
+          const latest = dates[dates.length - 1];
+          return (
+            <div style={{ fontSize: 11, color: C.textM, marginBottom: 12, padding: "8px 12px", background: C.surface2, borderRadius: 6, border: `1px solid ${C.border}` }}>
+              Currently in app: <span style={{ color: C.text, fontWeight: 600 }}>{imported.length} imported trade{imported.length !== 1 ? "s" : ""}</span>{latest ? ` · latest ${latest}` : ""}. New uploads are added; duplicates are skipped automatically.
+            </div>
+          );
+        })()}
         <div style={{ fontSize: 12, color: C.textD, marginBottom: 16, lineHeight: 1.6 }}>
           1. Open Zerodha Console → Reports → Tradebook<br/>
           2. Select date range → Download CSV<br/>
