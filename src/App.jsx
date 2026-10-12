@@ -514,13 +514,48 @@ const rebuildKite = (trades, fills, ignored, settings) => {
   return reflagAll(mergeKitePositions(base, buildKitePositions(fills.filter(f => f.source === "kite" && !skip.has(f.key)))), settings);
 };
 
+// Kite's tradebook CSV names F&O fills NSE/BSE + segment FO; the Kite API names the same fills NFO/BFO.
+// Both now become NFO/BFO, so a fill that arrives both ways (daily sync, then a CSV upload) is counted once.
+// Older data is renamed in place (and any fill already counted twice is dropped) whenever it's loaded.
+const KITE_FO_EXCH = { NSE: "NFO", BSE: "BFO" };
+const kiteExchange = (exchange, segment, sym) => {
+  const e = String(exchange || "").toUpperCase();
+  if (!KITE_FO_EXCH[e]) return e;
+  const fo = segment ? /^(FO|NFO|BFO)$/i.test(segment) : /(FUT|\d(CE|PE))$/i.test(sym || "");
+  return fo ? KITE_FO_EXCH[e] : e;
+};
+const normalizeKiteData = (data, settings) => {
+  const fills = Array.isArray(data.fills) ? data.fills : [], ignored = Array.isArray(data.ignored) ? data.ignored : [];
+  const trades = Array.isArray(data.trades) ? data.trades : [];
+  const ren = {}, seen = new Map();
+  let touched = false;
+  for (const f of fills) {
+    let g = f;
+    if (f && f.source === "kite") {
+      const ex = kiteExchange(f.exchange, f.segment, f.sym);
+      if (ex !== String(f.exchange || "").toUpperCase()) {
+        const key = /^kite:[^:]*:/.test(f.key) ? f.key.replace(/^kite:[^:]*:/, `kite:${ex}:`) : f.key;
+        if (key !== f.key) ren[f.key] = key;
+        g = { ...f, key, exchange: ex }; touched = true;
+      }
+    }
+    if (g && !seen.has(g.key)) seen.set(g.key, g); else touched = true;
+  }
+  if (!touched) return { trades, fills, ignored };
+  const rk = (k) => ren[k] || k;
+  const nFills = [...seen.values()], nIgnored = [...new Set(ignored.map(rk))];
+  const renamed = trades.map(t => t.fillKeys ? { ...t, fillKeys: [...new Set(t.fillKeys.map(rk))], tradeId: rk(t.tradeId) } : t);
+  return { fills: nFills, ignored: nIgnored, trades: rebuildKite(renamed, nFills, nIgnored, settings) };
+};
+
 const loadInitial = () => {
   const settings = { ...DEFAULT_SETTINGS, ...store.get("nsf_settings", {}) };
-  const fills = store.get("nsf_fills", []);
-  const ignored = store.get("nsf_ignored", []);
+  let fills = store.get("nsf_fills", []);
+  let ignored = store.get("nsf_ignored", []);
   let trades = store.get("nsf_trades", []);
   if (!Array.isArray(trades)) trades = [];
   if (store.get("nsf_engine", 1) < ENGINE_VERSION && fills.some(f => f.source === "kite")) trades = rebuildKite(trades, fills, ignored, settings);
+  ({ trades, fills, ignored } = normalizeKiteData({ trades, fills, ignored }, settings));
   const reviews = store.get("nsf_reviews", {});
   // Gentle review nudges: 1st of the month → monthly; Sunday → weekly (each once)
   let modal = null;
@@ -577,10 +612,12 @@ export default function App() {
   useEffect(() => { latest.current = { data: { trades, fills, ignored, settings, reviews, kiteLive }, cloud }; });
   const applyRemote = (data, version) => {
     skipPush.current = true;
-    setTrades(Array.isArray(data?.trades) ? data.trades : []);
-    setFills(Array.isArray(data?.fills) ? data.fills : []);
-    setIgnored(Array.isArray(data?.ignored) ? data.ignored : []);
-    if (data?.settings) setSettings({ ...DEFAULT_SETTINGS, ...data.settings });
+    const nextSettings = data?.settings ? { ...DEFAULT_SETTINGS, ...data.settings } : settings;
+    const norm = normalizeKiteData(data || {}, nextSettings);
+    setTrades(norm.trades);
+    setFills(norm.fills);
+    setIgnored(norm.ignored);
+    if (data?.settings) setSettings(nextSettings);
     setReviews(data?.reviews || {});
     if (data && "kiteLive" in data) setKiteLive(data.kiteLive || null);
     store.set("nsf_cloud_pending", false);
@@ -801,9 +838,8 @@ export default function App() {
       try {
         const data = JSON.parse(ev.target.result);
         if (!data || typeof data !== "object" || (!data.trades && !data.settings)) throw new Error("not a backup");
-        if (Array.isArray(data.trades)) setTrades(data.trades);
-        if (Array.isArray(data.fills)) setFills(data.fills);
-        if (Array.isArray(data.ignored)) setIgnored(data.ignored);
+        const norm = normalizeKiteData({ trades: data.trades ?? trades, fills: data.fills ?? fills, ignored: data.ignored ?? ignored }, settings);
+        if (Array.isArray(data.trades) || Array.isArray(data.fills)) { setTrades(norm.trades); setFills(norm.fills); setIgnored(norm.ignored); }
         if (data.settings) setSettings({ ...DEFAULT_SETTINGS, ...data.settings });
         if (data.reviews) setReviews(data.reviews);
         done?.(true);
@@ -2447,7 +2483,8 @@ const parseKiteCsvFills = (csvText) => {
     const time = dt.length > 10 ? dt.slice(11, 16) : '00:00';
     const tid = r.trade_id || `${sym}|${r.order_id}|${dt}|${side}|${qty}|${price}|${idx}`;
     const expiry = /^\d{4}-\d{2}-\d{2}/.test(r.expiry_date || '') ? r.expiry_date.slice(0, 10) : '';
-    out.push({ key: fillKey('kite', r.exchange, tid), source: 'kite', sym, side, qty, price, date, time, ts: dt || date, orderId: r.order_id || tid, exchange: r.exchange || '', segment: r.segment || '', expiry });
+    const exchange = kiteExchange(r.exchange, r.segment, sym);
+    out.push({ key: fillKey('kite', exchange, tid), source: 'kite', sym, side, qty, price, date, time, ts: dt || date, orderId: r.order_id || tid, exchange, segment: r.segment || '', expiry });
   });
   return out;
 };
