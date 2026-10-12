@@ -99,10 +99,13 @@ const daysBetween = (a, b) => Math.round((parseDay(b) - parseDay(a)) / 864e5);
 
 // ════════════════ MONEY ════════════════
 const USD_INR = 100; // prop P&L converts at a fixed ₹100 per $
+// Compact Indian amounts (₹10.49L, ₹1.28Cr, ₹37.2K). Digits are cut, not rounded up, so a number
+// never reads higher than it is: ₹11,99,819 shows as ₹11.99L, the same as Kite.
+const cut = (x, d) => { const f = 10 ** d; return (Math.floor(x * f + 1e-6) / f).toFixed(d); };
 const fmtAbs = (a, cur) => {
-  if (a >= 1e7) return cur + (a / 1e7).toFixed(2) + "Cr";
-  if (a >= 1e5) return cur + (a / 1e5).toFixed(2) + "L";
-  if (a >= 1e3) return cur + (a / 1e3).toFixed(1) + "K";
+  if (a >= 1e7) return cur + cut(a / 1e7, 2) + "Cr";
+  if (a >= 1e5) return cur + cut(a / 1e5, 2) + "L";
+  if (a >= 1e3) return cur + cut(a / 1e3, 1) + "K";
   return cur + (cur === "$" && a < 100 ? a.toFixed(2).replace(/\.00$/, "") : Math.round(a).toString());
 };
 const fmt = (n, cur = "₹") => (n == null || isNaN(n)) ? "—" : (n < 0 ? "−" : "") + fmtAbs(Math.abs(n), cur);
@@ -110,7 +113,7 @@ const fmt = (n, cur = "₹") => (n == null || isNaN(n)) ? "—" : (n < 0 ? "−"
  * Format an amount for the current display mode.
  *  disp: { mode: "numbers" | "R" | "pct" | "hidden", cap (₹), avgRisk (₹) }
  *  o.cur  "₹" | "$"   — $ amounts convert at USD_INR for % and R
- *  o.full  show every digit (₹1,23,456) instead of ₹1.23L
+ *  o.full  show every digit (₹1,23,456) instead of ₹1.23L — not used on screen any more
  *  o.signed  prefix + on gains
  */
 const amt = (n, disp, o = {}) => {
@@ -1265,7 +1268,7 @@ function WeeklyReviewModal({ trades, settings, disp, reviews, onSave, onClose, o
 
   const sorted = [...closed].sort((a, b) => netInr(b) - netInr(a));
   const bestT = sorted[0], worstT = sorted.length > 1 ? sorted[sorted.length - 1] : null;
-  const tName = (t) => t ? `${nameOf(t)} ${amt(netInr(t), disp, { signed: true, full: true })}` : "—";
+  const tName = (t) => t ? `${nameOf(t)} ${amt(netInr(t), disp, { signed: true })}` : "—";
 
   const progress = [
     ["Graded", closed.filter(t => t.grade).length],
@@ -1721,12 +1724,12 @@ function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, settings
         <div className="hero-main">
           <div className="nsf-stat-label">Net P&amp;L after charges &amp; taxes · {pName}{account !== "All" ? ` · ${account}` : ""}</div>
           <div className="hero-value tnum" style={{ color: filtered.length ? tone(totalNet) : C.textD }}>
-            <AnimatedNumber value={totalNet} format={v => money(v, { signed: true, full: true })} />
+            <AnimatedNumber value={totalNet} format={v => money(v, { signed: true })} />
           </div>
           <div className="hero-sub">
             {filtered.length ? <>
-              <span>Gross <span className="tnum">{money(totalGross, { signed: true, full: true })}</span></span>
-              <span>Charges &amp; taxes <span className="tnum">{money(-totalCharges, { full: true })}</span></span>
+              <span>Gross <span className="tnum">{money(totalGross, { signed: true })}</span></span>
+              <span>Charges &amp; taxes <span className="tnum">{money(-totalCharges)}</span></span>
               {retPct != null && disp.mode !== "hidden" && <span className="tnum" style={{ color: tone(retPct) }}>{retPct >= 0 ? "+" : "−"}{Math.abs(retPct).toFixed(2)}% of capital</span>}
             </> : <span>No closed trades {pName}</span>}
           </div>
@@ -1784,7 +1787,7 @@ function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, settings
                     <YAxis tick={{ fontSize: 11, fill: C.textD, fontFamily: F_MONO }} tickLine={false} axisLine={false} width={disp.mode === "hidden" ? 8 : 58} tickFormatter={v => disp.mode === "hidden" ? "" : axisAmt(v, disp)} />
                     <ReferenceLine y={0} stroke={C.borderH} strokeDasharray="4 4" />
                     <Tooltip cursor={{ stroke: C.borderH }} contentStyle={{ background: C.surface3, border: `1px solid ${C.borderH}`, borderRadius: 10, fontSize: 12, color: C.text }} labelStyle={{ color: C.textM, marginBottom: 2 }}
-                      labelFormatter={d => fmtDay(d, { weekday: "short", day: "numeric", month: "short", year: "numeric" })} formatter={(v) => [amt(v, disp, { signed: true, full: true }), "Cumulative net"]} />
+                      labelFormatter={d => fmtDay(d, { weekday: "short", day: "numeric", month: "short", year: "numeric" })} formatter={(v) => [amt(v, disp, { signed: true }), "Cumulative net"]} />
                     <Area type="monotone" dataKey="pnl" stroke={running >= 0 ? C.green : C.red} strokeWidth={2} fill="url(#eqFill)" dot={false} activeDot={{ r: 4, strokeWidth: 0 }} />
                   </AreaChart>
                 </ResponsiveContainer>
@@ -1806,7 +1809,7 @@ function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, settings
                 const ds = `${calMonth}-${pad2(day)}`;
                 const p = calData[ds];
                 const has = p !== undefined;
-                const label = `${fmtDay(ds, { weekday: "long", day: "numeric", month: "long" })}: ${has ? money(p, { signed: true, full: true }) : "no trades"}`;
+                const label = `${fmtDay(ds, { weekday: "long", day: "numeric", month: "long" })}: ${has ? money(p, { signed: true }) : "no trades"}`;
                 return (
                   <div key={day} role="listitem" title={label} className={cx("cal-day", ds === today() && "today", has && (p >= 0 ? "win" : "loss"))}>
                     <span className="sr-only">{label}</span>
@@ -1969,7 +1972,7 @@ function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, settings
                       {list.map(t => (
                         <div key={t.id} className="list-row">
                           <div style={{ minWidth: 0 }}><div className="row-title">{nameOf(t)}</div><div className="row-meta">{fmtDay(closedDate(t))}{t.grade ? ` · Grade ${t.grade}` : ""}</div></div>
-                          <span className="tnum" style={{ fontWeight: 650, color: tone(net(t)) }}>{money(net(t), { signed: true, full: true })}</span>
+                          <span className="tnum" style={{ fontWeight: 650, color: tone(net(t)) }}>{money(net(t), { signed: true })}</span>
                         </div>
                       ))}
                     </div>
@@ -1979,13 +1982,13 @@ function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, settings
             })()}
             <Card title="Charges & taxes" sub={`Zerodha rate card · ${pName}`}>
               <div className="g3-fixed">
-                <Stat size="sm" label="Gross" value={money(totalGross, { signed: true, full: true })} color={tone(totalGross)} />
-                <Stat size="sm" label="Charges & taxes" value={money(totalCharges, { full: true })} color={C.amber} />
-                <Stat size="sm" label="Net" value={money(totalNet, { signed: true, full: true })} color={tone(totalNet)} />
+                <Stat size="sm" label="Gross" value={money(totalGross, { signed: true })} color={tone(totalGross)} />
+                <Stat size="sm" label="Charges & taxes" value={money(totalCharges)} color={C.amber} />
+                <Stat size="sm" label="Net" value={money(totalNet, { signed: true })} color={tone(totalNet)} />
               </div>
               <dl className="charge-list">
                 {CHARGE_PARTS.map(([k, label]) => (
-                  <div key={k} className="between"><dt>{label}</dt><dd className="tnum">{money(chargeParts[k], { full: true })}</dd></div>
+                  <div key={k} className="between"><dt>{label}</dt><dd className="tnum">{money(chargeParts[k])}</dd></div>
                 ))}
               </dl>
               <p className="nsf-hint" style={{ marginTop: 8 }}>{totalGross > 0 ? `${pct(totalCharges / totalGross * 100, 1)} of gross. ` : ""}Estimated from your fills; your Kite P&L statement is the final word.</p>
@@ -2160,7 +2163,7 @@ function TradeRow({ t, open, onToggle, update, updateAndReflag, reflagNow, setti
             </div>
           </div>
           <div style={{ textAlign: "right", flexShrink: 0 }}>
-            <div className="tnum" style={{ fontSize: 15, fontWeight: 650, color: tone(net) }}>{amt(net, disp, { signed: true, full: true })}</div>
+            <div className="tnum" style={{ fontSize: 15, fontWeight: 650, color: tone(net) }}>{amt(net, disp, { signed: true })}</div>
             {r != null && <div className="tnum" style={{ fontSize: 12, marginTop: 2, color: r >= 0 ? C.green : C.red }}>{r >= 0 ? "+" : "−"}{Math.abs(r).toFixed(1)}R</div>}
           </div>
           <Icon name="chevD" size={18} style={{ flexShrink: 0 }} />
@@ -2270,10 +2273,10 @@ function TradeRow({ t, open, onToggle, update, updateAndReflag, reflagNow, setti
               ["Entry", `${t.entry || "—"}`, `${fmtDay(t.date, { day: "numeric", month: "short", year: "numeric" })}${t.entryTime && t.entryTime !== "00:00" ? " · " + t.entryTime : ""}`],
               ["Exit", `${t.exitPrice || "—"}`, fmtDay(t.exitDate, { day: "numeric", month: "short", year: "numeric" })],
               ["Quantity", `${t.qty || "—"}`, +t.multiplier > 1 ? `× ${t.multiplier} per point` : null],
-              ["Net P&L", amt(net, disp, { signed: true, full: true }), `Gross ${amt(grossInr(t), disp, { signed: true, full: true })} · charges ${amt(chargesInr(t), disp, { full: true })}`],
+              ["Net P&L", amt(net, disp, { signed: true }), `Gross ${amt(grossInr(t), disp, { signed: true })} · charges ${amt(chargesInr(t), disp)}`],
             ].map(([k, v, sub]) => <div key={k} className="inset"><Stat size="sm" label={k} value={v} sub={sub} color={k === "Net P&L" ? tone(net) : undefined} /></div>)}
           </div>
-          {isUsd(t) && <p className="nsf-hint" style={{ marginTop: 8 }}>Broker P&L {curOf(t)}{Math.round(t.pnl || 0).toLocaleString("en-IN")} · converted at ₹{USD_INR}/$.</p>}
+          {isUsd(t) && <p className="nsf-hint" style={{ marginTop: 8 }}>Broker P&L {fmt(+t.pnl || 0, curOf(t))} · converted at ₹{USD_INR}/$.</p>}
 
           <h3 className="sub-head">Notes</h3>
           <div className="stack" style={{ gap: 12 }}>
@@ -2685,7 +2688,7 @@ function Import({ kite, openSettings, trades, fills, ignored, onImportFills, onR
                   <div className="row-meta tnum">{fmtDay(p.date)} · {p.qty} @ {p.entry}{p.exitPrice ? ` → ${p.exitPrice}` : ""}</div>
                 </div>
                 {p.status === "Open" ? <Badge color={C.accent}>Open</Badge>
-                  : <span className="tnum" style={{ fontWeight: 650, color: tone(p.pnl || 0) }}>{(p.pnl || 0) >= 0 ? "+" : "−"}₹{Math.round(Math.abs(p.pnl || 0)).toLocaleString("en-IN")}</span>}
+                  : <span className="tnum" style={{ fontWeight: 650, color: tone(p.pnl || 0) }}>{(p.pnl || 0) >= 0 ? "+" : ""}{fmt(p.pnl || 0)}</span>}
               </div>
             ))}
           </div>
@@ -2879,7 +2882,7 @@ function QuickAdd({ prefill, onSave, onClose, isMobile }) {
             <Input label="Lots / quantity" type="number" value={f.qty} onChange={e => up({ qty: e.target.value, pnlEdited: false })} placeholder="0" autoFocus />
             <Input label={`${cur} per point, per lot`} type="number" value={f.multiplier} onChange={e => up({ multiplier: e.target.value, pnlEdited: false })} />
           </div>
-          {+f.stopLoss > 0 && +f.qty > 0 && +f.entry > 0 && <p className="nsf-hint" style={{ marginTop: 12 }}>Risk at your stop: <span className="tnum" style={{ color: C.text }}>{cur}{Math.round(Math.abs(+f.entry - +f.stopLoss) * +f.qty * mult).toLocaleString("en-IN")}</span></p>}
+          {+f.stopLoss > 0 && +f.qty > 0 && +f.entry > 0 && <p className="nsf-hint" style={{ marginTop: 12 }}>Risk at your stop: <span className="tnum" style={{ color: C.text }}>{fmt(Math.abs(+f.entry - +f.stopLoss) * +f.qty * mult, cur)}</span></p>}
           {isOpen && <Alert color={C.accent} icon="info" style={{ marginTop: 16 }}>Still open — it'll sit in Open positions on the Dashboard, where you can close it later.</Alert>}
         </>}
 
@@ -2888,7 +2891,7 @@ function QuickAdd({ prefill, onSave, onClose, isMobile }) {
           <p className="qa-hint">Worked out from your prices, before charges. Edit it if your broker shows a different figure.</p>
           <Input label={`P&L (${cur})`} type="number" value={pnlVal} onChange={e => up({ pnl: e.target.value, pnlEdited: true })} placeholder="0"
             style={{ fontSize: 28, minHeight: 64, fontWeight: 650, color: (+pnlVal || 0) >= 0 ? C.green : C.red }} autoFocus
-            hint={usd && pnlVal !== "" ? `= ₹${Math.round((+pnlVal || 0) * USD_INR).toLocaleString("en-IN")} at ₹${USD_INR}/$` : null} />
+            hint={usd && pnlVal !== "" ? `= ${fmt((+pnlVal || 0) * USD_INR)} at ₹${USD_INR}/$` : null} />
         </>}
       </form>
 
@@ -2974,7 +2977,7 @@ function OptionsBS({ isMobile }) {
   const pnlS = (posPrice(stopPx, (T_days - dUse) / 365, sigma) - entry) * mult;
   const rr = pnlS < 0 && pnlT > 0 ? pnlT / Math.abs(pnlS) : null;
 
-  const money = (n) => (n < 0 ? "−" : "") + "₹" + Math.abs(Math.round(n)).toLocaleString("en-IN");
+  const money = (n) => fmt(n);
   const money2 = (n) => (n < 0 ? "−" : "") + "₹" + Math.abs(n).toFixed(2);
   const axis = (n) => (n < 0 ? "−" : n > 0 ? "+" : "") + fmtAbs(Math.abs(n), "₹");
 
