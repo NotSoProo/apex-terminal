@@ -229,42 +229,52 @@ const calcMetrics = (t) => {
   return { rr, riskAmt, posVal: entry * qty * mult, pnl, stopDist, mult, slAtBE };
 };
 
+// Zerodha rate card (zerodha.com/charges). STT on F&O changed on 1 Oct 2024 and again on 1 Apr 2026
+// (Budget 2026: futures 0.02% → 0.05%, options 0.1% → 0.15%), so the rate follows the date of each side.
+const FO_RATES = [
+  { from: "2026-04-01", futStt: 0.0005, optStt: 0.0015, futEx: 0.0000183, optEx: 0.0003553 },
+  { from: "2024-10-01", futStt: 0.0002, optStt: 0.001, futEx: 0.0000173, optEx: 0.0003503 },
+  { from: "", futStt: 0.000125, optStt: 0.000625, futEx: 0.000019, optEx: 0.0005 },
+];
+const foRatesOn = (d) => FO_RATES.find(r => (d || today()) >= r.from);
+const segOf = (t) => {
+  const m = t.market || "";
+  if (t.isOption) return 'OPT';
+  if (t.segment === 'COM' || /MCX|CRUDE|SILVER|GOLD|NATURALGAS|COPPER/.test(m)) return 'COM';
+  if (t.segment === 'FO' || /FUT$/i.test(m) || /Nifty|BankNifty|Futures/.test(m)) return 'EQ_FUT';
+  return t.segment || 'EQ_INTRADAY';
+};
 const calcCharges = (t) => {
   const qty = +t.qty || 0;
   const entry = +t.entry || 0;
   const exit_ = +t.exitPrice || 0;
   const mult = +t.multiplier || 1;
-  // Determine segment. Imported futures carry 'COM' (commodity) or 'FO'. Options -> OPT.
-  let seg = t.segment;
-  if (t.isOption) seg = 'OPT';
-  else if (seg === 'COM' || t.market?.includes('MCX') || t.market?.includes('CRUDE') || t.market?.includes('SILVER') || t.market?.includes('GOLD') || t.market?.includes('NATURALGAS') || t.market?.includes('COPPER')) seg = 'COM';
-  else if (seg === 'FO' || /FUT$/i.test(t.market||'') || t.market?.includes('Nifty') || t.market?.includes('BankNifty') || t.market?.includes('Futures')) seg = 'EQ_FUT';
-  else if (!seg) seg = 'EQ_INTRADAY';
-
-  const buyVal = entry * qty * mult;
-  const sellVal = exit_ * qty * mult;
+  const seg = segOf(t);
+  const short = t.direction === "Short";
+  // Charges follow the side, not the order: a short's entry is the sell.
+  const entryVal = entry * qty * mult, exitVal = exit_ * qty * mult;
+  const buyVal = short ? exitVal : entryVal, sellVal = short ? entryVal : exitVal;
+  const buyDate = short ? (t.exitDate || t.date) : t.date, sellDate = short ? t.date : (t.exitDate || t.date);
   const turnover = buyVal + sellVal;
+  // Brokerage is per executed order. Kite trades keep one leg per order; manual trades count one order a side.
+  const legs = [...(t.entryLegs || []), ...(t.exitLegs || [])];
+  const orders = legs.length ? legs.map(l => (+l.qty || 0) * (+l.price || 0) * mult) : [entryVal, exitVal].filter(v => v > 0);
+  const perOrder = (cap) => orders.reduce((s, v) => s + Math.min(v * 0.0003, cap), 0);
   let brokerage, stt, exchange, stampRate;
 
   if (seg === 'EQ_DELIVERY') {
-    brokerage = 0; stt = sellVal * 0.001; exchange = turnover * 0.0000297; stampRate = 0.00015;
+    brokerage = 0; stt = turnover * 0.001; exchange = turnover * 0.0000297; stampRate = 0.00015;
   } else if (seg === 'EQ_INTRADAY') {
-    brokerage = Math.min(buyVal * 0.0003, 20) + Math.min(sellVal * 0.0003, 20);
-    stt = sellVal * 0.00025; exchange = turnover * 0.0000297; stampRate = 0.00003;
+    brokerage = perOrder(20); stt = sellVal * 0.00025; exchange = turnover * 0.0000297; stampRate = 0.00003;
   } else if (seg === 'EQ_FUT') {
-    brokerage = Math.min(buyVal * 0.0003, 20) + Math.min(sellVal * 0.0003, 20);
-    stt = sellVal * 0.0001; exchange = turnover * 0.0000173; stampRate = 0.00002;
+    const rb = foRatesOn(buyDate), rs = foRatesOn(sellDate);
+    brokerage = perOrder(20); stt = sellVal * rs.futStt; exchange = buyVal * rb.futEx + sellVal * rs.futEx; stampRate = 0.00002;
   } else if (seg === 'COM') {
-    // MCX commodity futures: flat ₹20/order brokerage, CTT 0.01% on sell, exchange ~0.0021% (varies by commodity)
-    brokerage = 40; // ~₹20 buy + ₹20 sell
-    stt = sellVal * 0.0001;            // CTT (non-agri)
-    exchange = turnover * 0.000021;    // MCX exchange txn charge ~0.0021%
-    stampRate = 0.00002;
-  } else { // OPT
-    brokerage = 40;
-    stt = sellVal * 0.000625;          // STT on options sell (premium)
-    exchange = turnover * 0.0003503;   // NSE options exchange charge
-    stampRate = 0.00003;
+    // MCX: CTT 0.01% on sell (non-agri), exchange ~0.0021% (varies by commodity)
+    brokerage = perOrder(20); stt = sellVal * 0.0001; exchange = turnover * 0.000021; stampRate = 0.00002;
+  } else { // OPT: flat ₹20 an order, STT on sell premium
+    const rb = foRatesOn(buyDate), rs = foRatesOn(sellDate);
+    brokerage = orders.length * 20; stt = sellVal * rs.optStt; exchange = buyVal * rb.optEx + sellVal * rs.optEx; stampRate = 0.00003;
   }
   const sebi = turnover * 0.000001;
   const gst = (brokerage + exchange + sebi) * 0.18;
@@ -1456,12 +1466,34 @@ function OpenPositions({ trades, disp, onCloseManual, onSettle, kiteLive, onKite
   );
 }
 
-const PERIODS = [["today", "Today"], ["week", "Week"], ["month", "Month"], ["3m", "3M"], ["ytd", "YTD"], ["all", "All"]];
+const PERIODS = [["today", "Today"], ["week", "Week"], ["month", "Month"], ["3m", "3M"], ["ytd", "YTD"], ["all", "All"], ["custom", "Custom"]];
 const PERIOD_NAMES = { today: "today", week: "this week", month: "this month", "3m": "last 3 months", ytd: "this year", all: "all time" };
 const periodStartOf = (p) => ({ today: today(), week: weekStart(), month: monthStart(), "3m": addDays(today(), -90), ytd: today().slice(0, 4) + "-01-01", all: "0000" })[p] || monthStart();
+const CHARGE_PARTS = [["stt", "STT"], ["exchange", "Exchange charges"], ["gst", "GST"], ["stamp", "Stamp duty"], ["brokerage", "Brokerage"], ["sebi", "SEBI fee"]];
+// Indian financial year (April–March) containing a date, shifted by `back` years
+const fyRange = (back = 0) => {
+  const d = today(), y = +d.slice(0, 4) - (d.slice(5, 7) < "04" ? 1 : 0) - back;
+  return { from: `${y}-04-01`, to: `${y + 1}-03-31` };
+};
+const fmtRangeDay = (d) => new Date(d + "T00:00:00").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+// [from, to] for any period; custom ranges are stored as { from, to } and tolerate a reversed pick
+const periodRange = (p, custom) => {
+  if (p !== "custom") return [periodStartOf(p), "9999"];
+  const a = custom?.from || "0000", b = custom?.to || "9999";
+  return a <= b ? [a, b] : [b, a];
+};
+const periodName = (p, custom) => {
+  if (p !== "custom") return PERIOD_NAMES[p] || PERIOD_NAMES.month;
+  const [a, b] = periodRange(p, custom);
+  if (a === "0000" && b === "9999") return "all time";
+  if (a === "0000") return `up to ${fmtRangeDay(b)}`;
+  if (b === "9999") return `since ${fmtRangeDay(a)}`;
+  return a === b ? `on ${fmtRangeDay(a)}` : `${fmtRangeDay(a)} – ${fmtRangeDay(b)}`;
+};
 
 function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, settings, setSettings, disp, account, setAccount, reviews, onCloseManual, onSettle, onNeed, go, onAdd }) {
   const [period, setPeriod] = usePersisted("nsf_period", "month");
+  const [range, setRange] = usePersisted("nsf_range", { from: monthStart(), to: today() });
   const [tab, setTab] = usePersisted("nsf_dash_tab", "overview");
   const [breakdownTab, setBreakdownTab] = useState("instrument");
   const [calMonth, setCalMonth] = useState(today().slice(0, 7));
@@ -1478,13 +1510,16 @@ function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, settings
   }
 
   const closedTrades = trades.filter(isClosed);
-  const filtered = closedTrades.filter(t => closedDate(t) >= periodStartOf(period));
+  const [rFrom, rTo] = periodRange(period, range);
+  const filtered = closedTrades.filter(t => { const d = closedDate(t); return d >= rFrom && d <= rTo; });
   const net = (t) => netInr(t);
 
   // ── KPIs ──
   const totalNet = filtered.reduce((s, t) => s + net(t), 0);
   const totalGross = filtered.reduce((s, t) => s + grossInr(t), 0);
   const totalCharges = filtered.reduce((s, t) => s + chargesInr(t), 0);
+  const chargeParts = Object.fromEntries(CHARGE_PARTS.map(([k]) => [k, 0]));
+  filtered.forEach(t => { if (isUsd(t)) return; const c = calcCharges(t); CHARGE_PARTS.forEach(([k]) => { chargeParts[k] += c[k] || 0; }); });
   const wins = filtered.filter(t => net(t) > 0);
   const losses = filtered.filter(t => net(t) < 0);
   const winSum = wins.reduce((s, t) => s + net(t), 0);
@@ -1602,7 +1637,7 @@ function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, settings
   filtered.forEach(t => activeFlagsOf(t).forEach(f => { const k = flagLabel(f); flagCounts[k] = (flagCounts[k] || 0) + 1; }));
   const flagEntries = Object.entries(flagCounts).sort((a, b) => b[1] - a[1]);
 
-  const pName = PERIOD_NAMES[period];
+  const pName = periodName(period, range);
   const money = (n, o) => amt(n, disp, o);
   const ceiling = account === "All" || !PROP_PLATFORMS.includes(account);
   const hasOpen = trades.some(t => t.status === "Open" && !t.isPaper) || !!kiteLive?.positions?.length;
@@ -1631,18 +1666,31 @@ function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, settings
         <AccountBar account={account} setAccount={setAccount} />
         <Segmented label="Period" options={PERIODS} value={period} onChange={setPeriod} className="seg-auto" />
       </div>
+      {period === "custom" && (() => {
+        const fy = fyRange(0), lfy = fyRange(1);
+        const quick = [["This FY", fy], ["Last FY", lfy], ["Last 30 days", { from: addDays(today(), -30), to: today() }]];
+        return (
+          <div className="range-bar" role="group" aria-label="Custom date range">
+            <Input type="date" label="From" value={range.from} max={range.to || undefined} onChange={e => setRange(r => ({ ...r, from: e.target.value }))} wrapClass="range-field" />
+            <Input type="date" label="To" value={range.to} min={range.from || undefined} onChange={e => setRange(r => ({ ...r, to: e.target.value }))} wrapClass="range-field" />
+            <div className="range-quick">
+              {quick.map(([l, v]) => <Chip key={l} on={range.from === v.from && range.to === v.to} onClick={() => setRange(v)}>{l}</Chip>)}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Hero: the one number that matters, with its curve */}
       <section className="nsf-card hero" aria-label={`Net P&L ${pName}`}>
         <div className="hero-main">
-          <div className="nsf-stat-label">Net P&amp;L · {pName}{account !== "All" ? ` · ${account}` : ""}</div>
+          <div className="nsf-stat-label">Net P&amp;L after charges &amp; taxes · {pName}{account !== "All" ? ` · ${account}` : ""}</div>
           <div className="hero-value tnum" style={{ color: filtered.length ? tone(totalNet) : C.textD }}>
             <AnimatedNumber value={totalNet} format={v => money(v, { signed: true, full: true })} />
           </div>
           <div className="hero-sub">
             {filtered.length ? <>
-              <span>Gross <span className="tnum">{money(totalGross, { signed: true })}</span></span>
-              <span>Charges <span className="tnum">{money(-totalCharges)}</span></span>
+              <span>Gross <span className="tnum">{money(totalGross, { signed: true, full: true })}</span></span>
+              <span>Charges &amp; taxes <span className="tnum">{money(-totalCharges, { full: true })}</span></span>
               {retPct != null && disp.mode !== "hidden" && <span className="tnum" style={{ color: tone(retPct) }}>{retPct >= 0 ? "+" : "−"}{Math.abs(retPct).toFixed(2)}% of capital</span>}
             </> : <span>No closed trades {pName}</span>}
           </div>
@@ -1893,12 +1941,18 @@ function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, settings
                 </Card>
               );
             })()}
-            <Card title="Charges" sub={`Brokerage, taxes and fees · ${pName}`}>
+            <Card title="Charges & taxes" sub={`Zerodha rate card · ${pName}`}>
               <div className="g3-fixed">
-                <Stat size="sm" label="Gross" value={money(totalGross, { signed: true })} color={tone(totalGross)} />
-                <Stat size="sm" label="Charges" value={money(totalCharges)} color={C.amber} />
-                <Stat size="sm" label="Of gross" value={totalGross > 0 ? pct(totalCharges / totalGross * 100, 1) : "—"} />
+                <Stat size="sm" label="Gross" value={money(totalGross, { signed: true, full: true })} color={tone(totalGross)} />
+                <Stat size="sm" label="Charges & taxes" value={money(totalCharges, { full: true })} color={C.amber} />
+                <Stat size="sm" label="Net" value={money(totalNet, { signed: true, full: true })} color={tone(totalNet)} />
               </div>
+              <dl className="charge-list">
+                {CHARGE_PARTS.map(([k, label]) => (
+                  <div key={k} className="between"><dt>{label}</dt><dd className="tnum">{money(chargeParts[k], { full: true })}</dd></div>
+                ))}
+              </dl>
+              <p className="nsf-hint" style={{ marginTop: 8 }}>{totalGross > 0 ? `${pct(totalCharges / totalGross * 100, 1)} of gross. ` : ""}Estimated from your fills; your Kite P&L statement is the final word.</p>
             </Card>
             {months.length >= 2 && (
               <Card title="Monthly consistency" sub={`${profitableMonths} of ${months.length} months profitable · all time`}>
@@ -2598,7 +2652,7 @@ function Import({ kite, openSettings, trades, fills, ignored, onImportFills, onR
               </div>
             ))}
           </div>
-          <p className="nsf-hint" style={{ marginTop: 10 }}>Gross P&L from the tradebook. Charges are estimated after import.</p>
+          <p className="nsf-hint" style={{ marginTop: 10 }}>Gross P&L from the tradebook. Charges &amp; taxes (STT, GST, stamp duty, exchange fees, brokerage) come off after import.</p>
         </Card>
       )}
 
