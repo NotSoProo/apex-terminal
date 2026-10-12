@@ -1,0 +1,147 @@
+"""End-to-end checks against the built app (vite preview on :4173)."""
+import os, re
+from playwright.sync_api import sync_playwright
+from _nsf import BASE, FIXTURES, axe, check, finish, launch, read_tradebook, round_trips
+CSV = os.path.join(FIXTURES, "mcx_tradebook.csv")
+EXPECTED = sorted(round(t["pnl"]) for t in round_trips(read_tradebook(CSV)))
+errors = []
+
+def navto(pg, label):
+    pg.evaluate("l => { const b = [...document.querySelectorAll('nav button')].find(b => b.textContent.trim().startsWith(l) || (l==='Calculator' && b.textContent.trim()==='Calc')); b.click(); }", label)
+    pg.wait_for_timeout(250)
+
+with sync_playwright() as p:
+    b = launch(p)
+    for mobile in (False, True):
+        tag = "phone" if mobile else "desk"
+        ctx = b.new_context(viewport={"width": 390, "height": 844} if mobile else {"width": 1366, "height": 860}, is_mobile=mobile, has_touch=mobile)
+        pg = ctx.new_page()
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.on("console", lambda m: errors.append(m.text) if m.type == "error" and "ERR_TUNNEL" not in m.text and "Failed to load resource" not in m.text else None)
+        pg.goto(BASE); pg.evaluate("localStorage.clear()"); pg.reload(); pg.wait_for_timeout(500)
+        check(pg.get_by_text("Welcome to NSF²").count() == 1, f"[{tag}] empty state shows welcome")
+        if not mobile: axe(pg, "empty dashboard")
+
+        # ── Import Kite CSV ──
+        navto(pg, "Import")
+        pg.set_input_files("input[type=file][accept*=csv]", CSV); pg.wait_for_timeout(300)
+        check(pg.get_by_text("new fill").count() > 0, f"[{tag}] CSV parsed, preview shown")
+        pg.get_by_role("button", name="Import all").click(); pg.wait_for_timeout(300)
+        trades = pg.evaluate("JSON.parse(localStorage.getItem('nsf_trades'))")
+        check(len(trades) >= 3, f"[{tag}] imported {len(trades)} positions")
+        pnls = sorted(round(t["pnl"]) for t in trades if t["status"] == "Closed")
+        print("   pnls", pnls)
+        check(pnls == EXPECTED, f"[{tag}] every position's P&L matches the tradebook {EXPECTED}")
+        if not mobile: axe(pg, "import")
+        # re-import is a no-op
+        pg.set_input_files("input[type=file][accept*=csv]", CSV); pg.wait_for_timeout(300)
+        check(pg.get_by_text("already in the app").count() > 0, f"[{tag}] re-upload dedupes")
+
+        # ── Trades: grade, stop, delete + reimport stays deleted, undo ──
+        navto(pg, "Trades")
+        rows = pg.locator("[data-trade-row]")
+        n0 = rows.count(); check(n0 >= 3, f"[{tag}] trades list shows {n0} rows")
+        rows.first.get_by_role("button", name="Grade A").click(); pg.wait_for_timeout(150)
+        check(pg.evaluate("JSON.parse(localStorage.getItem('nsf_trades')).some(t => t.grade === 'A')"), f"[{tag}] quick grade saved")
+        rows.first.locator(".trade-toggle").click(); pg.wait_for_timeout(200)
+        check(rows.first.locator(".trade-toggle").get_attribute("aria-expanded") == "true", f"[{tag}] row expands with aria-expanded")
+        if not mobile: axe(pg, "trades expanded")
+        rows.first.get_by_role("button", name="0.5%").click(); pg.wait_for_timeout(150)
+        check(pg.evaluate("JSON.parse(localStorage.getItem('nsf_trades')).some(t => +t.stopLoss > 0)"), f"[{tag}] quick stop saved")
+        name = rows.first.locator(".row-title").inner_text()
+        rows.first.get_by_role("button", name="Delete").click(); pg.wait_for_timeout(200)
+        check(rows.count() == n0 - 1, f"[{tag}] delete removes row")
+        navto(pg, "Import"); pg.set_input_files("input[type=file][accept*=csv]", CSV); pg.wait_for_timeout(300)
+        navto(pg, "Trades")
+        check(pg.locator("[data-trade-row]").count() == n0 - 1, f"[{tag}] deleted Kite trade stays deleted after re-upload")
+        navto(pg, "Import")
+        rb = pg.get_by_role("button", name="Restore 1 deleted Kite trade")
+        check(rb.count() == 1, f"[{tag}] restore button offered")
+        rb.click(); pg.wait_for_timeout(200); navto(pg, "Trades")
+        check(pg.locator("[data-trade-row]").count() == n0, f"[{tag}] restore brings it back")
+
+        # ── Quick add (closed manual Offline trade) ──
+        if mobile: pg.get_by_role("button", name="Add a trade").click()
+        else: pg.keyboard.press("n")
+        pg.wait_for_timeout(200)
+        check(pg.locator(".qa").count() == 1, f"[{tag}] quick add opens")
+        if not mobile: axe(pg, "quick add")
+        qa = pg.locator(".qa")
+        qa.get_by_role("button", name="Offline").click()
+        qa.get_by_role("button", name="Gold Mini").click()
+        qa.get_by_role("button", name="Short").click()
+        pg.get_by_label("Entry", exact=True).fill("72000")
+        pg.get_by_label("Exit", exact=True).fill("71800")
+        qa.get_by_role("button", name="Next", exact=True).click()
+        pg.get_by_label("Lots / quantity").fill("2")
+        qa.get_by_role("button", name="Next", exact=True).click()
+        check(pg.get_by_label("P&L (₹)").input_value() == "4000", f"[{tag}] auto P&L = 4000")
+        qa.get_by_role("button", name="Save trade").click(); pg.wait_for_timeout(250)
+        t = pg.evaluate("JSON.parse(localStorage.getItem('nsf_trades')).find(t => t.source === 'manual')")
+        check(t and t["platform"] == "Offline" and t["pnl"] == 4000 and t["entryTime"] == "00:00", f"[{tag}] manual trade saved correctly")
+        # account filter: Offline shows it
+        pg.get_by_role("button", name="Offline", exact=True).click(); pg.wait_for_timeout(150)
+        check(pg.locator("[data-trade-row]").count() == 1, f"[{tag}] Offline filter shows exactly the Offline trade")
+        pg.get_by_role("button", name="All accounts").click()
+
+        # ── Dashboard tabs + display modes ──
+        navto(pg, "Dashboard")
+        for tab in ["Discipline", "Breakdown", "Overview"]:
+            pg.get_by_role("button", name=tab, exact=True).click(); pg.wait_for_timeout(150)
+        pg.get_by_role("button", name="All", exact=True).click(); pg.wait_for_timeout(150)
+        if not mobile: axe(pg, "dashboard")
+        if mobile:
+            for _ in range(3): pg.locator("header .nsf-icon-btn").first.click()
+        else:
+            pg.get_by_role("button", name="Hide", exact=True).click()
+        pg.wait_for_timeout(150)
+        body = pg.inner_text("main")
+        check("₹" not in body.replace("₹ R %", ""), f"[{tag}] hidden mode leaks no rupee amounts on dashboard")
+        navto(pg, "Trades"); body = pg.inner_text("main")
+        leaks = re.findall(r"[−+-]?₹[\d,.]+[KLCr]*", body)
+        check(not leaks, f"[{tag}] hidden mode leaks no rupee amounts on trades {leaks[:3]}")
+        if mobile: pg.locator("header .nsf-icon-btn").first.click()
+        else: pg.get_by_role("button", name="₹", exact=True).click()
+
+        # ── Calculator ──
+        navto(pg, "Calculator")
+        pg.get_by_role("button", name="Position size").click()
+        pg.get_by_label("Entry", exact=True).fill("72000"); pg.get_by_label("Stop loss").fill("71700")
+        pg.wait_for_timeout(150)
+        txt = pg.inner_text("main")
+        # capital 12,000,000 default × 1% = 120000 / (300×10) = 40 lots
+        check("40lots" in txt.replace(" ", "").replace("\n", ""), f"[{tag}] calculator sizes 40 lots")
+        pg.get_by_label("Stop loss").fill("72100"); pg.wait_for_timeout(100)
+        check(pg.get_by_text("Stop is on the wrong side").count() == 1, f"[{tag}] wrong-side stop caught")
+        pg.get_by_role("button", name="Options", exact=True).first.click(); pg.wait_for_timeout(150)
+        check(pg.get_by_text("Time budget").count() >= 1, f"[{tag}] options calculator renders")
+        if not mobile: axe(pg, "options calc")
+
+        # ── Modals: settings, weekly; Esc closes ──
+        if mobile: pg.get_by_role("button", name="Settings").click()
+        else: pg.locator("nav").get_by_role("button", name="Settings").click()
+        pg.wait_for_timeout(150)
+        check(pg.get_by_role("dialog").count() == 1, f"[{tag}] settings dialog opens")
+        if not mobile: axe(pg, "settings")
+        pg.get_by_label("Total capital (₹) · Kite + Offline").fill("1500000")
+        pg.get_by_role("button", name="Save settings").click(); pg.wait_for_timeout(150)
+        check(pg.evaluate("JSON.parse(localStorage.getItem('nsf_settings')).totalCapital") == 1500000, f"[{tag}] settings saved")
+        pg.get_by_role("button", name="Weekly review").first.click(); pg.wait_for_timeout(150)
+        check(pg.get_by_role("dialog").count() == 1, f"[{tag}] weekly review opens")
+        if not mobile: axe(pg, "weekly review")
+        pg.keyboard.press("Escape"); pg.wait_for_timeout(150)
+        check(pg.get_by_role("dialog").count() == 0, f"[{tag}] Esc closes dialog")
+        # #add deep link
+        pg.goto(BASE + "#add"); pg.wait_for_timeout(300)
+        check(pg.locator(".qa").count() == 1, f"[{tag}] #add opens quick add")
+        pg.keyboard.press("Escape"); pg.wait_for_timeout(150)
+        check(pg.locator(".qa").count() == 0, f"[{tag}] Esc closes quick add")
+        # horizontal overflow on phone
+        if mobile:
+            for label in ["Dashboard", "Trades", "Calculator", "Import"]:
+                navto(pg, label)
+                ow = pg.evaluate("document.documentElement.scrollWidth - window.innerWidth")
+                check(ow <= 0, f"[phone] no horizontal scroll on {label} ({ow}px)")
+        ctx.close()
+    b.close()
+finish(errors)

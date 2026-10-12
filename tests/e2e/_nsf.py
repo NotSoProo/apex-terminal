@@ -1,0 +1,137 @@
+"""Shared helpers for the NSF² browser suites.
+
+Environment:
+  NSF_BASE    app URL (default http://localhost:4173/, i.e. `npm run build && npx vite preview --port 4173`)
+  NSF_CHROME  optional Chromium executable; without it Playwright's own Chromium is used
+"""
+import csv, collections, json, math, os, sys, uuid
+from decimal import Decimal, ROUND_HALF_UP
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+FIXTURES = os.path.join(ROOT, "tests", "fixtures")
+TMP = os.path.join(ROOT, "tests", ".tmp")
+BASE = os.environ.get("NSF_BASE", "http://localhost:4173/")
+PASSCODE = "test-passcode-not-real"   # mocks only; the real one lives in Vercel and never in this repo
+
+fails = []
+counts = {"checks": 0}
+
+def check(cond, msg, quiet=False):
+    counts["checks"] += 1
+    if not quiet or not cond: print(("PASS " if cond else "FAIL ") + msg)
+    if not cond: fails.append(msg)
+
+def finish(errors=()):
+    errors = [e for e in errors if e]
+    if errors: print("page errors:", errors[:5])
+    print(f"{counts['checks']} checks, {len(fails)} failed")
+    for f in fails: print(" -", f)
+    sys.exit(1 if fails or errors else 0)
+
+def launch(p):
+    exe = os.environ.get("NSF_CHROME")
+    return p.chromium.launch(executable_path=exe) if exe else p.chromium.launch()
+
+def tmp_path(name):
+    os.makedirs(TMP, exist_ok=True)
+    return os.path.join(TMP, name)
+
+def axe_source():
+    return open(os.path.join(ROOT, "node_modules", "axe-core", "axe.min.js")).read()
+
+def axe(pg, label):
+    pg.add_script_tag(content=axe_source())
+    res = pg.evaluate("""async () => { const r = await axe.run(document, { runOnly: ['wcag2a','wcag2aa','wcag21aa','best-practice'], rules: { region: { enabled: false } } });
+      return r.violations.map(v => ({ id: v.id, impact: v.impact, n: v.nodes.length, ex: v.nodes.slice(0,2).map(x => x.target.join(' ')) })); }""")
+    for v in res: print(f"   axe[{label}] {v['impact']} {v['id']} x{v['n']} {v['ex']}")
+    check(not [v for v in res if v["impact"] in ("serious", "critical")], f"axe {label}: no serious/critical violations")
+
+# ── a mocked /api/data that behaves like api/_lib/sync.js ──
+class Cloud:
+    def __init__(self): self.state = None
+    def handler(self, offline=lambda: False):
+        def h(route, request):
+            if offline(): return route.abort()
+            if request.headers.get("x-nsf-passcode") != PASSCODE: return route.fulfill(status=401, json={"error": "Wrong passcode"})
+            st = self.state
+            if request.method == "GET":
+                return route.fulfill(json={"data": st and st["data"], "version": st and st["version"], "updatedAt": st and st["updatedAt"]})
+            body = json.loads(request.post_data)
+            if not body.get("force") and st and st["version"] != body.get("baseVersion"):
+                return route.fulfill(status=409, json={"error": "conflict", **st})
+            self.state = {"data": body["data"], "version": str(uuid.uuid4()), "updatedAt": "2026-10-12T14:00:00.000Z"}
+            return route.fulfill(json={"version": self.state["version"], "updatedAt": self.state["updatedAt"]})
+        return h
+
+# ── reference money formatting (mirrors fmtAbs/amt in src/App.jsx, written independently) ──
+def jsfix(x, d): return str(Decimal(x).quantize(Decimal(1).scaleb(-d), rounding=ROUND_HALF_UP))
+def cut(x, d):
+    f = 10 ** d
+    return f"{math.floor(x * f + 1e-6) / f:.{d}f}"
+def fmt_abs(a, cur="₹"):
+    if a >= 1e7: return cur + cut(a / 1e7, 2) + "Cr"
+    if a >= 1e5: return cur + cut(a / 1e5, 2) + "L"
+    if a >= 1e3: return cur + cut(a / 1e3, 1) + "K"
+    return cur + str(int(Decimal(a).quantize(Decimal(1), rounding=ROUND_HALF_UP)))
+def amt(n, signed=False):
+    return ("−" if n < 0 and abs(n) >= 0.5 else "+" if signed and n >= 0.5 else "") + fmt_abs(abs(n))
+
+# ── reference charges per fill (Zerodha rate card, rates by the date of each side) ──
+def fo_rates(d):
+    if d >= "2026-04-01": return dict(fs=0.0005, os=0.0015, fe=0.0000183, oe=0.0003553)
+    if d >= "2024-10-01": return dict(fs=0.0002, os=0.001, fe=0.0000173, oe=0.0003503)
+    return dict(fs=0.000125, os=0.000625, fe=0.000019, oe=0.0005)
+
+def read_tradebook(path):
+    return list(csv.DictReader(open(path)))
+
+def tradebook_totals(rows):
+    """Gross P&L and charges straight from Kite tradebook rows (F&O and MCX), brokerage per executed order."""
+    gross = 0.0
+    parts = collections.Counter()
+    orders = collections.defaultdict(float)
+    for r in rows:
+        q, p = float(r["quantity"]), float(r["price"])
+        v, sell, sym = q * p, r["trade_type"] == "sell", r["symbol"]
+        gross += v if sell else -v
+        opt = sym[-2:] in ("CE", "PE") and sym[-3].isdigit()
+        mcx = r["exchange"] == "MCX"
+        orders[(sym, r["order_id"], r["trade_type"], opt, mcx)] += v
+        rt = fo_rates(r["trade_date"])
+        if mcx:
+            parts["stt"] += v * 0.0001 if sell else 0; parts["exchange"] += v * 0.000021; parts["stamp"] += 0 if sell else v * 0.00002
+        elif opt:
+            parts["stt"] += v * rt["os"] if sell else 0; parts["exchange"] += v * rt["oe"]; parts["stamp"] += 0 if sell else v * 0.00003
+        else:
+            parts["stt"] += v * rt["fs"] if sell else 0; parts["exchange"] += v * rt["fe"]; parts["stamp"] += 0 if sell else v * 0.00002
+        parts["sebi"] += v * 1e-6
+    for (_, _, _, opt, _), v in orders.items():
+        parts["brokerage"] += 20 if opt else min(20, v * 0.0003)
+    parts["gst"] = 0.18 * (parts["brokerage"] + parts["exchange"] + parts["sebi"])
+    charges = sum(parts.values())
+    return gross, charges, dict(parts)
+
+def round_trips(rows):
+    """Closed positions: walk each symbol in time order; a position closes when it returns to flat.
+    Returns [{sym, close, pnl, rows}] with the close date and the position's own fills."""
+    by = collections.defaultdict(list)
+    for r in rows: by[r["symbol"]].append(r)
+    out = []
+    for sym, rs in by.items():
+        pos, cash, mine = 0.0, 0.0, []
+        for r in sorted(rs, key=lambda r: (r["order_execution_time"], r["trade_id"])):
+            q, v = float(r["quantity"]), float(r["quantity"]) * float(r["price"])
+            pos += q if r["trade_type"] == "buy" else -q
+            cash += v if r["trade_type"] == "sell" else -v
+            mine.append(r)
+            if abs(pos) < 1e-9:
+                out.append({"sym": sym, "close": r["trade_date"], "pnl": round(cash, 2), "rows": mine})
+                cash, mine = 0.0, []
+    return out
+
+def window_totals(trips, start, end):
+    """Gross, charges and count for positions closed inside [start, end]."""
+    inside = [t for t in trips if start <= t["close"] <= end]
+    gross = sum(t["pnl"] for t in inside)
+    charges = sum(tradebook_totals(t["rows"])[1] for t in inside)
+    return gross, charges, len(inside)

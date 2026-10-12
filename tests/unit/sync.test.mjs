@@ -1,0 +1,17 @@
+import { handle } from "../../api/_lib/sync.js";
+import assert from "node:assert/strict";
+const mem = new Map();
+const store = { read: async p => mem.get(p) ?? null, write: async (p, t) => { mem.set(p, t); } };
+const opts = { store, passcode: "Pass$1", denyDelayMs: 0 };
+const req = (method, body, pass = "Pass$1") => new Request("http://x/api/data", { method, headers: { "x-nsf-passcode": pass, "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+const call = async (...a) => { const r = await handle(req(...a), opts); return [r.status, await r.json()]; };
+let [s, j] = await call("GET", null, "nope"); assert.equal(s, 401);
+[s, j] = await call("GET"); assert.equal(s, 200); assert.equal(j.data, null);
+[s, j] = await call("PUT", { data: { trades: [1] }, baseVersion: null }); assert.equal(s, 200); const v1 = j.version;
+[s, j] = await call("GET"); assert.deepEqual(j.data, { trades: [1] }); assert.equal(j.version, v1);
+[s, j] = await call("PUT", { data: { trades: [2] }, baseVersion: "stale" }); assert.equal(s, 409); assert.deepEqual(j.data, { trades: [1] });
+[s, j] = await call("PUT", { data: { trades: [2] }, baseVersion: "stale", force: true }); assert.equal(s, 200);
+[s, j] = await call("PUT", { data: { nope: 1 }, baseVersion: j.version }); assert.equal(s, 400);
+assert.equal((await handle(req("GET"), { ...opts, passcode: "" })).status, 503);
+assert.ok([...mem.keys()].some(k => k.startsWith("nsf/backups/")));
+console.log("sync core: all assertions passed");

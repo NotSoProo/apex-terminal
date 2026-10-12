@@ -1,0 +1,204 @@
+"""Independent re-calculation of every dashboard number, before and after adding a trade through the UI.
+Python computes the expected values from the raw trades (own charges formula + formatting), the browser shows
+the app's values, and every period × account combination is compared."""
+import json, sys, datetime as dt
+from decimal import Decimal, ROUND_HALF_UP
+from playwright.sync_api import sync_playwright
+from _nsf import BASE, launch
+TODAY = dt.date.today()
+D = lambda k: (TODAY - dt.timedelta(days=k)).isoformat()
+CAP = 1_000_000
+fails, checks = [], 0
+def check(cond, msg):
+    global checks; checks += 1
+    if not cond: fails.append(msg); print("FAIL", msg)
+
+def T(id_, platform, market, direction, entry, exit_, qty, mult, pnl, day, seg, stop="", time="10:00"):
+    d = D(day)
+    return {"id": id_, "source": "manual", "platform": platform, "market": market, "stockName": market, "direction": direction,
+            "entry": str(entry), "exitPrice": str(exit_), "qty": str(qty), "multiplier": mult, "pnl": pnl, "status": "Closed",
+            "date": d, "exitDate": d, "entryTime": time, "segment": seg, "stopLoss": str(stop), "target": "", "grade": "A"}
+SEED = [
+    T("k1", "Kite", "MCX Crude Oil", "Long", 6400, 6280, 100, 1, -12000, 0, "COM", stop=6300),
+    T("k2", "Kite", "Nifty 50", "Long", 24800, 24950, 65, 1, 9750, 1, "FO"),
+    T("o1", "Offline", "MCX Silver Mini", "Long", 88000, 89000, 5, 1, 5000, 10, "COM"),
+    T("p1", "FundingPips", "XAU/USD (Gold)", "Long", 2650, 2660, 1, 100, 1000, 3, ""),
+    T("k3", "Kite", "BankNifty", "Short", 52000, 52300, 30, 1, -9000, 40, "FO"),
+    T("o2", "Offline", "MCX Copper", "Long", 800, 810, 2500, 1, 25000, 200, "COM"),
+    T("k4", "Kite", "MCX Crude Oil", "Short", 7000, 6900, 100, 1, 10000, 400, "COM"),
+]
+ADDED = {"platform": "Offline", "market": "MCX Gold Mini", "direction": "Long", "entry": 72000, "exitPrice": 72300, "qty": 2, "multiplier": 10, "pnl": 6000, "date": D(0), "segment": "COM"}
+
+# ── reference implementation ──
+def fo_rates(d):
+    d = d or TODAY.isoformat()
+    if d >= "2026-04-01": return dict(fs=0.0005, os=0.0015, fe=0.0000183, oe=0.0003553)
+    if d >= "2024-10-01": return dict(fs=0.0002, os=0.001, fe=0.0000173, oe=0.0003503)
+    return dict(fs=0.000125, os=0.000625, fe=0.000019, oe=0.0005)
+def charges(t):
+    if t["platform"] in ("FundingPips", "FundedNext", "Exness"): return 0.0
+    qty, entry, ex, mult = float(t["qty"]), float(t["entry"]), float(t["exitPrice"] or 0), float(t.get("multiplier") or 1)
+    m, seg = t["market"], t.get("segment")
+    if t.get("isOption"): seg = "OPT"
+    elif seg == "COM" or "MCX" in m: seg = "COM"
+    elif seg == "FO" or m.endswith("FUT") or "Nifty" in m or "BankNifty" in m or "Futures" in m: seg = "EQ_FUT"
+    elif not seg: seg = "EQ_INTRADAY"
+    short = t.get("direction") == "Short"
+    ev, xv = entry * qty * mult, ex * qty * mult
+    buy, sell = (xv, ev) if short else (ev, xv)
+    bd = (t.get("exitDate") or t["date"]) if short else t["date"]
+    sd = t["date"] if short else (t.get("exitDate") or t["date"])
+    legs = (t.get("entryLegs") or []) + (t.get("exitLegs") or [])
+    orders = [float(l["qty"]) * float(l["price"]) * mult for l in legs] if legs else [v for v in (ev, xv) if v > 0]
+    turn = buy + sell
+    if seg == "EQ_FUT":
+        rb, rs = fo_rates(bd), fo_rates(sd)
+        br = sum(min(v * 0.0003, 20) for v in orders); stt = sell * rs["fs"]; exch = buy * rb["fe"] + sell * rs["fe"]; stamp = 0.00002
+    elif seg == "OPT":
+        rb, rs = fo_rates(bd), fo_rates(sd)
+        br = 20 * len(orders); stt = sell * rs["os"]; exch = buy * rb["oe"] + sell * rs["oe"]; stamp = 0.00003
+    elif seg == "COM": br = sum(min(v * 0.0003, 20) for v in orders); stt = sell * 0.0001; exch = turn * 0.000021; stamp = 0.00002
+    elif seg == "EQ_DELIVERY": br = 0; stt = turn * 0.001; exch = turn * 0.0000297; stamp = 0.00015
+    else: br = sum(min(v * 0.0003, 20) for v in orders); stt = sell * 0.00025; exch = turn * 0.0000297; stamp = 0.00003
+    sebi = turn * 0.000001
+    return br + stt + exch + sebi + (br + exch + sebi) * 0.18 + buy * stamp
+fx = lambda t: 100 if t["platform"] in ("FundingPips", "FundedNext") else 1
+net = lambda t: float(t["pnl"]) * fx(t) - charges(t)
+gross = lambda t: float(t["pnl"]) * fx(t)
+
+def jsfix(x, d): return str(Decimal(x).quantize(Decimal(1).scaleb(-d), rounding=ROUND_HALF_UP))
+def indian(n):
+    s = str(int(Decimal(n).quantize(Decimal(1), rounding=ROUND_HALF_UP)))
+    if len(s) <= 3: return s
+    head, tail = s[:-3], s[-3:]
+    parts = []
+    while len(head) > 2: parts.insert(0, head[-2:]); head = head[:-2]
+    if head: parts.insert(0, head)
+    return ",".join(parts + [tail])
+def cut(x, d):
+    f = 10 ** d; import math; return f"{math.floor(x * f + 1e-6) / f:.{d}f}"
+def fmt_abs(a, cur="₹"):
+    if a >= 1e7: return cur + cut(a / 1e7, 2) + "Cr"
+    if a >= 1e5: return cur + cut(a / 1e5, 2) + "L"
+    if a >= 1e3: return cur + cut(a / 1e3, 1) + "K"
+    return cur + str(int(Decimal(a).quantize(Decimal(1), rounding=ROUND_HALF_UP)))
+def amt(n, signed=False, full=False):
+    s = ("₹" + indian(abs(n))) if full else fmt_abs(abs(n))
+    return ("−" if n < 0 and abs(n) >= 0.5 else "+" if signed and n >= 0.5 else "") + s
+
+def week_start(d):
+    return (d - dt.timedelta(days=d.weekday())).isoformat()
+PSTART = {"Today": TODAY.isoformat(), "Week": week_start(TODAY), "Month": TODAY.isoformat()[:8] + "01",
+          "3M": D(90), "YTD": TODAY.isoformat()[:4] + "-01-01", "All": "0000"}
+
+def expected(trades, period, account):
+    xs = [t for t in trades if t["date"] >= PSTART[period] and (account == "All accounts" or t["platform"] == account)]
+    n = [net(t) for t in xs]
+    tot = sum(n); wins = [v for v in n if v > 0]; losses = [v for v in n if v < 0]
+    ws, ls = sum(wins), abs(sum(losses))
+    pf = (jsfix(ws / ls, 2) if ls > 0 else ("∞" if wins else "—"))
+    return {
+        "hero": amt(tot, signed=True, full=False),
+        "Win rate": (jsfix(len(wins) / len(xs) * 100, 0) + "%") if xs else "—",
+        "Profit factor": pf,
+        "Trades": str(len(xs)),
+        "Expectancy": amt(tot / len(xs), signed=True) if xs else "—",
+        "Average win": amt(ws / len(wins)) if wins else "—",
+        "Average loss": amt(-ls / len(losses)) if losses else "—",
+    }
+
+def read_dash(pg):
+    pg.wait_for_timeout(900)  # count-up animation
+    vals = {"hero": pg.inner_text(".hero-value").strip()}
+    for k in ["Win rate", "Profit factor", "Trades", "Expectancy", "Average win", "Average loss"]:
+        vals[k] = pg.inner_text(f'[data-stat="{k}"] .tile-value').strip()
+    return vals
+
+def sweep(pg, trades, label):
+    for acct in ["All accounts", "Kite", "Offline", "FundingPips"]:
+        pg.locator('[aria-label="Account filter"]').get_by_role("button", name=acct, exact=True).click()
+        for period in ["Today", "Week", "Month", "3M", "YTD", "All"]:
+            pg.locator('[aria-label="Period"]').get_by_role("button", name=period, exact=True).click()
+            got, exp = read_dash(pg), expected(trades, period, acct)
+            for k in exp:
+                check(got[k] == exp[k], f"[{label}] {acct} · {period} · {k}: app {got[k]!r} vs expected {exp[k]!r}")
+    pg.locator('[aria-label="Account filter"]').get_by_role("button", name="All accounts", exact=True).click()
+    pg.locator('[aria-label="Period"]').get_by_role("button", name="Month", exact=True).click()
+    pg.wait_for_timeout(900)
+
+def secondary(pg, trades, label):
+    personal = [t for t in trades if t["platform"] in ("Kite", "Offline")]
+    today_net = sum(net(t) for t in trades if t["date"] == TODAY.isoformat())
+    hdr = pg.inner_text("header")
+    check(amt(today_net, signed=True) in hdr, f"[{label}] header Today net {amt(today_net, signed=True)} in {hdr!r}")
+    # weekly ceiling (Kite + Offline, this week)
+    wk = sum(net(t) for t in personal if t["date"] >= PSTART["Week"])
+    limit = CAP * 0.02
+    card = pg.locator('section[aria-labelledby]').filter(has_text="Weekly loss ceiling").first.inner_text()
+    if wk < 0:
+        exp = f"{round(max(0, -wk) / limit * 100)}% used"
+        check(exp in card, f"[{label}] ceiling {exp!r} in {card!r}")
+        check(amt(limit + wk) in card, f"[{label}] ceiling room {amt(limit + wk)} in card")
+    else:
+        check(amt(wk, signed=True) in card, f"[{label}] ceiling banked {amt(wk, signed=True)}")
+    # sidebar capital
+    side = pg.inner_text("nav.sidebar")
+    cap_now = CAP + sum(net(t) for t in personal)
+    check(fmt_abs(cap_now) in side, f"[{label}] sidebar capital {fmt_abs(cap_now)}")
+    # calendar cell for today (screen-reader text carries the full amount)
+    day_net = sum(net(t) for t in trades if t["date"] == TODAY.isoformat())
+    cal = pg.locator(".cal-day.today .sr-only").inner_text()
+    check(amt(day_net, signed=True, full=False) in cal, f"[{label}] calendar today {amt(day_net, signed=True, full=False)} in {cal!r}")
+    # week by week: this week
+    wbw = pg.locator('section[aria-labelledby]').filter(has_text="Week by week").first.inner_text()
+    wk_all = sum(net(t) for t in trades if t["date"] >= PSTART["Week"])
+    check(amt(wk_all, signed=True) in wbw, f"[{label}] week-by-week this week {amt(wk_all, signed=True)}")
+    # trades page total
+    pg.locator("nav").get_by_role("button", name="Trades").first.click(); pg.wait_for_timeout(400)
+    txt = pg.inner_text("main")
+    allnet = sum(net(t) for t in trades)
+    check(f"{len(trades)} trades · {amt(allnet, signed=True)}" in txt, f"[{label}] trades page '{len(trades)} trades · {amt(allnet, signed=True)}'")
+    pg.locator("nav").get_by_role("button", name="Dashboard").first.click(); pg.wait_for_timeout(500)
+
+with sync_playwright() as p:
+    b = launch(p)
+    pg = b.new_page(viewport={"width": 1440, "height": 1000})
+    errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
+    pg.goto(BASE); pg.evaluate("localStorage.clear()")
+    pg.evaluate(f"localStorage.setItem('nsf_trades', {json.dumps(json.dumps(SEED))}); localStorage.setItem('nsf_settings', {json.dumps(json.dumps({'totalCapital': CAP, 'inrCapital': CAP, 'weeklyCeilingPct': 2, 'propSizes': {'FundingPips': 100000, 'FundedNext': 50000}}))})")
+    pg.reload(); pg.wait_for_timeout(600)
+    sweep(pg, SEED, "before"); secondary(pg, SEED, "before")
+
+    # add a trade through the quick-add form
+    pg.keyboard.press("n"); pg.wait_for_timeout(200)
+    qa = pg.locator(".qa")
+    qa.get_by_role("button", name="Offline").click(); qa.get_by_role("button", name="Gold Mini").click(); qa.get_by_role("button", name="Long").click()
+    pg.get_by_label("Entry", exact=True).fill("72000"); pg.get_by_label("Exit", exact=True).fill("72300")
+    qa.get_by_role("button", name="Next", exact=True).click()
+    pg.get_by_label("Lots / quantity").fill("2"); qa.get_by_role("button", name="Next", exact=True).click()
+    check(pg.get_by_label("P&L (₹)").input_value() == "6000", "quick-add computed P&L 6000")
+    qa.get_by_role("button", name="Save trade").click(); pg.wait_for_timeout(500)
+    stored = [t for t in pg.evaluate("JSON.parse(localStorage.getItem('nsf_trades'))") if t["source"] == "manual" and t["id"].startswith("m_")]
+    check(len(stored) == 1, "added trade stored")
+    after = SEED + [{**ADDED, "id": "added", "exitPrice": str(ADDED["exitPrice"]), "entry": str(ADDED["entry"]), "qty": str(ADDED["qty"]), "platform": "Offline"}]
+    sweep(pg, after, "after add"); secondary(pg, after, "after add")
+
+    # % mode: hero shows % of the selected account's capital
+    pg.locator("nav.sidebar").get_by_role("button", name="%", exact=True).click(); pg.wait_for_timeout(900)
+    month = sum(net(t) for t in after if t["date"] >= PSTART["Month"])
+    p_ = abs(month) / CAP * 100
+    exp = ("−" if month < 0 else "+") + (jsfix(p_, 2) if p_ < 10 else jsfix(p_, 1)) + "%"
+    check(pg.inner_text(".hero-value").strip() == exp, f"% mode hero {pg.inner_text('.hero-value')!r} vs {exp!r}")
+    pg.locator("nav.sidebar").get_by_role("button", name="Hide", exact=True).click(); pg.wait_for_timeout(300)
+    check("₹" not in pg.inner_text(".hero") and "₹" not in pg.inner_text(".tiles"), "hidden mode hides hero and tiles")
+    pg.locator("nav.sidebar").get_by_role("button", name="₹", exact=True).click(); pg.wait_for_timeout(300)
+
+    # delete the added trade → everything returns to the seed numbers
+    pg.locator("nav").get_by_role("button", name="Trades").first.click(); pg.wait_for_timeout(300)
+    row = pg.locator("[data-trade-row]").filter(has_text="Gold Mini").first
+    row.locator(".trade-toggle").click(); row.get_by_role("button", name="Delete").click(); pg.wait_for_timeout(300)
+    pg.locator("nav").get_by_role("button", name="Dashboard").first.click(); pg.wait_for_timeout(400)
+    sweep(pg, SEED, "after delete")
+    b.close()
+print(f"{checks} checks, {len(fails)} failed; page errors: {errs[:3]}")
+sys.exit(1 if fails or errs else 0)
