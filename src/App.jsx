@@ -108,6 +108,8 @@ const fmtAbs = (a, cur) => {
   if (a >= 1e3) return cur + cut(a / 1e3, 1) + "K";
   return cur + (cur === "$" && a < 100 ? a.toFixed(2).replace(/\.00$/, "") : Math.round(a).toString());
 };
+// Prices on screen: whole numbers from 100 up (13,094.88 → 13,095); small prices such as option premiums keep 2 decimals.
+const px = (p) => { const n = +p; if (p === "" || p == null || isNaN(n)) return "—"; return Math.abs(n) >= 100 ? Math.round(n).toLocaleString("en-IN") : String(Math.round(n * 100) / 100); };
 const fmt = (n, cur = "₹") => (n == null || isNaN(n)) ? "—" : (n < 0 ? "−" : "") + fmtAbs(Math.abs(n), cur);
 /**
  * Format an amount for the current display mode.
@@ -1462,12 +1464,12 @@ function OpenPositions({ trades, disp, onCloseManual, onSettle, kiteLive, onKite
             <div key={t.id} className="list-row" style={{ flexWrap: "wrap" }}>
               <div style={{ minWidth: 0, flex: "1 1 180px" }}>
                 <div className="row" style={{ gap: 6, flexWrap: "wrap" }}><span className="row-title">{nameOf(t)}</span><Badge color={t.direction === "Long" ? C.green : C.red}>{t.direction}</Badge>{st && <Badge color={C.amber}>{st.label}</Badge>}</div>
-                <div className="row-meta tnum">{platformOf(t)} · {qtyOpen} @ {t.entry} · since {fmtDay(t.date)}{+t.stopLoss > 0 ? ` · SL ${t.stopLoss}` : ""}</div>
+                <div className="row-meta tnum">{platformOf(t)} · {qtyOpen} @ {px(t.entry)} · since {fmtDay(t.date)}{+t.stopLoss > 0 ? ` · SL ${px(t.stopLoss)}` : ""}</div>
               </div>
               <div className="row" style={{ gap: 10 }}>
                 <div style={{ textAlign: "right" }}>
                   <div className="tnum" style={{ fontSize: 14, fontWeight: 650, color: fl == null ? C.textD : tone(fl) }}>{fl == null ? "—" : amt(fl, disp, { signed: true })}</div>
-                  <div className="row-meta">{lp ? `LTP ${lp.last} · ${syncedLabel}` : st ? "exit missing" : t.source === "manual" ? "manual" : "from import"}</div>
+                  <div className="row-meta">{lp ? `LTP ${px(lp.last)} · ${syncedLabel}` : st ? "exit missing" : t.source === "manual" ? "manual" : "from import"}</div>
                 </div>
                 {canClose && closing !== t.id && <Btn size="sm" variant={st ? "accent" : "ghost"} onClick={() => { setClosing(t.id); setExitPx(""); setExitDt(st?.date || today()); }}>Close</Btn>}
               </div>
@@ -1492,11 +1494,11 @@ function OpenPositions({ trades, disp, onCloseManual, onSettle, kiteLive, onKite
           <div key={"k-" + p.sym} className="list-row">
             <div style={{ minWidth: 0 }}>
               <div className="row" style={{ gap: 8 }}><span className="row-title">{p.sym}</span><Badge color={p.qty > 0 ? C.green : C.red}>{p.qty > 0 ? "Long" : "Short"}</Badge></div>
-              <div className="row-meta tnum">Kite · {Math.abs(p.qty)} @ {p.avg} · {p.product} · not in your trade history yet</div>
+              <div className="row-meta tnum">Kite · {Math.abs(p.qty)} @ {px(p.avg)} · {p.product} · not in your trade history yet</div>
             </div>
             <div style={{ textAlign: "right" }}>
               <div className="tnum" style={{ fontSize: 14, fontWeight: 650, color: tone(p.pnl) }}>{amt(p.pnl, disp, { signed: true })}</div>
-              <div className="row-meta">LTP {p.last} · {syncedLabel}</div>
+              <div className="row-meta">LTP {px(p.last)} · {syncedLabel}</div>
             </div>
           </div>
         ))}
@@ -2159,7 +2161,7 @@ function TradeRow({ t, open, onToggle, update, updateAndReflag, reflagNow, setti
               {scaled && <Badge color={C.blue}>Scaled</Badge>}
             </div>
             <div className="row-meta tnum" style={{ marginTop: 4 }}>
-              {platformOf(t)} · {t.qty} @ {t.entry}{t.exitPrice ? ` → ${t.exitPrice}` : ""}{t.entryTime && t.entryTime !== "00:00" ? ` · ${t.entryTime}` : ""}{held ? ` · ${held}d held` : ""}
+              {platformOf(t)} · {t.qty} @ {px(t.entry)}{t.exitPrice ? ` → ${px(t.exitPrice)}` : ""}{t.entryTime && t.entryTime !== "00:00" ? ` · ${t.entryTime}` : ""}{held ? ` · ${held}d held` : ""}
             </div>
           </div>
           <div style={{ textAlign: "right", flexShrink: 0 }}>
@@ -2270,8 +2272,8 @@ function TradeRow({ t, open, onToggle, update, updateAndReflag, reflagNow, setti
           <h3 className="sub-head">Details</h3>
           <div className="g4" style={{ gap: 8 }}>
             {[
-              ["Entry", `${t.entry || "—"}`, `${fmtDay(t.date, { day: "numeric", month: "short", year: "numeric" })}${t.entryTime && t.entryTime !== "00:00" ? " · " + t.entryTime : ""}`],
-              ["Exit", `${t.exitPrice || "—"}`, fmtDay(t.exitDate, { day: "numeric", month: "short", year: "numeric" })],
+              ["Entry", px(t.entry), `${fmtDay(t.date, { day: "numeric", month: "short", year: "numeric" })}${t.entryTime && t.entryTime !== "00:00" ? " · " + t.entryTime : ""}`],
+              ["Exit", px(t.exitPrice), fmtDay(t.exitDate, { day: "numeric", month: "short", year: "numeric" })],
               ["Quantity", `${t.qty || "—"}`, +t.multiplier > 1 ? `× ${t.multiplier} per point` : null],
               ["Net P&L", amt(net, disp, { signed: true }), `Gross ${amt(grossInr(t), disp, { signed: true })} · charges ${amt(chargesInr(t), disp)}`],
             ].map(([k, v, sub]) => <div key={k} className="inset"><Stat size="sm" label={k} value={v} sub={sub} color={k === "Net P&L" ? tone(net) : undefined} /></div>)}
@@ -2302,7 +2304,7 @@ function ScaledLadder({ t, update }) {
   const scaledIn = eLegs.length > 1;
   const trailed = !!t.pyramidTrailed;
   const allGood = sFlags.filter(f => !(t.dismissedFlags || []).includes(f)).length === 0;
-  const fmtP = (p) => (+p).toLocaleString("en-IN");
+  const fmtP = px;
   return (
     <>
       <h3 className="sub-head">Scaled position · {eLegs.length} in / {xLegs.length} out</h3>
@@ -2685,7 +2687,7 @@ function Import({ kite, openSettings, trades, fills, ignored, onImportFills, onR
               <div key={i} className="list-row">
                 <div style={{ minWidth: 0 }}>
                   <div className="row" style={{ gap: 6 }}><span className="row-title">{p.stockName}</span><Badge color={p.direction === "Long" ? C.green : C.red}>{p.direction}</Badge></div>
-                  <div className="row-meta tnum">{fmtDay(p.date)} · {p.qty} @ {p.entry}{p.exitPrice ? ` → ${p.exitPrice}` : ""}</div>
+                  <div className="row-meta tnum">{fmtDay(p.date)} · {p.qty} @ {px(p.entry)}{p.exitPrice ? ` → ${px(p.exitPrice)}` : ""}</div>
                 </div>
                 {p.status === "Open" ? <Badge color={C.accent}>Open</Badge>
                   : <span className="tnum" style={{ fontWeight: 650, color: tone(p.pnl || 0) }}>{(p.pnl || 0) >= 0 ? "+" : ""}{fmt(p.pnl || 0)}</span>}
@@ -3070,7 +3072,7 @@ function OptionsBS({ isMobile }) {
           <div className="inset"><Stat size="sm" label="Net premium" value={money(netDebit)} /></div>
           <div className="inset"><Stat size="sm" label="Max loss" value={money(-netDebit)} color={C.red} /></div>
           <div className="inset"><Stat size="sm" label="Max profit" value={maxProfit === Infinity ? "Unlimited" : money(maxProfit)} color={C.green} /></div>
-          <div className="inset"><Stat size="sm" label="Breakeven at expiry" value={breakeven.toFixed(2)} /></div>
+          <div className="inset"><Stat size="sm" label="Breakeven at expiry" value={px(breakeven)} /></div>
         </div>
         <div className="g3" style={{ gap: 8, marginBottom: 8 }}>
           <div className="inset"><Stat size="sm" label={`At target · day ${dUse}`} value={money(pnlT)} color={tone(pnlT)} /></div>
@@ -3232,10 +3234,10 @@ function Calculator({ settings, trades, disp, isMobile, recommendedRisk, onLogTr
 
       {ready && (
         <div className="g2-fixed" style={{ gap: 8 }}>
-          <div className="inset"><Stat size="sm" label="Target profit" value={calcTarget > 0 ? m$(actualRisk * effectiveRR, { signed: true }) : "—"} color={C.green} sub={calcTarget > 0 ? `@ ${calcTarget.toFixed(2)} · ${effectiveRR.toFixed(1)}R` : null} /></div>
+          <div className="inset"><Stat size="sm" label="Target profit" value={calcTarget > 0 ? m$(actualRisk * effectiveRR, { signed: true }) : "—"} color={C.green} sub={calcTarget > 0 ? `@ ${px(calcTarget)} · ${effectiveRR.toFixed(1)}R` : null} /></div>
           <div className="inset"><Stat size="sm" label={isProp ? "Notional" : "Capital needed"} value={m$(capitalReq)} sub={leverage ? `${leverage.toFixed(1)}× leverage` : isProp ? "prop leverage applies" : "add margin per lot for leverage"} /></div>
-          <div className="inset"><Stat size="sm" label="1R level" value={oneR > 0 ? oneR.toFixed(2) : "—"} color={C.green} sub="Move stop to breakeven here" /></div>
-          <div className="inset"><Stat size="sm" label="60% partial" value={partial > 0 ? partial.toFixed(2) : "—"} color={C.amber} sub="First scale-out level" /></div>
+          <div className="inset"><Stat size="sm" label="1R level" value={oneR > 0 ? px(oneR) : "—"} color={C.green} sub="Move stop to breakeven here" /></div>
+          <div className="inset"><Stat size="sm" label="60% partial" value={partial > 0 ? px(partial) : "—"} color={C.amber} sub="First scale-out level" /></div>
         </div>
       )}
 
