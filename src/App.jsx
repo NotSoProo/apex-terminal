@@ -529,6 +529,10 @@ export default function App() {
   const toastTimer = useRef(null);
   const [kiteLive, setKiteLive] = usePersisted("nsf_kite_live", null); // { syncedAt, positions, missing } — last Kite snapshot
   const [kiteBusy, setKiteBusy] = useState(false);
+  const [kiteNeedsLogin, setKiteNeedsLogin] = useState(false);
+  const [kiteSnooze, setKiteSnooze] = usePersisted("nsf_kite_snooze", "");
+  const lastAutoKite = useRef(0);
+  const kiteInFlight = useRef(false);
   const [cloud, setCloud] = usePersisted("nsf_cloud", { enabled: false, passcode: "", version: null, syncedAt: null });
   const [sync, setSync] = useState(() => ({ state: store.get("nsf_cloud", {})?.enabled ? "idle" : "off" }));
   const [conflict, setConflict] = useState(null); // { data, version, updatedAt } from the cloud
@@ -612,14 +616,19 @@ export default function App() {
   useEffect(() => {
     const t = setTimeout(async () => {
       const h = window.location.hash;
-      if (!h.startsWith("#kite")) { syncFns.current.pull(); return; }
+      if (!h.startsWith("#kite")) { await syncFns.current.pull(); autoKite(); return; }
       try { history.replaceState(null, "", window.location.pathname + window.location.search); } catch { /* ignore */ }
       await syncFns.current.pull();
       await new Promise(r => setTimeout(r, 150)); // let the pulled data render before merging Kite fills
       if (h === "#kite=ok") syncFns.current.kiteSync();
       else syncFns.current.notify(decodeURIComponent(h.split("error:")[1] || "Zerodha login failed"));
     }, 50);
-    const onVis = () => { if (document.visibilityState === "visible") syncFns.current.pull(); };
+    // Background Kite sync — only once you've used Kite sync on this account (a snapshot exists)
+    const autoKite = async () => {
+      await new Promise(r => setTimeout(r, 150));
+      if (latest.current?.data?.kiteLive) syncFns.current.kiteSync({ auto: true });
+    };
+    const onVis = async () => { if (document.visibilityState === "visible") { await syncFns.current.pull(); autoKite(); } };
     const onOnline = () => syncFns.current.pull();
     document.addEventListener("visibilitychange", onVis);
     window.addEventListener("online", onOnline);
@@ -711,20 +720,28 @@ export default function App() {
     return added;
   };
   // ── Kite daily sync (today's fills + open positions, via /api/kite/sync) ──
-  const kiteSync = async () => {
+  // auto = background sync on open / return to the app: never redirects, never nags, throttled to once a minute
+  const kiteSync = async ({ auto = false } = {}) => {
     const cur = latest.current;
-    if (!cur?.cloud.enabled) { notify("Turn on cloud sync first — Kite sync uses the same passcode"); setModal("settings"); return; }
-    setKiteBusy(true);
+    if (!cur?.cloud.enabled) { if (!auto) { notify("Turn on cloud sync first — Kite sync uses the same passcode"); setModal("settings"); } return; }
+    if (auto) {
+      if (Date.now() - lastAutoKite.current < 60_000 || kiteInFlight.current) return;
+      lastAutoKite.current = Date.now();
+    }
+    kiteInFlight.current = true;
+    if (!auto) setKiteBusy(true);
     const res = await cloudCall("GET", cur.cloud.passcode, null, "/api/kite/sync");
+    kiteInFlight.current = false;
     setKiteBusy(false);
-    if (res.status === 200 && res.needLogin) { window.location.href = "/api/kite/login"; return; }
-    if (res.status !== 200) { notify(res.notConfigured ? "Kite isn't set up yet — add your Kite API key in Vercel" : cloudError(res)); return; }
+    if (res.status === 200 && res.needLogin) { if (auto) setKiteNeedsLogin(true); else window.location.href = "/api/kite/login"; return; }
+    if (res.status !== 200) { if (!auto) notify(res.notConfigured ? "Kite isn't set up yet — add your Kite API key in Vercel" : cloudError(res)); return; }
+    setKiteNeedsLogin(false);
     const known = new Set(cur.data.fills.filter(f => f.source === "kite").map(f => f.sym));
     // Positions carried in from before your history here would be rebuilt the wrong way round
     const missing = (res.positions || []).filter(p => p.overnight && !known.has(p.sym)).map(p => p.sym);
     const added = applyKiteFills(res.fills || []);
     setKiteLive({ syncedAt: Date.parse(res.syncedAt) || Date.now(), positions: res.positions || [], missing });
-    notify(added ? `Kite synced · ${added} new fill${added !== 1 ? "s" : ""}` : "Kite synced · nothing new");
+    if (!auto || added) notify(added ? `Kite synced · ${added} new fill${added !== 1 ? "s" : ""}` : "Kite synced · nothing new");
   };
   useEffect(() => { syncFns.current = { push, pull, kiteSync, notify }; });
   const deleteTrade = (t) => {
@@ -843,7 +860,9 @@ export default function App() {
             </div>
             <button type="button" className="nav-item" onClick={() => setModal("settings")} title={sync.msg || undefined}>
               <span style={{ position: "relative", display: "flex" }}><Icon name={sync.state === "off" ? "cloudOff" : "cloud"} />{sync.state !== "off" && <span aria-hidden="true" style={{ position: "absolute", right: -2, bottom: -1, width: 8, height: 8, borderRadius: 8, background: syncColor(sync.state), boxShadow: `0 0 0 2px ${C.surface}` }} />}</span>
-              <span style={{ fontSize: 13 }}>{SYNC_LABELS[sync.state]}{sync.state === "ok" && cloud.syncedAt ? ` · ${fmtClock(cloud.syncedAt)}` : ""}</span>
+              <span style={{ fontSize: 13, lineHeight: 1.3 }}>{SYNC_LABELS[sync.state]}{sync.state === "ok" && cloud.syncedAt ? ` · ${fmtClock(cloud.syncedAt)}` : ""}
+                {kiteLive?.syncedAt && <span className="faint" style={{ display: "block", fontSize: 12 }}>{kiteNeedsLogin ? "Kite · login needed" : `Kite synced ${fmtClock(kiteLive.syncedAt)}`}</span>}
+              </span>
             </button>
             <Group label="Show amounts as" style={{ padding: "6px 2px 10px" }}>
               <Segmented label="Show amounts as" options={DISPLAY_MODES} value={hideMode} onChange={setHideMode} />
@@ -897,6 +916,15 @@ export default function App() {
               <div className="row" style={{ gap: 8, marginTop: 10, flexWrap: "wrap" }}>
                 <Btn size="sm" variant="accent" onClick={() => resolveConflict("cloud")}>Use cloud version</Btn>
                 <Btn size="sm" variant="ghost" onClick={() => resolveConflict("device")}>Keep this device's</Btn>
+              </div>
+            </Alert>
+          )}
+          {kiteNeedsLogin && kiteSnooze !== today() && [1, 2, 3, 4, 5].includes(new Date().getDay()) && (
+            <Alert color={C.accent} icon="refresh" style={{ marginBottom: 16 }}>
+              <b>Log in to Zerodha to sync today.</b> One login keeps Kite syncing by itself on all your devices until 6 AM tomorrow.
+              <div className="row" style={{ gap: 8, marginTop: 10, flexWrap: "wrap" }}>
+                <Btn size="sm" variant="primary" onClick={() => { window.location.href = "/api/kite/login"; }}>Log in to Zerodha</Btn>
+                <Btn size="sm" variant="quiet" onClick={() => setKiteSnooze(today())}>Not today</Btn>
               </div>
             </Alert>
           )}
@@ -2349,7 +2377,7 @@ function Import({ kite, openSettings, trades, fills, ignored, onImportFills, onR
         ) : (
           <div className="stack" style={{ gap: 12 }}>
             <Btn variant="primary" icon="refresh" onClick={kite.sync} disabled={kite.busy} style={{ alignSelf: "flex-start" }}>{kite.busy ? "Syncing…" : "Sync Kite now"}</Btn>
-            <p className="nsf-hint">Zerodha makes you log in once a day — the first sync each day takes you to their login page and brings you back. Kite only shares <b>today's</b> trades, so sync every trading day, or upload the tradebook CSV below for days you missed.</p>
+            <p className="nsf-hint">Zerodha makes you log in once a day. After that, the app syncs by itself every time you open it or come back to it — on every device — until 6 AM. Kite only shares <b>today's</b> trades, so sync every trading day, or upload the tradebook CSV below for days you missed.</p>
             {kite.live?.missing?.length > 0 && <Alert><b>{kite.live.missing.join(", ")}</b> {kite.live.missing.length === 1 ? "was" : "were"} opened before your trade history here. Upload a tradebook CSV that covers the entry date so the position is built correctly.</Alert>}
           </div>
         )}
