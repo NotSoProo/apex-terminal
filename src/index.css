@@ -513,3 +513,4 @@ kbd { font-family: var(--font-mono); font-size: 11px; padding: 1px 6px; border-r
 .charge-list { margin: 12px 0 0; display: grid; gap: 6px; font-size: 13px; }
 .charge-list dt { color: var(--text-2); }
 .charge-list dd { margin: 0; font-weight: 600; }
+.ceiling-live { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border); font-size: 13px; color: var(--text-2); }

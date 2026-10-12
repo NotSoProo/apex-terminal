@@ -108,8 +108,14 @@ const fmtAbs = (a, cur) => {
   if (a >= 1e3) return cur + cut(a / 1e3, 1) + "K";
   return cur + (cur === "$" && a < 100 ? a.toFixed(2).replace(/\.00$/, "") : Math.round(a).toString());
 };
-// Prices on screen: whole numbers from 100 up (13,094.88 → 13,095); small prices such as option premiums keep 2 decimals.
-const px = (p) => { const n = +p; if (p === "" || p == null || isNaN(n)) return "—"; return Math.abs(n) >= 100 ? Math.round(n).toLocaleString("en-IN") : String(Math.round(n * 100) / 100); };
+// Prices on screen. Rupee prices: whole numbers from 100 up (13,094.88 → 13,095), smaller ones such as option
+// premiums keep 2 decimals. USD/prop prices keep their precision, since a forex quote lives in its 4th–5th decimal (1.08345).
+const px = (p, usd = false) => {
+  const n = +p;
+  if (p === "" || p == null || isNaN(n)) return "—";
+  if (usd) return n.toLocaleString("en-US", { maximumFractionDigits: 5 });
+  return Math.abs(n) >= 100 ? Math.round(n).toLocaleString("en-IN") : String(Math.round(n * 100) / 100);
+};
 const fmt = (n, cur = "₹") => (n == null || isNaN(n)) ? "—" : (n < 0 ? "−" : "") + fmtAbs(Math.abs(n), cur);
 /**
  * Format an amount for the current display mode.
@@ -895,8 +901,8 @@ export default function App() {
   const go = (p) => { setPage(p); window.scrollTo({ top: 0 }); };
   const [journalPreset, setJournalPreset] = useState(null);
   const onNeed = (item) => {
-    if (item.kind === "grade") { setJournalPreset({ reviewOnly: true, at: Date.now() }); go("trades"); }
-    else if (item.kind === "stops") { setJournalPreset({ noStopOnly: true, at: Date.now() }); go("trades"); }
+    if (item.kind === "grade") { setJournalPreset({ reviewOnly: true, since: item.since, at: Date.now() }); go("trades"); }
+    else if (item.kind === "stops") { setJournalPreset({ noStopOnly: true, since: item.since, at: Date.now() }); go("trades"); }
     else if (item.kind === "close") document.getElementById("open-positions")?.scrollIntoView({ behavior: "smooth", block: "center" });
     else if (item.kind === "weekly") setModal("weekly");
     else if (item.kind === "monthly") setModal("monthly");
@@ -1333,7 +1339,7 @@ function WeeklyReviewModal({ trades, settings, disp, reviews, onSave, onClose, o
 
 
 // ════════════════ DASHBOARD PIECES ════════════════
-function WeeklyCeiling({ trades, settings, disp }) {
+function WeeklyCeiling({ trades, settings, disp, kiteLive }) {
   const pctLimit = +settings.weeklyCeilingPct || 0;
   const cap = personalCapital(settings);
   if (pctLimit <= 0 || cap <= 0) return null;
@@ -1346,8 +1352,23 @@ function WeeklyCeiling({ trades, settings, disp }) {
   const room = limit + pnl; // how much more you can lose this week before the ceiling
   const col = usedPct >= 1 ? C.red : usedPct >= 0.7 ? C.amber : C.green;
   const d = { ...disp, cap };
+  // Open Kite positions at today's last sync: the week as it would stand if they were closed now.
+  // Shown beside the realised figures, never mixed into them.
+  const live = kiteSyncedToday(kiteLive) ? (kiteLive.positions || []) : [];
+  const floating = live.reduce((s, p) => s + (+p.pnl || 0), 0);
+  const ifClosed = pnl + floating, roomIf = limit + ifClosed;
+  const usedIf = limit > 0 ? Math.max(0, -ifClosed) / limit : 0;
+  const colIf = usedIf >= 1 ? C.red : usedIf >= 0.7 ? C.amber : C.green;
+  const showLive = live.length > 0 && Math.abs(floating) >= 1;
+  const worst = Math.max(usedPct, showLive ? usedIf : 0);
+  const liveLine = showLive && (
+    <div className="ceiling-live" role="note">
+      <span>Open positions <span className="tnum" style={{ color: tone(floating) }}>{amt(floating, d, { signed: true })}</span> at {fmtClock(kiteLive.syncedAt)}</span>
+      <span>If closed now: <span className="tnum" style={{ color: colIf, fontWeight: 650 }}>{usedIf >= 1 ? `ceiling hit, over by ${amt(-roomIf, d)}` : `${Math.round(usedIf * 100)}% used · ${amt(roomIf, d)} room`}</span></span>
+    </div>
+  );
   return (
-    <Card title="Weekly loss ceiling" sub="Kite + Offline · resets every Monday" toneColor={usedPct >= 0.7 ? col : undefined}
+    <Card title="Weekly loss ceiling" sub="Kite + Offline · resets every Monday" toneColor={worst >= 0.7 ? (worst >= 1 ? C.red : C.amber) : undefined}
       aside={<Badge color={C.textM}>{pctLimit}% · {amt(limit, d)}</Badge>}>
       {pnl >= 0 ? (
         <div className="g2-fixed">
@@ -1364,6 +1385,7 @@ function WeeklyCeiling({ trades, settings, disp }) {
           <div className="nsf-hint" style={{ marginTop: 8 }}>Lost <span className="tnum">{amt(used, d)}</span> of <span className="tnum">{amt(limit, d)}</span> since Monday.{usedPct >= 1 ? " Stop for the week." : ""}</div>
         </>
       )}
+      {liveLine}
     </Card>
   );
 }
@@ -1393,15 +1415,20 @@ function AnimatedNumber({ value, format }) {
 }
 
 // "Needs you": the few things worth doing next, each one tap away
+// Review nudges cover the current review window (this week + last week). An imported history full of ungraded
+// trades is a backlog for the Trades page, not something that needs you today.
+const reviewWindowStart = () => addDays(weekStart(), -7);
 const needsYouItems = ({ trades, kiteLive, reviews }) => {
   const closed = trades.filter(isClosed);
+  const since = reviewWindowStart();
+  const recent = closed.filter(t => closedDate(t) >= since);
   const items = [];
   const stale = trades.filter(t => staleOf(t, kiteLive)).length;
   if (stale) items.push({ kind: "close", text: `${stale} position${stale !== 1 ? "s" : ""} need${stale === 1 ? "s" : ""} an exit`, action: "Fix", tone: C.amber });
-  const ungraded = closed.filter(t => !t.grade).length;
-  if (ungraded) items.push({ kind: "grade", text: `Grade ${ungraded} trade${ungraded !== 1 ? "s" : ""}`, action: "Review" });
-  const noStop = closed.filter(t => !(+t.stopLoss > 0)).length;
-  if (noStop) items.push({ kind: "stops", text: `${noStop} trade${noStop !== 1 ? "s have" : " has"} no stop`, action: "Add" });
+  const ungraded = recent.filter(t => !t.grade).length;
+  if (ungraded) items.push({ kind: "grade", since, text: `Grade ${ungraded} recent trade${ungraded !== 1 ? "s" : ""}`, action: "Review" });
+  const noStop = recent.filter(t => !(+t.stopLoss > 0)).length;
+  if (noStop) items.push({ kind: "stops", since, text: `${noStop} recent trade${noStop !== 1 ? "s have" : " has"} no stop`, action: "Add" });
   const d = new Date();
   const lastWeek = addDays(weekStart(), -7);
   if (reviews && !reviews["week_" + lastWeek] && !reviews["week_" + weekStart()] && closed.some(t => closedDate(t) >= lastWeek && closedDate(t) < weekStart())) items.push({ kind: "weekly", text: "Last week's review", action: "Start" });
@@ -1464,7 +1491,7 @@ function OpenPositions({ trades, disp, onCloseManual, onSettle, kiteLive, onKite
             <div key={t.id} className="list-row" style={{ flexWrap: "wrap" }}>
               <div style={{ minWidth: 0, flex: "1 1 180px" }}>
                 <div className="row" style={{ gap: 6, flexWrap: "wrap" }}><span className="row-title">{nameOf(t)}</span><Badge color={t.direction === "Long" ? C.green : C.red}>{t.direction}</Badge>{st && <Badge color={C.amber}>{st.label}</Badge>}</div>
-                <div className="row-meta tnum">{platformOf(t)} · {qtyOpen} @ {px(t.entry)} · since {fmtDay(t.date)}{+t.stopLoss > 0 ? ` · SL ${px(t.stopLoss)}` : ""}</div>
+                <div className="row-meta tnum">{platformOf(t)} · {qtyOpen} @ {px(t.entry, isUsd(t))} · since {fmtDay(t.date)}{+t.stopLoss > 0 ? ` · SL ${px(t.stopLoss, isUsd(t))}` : ""}</div>
               </div>
               <div className="row" style={{ gap: 10 }}>
                 <div style={{ textAlign: "right" }}>
@@ -1764,7 +1791,7 @@ function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, settings
         {hasOpen && <OpenPositions trades={trades} disp={disp} onCloseManual={onCloseManual} onSettle={onSettle} kiteLive={kiteLive} onKiteSync={onKiteSync} kiteBusy={kiteBusy} />}
         <div className="stack side-stack" style={{ gap: 16 }}>
           <NeedsYou items={needs} onAction={onNeed} />
-          {hasCeiling && <WeeklyCeiling trades={allTrades} settings={settings} disp={disp} />}
+          {hasCeiling && <WeeklyCeiling trades={allTrades} settings={settings} disp={disp} kiteLive={kiteLive} />}
         </div>
       </div>
 
@@ -2027,6 +2054,7 @@ function Journal({ preset, trades, account, setTrades, reflag, settings, disp, o
   const [reviewOnly, setReviewOnly] = useState(!!preset?.reviewOnly);
   const [noStopOnly, setNoStopOnly] = useState(!!preset?.noStopOnly);
   const [overRiskOnly, setOverRiskOnly] = useState(false);
+  const [since, setSince] = useState(preset?.since || "");
   const [expanded, setExpanded] = useState(null);
   const [limit, setLimit] = useState(PAGE_SIZE);
 
@@ -2049,6 +2077,7 @@ function Journal({ preset, trades, account, setTrades, reflag, settings, disp, o
     if (reviewOnly && t.grade) return false;
     if (overRiskOnly && !overDefault(t)) return false;
     if (noStopOnly && +t.stopLoss > 0) return false;
+    if (since && closedDate(t) < since) return false;
     return true;
   }).sort((a, b) => closedDate(b).localeCompare(closedDate(a)) || (b.entryTime || "").localeCompare(a.entryTime || ""));
 
@@ -2058,8 +2087,8 @@ function Journal({ preset, trades, account, setTrades, reflag, settings, disp, o
   const mistakeCounts = {};
   closedTrades.forEach(t => { if (t.mistakeTag) mistakeCounts[t.mistakeTag] = (mistakeCounts[t.mistakeTag] || 0) + 1; });
   const topMistakes = Object.entries(mistakeCounts).sort((a, b) => b[1] - a[1]).slice(0, 3);
-  const filtersOn = q || filterSetup !== "All" || filterResult !== "All" || filterFlag !== "All" || reviewOnly || overRiskOnly || noStopOnly;
-  const clearFilters = () => { setSearch(""); setFilterSetup("All"); setFilterResult("All"); setFilterFlag("All"); setReviewOnly(false); setOverRiskOnly(false); setNoStopOnly(false); };
+  const filtersOn = q || filterSetup !== "All" || filterResult !== "All" || filterFlag !== "All" || reviewOnly || overRiskOnly || noStopOnly || since;
+  const clearFilters = () => { setSearch(""); setFilterSetup("All"); setFilterResult("All"); setFilterFlag("All"); setReviewOnly(false); setOverRiskOnly(false); setNoStopOnly(false); setSince(""); };
   const listNet = list.reduce((s, t) => s + netInr(t), 0);
 
   if (closedTrades.length === 0) {
@@ -2103,6 +2132,7 @@ function Journal({ preset, trades, account, setTrades, reflag, settings, disp, o
           <Chip on={reviewOnly} onClick={() => setReviewOnly(!reviewOnly)}>Needs review <span className="count">{needsReviewCount}</span></Chip>
           <Chip on={noStopOnly} onClick={() => setNoStopOnly(!noStopOnly)}>No stop <span className="count">{closedTrades.filter(t => !(+t.stopLoss > 0)).length}</span></Chip>
           <Chip on={overRiskOnly} color={C.amber} onClick={() => setOverRiskOnly(!overRiskOnly)}>Over risk <span className="count">{overRiskCount}</span></Chip>
+          {since && <Chip on aria-label={`Remove filter: closed since ${fmtDay(since)}`} onClick={() => setSince("")}>Since {fmtDay(since)} <Icon name="x" size={12} /></Chip>}
           {filtersOn && <Btn size="sm" variant="quiet" icon="x" onClick={clearFilters}>Clear</Btn>}
         </div>
         <div className="faint" style={{ fontSize: 13 }} aria-live="polite">{list.length} trade{list.length !== 1 ? "s" : ""} · <span className="tnum" style={{ color: tone(listNet) }}>{amt(listNet, disp, { signed: true })}</span></div>
@@ -2161,7 +2191,7 @@ function TradeRow({ t, open, onToggle, update, updateAndReflag, reflagNow, setti
               {scaled && <Badge color={C.blue}>Scaled</Badge>}
             </div>
             <div className="row-meta tnum" style={{ marginTop: 4 }}>
-              {platformOf(t)} · {t.qty} @ {px(t.entry)}{t.exitPrice ? ` → ${px(t.exitPrice)}` : ""}{t.entryTime && t.entryTime !== "00:00" ? ` · ${t.entryTime}` : ""}{held ? ` · ${held}d held` : ""}
+              {platformOf(t)} · {t.qty} @ {px(t.entry, isUsd(t))}{t.exitPrice ? ` → ${px(t.exitPrice, isUsd(t))}` : ""}{t.entryTime && t.entryTime !== "00:00" ? ` · ${t.entryTime}` : ""}{held ? ` · ${held}d held` : ""}
             </div>
           </div>
           <div style={{ textAlign: "right", flexShrink: 0 }}>
@@ -2272,8 +2302,8 @@ function TradeRow({ t, open, onToggle, update, updateAndReflag, reflagNow, setti
           <h3 className="sub-head">Details</h3>
           <div className="g4" style={{ gap: 8 }}>
             {[
-              ["Entry", px(t.entry), `${fmtDay(t.date, { day: "numeric", month: "short", year: "numeric" })}${t.entryTime && t.entryTime !== "00:00" ? " · " + t.entryTime : ""}`],
-              ["Exit", px(t.exitPrice), fmtDay(t.exitDate, { day: "numeric", month: "short", year: "numeric" })],
+              ["Entry", px(t.entry, isUsd(t)), `${fmtDay(t.date, { day: "numeric", month: "short", year: "numeric" })}${t.entryTime && t.entryTime !== "00:00" ? " · " + t.entryTime : ""}`],
+              ["Exit", px(t.exitPrice, isUsd(t)), fmtDay(t.exitDate, { day: "numeric", month: "short", year: "numeric" })],
               ["Quantity", `${t.qty || "—"}`, +t.multiplier > 1 ? `× ${t.multiplier} per point` : null],
               ["Net P&L", amt(net, disp, { signed: true }), `Gross ${amt(grossInr(t), disp, { signed: true })} · charges ${amt(chargesInr(t), disp)}`],
             ].map(([k, v, sub]) => <div key={k} className="inset"><Stat size="sm" label={k} value={v} sub={sub} color={k === "Net P&L" ? tone(net) : undefined} /></div>)}
@@ -2304,7 +2334,7 @@ function ScaledLadder({ t, update }) {
   const scaledIn = eLegs.length > 1;
   const trailed = !!t.pyramidTrailed;
   const allGood = sFlags.filter(f => !(t.dismissedFlags || []).includes(f)).length === 0;
-  const fmtP = px;
+  const fmtP = (p) => px(p, isUsd(t));
   return (
     <>
       <h3 className="sub-head">Scaled position · {eLegs.length} in / {xLegs.length} out</h3>
@@ -3234,10 +3264,10 @@ function Calculator({ settings, trades, disp, isMobile, recommendedRisk, onLogTr
 
       {ready && (
         <div className="g2-fixed" style={{ gap: 8 }}>
-          <div className="inset"><Stat size="sm" label="Target profit" value={calcTarget > 0 ? m$(actualRisk * effectiveRR, { signed: true }) : "—"} color={C.green} sub={calcTarget > 0 ? `@ ${px(calcTarget)} · ${effectiveRR.toFixed(1)}R` : null} /></div>
+          <div className="inset"><Stat size="sm" label="Target profit" value={calcTarget > 0 ? m$(actualRisk * effectiveRR, { signed: true }) : "—"} color={C.green} sub={calcTarget > 0 ? `@ ${px(calcTarget, isProp)} · ${effectiveRR.toFixed(1)}R` : null} /></div>
           <div className="inset"><Stat size="sm" label={isProp ? "Notional" : "Capital needed"} value={m$(capitalReq)} sub={leverage ? `${leverage.toFixed(1)}× leverage` : isProp ? "prop leverage applies" : "add margin per lot for leverage"} /></div>
-          <div className="inset"><Stat size="sm" label="1R level" value={oneR > 0 ? px(oneR) : "—"} color={C.green} sub="Move stop to breakeven here" /></div>
-          <div className="inset"><Stat size="sm" label="60% partial" value={partial > 0 ? px(partial) : "—"} color={C.amber} sub="First scale-out level" /></div>
+          <div className="inset"><Stat size="sm" label="1R level" value={oneR > 0 ? px(oneR, isProp) : "—"} color={C.green} sub="Move stop to breakeven here" /></div>
+          <div className="inset"><Stat size="sm" label="60% partial" value={partial > 0 ? px(partial, isProp) : "—"} color={C.amber} sub="First scale-out level" /></div>
         </div>
       )}
 
