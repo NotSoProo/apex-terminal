@@ -462,9 +462,9 @@ const usePersisted = (key, initial) => {
 // ════════════════ CLOUD SYNC ════════════════
 // Talks to /api/data (Vercel function → private Blob store). Every device keeps a full local copy;
 // the cloud copy has a version id so two devices can't silently overwrite each other.
-const cloudCall = async (method, passcode, body) => {
+const cloudCall = async (method, passcode, body, path = "/api/data") => {
   try {
-    const r = await fetch("/api/data", { method, cache: "no-store", headers: { "content-type": "application/json", "x-nsf-passcode": passcode }, body: body ? JSON.stringify(body) : undefined });
+    const r = await fetch(path, { method, cache: "no-store", headers: { "content-type": "application/json", "x-nsf-passcode": passcode }, body: body ? JSON.stringify(body) : undefined });
     let j = {};
     try { j = await r.json(); } catch { /* not JSON (e.g. local preview without the API) */ }
     return { ...j, status: r.status };
@@ -527,6 +527,8 @@ export default function App() {
   const [quickAdd, setQuickAdd] = useState(() => window.location.hash === "#add" ? { prefill: null } : null);
   const [toast, setToast] = useState(null);
   const toastTimer = useRef(null);
+  const [kiteLive, setKiteLive] = usePersisted("nsf_kite_live", null); // { syncedAt, positions, missing } — last Kite snapshot
+  const [kiteBusy, setKiteBusy] = useState(false);
   const [cloud, setCloud] = usePersisted("nsf_cloud", { enabled: false, passcode: "", version: null, syncedAt: null });
   const [sync, setSync] = useState(() => ({ state: store.get("nsf_cloud", {})?.enabled ? "idle" : "off" }));
   const [conflict, setConflict] = useState(null); // { data, version, updatedAt } from the cloud
@@ -547,7 +549,7 @@ export default function App() {
   useEffect(() => () => clearTimeout(toastTimer.current), []);
 
   // ── Cloud sync ──
-  useEffect(() => { latest.current = { data: { trades, fills, ignored, settings, reviews }, cloud }; });
+  useEffect(() => { latest.current = { data: { trades, fills, ignored, settings, reviews, kiteLive }, cloud }; });
   const applyRemote = (data, version) => {
     skipPush.current = true;
     setTrades(Array.isArray(data?.trades) ? data.trades : []);
@@ -555,6 +557,7 @@ export default function App() {
     setIgnored(Array.isArray(data?.ignored) ? data.ignored : []);
     if (data?.settings) setSettings({ ...DEFAULT_SETTINGS, ...data.settings });
     setReviews(data?.reviews || {});
+    if (data && "kiteLive" in data) setKiteLive(data.kiteLive || null);
     store.set("nsf_cloud_pending", false);
     setCloud(c => ({ ...c, version, syncedAt: Date.now() }));
     setConflict(null);
@@ -592,11 +595,10 @@ export default function App() {
     if (pending) { setConflict(res); setSync({ state: "conflict" }); } // both sides changed
     else applyRemote(res.data, res.version);                          // another device changed it
   };
-  useEffect(() => { syncFns.current = { push, pull }; });
   // Local edit → mark pending and push shortly after typing stops
   const seenData = useRef(null);
   useEffect(() => {
-    const now = [trades, fills, ignored, settings, reviews];
+    const now = [trades, fills, ignored, settings, reviews, kiteLive];
     const prev = seenData.current;
     seenData.current = now;
     if (!prev || now.every((x, i) => x === prev[i])) return; // first run / StrictMode re-run
@@ -605,10 +607,18 @@ export default function App() {
     store.set("nsf_cloud_pending", true);
     const t = setTimeout(() => syncFns.current.push(), 1200);
     return () => clearTimeout(t);
-  }, [trades, fills, ignored, settings, reviews]);
+  }, [trades, fills, ignored, settings, reviews, kiteLive]);
   // Pull on open, when the app comes back to the foreground, and when the connection returns
   useEffect(() => {
-    const t = setTimeout(() => syncFns.current.pull(), 50);
+    const t = setTimeout(async () => {
+      const h = window.location.hash;
+      if (!h.startsWith("#kite")) { syncFns.current.pull(); return; }
+      try { history.replaceState(null, "", window.location.pathname + window.location.search); } catch { /* ignore */ }
+      await syncFns.current.pull();
+      await new Promise(r => setTimeout(r, 150)); // let the pulled data render before merging Kite fills
+      if (h === "#kite=ok") syncFns.current.kiteSync();
+      else syncFns.current.notify(decodeURIComponent(h.split("error:")[1] || "Zerodha login failed"));
+    }, 50);
     const onVis = () => { if (document.visibilityState === "visible") syncFns.current.pull(); };
     const onOnline = () => syncFns.current.pull();
     document.addEventListener("visibilitychange", onVis);
@@ -622,7 +632,7 @@ export default function App() {
       const res = await cloudCall("GET", passcode);
       if (res.status !== 200) return { ok: false, error: cloudError(res) };
       if (!res.data || !res.version) {
-        const up = await cloudCall("PUT", passcode, { data: { trades, fills, ignored, settings, reviews }, baseVersion: null, force: true, device: deviceName() });
+        const up = await cloudCall("PUT", passcode, { data: { trades, fills, ignored, settings, reviews, kiteLive }, baseVersion: null, force: true, device: deviceName() });
         if (up.status !== 200) return { ok: false, error: cloudError(up) };
         store.set("nsf_cloud_pending", false);
         setCloud({ enabled: true, passcode, version: up.version, syncedAt: Date.now() });
@@ -642,7 +652,7 @@ export default function App() {
         applyRemote(choice.data, choice.version);
         return { ok: true, msg: `Loaded ${choice.cloudCount} trades from the cloud.` };
       }
-      const up = await cloudCall("PUT", choice.passcode, { data: { trades, fills, ignored, settings, reviews }, baseVersion: choice.version, force: true, device: deviceName() });
+      const up = await cloudCall("PUT", choice.passcode, { data: { trades, fills, ignored, settings, reviews, kiteLive }, baseVersion: choice.version, force: true, device: deviceName() });
       if (up.status !== 200) return { ok: false, error: cloudError(up) };
       store.set("nsf_cloud_pending", false);
       setCloud({ enabled: true, passcode: choice.passcode, version: up.version, syncedAt: Date.now() });
@@ -691,6 +701,7 @@ export default function App() {
   const saveTrades = (next) => setTrades(next);
   const reflag = (next) => setTrades(reflagAll(next, settings));
   const applyKiteFills = (newFills) => {
+    const { fills, trades, ignored } = latest.current?.data || { fills: [], trades: [], ignored: [] };
     const map = new Map(fills.map(f => [f.key, f]));
     let added = 0;
     newFills.forEach(f => { if (!map.has(f.key)) { map.set(f.key, f); added++; } });
@@ -699,6 +710,23 @@ export default function App() {
     setTrades(rebuildKite(trades, all, ignored, settings));
     return added;
   };
+  // ── Kite daily sync (today's fills + open positions, via /api/kite/sync) ──
+  const kiteSync = async () => {
+    const cur = latest.current;
+    if (!cur?.cloud.enabled) { notify("Turn on cloud sync first — Kite sync uses the same passcode"); setModal("settings"); return; }
+    setKiteBusy(true);
+    const res = await cloudCall("GET", cur.cloud.passcode, null, "/api/kite/sync");
+    setKiteBusy(false);
+    if (res.status === 200 && res.needLogin) { window.location.href = "/api/kite/login"; return; }
+    if (res.status !== 200) { notify(res.notConfigured ? "Kite isn't set up yet — add your Kite API key in Vercel" : cloudError(res)); return; }
+    const known = new Set(cur.data.fills.filter(f => f.source === "kite").map(f => f.sym));
+    // Positions carried in from before your history here would be rebuilt the wrong way round
+    const missing = (res.positions || []).filter(p => p.overnight && !known.has(p.sym)).map(p => p.sym);
+    const added = applyKiteFills(res.fills || []);
+    setKiteLive({ syncedAt: Date.parse(res.syncedAt) || Date.now(), positions: res.positions || [], missing });
+    notify(added ? `Kite synced · ${added} new fill${added !== 1 ? "s" : ""}` : "Kite synced · nothing new");
+  };
+  useEffect(() => { syncFns.current = { push, pull, kiteSync, notify }; });
   const deleteTrade = (t) => {
     const prevTrades = trades, prevIgnored = ignored;
     if (t.source === "kite_import" && t.fillKeys?.length) setIgnored([...new Set([...ignored, ...t.fillKeys])]); // stays deleted on re-import
@@ -715,7 +743,7 @@ export default function App() {
     notify(`${nameOf(t)} closed`);
   };
   const exportData = () => {
-    const data = { trades, fills, ignored, settings, reviews, exportedAt: new Date().toISOString(), version: 31 };
+    const data = { trades, fills, ignored, settings, reviews, kiteLive, exportedAt: new Date().toISOString(), version: 31 };
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a"); a.href = url; a.download = `nsf-backup-${today()}.json`; a.click();
@@ -873,9 +901,9 @@ export default function App() {
             </Alert>
           )}
           {(page === "dashboard" || page === "trades") && <AccountBar account={account} setAccount={setAccount} />}
-          {page === "dashboard" && <Dashboard trades={viewTrades} allTrades={trades} settings={settings} setSettings={setSettings} disp={disp} account={account} onCloseManual={closeManualTrade} go={go} onAdd={() => setQuickAdd({ prefill: null })} />}
+          {page === "dashboard" && <Dashboard kiteLive={account === "All" || account === "Kite" ? kiteLive : null} onKiteSync={cloud.enabled ? kiteSync : null} kiteBusy={kiteBusy} trades={viewTrades} allTrades={trades} settings={settings} setSettings={setSettings} disp={disp} account={account} onCloseManual={closeManualTrade} go={go} onAdd={() => setQuickAdd({ prefill: null })} />}
           {page === "trades" && <Journal trades={trades} account={account} setTrades={saveTrades} reflag={reflag} settings={settings} disp={disp} onDelete={deleteTrade} onAdd={() => setQuickAdd({ prefill: null })} go={go} />}
-          {page === "import" && <Import trades={trades} fills={fills} ignored={ignored} onImportFills={applyKiteFills} onReflag={() => { reflag(trades); notify("Behaviour flags re-analysed"); }} onRestore={restoreDeletedKite} onClearKite={clearKite} onClearAll={clearAll} onExport={exportData} onImportBackup={importData} notify={notify} />}
+          {page === "import" && <Import kite={{ live: kiteLive, busy: kiteBusy, sync: kiteSync, cloudOn: cloud.enabled }} openSettings={() => setModal("settings")} trades={trades} fills={fills} ignored={ignored} onImportFills={applyKiteFills} onReflag={() => { reflag(trades); notify("Behaviour flags re-analysed"); }} onRestore={restoreDeletedKite} onClearKite={clearKite} onClearAll={clearAll} onExport={exportData} onImportBackup={importData} notify={notify} />}
           {page === "calculator" && <Calculator settings={settings} trades={trades} disp={disp} isMobile={isMobile} recommendedRisk={shell.recommendedRisk} onLogTrade={(pf) => setQuickAdd({ prefill: pf })} />}
         </main>
       </div>
@@ -1232,20 +1260,26 @@ function WeeklyCeiling({ trades, settings, disp }) {
 }
 
 // Read-only snapshot. Floating P&L never enters your stats until the trade closes.
-function OpenPositions({ trades, disp, onCloseManual }) {
+function OpenPositions({ trades, disp, onCloseManual, kiteLive, onKiteSync, kiteBusy }) {
   const open = trades.filter(t => t.status === "Open" && !t.isPaper);
   const [closing, setClosing] = useState(null);
   const [exitPx, setExitPx] = useState("");
   const [exitDt, setExitDt] = useState(today());
-  const [now] = useState(() => Date.now());
-  if (open.length === 0) return null;
-  const ago = (iso) => { if (!iso) return ""; const m = Math.floor((now - new Date(iso)) / 60000); return m < 60 ? `${m}m ago` : m < 1440 ? `${Math.floor(m / 60)}h ago` : `${Math.floor(m / 1440)}d ago`; };
+  const live = kiteLive?.positions || [];
+  const liveBySym = new Map(live.map(p => [p.sym, p]));
+  const matched = new Set(open.filter(t => platformOf(t) === "Kite" && liveBySym.has(t.stockName)).map(t => t.stockName));
+  const extra = live.filter(p => !matched.has(p.sym));
+  const count = open.length + extra.length;
+  if (count === 0) return null;
+  const syncedLabel = kiteLive?.syncedAt ? `Kite ${fmtDay(new Date(kiteLive.syncedAt).toISOString().slice(0, 10))} ${fmtClock(kiteLive.syncedAt)}` : null;
   return (
-    <Card title={`Open positions · ${open.length}`} sub="Floating P&L isn't counted in your stats until the trade closes." toneColor={C.accent}>
+    <Card title={`Open positions · ${count}`} sub="Floating P&L isn't counted in your stats until the trade closes." toneColor={C.accent}
+      aside={onKiteSync && <Btn size="sm" variant="ghost" icon="refresh" onClick={onKiteSync} disabled={kiteBusy}>{kiteBusy ? "Syncing…" : "Sync Kite"}</Btn>}>
       <div>
         {open.map(t => {
           const qtyOpen = t.openQty || +t.qty || 0;
-          const fl = t.floatingPnl != null ? t.floatingPnl * fxOf(t) : null;
+          const lp = platformOf(t) === "Kite" ? liveBySym.get(t.stockName) : null;
+          const fl = lp ? lp.pnl : t.floatingPnl != null ? t.floatingPnl * fxOf(t) : null;
           return (
             <div key={t.id} className="list-row" style={{ flexWrap: "wrap" }}>
               <div style={{ minWidth: 0, flex: "1 1 180px" }}>
@@ -1255,7 +1289,7 @@ function OpenPositions({ trades, disp, onCloseManual }) {
               <div className="row" style={{ gap: 10 }}>
                 <div style={{ textAlign: "right" }}>
                   <div className="tnum" style={{ fontSize: 14, fontWeight: 650, color: fl == null ? C.textD : tone(fl) }}>{fl == null ? "—" : amt(fl, disp, { signed: true })}</div>
-                  <div className="row-meta">{t.syncedAt ? `synced ${ago(t.syncedAt)}` : t.source === "manual" ? "manual" : "from import"}</div>
+                  <div className="row-meta">{lp ? `LTP ${lp.last} · ${syncedLabel}` : t.source === "manual" ? "manual" : "from import"}</div>
                 </div>
                 {t.source === "manual" && closing !== t.id && <Btn size="sm" variant="ghost" onClick={() => { setClosing(t.id); setExitPx(""); setExitDt(today()); }}>Close</Btn>}
               </div>
@@ -1273,6 +1307,18 @@ function OpenPositions({ trades, disp, onCloseManual }) {
             </div>
           );
         })}
+        {extra.map(p => (
+          <div key={"k-" + p.sym} className="list-row">
+            <div style={{ minWidth: 0 }}>
+              <div className="row" style={{ gap: 8 }}><span className="row-title">{p.sym}</span><Badge color={p.qty > 0 ? C.green : C.red}>{p.qty > 0 ? "Long" : "Short"}</Badge></div>
+              <div className="row-meta tnum">Kite · {Math.abs(p.qty)} @ {p.avg} · {p.product} · not in your trade history yet</div>
+            </div>
+            <div style={{ textAlign: "right" }}>
+              <div className="tnum" style={{ fontSize: 14, fontWeight: 650, color: tone(p.pnl) }}>{amt(p.pnl, disp, { signed: true })}</div>
+              <div className="row-meta">LTP {p.last} · {syncedLabel}</div>
+            </div>
+          </div>
+        ))}
       </div>
     </Card>
   );
@@ -1282,7 +1328,7 @@ const PERIODS = [["today", "Today"], ["week", "Week"], ["month", "Month"], ["3m"
 const PERIOD_NAMES = { today: "today", week: "this week", month: "this month", "3m": "last 3 months", ytd: "this year", all: "all time" };
 const periodStartOf = (p) => ({ today: today(), week: weekStart(), month: monthStart(), "3m": addDays(today(), -90), ytd: today().slice(0, 4) + "-01-01", all: "0000" })[p] || monthStart();
 
-function Dashboard({ trades, allTrades, settings, setSettings, disp, account, onCloseManual, go, onAdd }) {
+function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, settings, setSettings, disp, account, onCloseManual, go, onAdd }) {
   const [period, setPeriod] = usePersisted("nsf_period", "month");
   const [tab, setTab] = usePersisted("nsf_dash_tab", "overview");
   const [breakdownTab, setBreakdownTab] = useState("instrument");
@@ -1428,7 +1474,7 @@ function Dashboard({ trades, allTrades, settings, setSettings, disp, account, on
   const money = (n, o) => amt(n, disp, o);
   const pfText = profitFactor == null ? "—" : profitFactor === Infinity ? "∞" : profitFactor.toFixed(2);
   const ceiling = account === "All" || !PROP_PLATFORMS.includes(account);
-  const hasOpen = trades.some(t => t.status === "Open" && !t.isPaper);
+  const hasOpen = trades.some(t => t.status === "Open" && !t.isPaper) || !!kiteLive?.positions?.length;
   const hasCeiling = ceiling && +settings.weeklyCeilingPct > 0 && personalCapital(settings) > 0;
 
   return (
@@ -1451,7 +1497,7 @@ function Dashboard({ trades, allTrades, settings, setSettings, disp, account, on
 
       {(hasOpen || hasCeiling) && (
         <div className="g2">
-          <div className={hasCeiling ? undefined : "span-all"} style={{ display: hasOpen ? undefined : "none" }}><OpenPositions trades={trades} disp={disp} onCloseManual={onCloseManual} /></div>
+          <div className={hasCeiling ? undefined : "span-all"} style={{ display: hasOpen ? undefined : "none" }}><OpenPositions trades={trades} disp={disp} onCloseManual={onCloseManual} kiteLive={kiteLive} onKiteSync={onKiteSync} kiteBusy={kiteBusy} /></div>
           {hasCeiling && <div className={hasOpen ? undefined : "span-all"}><WeeklyCeiling trades={allTrades} settings={settings} disp={disp} /></div>}
         </div>
       )}
@@ -2248,7 +2294,7 @@ const reflagAll = (trades, settings) => {
 };
 
 // ════════════════ IMPORT ════════════════
-function Import({ trades, fills, ignored, onImportFills, onReflag, onRestore, onClearKite, onClearAll, onExport, onImportBackup, notify }) {
+function Import({ kite, openSettings, trades, fills, ignored, onImportFills, onReflag, onRestore, onClearKite, onClearAll, onExport, onImportBackup, notify }) {
   const [status, setStatus] = useState(null); // { tone: "ok"|"warn"|"err", text }
   const [pending, setPending] = useState(null); // { fills, newCount, preview, fileName }
   const [drag, setDrag] = useState(false);
@@ -2296,6 +2342,19 @@ function Import({ trades, fills, ignored, onImportFills, onReflag, onRestore, on
 
   return (
     <div className="stack" style={{ gap: 16 }}>
+      <Card title="Kite daily sync" sub="Pulls today's trades and your open positions straight from Zerodha."
+        aside={kite.live?.syncedAt ? <Badge color={C.green}>{fmtDay(new Date(kite.live.syncedAt).toISOString().slice(0, 10))} · {fmtClock(kite.live.syncedAt)}</Badge> : <Badge>Not synced yet</Badge>}>
+        {!kite.cloudOn ? (
+          <Alert color={C.blue} icon="cloud">Kite sync uses your cloud-sync passcode. <button type="button" onClick={openSettings} style={{ background: "none", border: 0, padding: 0, color: C.accent, textDecoration: "underline", font: "inherit", cursor: "pointer" }}>Turn on cloud sync</button> first.</Alert>
+        ) : (
+          <div className="stack" style={{ gap: 12 }}>
+            <Btn variant="primary" icon="refresh" onClick={kite.sync} disabled={kite.busy} style={{ alignSelf: "flex-start" }}>{kite.busy ? "Syncing…" : "Sync Kite now"}</Btn>
+            <p className="nsf-hint">Zerodha makes you log in once a day — the first sync each day takes you to their login page and brings you back. Kite only shares <b>today's</b> trades, so sync every trading day, or upload the tradebook CSV below for days you missed.</p>
+            {kite.live?.missing?.length > 0 && <Alert><b>{kite.live.missing.join(", ")}</b> {kite.live.missing.length === 1 ? "was" : "were"} opened before your trade history here. Upload a tradebook CSV that covers the entry date so the position is built correctly.</Alert>}
+          </div>
+        )}
+      </Card>
+
       <Card title="Kite tradebook" sub="Upload as often as you like — fills already in the app are skipped, so overlapping date ranges are fine.">
         <ol style={{ margin: "0 0 16px", paddingLeft: 20, color: C.textM, fontSize: 14, lineHeight: 1.8 }}>
           <li>Open Zerodha Console → Reports → Tradebook</li>
@@ -2355,7 +2414,6 @@ function Import({ trades, fills, ignored, onImportFills, onReflag, onRestore, on
 
       <Card title="Coming next" sub="Being built in the next phases.">
         <div>
-          <div className="list-row"><div className="row" style={{ gap: 10 }}><Icon name="refresh" /><div><div style={{ fontSize: 14, fontWeight: 600 }}>Daily Kite sync</div><div className="row-meta">One tap pulls today's fills and open positions</div></div></div><Badge>Phase 3</Badge></div>
           <div className="list-row"><div className="row" style={{ gap: 10 }}><Icon name="file" /><div><div style={{ fontSize: 14, fontWeight: 600 }}>MT5 / prop history import</div><div className="row-meta">FundingPips and FundedNext — waiting on a sample file</div></div></div><Badge>Phase 4</Badge></div>
         </div>
       </Card>
