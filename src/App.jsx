@@ -99,18 +99,29 @@ const daysBetween = (a, b) => Math.round((parseDay(b) - parseDay(a)) / 864e5);
 
 // ════════════════ MONEY ════════════════
 const USD_INR = 100; // prop P&L converts at a fixed ₹100 per $
+// Compact Indian amounts (₹10.49L, ₹1.28Cr, ₹37.2K). Digits are cut, not rounded up, so a number
+// never reads higher than it is: ₹11,99,819 shows as ₹11.99L, the same as Kite.
+const cut = (x, d) => { const f = 10 ** d; return (Math.floor(x * f + 1e-6) / f).toFixed(d); };
 const fmtAbs = (a, cur) => {
-  if (a >= 1e7) return cur + (a / 1e7).toFixed(2) + "Cr";
-  if (a >= 1e5) return cur + (a / 1e5).toFixed(2) + "L";
-  if (a >= 1e3) return cur + (a / 1e3).toFixed(1) + "K";
+  if (a >= 1e7) return cur + cut(a / 1e7, 2) + "Cr";
+  if (a >= 1e5) return cur + cut(a / 1e5, 2) + "L";
+  if (a >= 1e3) return cur + cut(a / 1e3, 1) + "K";
   return cur + (cur === "$" && a < 100 ? a.toFixed(2).replace(/\.00$/, "") : Math.round(a).toString());
+};
+// Prices on screen. Rupee prices: whole numbers from 100 up (13,094.88 → 13,095), smaller ones such as option
+// premiums keep 2 decimals. USD/prop prices keep their precision, since a forex quote lives in its 4th–5th decimal (1.08345).
+const px = (p, usd = false) => {
+  const n = +p;
+  if (p === "" || p == null || isNaN(n)) return "—";
+  if (usd) return n.toLocaleString("en-US", { maximumFractionDigits: 5 });
+  return Math.abs(n) >= 100 ? Math.round(n).toLocaleString("en-IN") : String(Math.round(n * 100) / 100);
 };
 const fmt = (n, cur = "₹") => (n == null || isNaN(n)) ? "—" : (n < 0 ? "−" : "") + fmtAbs(Math.abs(n), cur);
 /**
  * Format an amount for the current display mode.
  *  disp: { mode: "numbers" | "R" | "pct" | "hidden", cap (₹), avgRisk (₹) }
  *  o.cur  "₹" | "$"   — $ amounts convert at USD_INR for % and R
- *  o.full  show every digit (₹1,23,456) instead of ₹1.23L
+ *  o.full  show every digit (₹1,23,456) instead of ₹1.23L — not used on screen any more
  *  o.signed  prefix + on gains
  */
 const amt = (n, disp, o = {}) => {
@@ -514,13 +525,48 @@ const rebuildKite = (trades, fills, ignored, settings) => {
   return reflagAll(mergeKitePositions(base, buildKitePositions(fills.filter(f => f.source === "kite" && !skip.has(f.key)))), settings);
 };
 
+// Kite's tradebook CSV names F&O fills NSE/BSE + segment FO; the Kite API names the same fills NFO/BFO.
+// Both now become NFO/BFO, so a fill that arrives both ways (daily sync, then a CSV upload) is counted once.
+// Older data is renamed in place (and any fill already counted twice is dropped) whenever it's loaded.
+const KITE_FO_EXCH = { NSE: "NFO", BSE: "BFO" };
+const kiteExchange = (exchange, segment, sym) => {
+  const e = String(exchange || "").toUpperCase();
+  if (!KITE_FO_EXCH[e]) return e;
+  const fo = segment ? /^(FO|NFO|BFO)$/i.test(segment) : /(FUT|\d(CE|PE))$/i.test(sym || "");
+  return fo ? KITE_FO_EXCH[e] : e;
+};
+const normalizeKiteData = (data, settings) => {
+  const fills = Array.isArray(data.fills) ? data.fills : [], ignored = Array.isArray(data.ignored) ? data.ignored : [];
+  const trades = Array.isArray(data.trades) ? data.trades : [];
+  const ren = {}, seen = new Map();
+  let touched = false;
+  for (const f of fills) {
+    let g = f;
+    if (f && f.source === "kite") {
+      const ex = kiteExchange(f.exchange, f.segment, f.sym);
+      if (ex !== String(f.exchange || "").toUpperCase()) {
+        const key = /^kite:[^:]*:/.test(f.key) ? f.key.replace(/^kite:[^:]*:/, `kite:${ex}:`) : f.key;
+        if (key !== f.key) ren[f.key] = key;
+        g = { ...f, key, exchange: ex }; touched = true;
+      }
+    }
+    if (g && !seen.has(g.key)) seen.set(g.key, g); else touched = true;
+  }
+  if (!touched) return { trades, fills, ignored };
+  const rk = (k) => ren[k] || k;
+  const nFills = [...seen.values()], nIgnored = [...new Set(ignored.map(rk))];
+  const renamed = trades.map(t => t.fillKeys ? { ...t, fillKeys: [...new Set(t.fillKeys.map(rk))], tradeId: rk(t.tradeId) } : t);
+  return { fills: nFills, ignored: nIgnored, trades: rebuildKite(renamed, nFills, nIgnored, settings) };
+};
+
 const loadInitial = () => {
   const settings = { ...DEFAULT_SETTINGS, ...store.get("nsf_settings", {}) };
-  const fills = store.get("nsf_fills", []);
-  const ignored = store.get("nsf_ignored", []);
+  let fills = store.get("nsf_fills", []);
+  let ignored = store.get("nsf_ignored", []);
   let trades = store.get("nsf_trades", []);
   if (!Array.isArray(trades)) trades = [];
   if (store.get("nsf_engine", 1) < ENGINE_VERSION && fills.some(f => f.source === "kite")) trades = rebuildKite(trades, fills, ignored, settings);
+  ({ trades, fills, ignored } = normalizeKiteData({ trades, fills, ignored }, settings));
   const reviews = store.get("nsf_reviews", {});
   // Gentle review nudges: 1st of the month → monthly; Sunday → weekly (each once)
   let modal = null;
@@ -577,10 +623,12 @@ export default function App() {
   useEffect(() => { latest.current = { data: { trades, fills, ignored, settings, reviews, kiteLive }, cloud }; });
   const applyRemote = (data, version) => {
     skipPush.current = true;
-    setTrades(Array.isArray(data?.trades) ? data.trades : []);
-    setFills(Array.isArray(data?.fills) ? data.fills : []);
-    setIgnored(Array.isArray(data?.ignored) ? data.ignored : []);
-    if (data?.settings) setSettings({ ...DEFAULT_SETTINGS, ...data.settings });
+    const nextSettings = data?.settings ? { ...DEFAULT_SETTINGS, ...data.settings } : settings;
+    const norm = normalizeKiteData(data || {}, nextSettings);
+    setTrades(norm.trades);
+    setFills(norm.fills);
+    setIgnored(norm.ignored);
+    if (data?.settings) setSettings(nextSettings);
     setReviews(data?.reviews || {});
     if (data && "kiteLive" in data) setKiteLive(data.kiteLive || null);
     store.set("nsf_cloud_pending", false);
@@ -801,9 +849,8 @@ export default function App() {
       try {
         const data = JSON.parse(ev.target.result);
         if (!data || typeof data !== "object" || (!data.trades && !data.settings)) throw new Error("not a backup");
-        if (Array.isArray(data.trades)) setTrades(data.trades);
-        if (Array.isArray(data.fills)) setFills(data.fills);
-        if (Array.isArray(data.ignored)) setIgnored(data.ignored);
+        const norm = normalizeKiteData({ trades: data.trades ?? trades, fills: data.fills ?? fills, ignored: data.ignored ?? ignored }, settings);
+        if (Array.isArray(data.trades) || Array.isArray(data.fills)) { setTrades(norm.trades); setFills(norm.fills); setIgnored(norm.ignored); }
         if (data.settings) setSettings({ ...DEFAULT_SETTINGS, ...data.settings });
         if (data.reviews) setReviews(data.reviews);
         done?.(true);
@@ -854,8 +901,8 @@ export default function App() {
   const go = (p) => { setPage(p); window.scrollTo({ top: 0 }); };
   const [journalPreset, setJournalPreset] = useState(null);
   const onNeed = (item) => {
-    if (item.kind === "grade") { setJournalPreset({ reviewOnly: true, at: Date.now() }); go("trades"); }
-    else if (item.kind === "stops") { setJournalPreset({ noStopOnly: true, at: Date.now() }); go("trades"); }
+    if (item.kind === "grade") { setJournalPreset({ reviewOnly: true, since: item.since, at: Date.now() }); go("trades"); }
+    else if (item.kind === "stops") { setJournalPreset({ noStopOnly: true, since: item.since, at: Date.now() }); go("trades"); }
     else if (item.kind === "close") document.getElementById("open-positions")?.scrollIntoView({ behavior: "smooth", block: "center" });
     else if (item.kind === "weekly") setModal("weekly");
     else if (item.kind === "monthly") setModal("monthly");
@@ -1229,7 +1276,7 @@ function WeeklyReviewModal({ trades, settings, disp, reviews, onSave, onClose, o
 
   const sorted = [...closed].sort((a, b) => netInr(b) - netInr(a));
   const bestT = sorted[0], worstT = sorted.length > 1 ? sorted[sorted.length - 1] : null;
-  const tName = (t) => t ? `${nameOf(t)} ${amt(netInr(t), disp, { signed: true, full: true })}` : "—";
+  const tName = (t) => t ? `${nameOf(t)} ${amt(netInr(t), disp, { signed: true })}` : "—";
 
   const progress = [
     ["Graded", closed.filter(t => t.grade).length],
@@ -1292,7 +1339,7 @@ function WeeklyReviewModal({ trades, settings, disp, reviews, onSave, onClose, o
 
 
 // ════════════════ DASHBOARD PIECES ════════════════
-function WeeklyCeiling({ trades, settings, disp }) {
+function WeeklyCeiling({ trades, settings, disp, kiteLive }) {
   const pctLimit = +settings.weeklyCeilingPct || 0;
   const cap = personalCapital(settings);
   if (pctLimit <= 0 || cap <= 0) return null;
@@ -1305,8 +1352,23 @@ function WeeklyCeiling({ trades, settings, disp }) {
   const room = limit + pnl; // how much more you can lose this week before the ceiling
   const col = usedPct >= 1 ? C.red : usedPct >= 0.7 ? C.amber : C.green;
   const d = { ...disp, cap };
+  // Open Kite positions at today's last sync: the week as it would stand if they were closed now.
+  // Shown beside the realised figures, never mixed into them.
+  const live = kiteSyncedToday(kiteLive) ? (kiteLive.positions || []) : [];
+  const floating = live.reduce((s, p) => s + (+p.pnl || 0), 0);
+  const ifClosed = pnl + floating, roomIf = limit + ifClosed;
+  const usedIf = limit > 0 ? Math.max(0, -ifClosed) / limit : 0;
+  const colIf = usedIf >= 1 ? C.red : usedIf >= 0.7 ? C.amber : C.green;
+  const showLive = live.length > 0 && Math.abs(floating) >= 1;
+  const worst = Math.max(usedPct, showLive ? usedIf : 0);
+  const liveLine = showLive && (
+    <div className="ceiling-live" role="note">
+      <span>Open positions <span className="tnum" style={{ color: tone(floating) }}>{amt(floating, d, { signed: true })}</span> at {fmtClock(kiteLive.syncedAt)}</span>
+      <span>If closed now: <span className="tnum" style={{ color: colIf, fontWeight: 650 }}>{usedIf >= 1 ? `ceiling hit, over by ${amt(-roomIf, d)}` : `${Math.round(usedIf * 100)}% used · ${amt(roomIf, d)} room`}</span></span>
+    </div>
+  );
   return (
-    <Card title="Weekly loss ceiling" sub="Kite + Offline · resets every Monday" toneColor={usedPct >= 0.7 ? col : undefined}
+    <Card title="Weekly loss ceiling" sub="Kite + Offline · resets every Monday" toneColor={worst >= 0.7 ? (worst >= 1 ? C.red : C.amber) : undefined}
       aside={<Badge color={C.textM}>{pctLimit}% · {amt(limit, d)}</Badge>}>
       {pnl >= 0 ? (
         <div className="g2-fixed">
@@ -1323,6 +1385,7 @@ function WeeklyCeiling({ trades, settings, disp }) {
           <div className="nsf-hint" style={{ marginTop: 8 }}>Lost <span className="tnum">{amt(used, d)}</span> of <span className="tnum">{amt(limit, d)}</span> since Monday.{usedPct >= 1 ? " Stop for the week." : ""}</div>
         </>
       )}
+      {liveLine}
     </Card>
   );
 }
@@ -1352,15 +1415,20 @@ function AnimatedNumber({ value, format }) {
 }
 
 // "Needs you": the few things worth doing next, each one tap away
+// Review nudges cover the current review window (this week + last week). An imported history full of ungraded
+// trades is a backlog for the Trades page, not something that needs you today.
+const reviewWindowStart = () => addDays(weekStart(), -7);
 const needsYouItems = ({ trades, kiteLive, reviews }) => {
   const closed = trades.filter(isClosed);
+  const since = reviewWindowStart();
+  const recent = closed.filter(t => closedDate(t) >= since);
   const items = [];
   const stale = trades.filter(t => staleOf(t, kiteLive)).length;
   if (stale) items.push({ kind: "close", text: `${stale} position${stale !== 1 ? "s" : ""} need${stale === 1 ? "s" : ""} an exit`, action: "Fix", tone: C.amber });
-  const ungraded = closed.filter(t => !t.grade).length;
-  if (ungraded) items.push({ kind: "grade", text: `Grade ${ungraded} trade${ungraded !== 1 ? "s" : ""}`, action: "Review" });
-  const noStop = closed.filter(t => !(+t.stopLoss > 0)).length;
-  if (noStop) items.push({ kind: "stops", text: `${noStop} trade${noStop !== 1 ? "s have" : " has"} no stop`, action: "Add" });
+  const ungraded = recent.filter(t => !t.grade).length;
+  if (ungraded) items.push({ kind: "grade", since, text: `Grade ${ungraded} recent trade${ungraded !== 1 ? "s" : ""}`, action: "Review" });
+  const noStop = recent.filter(t => !(+t.stopLoss > 0)).length;
+  if (noStop) items.push({ kind: "stops", since, text: `${noStop} recent trade${noStop !== 1 ? "s have" : " has"} no stop`, action: "Add" });
   const d = new Date();
   const lastWeek = addDays(weekStart(), -7);
   if (reviews && !reviews["week_" + lastWeek] && !reviews["week_" + weekStart()] && closed.some(t => closedDate(t) >= lastWeek && closedDate(t) < weekStart())) items.push({ kind: "weekly", text: "Last week's review", action: "Start" });
@@ -1423,12 +1491,12 @@ function OpenPositions({ trades, disp, onCloseManual, onSettle, kiteLive, onKite
             <div key={t.id} className="list-row" style={{ flexWrap: "wrap" }}>
               <div style={{ minWidth: 0, flex: "1 1 180px" }}>
                 <div className="row" style={{ gap: 6, flexWrap: "wrap" }}><span className="row-title">{nameOf(t)}</span><Badge color={t.direction === "Long" ? C.green : C.red}>{t.direction}</Badge>{st && <Badge color={C.amber}>{st.label}</Badge>}</div>
-                <div className="row-meta tnum">{platformOf(t)} · {qtyOpen} @ {t.entry} · since {fmtDay(t.date)}{+t.stopLoss > 0 ? ` · SL ${t.stopLoss}` : ""}</div>
+                <div className="row-meta tnum">{platformOf(t)} · {qtyOpen} @ {px(t.entry, isUsd(t))} · since {fmtDay(t.date)}{+t.stopLoss > 0 ? ` · SL ${px(t.stopLoss, isUsd(t))}` : ""}</div>
               </div>
               <div className="row" style={{ gap: 10 }}>
                 <div style={{ textAlign: "right" }}>
                   <div className="tnum" style={{ fontSize: 14, fontWeight: 650, color: fl == null ? C.textD : tone(fl) }}>{fl == null ? "—" : amt(fl, disp, { signed: true })}</div>
-                  <div className="row-meta">{lp ? `LTP ${lp.last} · ${syncedLabel}` : st ? "exit missing" : t.source === "manual" ? "manual" : "from import"}</div>
+                  <div className="row-meta">{lp ? `LTP ${px(lp.last)} · ${syncedLabel}` : st ? "exit missing" : t.source === "manual" ? "manual" : "from import"}</div>
                 </div>
                 {canClose && closing !== t.id && <Btn size="sm" variant={st ? "accent" : "ghost"} onClick={() => { setClosing(t.id); setExitPx(""); setExitDt(st?.date || today()); }}>Close</Btn>}
               </div>
@@ -1453,11 +1521,11 @@ function OpenPositions({ trades, disp, onCloseManual, onSettle, kiteLive, onKite
           <div key={"k-" + p.sym} className="list-row">
             <div style={{ minWidth: 0 }}>
               <div className="row" style={{ gap: 8 }}><span className="row-title">{p.sym}</span><Badge color={p.qty > 0 ? C.green : C.red}>{p.qty > 0 ? "Long" : "Short"}</Badge></div>
-              <div className="row-meta tnum">Kite · {Math.abs(p.qty)} @ {p.avg} · {p.product} · not in your trade history yet</div>
+              <div className="row-meta tnum">Kite · {Math.abs(p.qty)} @ {px(p.avg)} · {p.product} · not in your trade history yet</div>
             </div>
             <div style={{ textAlign: "right" }}>
               <div className="tnum" style={{ fontSize: 14, fontWeight: 650, color: tone(p.pnl) }}>{amt(p.pnl, disp, { signed: true })}</div>
-              <div className="row-meta">LTP {p.last} · {syncedLabel}</div>
+              <div className="row-meta">LTP {px(p.last)} · {syncedLabel}</div>
             </div>
           </div>
         ))}
@@ -1685,12 +1753,12 @@ function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, settings
         <div className="hero-main">
           <div className="nsf-stat-label">Net P&amp;L after charges &amp; taxes · {pName}{account !== "All" ? ` · ${account}` : ""}</div>
           <div className="hero-value tnum" style={{ color: filtered.length ? tone(totalNet) : C.textD }}>
-            <AnimatedNumber value={totalNet} format={v => money(v, { signed: true, full: true })} />
+            <AnimatedNumber value={totalNet} format={v => money(v, { signed: true })} />
           </div>
           <div className="hero-sub">
             {filtered.length ? <>
-              <span>Gross <span className="tnum">{money(totalGross, { signed: true, full: true })}</span></span>
-              <span>Charges &amp; taxes <span className="tnum">{money(-totalCharges, { full: true })}</span></span>
+              <span>Gross <span className="tnum">{money(totalGross, { signed: true })}</span></span>
+              <span>Charges &amp; taxes <span className="tnum">{money(-totalCharges)}</span></span>
               {retPct != null && disp.mode !== "hidden" && <span className="tnum" style={{ color: tone(retPct) }}>{retPct >= 0 ? "+" : "−"}{Math.abs(retPct).toFixed(2)}% of capital</span>}
             </> : <span>No closed trades {pName}</span>}
           </div>
@@ -1723,7 +1791,7 @@ function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, settings
         {hasOpen && <OpenPositions trades={trades} disp={disp} onCloseManual={onCloseManual} onSettle={onSettle} kiteLive={kiteLive} onKiteSync={onKiteSync} kiteBusy={kiteBusy} />}
         <div className="stack side-stack" style={{ gap: 16 }}>
           <NeedsYou items={needs} onAction={onNeed} />
-          {hasCeiling && <WeeklyCeiling trades={allTrades} settings={settings} disp={disp} />}
+          {hasCeiling && <WeeklyCeiling trades={allTrades} settings={settings} disp={disp} kiteLive={kiteLive} />}
         </div>
       </div>
 
@@ -1748,7 +1816,7 @@ function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, settings
                     <YAxis tick={{ fontSize: 11, fill: C.textD, fontFamily: F_MONO }} tickLine={false} axisLine={false} width={disp.mode === "hidden" ? 8 : 58} tickFormatter={v => disp.mode === "hidden" ? "" : axisAmt(v, disp)} />
                     <ReferenceLine y={0} stroke={C.borderH} strokeDasharray="4 4" />
                     <Tooltip cursor={{ stroke: C.borderH }} contentStyle={{ background: C.surface3, border: `1px solid ${C.borderH}`, borderRadius: 10, fontSize: 12, color: C.text }} labelStyle={{ color: C.textM, marginBottom: 2 }}
-                      labelFormatter={d => fmtDay(d, { weekday: "short", day: "numeric", month: "short", year: "numeric" })} formatter={(v) => [amt(v, disp, { signed: true, full: true }), "Cumulative net"]} />
+                      labelFormatter={d => fmtDay(d, { weekday: "short", day: "numeric", month: "short", year: "numeric" })} formatter={(v) => [amt(v, disp, { signed: true }), "Cumulative net"]} />
                     <Area type="monotone" dataKey="pnl" stroke={running >= 0 ? C.green : C.red} strokeWidth={2} fill="url(#eqFill)" dot={false} activeDot={{ r: 4, strokeWidth: 0 }} />
                   </AreaChart>
                 </ResponsiveContainer>
@@ -1770,7 +1838,7 @@ function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, settings
                 const ds = `${calMonth}-${pad2(day)}`;
                 const p = calData[ds];
                 const has = p !== undefined;
-                const label = `${fmtDay(ds, { weekday: "long", day: "numeric", month: "long" })}: ${has ? money(p, { signed: true, full: true }) : "no trades"}`;
+                const label = `${fmtDay(ds, { weekday: "long", day: "numeric", month: "long" })}: ${has ? money(p, { signed: true }) : "no trades"}`;
                 return (
                   <div key={day} role="listitem" title={label} className={cx("cal-day", ds === today() && "today", has && (p >= 0 ? "win" : "loss"))}>
                     <span className="sr-only">{label}</span>
@@ -1933,7 +2001,7 @@ function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, settings
                       {list.map(t => (
                         <div key={t.id} className="list-row">
                           <div style={{ minWidth: 0 }}><div className="row-title">{nameOf(t)}</div><div className="row-meta">{fmtDay(closedDate(t))}{t.grade ? ` · Grade ${t.grade}` : ""}</div></div>
-                          <span className="tnum" style={{ fontWeight: 650, color: tone(net(t)) }}>{money(net(t), { signed: true, full: true })}</span>
+                          <span className="tnum" style={{ fontWeight: 650, color: tone(net(t)) }}>{money(net(t), { signed: true })}</span>
                         </div>
                       ))}
                     </div>
@@ -1943,13 +2011,13 @@ function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, settings
             })()}
             <Card title="Charges & taxes" sub={`Zerodha rate card · ${pName}`}>
               <div className="g3-fixed">
-                <Stat size="sm" label="Gross" value={money(totalGross, { signed: true, full: true })} color={tone(totalGross)} />
-                <Stat size="sm" label="Charges & taxes" value={money(totalCharges, { full: true })} color={C.amber} />
-                <Stat size="sm" label="Net" value={money(totalNet, { signed: true, full: true })} color={tone(totalNet)} />
+                <Stat size="sm" label="Gross" value={money(totalGross, { signed: true })} color={tone(totalGross)} />
+                <Stat size="sm" label="Charges & taxes" value={money(totalCharges)} color={C.amber} />
+                <Stat size="sm" label="Net" value={money(totalNet, { signed: true })} color={tone(totalNet)} />
               </div>
               <dl className="charge-list">
                 {CHARGE_PARTS.map(([k, label]) => (
-                  <div key={k} className="between"><dt>{label}</dt><dd className="tnum">{money(chargeParts[k], { full: true })}</dd></div>
+                  <div key={k} className="between"><dt>{label}</dt><dd className="tnum">{money(chargeParts[k])}</dd></div>
                 ))}
               </dl>
               <p className="nsf-hint" style={{ marginTop: 8 }}>{totalGross > 0 ? `${pct(totalCharges / totalGross * 100, 1)} of gross. ` : ""}Estimated from your fills; your Kite P&L statement is the final word.</p>
@@ -1986,6 +2054,7 @@ function Journal({ preset, trades, account, setTrades, reflag, settings, disp, o
   const [reviewOnly, setReviewOnly] = useState(!!preset?.reviewOnly);
   const [noStopOnly, setNoStopOnly] = useState(!!preset?.noStopOnly);
   const [overRiskOnly, setOverRiskOnly] = useState(false);
+  const [since, setSince] = useState(preset?.since || "");
   const [expanded, setExpanded] = useState(null);
   const [limit, setLimit] = useState(PAGE_SIZE);
 
@@ -2008,6 +2077,7 @@ function Journal({ preset, trades, account, setTrades, reflag, settings, disp, o
     if (reviewOnly && t.grade) return false;
     if (overRiskOnly && !overDefault(t)) return false;
     if (noStopOnly && +t.stopLoss > 0) return false;
+    if (since && closedDate(t) < since) return false;
     return true;
   }).sort((a, b) => closedDate(b).localeCompare(closedDate(a)) || (b.entryTime || "").localeCompare(a.entryTime || ""));
 
@@ -2017,8 +2087,8 @@ function Journal({ preset, trades, account, setTrades, reflag, settings, disp, o
   const mistakeCounts = {};
   closedTrades.forEach(t => { if (t.mistakeTag) mistakeCounts[t.mistakeTag] = (mistakeCounts[t.mistakeTag] || 0) + 1; });
   const topMistakes = Object.entries(mistakeCounts).sort((a, b) => b[1] - a[1]).slice(0, 3);
-  const filtersOn = q || filterSetup !== "All" || filterResult !== "All" || filterFlag !== "All" || reviewOnly || overRiskOnly || noStopOnly;
-  const clearFilters = () => { setSearch(""); setFilterSetup("All"); setFilterResult("All"); setFilterFlag("All"); setReviewOnly(false); setOverRiskOnly(false); setNoStopOnly(false); };
+  const filtersOn = q || filterSetup !== "All" || filterResult !== "All" || filterFlag !== "All" || reviewOnly || overRiskOnly || noStopOnly || since;
+  const clearFilters = () => { setSearch(""); setFilterSetup("All"); setFilterResult("All"); setFilterFlag("All"); setReviewOnly(false); setOverRiskOnly(false); setNoStopOnly(false); setSince(""); };
   const listNet = list.reduce((s, t) => s + netInr(t), 0);
 
   if (closedTrades.length === 0) {
@@ -2062,6 +2132,7 @@ function Journal({ preset, trades, account, setTrades, reflag, settings, disp, o
           <Chip on={reviewOnly} onClick={() => setReviewOnly(!reviewOnly)}>Needs review <span className="count">{needsReviewCount}</span></Chip>
           <Chip on={noStopOnly} onClick={() => setNoStopOnly(!noStopOnly)}>No stop <span className="count">{closedTrades.filter(t => !(+t.stopLoss > 0)).length}</span></Chip>
           <Chip on={overRiskOnly} color={C.amber} onClick={() => setOverRiskOnly(!overRiskOnly)}>Over risk <span className="count">{overRiskCount}</span></Chip>
+          {since && <Chip on aria-label={`Remove filter: closed since ${fmtDay(since)}`} onClick={() => setSince("")}>Since {fmtDay(since)} <Icon name="x" size={12} /></Chip>}
           {filtersOn && <Btn size="sm" variant="quiet" icon="x" onClick={clearFilters}>Clear</Btn>}
         </div>
         <div className="faint" style={{ fontSize: 13 }} aria-live="polite">{list.length} trade{list.length !== 1 ? "s" : ""} · <span className="tnum" style={{ color: tone(listNet) }}>{amt(listNet, disp, { signed: true })}</span></div>
@@ -2120,11 +2191,11 @@ function TradeRow({ t, open, onToggle, update, updateAndReflag, reflagNow, setti
               {scaled && <Badge color={C.blue}>Scaled</Badge>}
             </div>
             <div className="row-meta tnum" style={{ marginTop: 4 }}>
-              {platformOf(t)} · {t.qty} @ {t.entry}{t.exitPrice ? ` → ${t.exitPrice}` : ""}{t.entryTime && t.entryTime !== "00:00" ? ` · ${t.entryTime}` : ""}{held ? ` · ${held}d held` : ""}
+              {platformOf(t)} · {t.qty} @ {px(t.entry, isUsd(t))}{t.exitPrice ? ` → ${px(t.exitPrice, isUsd(t))}` : ""}{t.entryTime && t.entryTime !== "00:00" ? ` · ${t.entryTime}` : ""}{held ? ` · ${held}d held` : ""}
             </div>
           </div>
           <div style={{ textAlign: "right", flexShrink: 0 }}>
-            <div className="tnum" style={{ fontSize: 15, fontWeight: 650, color: tone(net) }}>{amt(net, disp, { signed: true, full: true })}</div>
+            <div className="tnum" style={{ fontSize: 15, fontWeight: 650, color: tone(net) }}>{amt(net, disp, { signed: true })}</div>
             {r != null && <div className="tnum" style={{ fontSize: 12, marginTop: 2, color: r >= 0 ? C.green : C.red }}>{r >= 0 ? "+" : "−"}{Math.abs(r).toFixed(1)}R</div>}
           </div>
           <Icon name="chevD" size={18} style={{ flexShrink: 0 }} />
@@ -2231,13 +2302,13 @@ function TradeRow({ t, open, onToggle, update, updateAndReflag, reflagNow, setti
           <h3 className="sub-head">Details</h3>
           <div className="g4" style={{ gap: 8 }}>
             {[
-              ["Entry", `${t.entry || "—"}`, `${fmtDay(t.date, { day: "numeric", month: "short", year: "numeric" })}${t.entryTime && t.entryTime !== "00:00" ? " · " + t.entryTime : ""}`],
-              ["Exit", `${t.exitPrice || "—"}`, fmtDay(t.exitDate, { day: "numeric", month: "short", year: "numeric" })],
+              ["Entry", px(t.entry, isUsd(t)), `${fmtDay(t.date, { day: "numeric", month: "short", year: "numeric" })}${t.entryTime && t.entryTime !== "00:00" ? " · " + t.entryTime : ""}`],
+              ["Exit", px(t.exitPrice, isUsd(t)), fmtDay(t.exitDate, { day: "numeric", month: "short", year: "numeric" })],
               ["Quantity", `${t.qty || "—"}`, +t.multiplier > 1 ? `× ${t.multiplier} per point` : null],
-              ["Net P&L", amt(net, disp, { signed: true, full: true }), `Gross ${amt(grossInr(t), disp, { signed: true, full: true })} · charges ${amt(chargesInr(t), disp, { full: true })}`],
+              ["Net P&L", amt(net, disp, { signed: true }), `Gross ${amt(grossInr(t), disp, { signed: true })} · charges ${amt(chargesInr(t), disp)}`],
             ].map(([k, v, sub]) => <div key={k} className="inset"><Stat size="sm" label={k} value={v} sub={sub} color={k === "Net P&L" ? tone(net) : undefined} /></div>)}
           </div>
-          {isUsd(t) && <p className="nsf-hint" style={{ marginTop: 8 }}>Broker P&L {curOf(t)}{Math.round(t.pnl || 0).toLocaleString("en-IN")} · converted at ₹{USD_INR}/$.</p>}
+          {isUsd(t) && <p className="nsf-hint" style={{ marginTop: 8 }}>Broker P&L {fmt(+t.pnl || 0, curOf(t))} · converted at ₹{USD_INR}/$.</p>}
 
           <h3 className="sub-head">Notes</h3>
           <div className="stack" style={{ gap: 12 }}>
@@ -2263,7 +2334,7 @@ function ScaledLadder({ t, update }) {
   const scaledIn = eLegs.length > 1;
   const trailed = !!t.pyramidTrailed;
   const allGood = sFlags.filter(f => !(t.dismissedFlags || []).includes(f)).length === 0;
-  const fmtP = (p) => (+p).toLocaleString("en-IN");
+  const fmtP = (p) => px(p, isUsd(t));
   return (
     <>
       <h3 className="sub-head">Scaled position · {eLegs.length} in / {xLegs.length} out</h3>
@@ -2447,7 +2518,8 @@ const parseKiteCsvFills = (csvText) => {
     const time = dt.length > 10 ? dt.slice(11, 16) : '00:00';
     const tid = r.trade_id || `${sym}|${r.order_id}|${dt}|${side}|${qty}|${price}|${idx}`;
     const expiry = /^\d{4}-\d{2}-\d{2}/.test(r.expiry_date || '') ? r.expiry_date.slice(0, 10) : '';
-    out.push({ key: fillKey('kite', r.exchange, tid), source: 'kite', sym, side, qty, price, date, time, ts: dt || date, orderId: r.order_id || tid, exchange: r.exchange || '', segment: r.segment || '', expiry });
+    const exchange = kiteExchange(r.exchange, r.segment, sym);
+    out.push({ key: fillKey('kite', exchange, tid), source: 'kite', sym, side, qty, price, date, time, ts: dt || date, orderId: r.order_id || tid, exchange, segment: r.segment || '', expiry });
   });
   return out;
 };
@@ -2645,10 +2717,10 @@ function Import({ kite, openSettings, trades, fills, ignored, onImportFills, onR
               <div key={i} className="list-row">
                 <div style={{ minWidth: 0 }}>
                   <div className="row" style={{ gap: 6 }}><span className="row-title">{p.stockName}</span><Badge color={p.direction === "Long" ? C.green : C.red}>{p.direction}</Badge></div>
-                  <div className="row-meta tnum">{fmtDay(p.date)} · {p.qty} @ {p.entry}{p.exitPrice ? ` → ${p.exitPrice}` : ""}</div>
+                  <div className="row-meta tnum">{fmtDay(p.date)} · {p.qty} @ {px(p.entry)}{p.exitPrice ? ` → ${px(p.exitPrice)}` : ""}</div>
                 </div>
                 {p.status === "Open" ? <Badge color={C.accent}>Open</Badge>
-                  : <span className="tnum" style={{ fontWeight: 650, color: tone(p.pnl || 0) }}>{(p.pnl || 0) >= 0 ? "+" : "−"}₹{Math.round(Math.abs(p.pnl || 0)).toLocaleString("en-IN")}</span>}
+                  : <span className="tnum" style={{ fontWeight: 650, color: tone(p.pnl || 0) }}>{(p.pnl || 0) >= 0 ? "+" : ""}{fmt(p.pnl || 0)}</span>}
               </div>
             ))}
           </div>
@@ -2842,7 +2914,7 @@ function QuickAdd({ prefill, onSave, onClose, isMobile }) {
             <Input label="Lots / quantity" type="number" value={f.qty} onChange={e => up({ qty: e.target.value, pnlEdited: false })} placeholder="0" autoFocus />
             <Input label={`${cur} per point, per lot`} type="number" value={f.multiplier} onChange={e => up({ multiplier: e.target.value, pnlEdited: false })} />
           </div>
-          {+f.stopLoss > 0 && +f.qty > 0 && +f.entry > 0 && <p className="nsf-hint" style={{ marginTop: 12 }}>Risk at your stop: <span className="tnum" style={{ color: C.text }}>{cur}{Math.round(Math.abs(+f.entry - +f.stopLoss) * +f.qty * mult).toLocaleString("en-IN")}</span></p>}
+          {+f.stopLoss > 0 && +f.qty > 0 && +f.entry > 0 && <p className="nsf-hint" style={{ marginTop: 12 }}>Risk at your stop: <span className="tnum" style={{ color: C.text }}>{fmt(Math.abs(+f.entry - +f.stopLoss) * +f.qty * mult, cur)}</span></p>}
           {isOpen && <Alert color={C.accent} icon="info" style={{ marginTop: 16 }}>Still open — it'll sit in Open positions on the Dashboard, where you can close it later.</Alert>}
         </>}
 
@@ -2851,7 +2923,7 @@ function QuickAdd({ prefill, onSave, onClose, isMobile }) {
           <p className="qa-hint">Worked out from your prices, before charges. Edit it if your broker shows a different figure.</p>
           <Input label={`P&L (${cur})`} type="number" value={pnlVal} onChange={e => up({ pnl: e.target.value, pnlEdited: true })} placeholder="0"
             style={{ fontSize: 28, minHeight: 64, fontWeight: 650, color: (+pnlVal || 0) >= 0 ? C.green : C.red }} autoFocus
-            hint={usd && pnlVal !== "" ? `= ₹${Math.round((+pnlVal || 0) * USD_INR).toLocaleString("en-IN")} at ₹${USD_INR}/$` : null} />
+            hint={usd && pnlVal !== "" ? `= ${fmt((+pnlVal || 0) * USD_INR)} at ₹${USD_INR}/$` : null} />
         </>}
       </form>
 
@@ -2937,7 +3009,7 @@ function OptionsBS({ isMobile }) {
   const pnlS = (posPrice(stopPx, (T_days - dUse) / 365, sigma) - entry) * mult;
   const rr = pnlS < 0 && pnlT > 0 ? pnlT / Math.abs(pnlS) : null;
 
-  const money = (n) => (n < 0 ? "−" : "") + "₹" + Math.abs(Math.round(n)).toLocaleString("en-IN");
+  const money = (n) => fmt(n);
   const money2 = (n) => (n < 0 ? "−" : "") + "₹" + Math.abs(n).toFixed(2);
   const axis = (n) => (n < 0 ? "−" : n > 0 ? "+" : "") + fmtAbs(Math.abs(n), "₹");
 
@@ -3030,7 +3102,7 @@ function OptionsBS({ isMobile }) {
           <div className="inset"><Stat size="sm" label="Net premium" value={money(netDebit)} /></div>
           <div className="inset"><Stat size="sm" label="Max loss" value={money(-netDebit)} color={C.red} /></div>
           <div className="inset"><Stat size="sm" label="Max profit" value={maxProfit === Infinity ? "Unlimited" : money(maxProfit)} color={C.green} /></div>
-          <div className="inset"><Stat size="sm" label="Breakeven at expiry" value={breakeven.toFixed(2)} /></div>
+          <div className="inset"><Stat size="sm" label="Breakeven at expiry" value={px(breakeven)} /></div>
         </div>
         <div className="g3" style={{ gap: 8, marginBottom: 8 }}>
           <div className="inset"><Stat size="sm" label={`At target · day ${dUse}`} value={money(pnlT)} color={tone(pnlT)} /></div>
@@ -3192,10 +3264,10 @@ function Calculator({ settings, trades, disp, isMobile, recommendedRisk, onLogTr
 
       {ready && (
         <div className="g2-fixed" style={{ gap: 8 }}>
-          <div className="inset"><Stat size="sm" label="Target profit" value={calcTarget > 0 ? m$(actualRisk * effectiveRR, { signed: true }) : "—"} color={C.green} sub={calcTarget > 0 ? `@ ${calcTarget.toFixed(2)} · ${effectiveRR.toFixed(1)}R` : null} /></div>
+          <div className="inset"><Stat size="sm" label="Target profit" value={calcTarget > 0 ? m$(actualRisk * effectiveRR, { signed: true }) : "—"} color={C.green} sub={calcTarget > 0 ? `@ ${px(calcTarget, isProp)} · ${effectiveRR.toFixed(1)}R` : null} /></div>
           <div className="inset"><Stat size="sm" label={isProp ? "Notional" : "Capital needed"} value={m$(capitalReq)} sub={leverage ? `${leverage.toFixed(1)}× leverage` : isProp ? "prop leverage applies" : "add margin per lot for leverage"} /></div>
-          <div className="inset"><Stat size="sm" label="1R level" value={oneR > 0 ? oneR.toFixed(2) : "—"} color={C.green} sub="Move stop to breakeven here" /></div>
-          <div className="inset"><Stat size="sm" label="60% partial" value={partial > 0 ? partial.toFixed(2) : "—"} color={C.amber} sub="First scale-out level" /></div>
+          <div className="inset"><Stat size="sm" label="1R level" value={oneR > 0 ? px(oneR, isProp) : "—"} color={C.green} sub="Move stop to breakeven here" /></div>
+          <div className="inset"><Stat size="sm" label="60% partial" value={partial > 0 ? px(partial, isProp) : "—"} color={C.amber} sub="First scale-out level" /></div>
         </div>
       )}
 
