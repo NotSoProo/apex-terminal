@@ -17,11 +17,12 @@
     <link rel="manifest" href="/site.webmanifest" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700;800&family=Geist+Mono:wght@400;500;600;700&display=swap" />
+    <style>html,body{background:#0b0b0d;margin:0}#splash{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;color:#8b8b95;font:500 13px/1 -apple-system,system-ui,sans-serif;letter-spacing:.08em}#splash img{width:72px;height:72px;animation:sp 1.6s ease-in-out infinite}@keyframes sp{50%{opacity:.6;transform:scale(.96)}}@media (prefers-reduced-motion:reduce){#splash img{animation:none}}</style>
   </head>
   <body>
     <noscript>NSF² needs JavaScript to run.</noscript>
-    <div id="root"></div>
+    <div id="root"><div id="splash" role="status" aria-label="Loading NSF²"><img src="/favicon.svg" alt="" /><span>NSF²</span></div></div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

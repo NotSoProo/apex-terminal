@@ -9,7 +9,7 @@ const C = {
   accent: "#e2b47f", accentInk: "#1b1205",
   green: "#3ecf8e", red: "#f47272", amber: "#f5b544", blue: "#8ab4f8",
 };
-const F_MONO = "'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace";
+const F_MONO = "'Geist Mono', 'SF Mono', ui-monospace, Menlo, monospace";
 
 const DEFAULT_SETTINGS = {
   totalCapital: 12000000,      // personal capital (Kite + Offline), ₹
@@ -308,6 +308,17 @@ const ICONS = {
   cloud: <path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" />,
   cloudOff: <><path d="M2 2l20 20" /><path d="M5.8 5.8A7 7 0 0 0 9 19h8.5a4.5 4.5 0 0 0 1.3-.2M21.5 15.5A4.5 4.5 0 0 0 17.5 10h-1.8A7 7 0 0 0 10 5.1" /></>,
 };
+// NSF² mark: an "N" drawn as two candles joined by a rising stroke, with the "squared" dot
+const Logo = ({ size = 32 }) => (
+  <svg width={size} height={size} viewBox="0 0 512 512" aria-hidden="true" focusable="false" style={{ display: "block", flexShrink: 0 }}>
+    <defs><linearGradient id="nsfGold" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#f3d2a2" /><stop offset="1" stopColor="#b98552" /></linearGradient></defs>
+    <rect x="8" y="8" width="496" height="496" rx="116" fill="#141417" stroke="#2c2c33" strokeWidth="8" />
+    <rect x="128" y="150" width="60" height="222" rx="16" fill="url(#nsfGold)" />
+    <rect x="300" y="150" width="60" height="222" rx="16" fill="url(#nsfGold)" />
+    <path d="M150 162 L198 150 L360 360 L312 372 Z" fill="url(#nsfGold)" />
+    <rect x="384" y="104" width="44" height="44" rx="12" fill="#e2b47f" />
+  </svg>
+);
 const Icon = ({ name, size = 18, strokeWidth = 1.8, style }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false" style={style}>{ICONS[name]}</svg>
 );
@@ -477,7 +488,7 @@ const SYNC_LABELS = { off: "Cloud sync off", idle: "Cloud sync on", syncing: "Sy
 const syncColor = (st) => ({ ok: C.green, syncing: C.textM, error: C.amber, auth: C.red, conflict: C.red })[st] || C.textD;
 
 // ════════════════ APP ════════════════
-const ENGINE_VERSION = 2; // bump when the Kite position builder changes, to rebuild stored positions once
+const ENGINE_VERSION = 3; // bump when the Kite position builder changes, to rebuild stored positions once
 const PAGES = {
   dashboard: { label: "Dashboard", icon: "grid" },
   trades: { label: "Trades", icon: "list" },
@@ -753,6 +764,14 @@ export default function App() {
   const restoreDeletedKite = () => { setIgnored([]); setTrades(rebuildKite(trades, fills, [], settings)); notify("Deleted Kite trades restored"); };
   const clearKite = () => { setFills(fills.filter(f => f.source !== "kite")); setIgnored([]); setTrades(trades.filter(t => t.source !== "kite_import")); };
   const clearAll = () => { setFills([]); setIgnored([]); setTrades([]); };
+  // Adds the exit Kite never sent (expiry settlement, or a close outside the uploaded dates) as a fill, so the rebuild closes it
+  const settleKitePosition = (t, price, date) => {
+    const qty = t.openQty || +t.qty || 0;
+    const f = { key: `settle:${(t.exchange || "").toUpperCase()}:${t.stockName}:${date}:${qty}`, source: "kite", sym: t.stockName, side: t.direction === "Long" ? "sell" : "buy",
+      qty, price: +price, date, time: "15:30", ts: `${date}T15:30:00`, orderId: `settle-${t.stockName}-${date}`, exchange: t.exchange || "", segment: t.segment || "", expiry: t.expiry || "", via: "settlement" };
+    applyKiteFills([f]);
+    notify(`${nameOf(t)} closed at ${price}`);
+  };
   const closeManualTrade = (t, exitPx, exitDt) => {
     const mult = +t.multiplier || 1;
     const pnl = (t.direction === "Long" ? +exitPx - +t.entry : +t.entry - +exitPx) * (+t.qty || 0) * mult;
@@ -823,6 +842,15 @@ export default function App() {
   const viewTrades = account === "All" ? trades : trades.filter(t => platformOf(t) === account);
   const pageInfo = PAGES[page] || PAGES.dashboard;
   const go = (p) => { setPage(p); window.scrollTo({ top: 0 }); };
+  const [journalPreset, setJournalPreset] = useState(null);
+  const onNeed = (item) => {
+    if (item.kind === "grade") { setJournalPreset({ reviewOnly: true, at: Date.now() }); go("trades"); }
+    else if (item.kind === "stops") { setJournalPreset({ noStopOnly: true, at: Date.now() }); go("trades"); }
+    else if (item.kind === "close") document.getElementById("open-positions")?.scrollIntoView({ behavior: "smooth", block: "center" });
+    else if (item.kind === "weekly") setModal("weekly");
+    else if (item.kind === "monthly") setModal("monthly");
+    else if (item.kind === "kite") window.location.href = "/api/kite/login";
+  };
   const dateLabel = new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
 
   return (
@@ -832,7 +860,7 @@ export default function App() {
       {!isMobile && (
         <nav className="sidebar" aria-label="Main">
           <div className="brand">
-            <div className="brand-mark" aria-hidden="true">N²</div>
+            <Logo size={34} />
             <div><div className="brand-name">NSF<sup>2</sup></div><div className="brand-sub">NotSoFolio Alpha</div></div>
           </div>
           <Btn variant="primary" icon="plus" block onClick={() => setQuickAdd({ prefill: null })} style={{ marginBottom: 14, justifyContent: "flex-start" }}>
@@ -876,7 +904,7 @@ export default function App() {
         <header className="topbar">
           {isMobile ? (
             <div className="row" style={{ gap: 10, minWidth: 0 }}>
-              <div className="brand-mark" aria-hidden="true" style={{ width: 28, height: 28, fontSize: 11, borderRadius: 8 }}>N²</div>
+              <Logo size={28} />
               <h1 className="page-title">{pageInfo.label}</h1>
             </div>
           ) : (
@@ -910,6 +938,7 @@ export default function App() {
         </header>
 
         <main id="main" tabIndex={-1} className={cx("content", page === "import" && "narrow")}>
+          <div key={page} className="page-enter">
           {conflict && (
             <Alert color={C.red} icon="cloud" role="alert" style={{ marginBottom: 16 }}>
               <b>This device and the cloud both changed.</b> The cloud copy was updated{conflict.updatedAt ? ` at ${fmtClock(Date.parse(conflict.updatedAt))}` : ""} with {conflict.data?.trades?.length ?? 0} trades; this device has {trades.length}. Pick which one to keep — the other is overwritten.
@@ -928,11 +957,12 @@ export default function App() {
               </div>
             </Alert>
           )}
-          {(page === "dashboard" || page === "trades") && <AccountBar account={account} setAccount={setAccount} />}
-          {page === "dashboard" && <Dashboard kiteLive={account === "All" || account === "Kite" ? kiteLive : null} onKiteSync={cloud.enabled ? kiteSync : null} kiteBusy={kiteBusy} trades={viewTrades} allTrades={trades} settings={settings} setSettings={setSettings} disp={disp} account={account} onCloseManual={closeManualTrade} go={go} onAdd={() => setQuickAdd({ prefill: null })} />}
-          {page === "trades" && <Journal trades={trades} account={account} setTrades={saveTrades} reflag={reflag} settings={settings} disp={disp} onDelete={deleteTrade} onAdd={() => setQuickAdd({ prefill: null })} go={go} />}
+          {page === "trades" && <AccountBar account={account} setAccount={setAccount} />}
+          {page === "dashboard" && <Dashboard kiteLive={account === "All" || account === "Kite" ? kiteLive : null} onKiteSync={cloud.enabled ? kiteSync : null} kiteBusy={kiteBusy} trades={viewTrades} allTrades={trades} settings={settings} setSettings={setSettings} disp={disp} account={account} setAccount={setAccount} reviews={reviews} onCloseManual={closeManualTrade} onSettle={settleKitePosition} onNeed={onNeed} go={go} onAdd={() => setQuickAdd({ prefill: null })} />}
+          {page === "trades" && <Journal key={journalPreset?.at || "j"} preset={journalPreset} trades={trades} account={account} setTrades={saveTrades} reflag={reflag} settings={settings} disp={disp} onDelete={deleteTrade} onAdd={() => setQuickAdd({ prefill: null })} go={go} />}
           {page === "import" && <Import kite={{ live: kiteLive, busy: kiteBusy, sync: kiteSync, cloudOn: cloud.enabled }} openSettings={() => setModal("settings")} trades={trades} fills={fills} ignored={ignored} onImportFills={applyKiteFills} onReflag={() => { reflag(trades); notify("Behaviour flags re-analysed"); }} onRestore={restoreDeletedKite} onClearKite={clearKite} onClearAll={clearAll} onExport={exportData} onImportBackup={importData} notify={notify} />}
           {page === "calculator" && <Calculator settings={settings} trades={trades} disp={disp} isMobile={isMobile} recommendedRisk={shell.recommendedRisk} onLogTrade={(pf) => setQuickAdd({ prefill: pf })} />}
+          </div>
         </main>
       </div>
 
@@ -1288,7 +1318,74 @@ function WeeklyCeiling({ trades, settings, disp }) {
 }
 
 // Read-only snapshot. Floating P&L never enters your stats until the trade closes.
-function OpenPositions({ trades, disp, onCloseManual, kiteLive, onKiteSync, kiteBusy }) {
+// Counts up/down to a new value (skipped when the person prefers reduced motion)
+function AnimatedNumber({ value, format }) {
+  const [shown, setShown] = useState(value);
+  const fromRef = useRef(value);
+  useEffect(() => {
+    const from = fromRef.current, to = value;
+    const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const dur = reduce || !isFinite(from) || !isFinite(to) || from === to ? 0 : 650;
+    let raf, start;
+    const step = (ts) => {
+      if (start == null) start = ts;
+      const k = dur ? Math.min(1, (ts - start) / dur) : 1;
+      const v = k >= 1 ? to : from + (to - from) * (1 - Math.pow(1 - k, 3));
+      fromRef.current = v;
+      setShown(v);
+      if (k < 1) raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [value]);
+  return <span>{format(shown)}</span>;
+}
+
+// "Needs you": the few things worth doing next, each one tap away
+const needsYouItems = ({ trades, kiteLive, reviews }) => {
+  const closed = trades.filter(isClosed);
+  const items = [];
+  const stale = trades.filter(t => staleOf(t, kiteLive)).length;
+  if (stale) items.push({ kind: "close", text: `${stale} position${stale !== 1 ? "s" : ""} need${stale === 1 ? "s" : ""} an exit`, action: "Fix", tone: C.amber });
+  const ungraded = closed.filter(t => !t.grade).length;
+  if (ungraded) items.push({ kind: "grade", text: `Grade ${ungraded} trade${ungraded !== 1 ? "s" : ""}`, action: "Review" });
+  const noStop = closed.filter(t => !(+t.stopLoss > 0)).length;
+  if (noStop) items.push({ kind: "stops", text: `${noStop} trade${noStop !== 1 ? "s have" : " has"} no stop`, action: "Add" });
+  const d = new Date();
+  const lastWeek = addDays(weekStart(), -7);
+  if (reviews && !reviews["week_" + lastWeek] && !reviews["week_" + weekStart()] && closed.some(t => closedDate(t) >= lastWeek && closedDate(t) < weekStart())) items.push({ kind: "weekly", text: "Last week's review", action: "Start" });
+  const lastMonth = shiftMonth(today().slice(0, 7), -1);
+  if (reviews && d.getDate() <= 10 && !reviews[lastMonth] && closed.some(t => closedDate(t).startsWith(lastMonth))) items.push({ kind: "monthly", text: `${new Date(d.getFullYear(), d.getMonth() - 1, 1).toLocaleDateString("en-GB", { month: "long" })} review`, action: "Start" });
+  return items;
+};
+function NeedsYou({ items, onAction }) {
+  return (
+    <Card title="Needs you" sub={items.length ? null : "All caught up."}>
+      {items.length > 0 && (
+        <div>
+          {items.map(it => (
+            <button key={it.kind} type="button" className="need-row" onClick={() => onAction(it)}>
+              <span className="row" style={{ gap: 10, minWidth: 0 }}><span className="need-dot" style={{ background: it.tone || C.accent }} aria-hidden="true" /><span>{it.text}</span></span>
+              <span className="need-action">{it.action}<Icon name="chevR" size={15} /></span>
+            </button>
+          ))}
+        </div>
+      )}
+      {!items.length && <div className="row" style={{ color: C.green, fontSize: 14 }}><Icon name="check" /> Nothing to review right now.</div>}
+    </Card>
+  );
+}
+
+// An "open" Kite position that can't really be open: its contract has expired, or today's Kite sync doesn't have it.
+const kiteSyncedToday = (kiteLive) => !!kiteLive?.syncedAt && ymd(new Date(kiteLive.syncedAt)) === today();
+const staleOf = (t, kiteLive) => {
+  if (t.status !== "Open" || t.source !== "kite_import") return null;
+  if (t.expiry && t.expiry < today()) return { kind: "expired", label: `Expired ${fmtDay(t.expiry)}`, date: t.expiry };
+  if (kiteSyncedToday(kiteLive) && !(kiteLive.positions || []).some(p => p.sym === t.stockName)) return { kind: "gone", label: "Closed in Kite", date: today() };
+  return null;
+};
+
+function OpenPositions({ trades, disp, onCloseManual, onSettle, kiteLive, onKiteSync, kiteBusy }) {
   const open = trades.filter(t => t.status === "Open" && !t.isPaper);
   const [closing, setClosing] = useState(null);
   const [exitPx, setExitPx] = useState("");
@@ -1299,36 +1396,43 @@ function OpenPositions({ trades, disp, onCloseManual, kiteLive, onKiteSync, kite
   const extra = live.filter(p => !matched.has(p.sym));
   const count = open.length + extra.length;
   if (count === 0) return null;
-  const syncedLabel = kiteLive?.syncedAt ? `Kite ${fmtDay(new Date(kiteLive.syncedAt).toISOString().slice(0, 10))} ${fmtClock(kiteLive.syncedAt)}` : null;
+  const syncedLabel = kiteLive?.syncedAt ? `Kite ${fmtClock(kiteLive.syncedAt)}` : null;
+  const stale = open.filter(t => staleOf(t, kiteLive));
   return (
-    <Card title={`Open positions · ${count}`} sub="Floating P&L isn't counted in your stats until the trade closes." toneColor={C.accent}
+    <Card title={`Open positions · ${count}`} sub={stale.length ? `${stale.length} can't still be open — close ${stale.length === 1 ? "it" : "them"} to count the P&L.` : "Floating P&L isn't counted in your stats until the trade closes."}
+      toneColor={stale.length ? C.amber : undefined}
       aside={onKiteSync && <Btn size="sm" variant="ghost" icon="refresh" onClick={onKiteSync} disabled={kiteBusy}>{kiteBusy ? "Syncing…" : "Sync Kite"}</Btn>}>
-      <div>
+      <div id="open-positions">
         {open.map(t => {
           const qtyOpen = t.openQty || +t.qty || 0;
           const lp = platformOf(t) === "Kite" ? liveBySym.get(t.stockName) : null;
           const fl = lp ? lp.pnl : t.floatingPnl != null ? t.floatingPnl * fxOf(t) : null;
+          const st = staleOf(t, kiteLive);
+          const canClose = t.source === "manual" || !!st;
           return (
             <div key={t.id} className="list-row" style={{ flexWrap: "wrap" }}>
               <div style={{ minWidth: 0, flex: "1 1 180px" }}>
-                <div className="row" style={{ gap: 8 }}><span className="row-title">{nameOf(t)}</span><Badge color={t.direction === "Long" ? C.green : C.red}>{t.direction}</Badge></div>
+                <div className="row" style={{ gap: 6, flexWrap: "wrap" }}><span className="row-title">{nameOf(t)}</span><Badge color={t.direction === "Long" ? C.green : C.red}>{t.direction}</Badge>{st && <Badge color={C.amber}>{st.label}</Badge>}</div>
                 <div className="row-meta tnum">{platformOf(t)} · {qtyOpen} @ {t.entry} · since {fmtDay(t.date)}{+t.stopLoss > 0 ? ` · SL ${t.stopLoss}` : ""}</div>
               </div>
               <div className="row" style={{ gap: 10 }}>
                 <div style={{ textAlign: "right" }}>
                   <div className="tnum" style={{ fontSize: 14, fontWeight: 650, color: fl == null ? C.textD : tone(fl) }}>{fl == null ? "—" : amt(fl, disp, { signed: true })}</div>
-                  <div className="row-meta">{lp ? `LTP ${lp.last} · ${syncedLabel}` : t.source === "manual" ? "manual" : "from import"}</div>
+                  <div className="row-meta">{lp ? `LTP ${lp.last} · ${syncedLabel}` : st ? "exit missing" : t.source === "manual" ? "manual" : "from import"}</div>
                 </div>
-                {t.source === "manual" && closing !== t.id && <Btn size="sm" variant="ghost" onClick={() => { setClosing(t.id); setExitPx(""); setExitDt(today()); }}>Close</Btn>}
+                {canClose && closing !== t.id && <Btn size="sm" variant={st ? "accent" : "ghost"} onClick={() => { setClosing(t.id); setExitPx(""); setExitDt(st?.date || today()); }}>Close</Btn>}
               </div>
               {closing === t.id && (
-                <form className="row" style={{ flexBasis: "100%", flexWrap: "wrap", alignItems: "flex-end", gap: 8, marginTop: 4 }}
-                  onSubmit={(e) => { e.preventDefault(); if (exitPx) { onCloseManual(t, exitPx, exitDt); setClosing(null); } }}>
-                  <Input label="Exit price" type="number" value={exitPx} onChange={e => setExitPx(e.target.value)} placeholder="0.00" wrapStyle={{ flex: "1 1 120px" }} autoFocus />
-                  <Input label="Exit date" type="date" value={exitDt} onChange={e => setExitDt(e.target.value)} wrapStyle={{ flex: "1 1 140px" }} />
-                  <div className="row" style={{ gap: 6 }}>
-                    <Btn type="submit" variant="primary" disabled={!exitPx}>Close trade</Btn>
-                    <Btn variant="quiet" onClick={() => setClosing(null)}>Cancel</Btn>
+                <form className="stack" style={{ flexBasis: "100%", gap: 8, marginTop: 4 }}
+                  onSubmit={(e) => { e.preventDefault(); if (!exitPx) return; if (st) onSettle(t, exitPx, exitDt); else onCloseManual(t, exitPx, exitDt); setClosing(null); }}>
+                  {st && <p className="nsf-hint">{st.kind === "expired" ? "Enter the final settlement price from your contract note or Console P&L. " : "If you closed it with a normal trade, uploading the tradebook CSV up to today fixes it exactly. Otherwise enter your exit here. "}This adds the missing exit.</p>}
+                  <div className="row" style={{ flexWrap: "wrap", alignItems: "flex-end", gap: 8 }}>
+                    <Input label={st?.kind === "expired" ? "Settlement price" : "Exit price"} type="number" value={exitPx} onChange={e => setExitPx(e.target.value)} placeholder="0.00" wrapStyle={{ flex: "1 1 120px" }} autoFocus />
+                    <Input label="Exit date" type="date" value={exitDt} onChange={e => setExitDt(e.target.value)} wrapStyle={{ flex: "1 1 140px" }} />
+                    <div className="row" style={{ gap: 6 }}>
+                      <Btn type="submit" variant="primary" disabled={!exitPx}>Close trade</Btn>
+                      <Btn variant="quiet" onClick={() => setClosing(null)}>Cancel</Btn>
+                    </div>
                   </div>
                 </form>
               )}
@@ -1356,7 +1460,7 @@ const PERIODS = [["today", "Today"], ["week", "Week"], ["month", "Month"], ["3m"
 const PERIOD_NAMES = { today: "today", week: "this week", month: "this month", "3m": "last 3 months", ytd: "this year", all: "all time" };
 const periodStartOf = (p) => ({ today: today(), week: weekStart(), month: monthStart(), "3m": addDays(today(), -90), ytd: today().slice(0, 4) + "-01-01", all: "0000" })[p] || monthStart();
 
-function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, settings, setSettings, disp, account, onCloseManual, go, onAdd }) {
+function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, settings, setSettings, disp, account, setAccount, reviews, onCloseManual, onSettle, onNeed, go, onAdd }) {
   const [period, setPeriod] = usePersisted("nsf_period", "month");
   const [tab, setTab] = usePersisted("nsf_dash_tab", "overview");
   const [breakdownTab, setBreakdownTab] = useState("instrument");
@@ -1500,37 +1604,82 @@ function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, settings
 
   const pName = PERIOD_NAMES[period];
   const money = (n, o) => amt(n, disp, o);
-  const pfText = profitFactor == null ? "—" : profitFactor === Infinity ? "∞" : profitFactor.toFixed(2);
   const ceiling = account === "All" || !PROP_PLATFORMS.includes(account);
   const hasOpen = trades.some(t => t.status === "Open" && !t.isPaper) || !!kiteLive?.positions?.length;
   const hasCeiling = ceiling && +settings.weeklyCeilingPct > 0 && personalCapital(settings) > 0;
 
+  // Running net P&L inside the selected period, for the hero sparkline
+  const periodCurve = [];
+  [...filtered].sort((a, b) => closedDate(a).localeCompare(closedDate(b)) || (a.entryTime || "").localeCompare(b.entryTime || ""))
+    .forEach(t => periodCurve.push({ v: (periodCurve.length ? periodCurve[periodCurve.length - 1].v : 0) + net(t) }));
+  if (periodCurve.length) periodCurve.unshift({ v: 0 });
+  const capBase = account !== "All" && PROP_PLATFORMS.includes(account) ? capitalFor(settings, account) : personalCapital(settings);
+  const retPct = capBase > 0 && filtered.length ? totalNet / capBase * 100 : null;
+  const tiles = [
+    { label: "Win rate", value: winRate, fmtV: v => pct(v), color: winRate == null ? C.textD : winRate >= 55 ? C.green : winRate >= 40 ? C.amber : C.red, sub: filtered.length ? `${wins.length}W · ${losses.length}L` : "—" },
+    { label: "Profit factor", value: profitFactor === Infinity ? null : profitFactor, fmtV: v => profitFactor === Infinity ? "∞" : v == null ? "—" : v.toFixed(2), color: profitFactor == null ? C.textD : profitFactor >= 1.5 ? C.green : profitFactor >= 1 ? C.amber : C.red, sub: "Wins ÷ losses" },
+    { label: "Trades", value: filtered.length, fmtV: v => String(Math.round(v)), sub: `${cleanTrades.length} clean` },
+    { label: "Expectancy", value: expectancy, fmtV: v => v == null ? "—" : money(v, { signed: true }), color: expectancy == null ? C.textD : tone(expectancy), sub: "Net per trade" },
+    { label: "Average win", value: avgWin, fmtV: v => v == null ? "—" : money(v), color: avgWin == null ? C.textD : C.green, sub: wins.length ? `${wins.length} trade${wins.length !== 1 ? "s" : ""}` : "—" },
+    { label: "Average loss", value: avgLoss == null ? null : -avgLoss, fmtV: v => v == null ? "—" : money(v), color: avgLoss == null ? C.textD : C.red, sub: losses.length ? `${losses.length} trade${losses.length !== 1 ? "s" : ""}` : "—" },
+  ];
+  const needs = needsYouItems({ trades, kiteLive, reviews, account });
+
   return (
     <div className="stack" style={{ gap: 16 }}>
-      <Segmented label="Period" options={PERIODS} value={period} onChange={setPeriod} className="seg-auto" />
+      <div className="toolbar">
+        <AccountBar account={account} setAccount={setAccount} />
+        <Segmented label="Period" options={PERIODS} value={period} onChange={setPeriod} className="seg-auto" />
+      </div>
 
-      {/* KPI block */}
-      <Card>
-        <div className="g4" style={{ rowGap: 22 }}>
-          <Stat className="span-2" size="lg" label={`Net P&L · ${pName}`} value={money(totalNet, { signed: true })} color={filtered.length ? tone(totalNet) : C.textD}
-            sub={filtered.length ? <>Gross <span className="tnum">{money(totalGross, { signed: true })}</span> · charges <span className="tnum">{money(totalCharges)}</span></> : "No closed trades in this period"} />
-          <Stat label="Win rate" value={pct(winRate)} color={winRate == null ? C.textD : winRate >= 55 ? C.green : winRate >= 40 ? C.amber : C.red} sub={filtered.length ? `${wins.length} wins · ${losses.length} losses` : null} />
-          <Stat label="Profit factor" value={pfText} color={profitFactor == null ? C.textD : profitFactor >= 1.5 ? C.green : profitFactor >= 1 ? C.amber : C.red} sub="Gross wins ÷ gross losses" />
-          <Stat label="Trades" value={filtered.length} />
-          <Stat label="Expectancy" value={expectancy == null ? "—" : money(expectancy, { signed: true })} color={expectancy == null ? C.textD : tone(expectancy)} sub="Net per trade" />
-          <Stat label="Average win" value={avgWin == null ? "—" : money(avgWin)} color={avgWin == null ? C.textD : C.green} />
-          <Stat label="Average loss" value={avgLoss == null ? "—" : money(-avgLoss)} color={avgLoss == null ? C.textD : C.red} />
+      {/* Hero: the one number that matters, with its curve */}
+      <section className="nsf-card hero" aria-label={`Net P&L ${pName}`}>
+        <div className="hero-main">
+          <div className="nsf-stat-label">Net P&amp;L · {pName}{account !== "All" ? ` · ${account}` : ""}</div>
+          <div className="hero-value tnum" style={{ color: filtered.length ? tone(totalNet) : C.textD }}>
+            <AnimatedNumber value={totalNet} format={v => money(v, { signed: true, full: true })} />
+          </div>
+          <div className="hero-sub">
+            {filtered.length ? <>
+              <span>Gross <span className="tnum">{money(totalGross, { signed: true })}</span></span>
+              <span>Charges <span className="tnum">{money(-totalCharges)}</span></span>
+              {retPct != null && disp.mode !== "hidden" && <span className="tnum" style={{ color: tone(retPct) }}>{retPct >= 0 ? "+" : "−"}{Math.abs(retPct).toFixed(2)}% of capital</span>}
+            </> : <span>No closed trades {pName}</span>}
+          </div>
         </div>
-      </Card>
-
-      {(hasOpen || hasCeiling) && (
-        <div className="g2">
-          <div className={hasCeiling ? undefined : "span-all"} style={{ display: hasOpen ? undefined : "none" }}><OpenPositions trades={trades} disp={disp} onCloseManual={onCloseManual} kiteLive={kiteLive} onKiteSync={onKiteSync} kiteBusy={kiteBusy} /></div>
-          {hasCeiling && <div className={hasOpen ? undefined : "span-all"}><WeeklyCeiling trades={allTrades} settings={settings} disp={disp} /></div>}
+        <div className="hero-chart" aria-hidden="true">
+          {periodCurve.length > 1 && (
+            <ResponsiveContainer width="100%" height="100%">
+              <AreaChart data={periodCurve} margin={{ top: 6, right: 0, bottom: 0, left: 0 }} accessibilityLayer={false}>
+                <defs><linearGradient id="heroFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={totalNet >= 0 ? C.green : C.red} stopOpacity={0.25} /><stop offset="100%" stopColor={totalNet >= 0 ? C.green : C.red} stopOpacity={0} /></linearGradient></defs>
+                <ReferenceLine y={0} stroke={C.borderH} strokeDasharray="3 4" />
+                <Area type="monotone" dataKey="v" stroke={totalNet >= 0 ? C.green : C.red} strokeWidth={2} fill="url(#heroFill)" dot={false} isAnimationActive={false} />
+              </AreaChart>
+            </ResponsiveContainer>
+          )}
         </div>
-      )}
+      </section>
 
-      <Segmented label="Dashboard section" variant="accent" options={[["overview", "Overview"], ["discipline", "Discipline"], ["breakdown", "Breakdown"]]} value={tab} onChange={setTab} />
+      {/* Six equal tiles */}
+      <div className="tiles" role="list" aria-label="Key numbers">
+        {tiles.map(t => (
+          <div key={t.label} className="tile" role="listitem" data-stat={t.label}>
+            <div className="nsf-stat-label">{t.label}</div>
+            <div className="tile-value tnum" style={t.color ? { color: t.color } : undefined}>{t.value == null ? t.fmtV(null) : <AnimatedNumber value={t.value} format={t.fmtV} />}</div>
+            <div className="nsf-stat-sub">{t.sub}</div>
+          </div>
+        ))}
+      </div>
+
+      <div className={cx("overview-grid", !hasOpen && "no-open")}>
+        {hasOpen && <OpenPositions trades={trades} disp={disp} onCloseManual={onCloseManual} onSettle={onSettle} kiteLive={kiteLive} onKiteSync={onKiteSync} kiteBusy={kiteBusy} />}
+        <div className="stack side-stack" style={{ gap: 16 }}>
+          <NeedsYou items={needs} onAction={onNeed} />
+          {hasCeiling && <WeeklyCeiling trades={allTrades} settings={settings} disp={disp} />}
+        </div>
+      </div>
+
+      <Segmented label="Dashboard section" options={[["overview", "Overview"], ["discipline", "Discipline"], ["breakdown", "Breakdown"]]} value={tab} onChange={setTab} />
 
       {tab === "overview" && (
         <div className="g2">
@@ -1775,12 +1924,13 @@ function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, settings
 // ════════════════ TRADES (journal + review) ════════════════
 const PAGE_SIZE = 60;
 
-function Journal({ trades, account, setTrades, reflag, settings, disp, onDelete, onAdd, go }) {
+function Journal({ preset, trades, account, setTrades, reflag, settings, disp, onDelete, onAdd, go }) {
   const [search, setSearch] = useState("");
   const [filterSetup, setFilterSetup] = useState("All");
   const [filterResult, setFilterResult] = useState("All");
   const [filterFlag, setFilterFlag] = useState("All");
-  const [reviewOnly, setReviewOnly] = useState(false);
+  const [reviewOnly, setReviewOnly] = useState(!!preset?.reviewOnly);
+  const [noStopOnly, setNoStopOnly] = useState(!!preset?.noStopOnly);
   const [overRiskOnly, setOverRiskOnly] = useState(false);
   const [expanded, setExpanded] = useState(null);
   const [limit, setLimit] = useState(PAGE_SIZE);
@@ -1803,6 +1953,7 @@ function Journal({ trades, account, setTrades, reflag, settings, disp, onDelete,
     if (filterFlag !== "All" && !activeFlagsOf(t).some(f => flagLabel(f) === filterFlag)) return false;
     if (reviewOnly && t.grade) return false;
     if (overRiskOnly && !overDefault(t)) return false;
+    if (noStopOnly && +t.stopLoss > 0) return false;
     return true;
   }).sort((a, b) => closedDate(b).localeCompare(closedDate(a)) || (b.entryTime || "").localeCompare(a.entryTime || ""));
 
@@ -1812,8 +1963,8 @@ function Journal({ trades, account, setTrades, reflag, settings, disp, onDelete,
   const mistakeCounts = {};
   closedTrades.forEach(t => { if (t.mistakeTag) mistakeCounts[t.mistakeTag] = (mistakeCounts[t.mistakeTag] || 0) + 1; });
   const topMistakes = Object.entries(mistakeCounts).sort((a, b) => b[1] - a[1]).slice(0, 3);
-  const filtersOn = q || filterSetup !== "All" || filterResult !== "All" || filterFlag !== "All" || reviewOnly || overRiskOnly;
-  const clearFilters = () => { setSearch(""); setFilterSetup("All"); setFilterResult("All"); setFilterFlag("All"); setReviewOnly(false); setOverRiskOnly(false); };
+  const filtersOn = q || filterSetup !== "All" || filterResult !== "All" || filterFlag !== "All" || reviewOnly || overRiskOnly || noStopOnly;
+  const clearFilters = () => { setSearch(""); setFilterSetup("All"); setFilterResult("All"); setFilterFlag("All"); setReviewOnly(false); setOverRiskOnly(false); setNoStopOnly(false); };
   const listNet = list.reduce((s, t) => s + netInr(t), 0);
 
   if (closedTrades.length === 0) {
@@ -1855,6 +2006,7 @@ function Journal({ trades, account, setTrades, reflag, settings, disp, onDelete,
       <div className="between" style={{ flexWrap: "wrap", rowGap: 8 }}>
         <div className="row" style={{ flexWrap: "wrap" }}>
           <Chip on={reviewOnly} onClick={() => setReviewOnly(!reviewOnly)}>Needs review <span className="count">{needsReviewCount}</span></Chip>
+          <Chip on={noStopOnly} onClick={() => setNoStopOnly(!noStopOnly)}>No stop <span className="count">{closedTrades.filter(t => !(+t.stopLoss > 0)).length}</span></Chip>
           <Chip on={overRiskOnly} color={C.amber} onClick={() => setOverRiskOnly(!overRiskOnly)}>Over risk <span className="count">{overRiskCount}</span></Chip>
           {filtersOn && <Btn size="sm" variant="quiet" icon="x" onClick={clearFilters}>Clear</Btn>}
         </div>
@@ -1908,7 +2060,7 @@ function TradeRow({ t, open, onToggle, update, updateAndReflag, reflagNow, setti
               <span className="row-title" style={{ marginRight: 2 }}>{name}</span>
               <Badge color={isLong ? C.green : C.red}>{t.direction}</Badge>
               {t.grade && <Badge color={GRADE_COLORS[t.grade]}>Grade {t.grade}</Badge>}
-              {t.setupTag && <Badge color={C.accent}>{t.setupTag}</Badge>}
+              {t.setupTag && <Badge color={C.textM}>{t.setupTag}</Badge>}
               {flags.length > 0 && <Badge color={C.red} title={flags.join(", ")}>{flags.length === 1 ? flagLabel(flags[0]) : `${flags.length} flags`}</Badge>}
               {overDef && <Badge color={overMax ? C.red : C.amber}>{riskPct.toFixed(1)}% risk{t.grade === "A" && !overMax ? " · A" : ""}</Badge>}
               {scaled && <Badge color={C.blue}>Scaled</Badge>}
@@ -2212,6 +2364,15 @@ const detectBehaviourFlags = (newTrades, existingTrades, settings = {}) => {
 // fills with FIFO, so a CSV upload and a daily sync can overlap without double-counting.
 const kiteIsOpt = (s) => /\d+(CE|PE)$/i.test(s);
 const fillKey = (src, exchange, tradeId) => `${src}:${(exchange || '').toUpperCase()}:${tradeId}`;
+const MONTHS = { JAN: 1, FEB: 2, MAR: 3, APR: 4, MAY: 5, JUN: 6, JUL: 7, AUG: 8, SEP: 9, OCT: 10, NOV: 11, DEC: 12 };
+// Monthly F&O / MCX symbols carry their expiry month (CRUDEOIL26NOVFUT, NIFTY26OCT25000CE). Without an exact date we
+// treat the contract as expired only after the last day of that month — never too early.
+const expiryFromSymbol = (sym) => {
+  const m = /(\d{2})(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)(?:FUT|\d+(?:\.\d+)?(?:CE|PE))$/i.exec(sym || '');
+  if (!m) return '';
+  const y = 2000 + +m[1], mo = MONTHS[m[2].toUpperCase()];
+  return `${y}-${pad2(mo)}-${pad2(new Date(y, mo, 0).getDate())}`;
+};
 
 // One CSV row = one fill. Rows without a trade id get a content-based key so re-uploads still dedupe.
 const parseKiteCsvFills = (csvText) => {
@@ -2231,7 +2392,8 @@ const parseKiteCsvFills = (csvText) => {
     const date = (r.trade_date || dt).slice(0, 10);
     const time = dt.length > 10 ? dt.slice(11, 16) : '00:00';
     const tid = r.trade_id || `${sym}|${r.order_id}|${dt}|${side}|${qty}|${price}|${idx}`;
-    out.push({ key: fillKey('kite', r.exchange, tid), source: 'kite', sym, side, qty, price, date, time, ts: dt || date, orderId: r.order_id || tid, exchange: r.exchange || '', segment: r.segment || '' });
+    const expiry = /^\d{4}-\d{2}-\d{2}/.test(r.expiry_date || '') ? r.expiry_date.slice(0, 10) : '';
+    out.push({ key: fillKey('kite', r.exchange, tid), source: 'kite', sym, side, qty, price, date, time, ts: dt || date, orderId: r.order_id || tid, exchange: r.exchange || '', segment: r.segment || '', expiry });
   });
   return out;
 };
@@ -2242,7 +2404,8 @@ const buildKitePositions = (fills) => {
   const orders = {};
   fills.forEach(f => {
     const k = `${f.sym}|${f.orderId}|${f.side}`;
-    const o = orders[k] = orders[k] || { sym: f.sym, side: f.side, qty: 0, val: 0, date: f.date, time: f.time, ts: f.ts, keys: [], segment: f.segment };
+    const o = orders[k] = orders[k] || { sym: f.sym, side: f.side, qty: 0, val: 0, date: f.date, time: f.time, ts: f.ts, keys: [], segment: f.segment, exchange: f.exchange, expiry: f.expiry || '' };
+    if (!o.expiry && f.expiry) o.expiry = f.expiry;
     o.qty += f.qty; o.val += f.qty * f.price; o.keys.push(f.key);
     if ((f.ts || '') < (o.ts || '')) { o.ts = f.ts; o.date = f.date; o.time = f.time; }
   });
@@ -2253,30 +2416,37 @@ const buildKitePositions = (fills) => {
     legs.sort((a, b) => (a.ts || a.date).localeCompare(b.ts || b.date));
     const lot = 1; // Kite tradebook quantities are already in units (shares, kg, barrels) — never multiply by lot size
     let pos = null;
+    const expiryOf = () => [...legs].map(l => l.expiry).find(Boolean) || expiryFromSymbol(sym);
+    const r2 = n => Math.round(n * 100) / 100;
+    const legOut = l => ({ qty: l.qty, price: r2(l.price), date: l.date, time: l.time });
+    const make = (id, keys, entryLegs, exitLegs, dir, qty, avgE, avgX, open) => ({
+      id, tradeId: keys[0], fillKeys: keys,
+      date: entryLegs[0].date, entryTime: entryLegs[0].time,
+      exitDate: exitLegs.length ? exitLegs[exitLegs.length - 1].date : '',
+      market: sym, stockName: sym, segment: kiteIsOpt(sym) ? 'FO' : (entryLegs[0].segment || 'COM'), exchange: entryLegs[0].exchange || '',
+      direction: dir, entry: String(r2(avgE)), exitPrice: avgX ? String(r2(avgX)) : '',
+      qty: String(r2(qty)), openQty: open ? r2(open) : 0, multiplier: lot,
+      status: open ? 'Open' : 'Closed',
+      pnl: avgX ? r2((dir === 'Long' ? avgX - avgE : avgE - avgX) * (open ? 0 : qty) * lot) : 0,
+      isOption: kiteIsOpt(sym), source: 'kite_import', platform: 'Kite', expiry: expiryOf(),
+      entryLegs: entryLegs.map(legOut), exitLegs: exitLegs.map(legOut),
+    });
     const emit = () => {
       if (!pos || !pos.entry.length) { pos = null; return; }
       const eQty = pos.entry.reduce((s, l) => s + l.qty, 0), xQty = pos.exit.reduce((s, l) => s + l.qty, 0);
       const avgE = pos.entry.reduce((s, l) => s + l.qty * l.price, 0) / eQty;
       const avgX = xQty ? pos.exit.reduce((s, l) => s + l.qty * l.price, 0) / xQty : 0;
-      const closedQty = Math.min(eQty, xQty);
-      const perUnit = pos.dir === 'Long' ? avgX - avgE : avgE - avgX;
-      const isOpen = pos.openQty > 1e-7;
       const keys = [...pos.entry, ...pos.exit].flatMap(l => l.keys);
-      const r2 = n => Math.round(n * 100) / 100;
-      positions.push({
-        id: 'kite_' + keys[0].replace(/[^A-Za-z0-9]/g, '_'),
-        tradeId: keys[0], fillKeys: keys,
-        date: pos.entry[0].date, entryTime: pos.entry[0].time,
-        exitDate: pos.exit.length ? pos.exit[pos.exit.length - 1].date : '',
-        market: sym, stockName: sym, segment: kiteIsOpt(sym) ? 'FO' : (pos.entry[0].segment || 'COM'),
-        direction: pos.dir, entry: String(r2(avgE)), exitPrice: avgX ? String(r2(avgX)) : '',
-        qty: String(eQty), openQty: isOpen ? r2(pos.openQty) : 0, multiplier: lot,
-        status: isOpen ? 'Open' : 'Closed',
-        pnl: avgX ? r2(perUnit * closedQty * lot) : 0,
-        isOption: kiteIsOpt(sym), source: 'kite_import', platform: 'Kite',
-        entryLegs: pos.entry.map(l => ({ qty: l.qty, price: r2(l.price), date: l.date, time: l.time })),
-        exitLegs: pos.exit.map(l => ({ qty: l.qty, price: r2(l.price), date: l.date, time: l.time })),
-      });
+      const baseId = 'kite_' + keys[0].replace(/[^A-Za-z0-9]/g, '_');
+      if (pos.openQty <= 1e-7) {
+        positions.push(make(baseId, keys, pos.entry, pos.exit, pos.dir, eQty, avgE, avgX, 0));
+      } else if (xQty > 1e-7) {
+        // Partly closed: book the closed part now (it's realised P&L) and keep the rest open
+        positions.push(make(baseId, keys, pos.entry, pos.exit, pos.dir, xQty, avgE, avgX, 0));
+        positions.push(make(baseId + '_open', pos.entry.flatMap(l => l.keys), pos.entry, [], pos.dir, pos.openQty, avgE, 0, pos.openQty));
+      } else {
+        positions.push(make(baseId, keys, pos.entry, [], pos.dir, eQty, avgE, 0, pos.openQty));
+      }
       pos = null;
     };
     legs.forEach(leg => {
@@ -2299,16 +2469,23 @@ const buildKitePositions = (fills) => {
 
 // Merge rebuilt Kite positions into the trade list. A rebuilt position inherits your review work
 // (stop, grade, mood, notes…) from any old position that shares one of its fills.
-const KITE_COMPUTED = ['tradeId', 'fillKeys', 'date', 'entryTime', 'exitDate', 'market', 'stockName', 'segment', 'direction', 'entry', 'exitPrice', 'qty', 'openQty', 'multiplier', 'status', 'pnl', 'isOption', 'source', 'platform', 'entryLegs', 'exitLegs'];
+const KITE_COMPUTED = ['tradeId', 'fillKeys', 'date', 'entryTime', 'exitDate', 'market', 'stockName', 'segment', 'exchange', 'direction', 'entry', 'exitPrice', 'qty', 'openQty', 'multiplier', 'status', 'pnl', 'isOption', 'source', 'platform', 'expiry', 'entryLegs', 'exitLegs'];
 const mergeKitePositions = (trades, rebuilt) => {
   const others = trades.filter(t => t.source !== 'kite_import');
   const oldKite = trades.filter(t => t.source === 'kite_import' && t.fillKeys);
   const byKey = {};
   oldKite.forEach(t => t.fillKeys.forEach(k => { byKey[k] = t; }));
+  const byId = new Map(oldKite.map(t => [t.id, t]));
+  const used = new Set();
   const merged = rebuilt.map(p => {
-    const prev = p.fillKeys.map(k => byKey[k]).find(Boolean);
+    // Same id first; otherwise any old position sharing a fill. Review work is inherited either way,
+    // but each old id is reused once so a partly-closed split never produces duplicate ids.
+    const sameId = byId.get(p.id);
+    const prev = sameId || p.fillKeys.map(k => byKey[k]).find(Boolean);
     const base = prev ? Object.fromEntries(Object.entries(prev).filter(([k]) => !KITE_COMPUTED.includes(k))) : { stopLoss: '', target: '', setupTag: '', checklist: {}, mistakeTag: null };
-    return { ...base, ...p, id: prev ? prev.id : p.id };
+    const id = prev && !used.has(prev.id) && (sameId || !rebuilt.some(q => q !== p && q.id === prev.id)) ? prev.id : p.id;
+    used.add(id);
+    return { ...base, ...p, id };
   });
   return [...merged, ...others];
 };
