@@ -305,6 +305,8 @@ const ICONS = {
   clock: <><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></>,
   zap: <path d="M13 2 3 14h9l-1 8 10-12h-9z" />,
   link: <path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7" />,
+  cloud: <path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" />,
+  cloudOff: <><path d="M2 2l20 20" /><path d="M5.8 5.8A7 7 0 0 0 9 19h8.5a4.5 4.5 0 0 0 1.3-.2M21.5 15.5A4.5 4.5 0 0 0 17.5 10h-1.8A7 7 0 0 0 10 5.1" /></>,
 };
 const Icon = ({ name, size = 18, strokeWidth = 1.8, style }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false" style={style}>{ICONS[name]}</svg>
@@ -457,6 +459,23 @@ const usePersisted = (key, initial) => {
 };
 
 
+// ════════════════ CLOUD SYNC ════════════════
+// Talks to /api/data (Vercel function → private Blob store). Every device keeps a full local copy;
+// the cloud copy has a version id so two devices can't silently overwrite each other.
+const cloudCall = async (method, passcode, body) => {
+  try {
+    const r = await fetch("/api/data", { method, cache: "no-store", headers: { "content-type": "application/json", "x-nsf-passcode": passcode }, body: body ? JSON.stringify(body) : undefined });
+    let j = {};
+    try { j = await r.json(); } catch { /* not JSON (e.g. local preview without the API) */ }
+    return { ...j, status: r.status };
+  } catch { return { status: 0, error: "No internet connection" }; }
+};
+const cloudError = (res) => res.status === 0 ? "No internet connection" : res.status === 401 ? "Wrong passcode" : res.status === 404 ? "Cloud sync isn't deployed yet" : res.error || `Cloud error (${res.status})`;
+const deviceName = () => /iPhone|iPad|Android|Mobi/i.test(navigator.userAgent) ? "Phone" : "Computer";
+const fmtClock = (ms) => ms ? new Date(ms).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" }) : "";
+const SYNC_LABELS = { off: "Cloud sync off", idle: "Cloud sync on", syncing: "Syncing…", ok: "Synced", error: "Sync failed — will retry", auth: "Passcode rejected", conflict: "Sync conflict" };
+const syncColor = (st) => ({ ok: C.green, syncing: C.textM, error: C.amber, auth: C.red, conflict: C.red })[st] || C.textD;
+
 // ════════════════ APP ════════════════
 const ENGINE_VERSION = 2; // bump when the Kite position builder changes, to rebuild stored positions once
 const PAGES = {
@@ -508,6 +527,14 @@ export default function App() {
   const [quickAdd, setQuickAdd] = useState(() => window.location.hash === "#add" ? { prefill: null } : null);
   const [toast, setToast] = useState(null);
   const toastTimer = useRef(null);
+  const [cloud, setCloud] = usePersisted("nsf_cloud", { enabled: false, passcode: "", version: null, syncedAt: null });
+  const [sync, setSync] = useState(() => ({ state: store.get("nsf_cloud", {})?.enabled ? "idle" : "off" }));
+  const [conflict, setConflict] = useState(null); // { data, version, updatedAt } from the cloud
+  const latest = useRef(null);
+  const skipPush = useRef(false);  // remote applies aren't local edits
+  const pushing = useRef(false);
+  const pushAgain = useRef(false);
+  const syncFns = useRef({});
 
   // Persist
   useEffect(() => { store.set("nsf_trades", trades); }, [trades]);
@@ -518,6 +545,118 @@ export default function App() {
   useEffect(() => { store.set("nsf_hide", hideMode); }, [hideMode]);
   useEffect(() => { store.set("nsf_engine", ENGINE_VERSION); }, []);
   useEffect(() => () => clearTimeout(toastTimer.current), []);
+
+  // ── Cloud sync ──
+  useEffect(() => { latest.current = { data: { trades, fills, ignored, settings, reviews }, cloud }; });
+  const applyRemote = (data, version) => {
+    skipPush.current = true;
+    setTrades(Array.isArray(data?.trades) ? data.trades : []);
+    setFills(Array.isArray(data?.fills) ? data.fills : []);
+    setIgnored(Array.isArray(data?.ignored) ? data.ignored : []);
+    if (data?.settings) setSettings({ ...DEFAULT_SETTINGS, ...data.settings });
+    setReviews(data?.reviews || {});
+    store.set("nsf_cloud_pending", false);
+    setCloud(c => ({ ...c, version, syncedAt: Date.now() }));
+    setConflict(null);
+    setSync({ state: "ok" });
+  };
+  const push = async (force = false) => {
+    const cur = latest.current;
+    if (!cur?.cloud.enabled) return;
+    if (pushing.current) { pushAgain.current = true; return; }
+    pushing.current = true;
+    setSync({ state: "syncing" });
+    const res = await cloudCall("PUT", cur.cloud.passcode, { data: cur.data, baseVersion: cur.cloud.version, force, device: deviceName() });
+    pushing.current = false;
+    if (res.status === 200) {
+      store.set("nsf_cloud_pending", false);
+      setCloud(c => ({ ...c, version: res.version, syncedAt: Date.now() }));
+      latest.current = { ...latest.current, cloud: { ...latest.current.cloud, version: res.version } };
+      setSync({ state: "ok" });
+      if (pushAgain.current) { pushAgain.current = false; syncFns.current.push(); }
+    } else if (res.status === 409) { pushAgain.current = false; setConflict(res); setSync({ state: "conflict" }); }
+    else setSync({ state: res.status === 401 ? "auth" : "error", msg: cloudError(res) });
+  };
+  const pull = async () => {
+    const cur = latest.current;
+    if (!cur?.cloud.enabled || pushing.current) return;
+    setSync({ state: "syncing" });
+    const res = await cloudCall("GET", cur.cloud.passcode);
+    if (res.status !== 200) { setSync({ state: res.status === 401 ? "auth" : "error", msg: cloudError(res) }); return; }
+    const pending = store.get("nsf_cloud_pending", false);
+    if (!res.version || res.version === cur.cloud.version) {
+      if (pending || !res.version) syncFns.current.push();
+      else { setCloud(c => ({ ...c, syncedAt: Date.now() })); setSync({ state: "ok" }); }
+      return;
+    }
+    if (pending) { setConflict(res); setSync({ state: "conflict" }); } // both sides changed
+    else applyRemote(res.data, res.version);                          // another device changed it
+  };
+  useEffect(() => { syncFns.current = { push, pull }; });
+  // Local edit → mark pending and push shortly after typing stops
+  const seenData = useRef(null);
+  useEffect(() => {
+    const now = [trades, fills, ignored, settings, reviews];
+    const prev = seenData.current;
+    seenData.current = now;
+    if (!prev || now.every((x, i) => x === prev[i])) return; // first run / StrictMode re-run
+    if (skipPush.current) { skipPush.current = false; return; }
+    if (!latest.current?.cloud.enabled) return;
+    store.set("nsf_cloud_pending", true);
+    const t = setTimeout(() => syncFns.current.push(), 1200);
+    return () => clearTimeout(t);
+  }, [trades, fills, ignored, settings, reviews]);
+  // Pull on open, when the app comes back to the foreground, and when the connection returns
+  useEffect(() => {
+    const t = setTimeout(() => syncFns.current.pull(), 50);
+    const onVis = () => { if (document.visibilityState === "visible") syncFns.current.pull(); };
+    const onOnline = () => syncFns.current.pull();
+    document.addEventListener("visibilitychange", onVis);
+    window.addEventListener("online", onOnline);
+    return () => { clearTimeout(t); document.removeEventListener("visibilitychange", onVis); window.removeEventListener("online", onOnline); };
+  }, []);
+  const cloudCtl = {
+    cloud, sync,
+    // Returns { ok, error?, msg?, choice? } — choice means both sides have data and the person must pick
+    connect: async (passcode) => {
+      const res = await cloudCall("GET", passcode);
+      if (res.status !== 200) return { ok: false, error: cloudError(res) };
+      if (!res.data || !res.version) {
+        const up = await cloudCall("PUT", passcode, { data: { trades, fills, ignored, settings, reviews }, baseVersion: null, force: true, device: deviceName() });
+        if (up.status !== 200) return { ok: false, error: cloudError(up) };
+        store.set("nsf_cloud_pending", false);
+        setCloud({ enabled: true, passcode, version: up.version, syncedAt: Date.now() });
+        setSync({ state: "ok" });
+        return { ok: true, msg: `Connected. Uploaded ${trades.length} trade${trades.length !== 1 ? "s" : ""} to the cloud.` };
+      }
+      if (trades.length === 0) {
+        setCloud({ enabled: true, passcode, version: null, syncedAt: null });
+        applyRemote(res.data, res.version);
+        return { ok: true, msg: `Connected. Loaded ${res.data.trades.length} trades from the cloud.` };
+      }
+      return { ok: true, choice: { passcode, data: res.data, version: res.version, updatedAt: res.updatedAt, cloudCount: res.data.trades.length, localCount: trades.length } };
+    },
+    choose: async (choice, which) => {
+      if (which === "cloud") {
+        setCloud({ enabled: true, passcode: choice.passcode, version: null, syncedAt: null });
+        applyRemote(choice.data, choice.version);
+        return { ok: true, msg: `Loaded ${choice.cloudCount} trades from the cloud.` };
+      }
+      const up = await cloudCall("PUT", choice.passcode, { data: { trades, fills, ignored, settings, reviews }, baseVersion: choice.version, force: true, device: deviceName() });
+      if (up.status !== 200) return { ok: false, error: cloudError(up) };
+      store.set("nsf_cloud_pending", false);
+      setCloud({ enabled: true, passcode: choice.passcode, version: up.version, syncedAt: Date.now() });
+      setSync({ state: "ok" });
+      return { ok: true, msg: `Cloud now matches this device (${trades.length} trades).` };
+    },
+    syncNow: () => pull(),
+    disconnect: () => { setCloud({ enabled: false, passcode: "", version: null, syncedAt: null }); setConflict(null); setSync({ state: "off" }); },
+  };
+  const resolveConflict = (which) => {
+    if (!conflict) return;
+    if (which === "cloud") { applyRemote(conflict.data, conflict.version); notify("Loaded the cloud version"); }
+    else { setConflict(null); push(true); notify("Cloud updated from this device"); }
+  };
 
   // #add opens the quick-add form directly (save it to your phone's home screen)
   useEffect(() => {
@@ -674,6 +813,10 @@ export default function App() {
                 <Stat size="sm" label="Clean streak" value={shell.streak} color={shell.streak >= 5 ? C.green : C.text} />
               </div>
             </div>
+            <button type="button" className="nav-item" onClick={() => setModal("settings")} title={sync.msg || undefined}>
+              <span style={{ position: "relative", display: "flex" }}><Icon name={sync.state === "off" ? "cloudOff" : "cloud"} />{sync.state !== "off" && <span aria-hidden="true" style={{ position: "absolute", right: -2, bottom: -1, width: 8, height: 8, borderRadius: 8, background: syncColor(sync.state), boxShadow: `0 0 0 2px ${C.surface}` }} />}</span>
+              <span style={{ fontSize: 13 }}>{SYNC_LABELS[sync.state]}{sync.state === "ok" && cloud.syncedAt ? ` · ${fmtClock(cloud.syncedAt)}` : ""}</span>
+            </button>
             <Group label="Show amounts as" style={{ padding: "6px 2px 10px" }}>
               <Segmented label="Show amounts as" options={DISPLAY_MODES} value={hideMode} onChange={setHideMode} />
             </Group>
@@ -697,6 +840,9 @@ export default function App() {
               <button type="button" className="nsf-icon-btn" onClick={cycleDisplay} aria-label={`Amounts shown as ${DISPLAY_NAMES[hideMode]}. Tap to change.`} title={`Amounts: ${DISPLAY_NAMES[hideMode]}`}>
                 {hideMode === "hidden" ? <Icon name="eyeOff" /> : <span className="tnum" style={{ fontSize: 15, fontWeight: 700, color: hideMode === "numbers" ? C.textM : C.accent }}>{DISPLAY_MODES.find(([k]) => k === hideMode)[1]}</span>}
               </button>
+              {["error", "auth", "conflict"].includes(sync.state) && (
+                <button type="button" className="nsf-icon-btn" onClick={() => setModal("settings")} aria-label={`${SYNC_LABELS[sync.state]}. Open settings.`} style={{ color: syncColor(sync.state) }}><Icon name="cloud" /></button>
+              )}
               <IconBtn icon="review" label="Weekly review" onClick={() => setModal("weekly")} />
               <IconBtn icon="sliders" label="Settings" onClick={() => setModal("settings")} />
             </div>
@@ -717,6 +863,15 @@ export default function App() {
         </header>
 
         <main id="main" tabIndex={-1} className={cx("content", page === "import" && "narrow")}>
+          {conflict && (
+            <Alert color={C.red} icon="cloud" role="alert" style={{ marginBottom: 16 }}>
+              <b>This device and the cloud both changed.</b> The cloud copy was updated{conflict.updatedAt ? ` at ${fmtClock(Date.parse(conflict.updatedAt))}` : ""} with {conflict.data?.trades?.length ?? 0} trades; this device has {trades.length}. Pick which one to keep — the other is overwritten.
+              <div className="row" style={{ gap: 8, marginTop: 10, flexWrap: "wrap" }}>
+                <Btn size="sm" variant="accent" onClick={() => resolveConflict("cloud")}>Use cloud version</Btn>
+                <Btn size="sm" variant="ghost" onClick={() => resolveConflict("device")}>Keep this device's</Btn>
+              </div>
+            </Alert>
+          )}
           {(page === "dashboard" || page === "trades") && <AccountBar account={account} setAccount={setAccount} />}
           {page === "dashboard" && <Dashboard trades={viewTrades} allTrades={trades} settings={settings} setSettings={setSettings} disp={disp} account={account} onCloseManual={closeManualTrade} go={go} onAdd={() => setQuickAdd({ prefill: null })} />}
           {page === "trades" && <Journal trades={trades} account={account} setTrades={saveTrades} reflag={reflag} settings={settings} disp={disp} onDelete={deleteTrade} onAdd={() => setQuickAdd({ prefill: null })} go={go} />}
@@ -742,7 +897,11 @@ export default function App() {
         closeQuickAdd();
         notify(t.status === "Open" ? `${t.stockName} saved as open` : `${t.stockName} saved`);
       }} />}
-      {modal === "settings" && <SettingsModal settings={settings} onSave={(s) => { setSettings(s); notify("Settings saved"); }} hideMode={hideMode} setHideMode={setHideMode} onClose={() => setModal(null)} onExport={exportData} onImport={(file) => importData(file, (ok) => notify(ok ? "Backup restored" : "That file isn't an NSF backup"))} />}
+      {modal === "settings" && <SettingsModal cloudCtl={cloudCtl} settings={settings} onSave={(patch, props) => {
+        if (!Object.keys(patch).length && !Object.keys(props).length) return;
+        setSettings(prev => ({ ...prev, ...patch, propSizes: { ...(prev.propSizes || {}), ...props } }));
+        notify("Settings saved");
+      }} hideMode={hideMode} setHideMode={setHideMode} onClose={() => setModal(null)} onExport={exportData} onImport={(file) => importData(file, (ok) => notify(ok ? "Backup restored" : "That file isn't an NSF backup"))} />}
       {modal === "monthly" && <MonthlyReviewModal trades={trades} settings={settings} disp={disp} reviews={reviews} onSave={(key, form) => { setReviews({ ...reviews, [key]: { ...form, completedAt: new Date().toISOString() } }); notify("Monthly review saved"); }} onClose={() => { setSettings(s => ({ ...s, reviewShownDate: today() })); setModal(null); }} />}
       {modal === "weekly" && <WeeklyReviewModal trades={trades} settings={settings} disp={disp} reviews={reviews} onSave={(key, form) => { setReviews({ ...reviews, [key]: { ...form, completedAt: new Date().toISOString() } }); notify("Weekly review saved"); }} onClose={() => { store.set("nsf_weekly_snooze", today()); setModal(null); }} onOpenTrades={() => { setModal(null); go("trades"); }} />}
       <div className="sr-only" role="status" aria-live="polite">{toast?.msg || ""}</div>
@@ -766,28 +925,32 @@ function AccountBar({ account, setAccount }) {
 
 
 // ════════════════ SETTINGS ════════════════
-function SettingsModal({ settings, onSave, hideMode, setHideMode, onClose, onExport, onImport }) {
+function SettingsModal({ cloudCtl, settings, onSave, hideMode, setHideMode, onClose, onExport, onImport }) {
   const str = (v) => v == null || v === 0 ? "" : String(v);
-  const [s, setS] = useState(() => ({
+  const [init] = useState(() => ({
     totalCapital: str(personalCapital(settings)),
     weeklyCeilingPct: str(settings.weeklyCeilingPct),
     fp: str((settings.propSizes || {}).FundingPips), fn: str((settings.propSizes || {}).FundedNext),
     defaultRiskPct: String(settings.defaultRiskPct ?? 1), maxRiskPct: String(settings.maxRiskPct ?? 2.5),
     stopPresets: (settings.stopPresets || [0.25, 0.5, 1]).join(", "),
   }));
+  const [s, setS] = useState(init);
   const fileRef = useRef(null);
   const up = (k) => (e) => setS({ ...s, [k]: e.target.value });
   const presets = s.stopPresets.split(",").map(x => parseFloat(x.trim())).filter(x => !isNaN(x) && x > 0).slice(0, 4);
   const riskBad = +s.defaultRiskPct > +s.maxRiskPct;
+  // Only send the fields you changed, so a cloud update that landed while this was open isn't overwritten
   const save = () => {
-    const cap = +s.totalCapital || 0;
-    onSave({
-      ...settings, totalCapital: cap, inrCapital: cap, usdCapital: 0,
-      weeklyCeilingPct: +s.weeklyCeilingPct || 0,
-      propSizes: { ...(settings.propSizes || {}), FundingPips: +s.fp || 0, FundedNext: +s.fn || 0 },
-      defaultRiskPct: +s.defaultRiskPct || 1, maxRiskPct: +s.maxRiskPct || 2.5,
-      stopPresets: presets.length ? presets : [0.25, 0.5, 1],
-    });
+    const ch = (k) => s[k] !== init[k];
+    const patch = {}, props = {};
+    if (ch("totalCapital")) { const cap = +s.totalCapital || 0; Object.assign(patch, { totalCapital: cap, inrCapital: cap, usdCapital: 0 }); }
+    if (ch("weeklyCeilingPct")) patch.weeklyCeilingPct = +s.weeklyCeilingPct || 0;
+    if (ch("fp")) props.FundingPips = +s.fp || 0;
+    if (ch("fn")) props.FundedNext = +s.fn || 0;
+    if (ch("defaultRiskPct")) patch.defaultRiskPct = +s.defaultRiskPct || 1;
+    if (ch("maxRiskPct")) patch.maxRiskPct = +s.maxRiskPct || 2.5;
+    if (ch("stopPresets")) patch.stopPresets = presets.length ? presets : [0.25, 0.5, 1];
+    onSave(patch, props);
     onClose();
   };
   return (
@@ -817,6 +980,9 @@ function SettingsModal({ settings, onSave, hideMode, setHideMode, onClose, onExp
         {riskBad && <Alert color={C.red} role="alert">Default risk can't be higher than max risk.</Alert>}
         <Input label="Quick-stop presets (% from entry)" value={s.stopPresets} onChange={up("stopPresets")} placeholder="0.25, 0.5, 1" hint={`One-tap stop buttons when reviewing a trade. Up to 4 · now: ${presets.length ? presets.map(p => p + "%").join(" · ") : "default"}`} />
 
+        <h3 className="sub-head">Cloud sync</h3>
+        <CloudSection ctl={cloudCtl} />
+
         <h3 className="sub-head">Display</h3>
         <Group label="Show amounts as" hint="Switches instantly. R uses your average risk per trade; % uses the selected account's capital.">
           <Segmented label="Show amounts as" options={DISPLAY_MODES.map(([k]) => [k, DISPLAY_NAMES[k]])} value={hideMode} onChange={setHideMode} />
@@ -833,6 +999,56 @@ function SettingsModal({ settings, onSave, hideMode, setHideMode, onClose, onExp
         <button type="submit" hidden />
       </form>
     </Modal>
+  );
+}
+
+function CloudSection({ ctl }) {
+  const [pass, setPass] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState(null); // { ok, error?, msg?, choice? }
+  const { cloud, sync } = ctl;
+  const run = async (fn) => { setBusy(true); const r = await fn(); setBusy(false); setResult(r); if (r?.ok && !r.choice) setPass(""); };
+  if (result?.choice) {
+    const ch = result.choice;
+    return (
+      <div className="stack" style={{ gap: 10 }}>
+        <Alert color={C.amber} icon="cloud"><b>Both have data.</b> The cloud has {ch.cloudCount} trades{ch.updatedAt ? ` (updated ${fmtDay(ch.updatedAt.slice(0, 10))} ${fmtClock(Date.parse(ch.updatedAt))})` : ""}; this device has {ch.localCount}. Which should every device use from now on?</Alert>
+        <div className="row" style={{ flexWrap: "wrap" }}>
+          <Btn variant="accent" disabled={busy} onClick={() => run(() => ctl.choose(ch, "cloud"))} style={{ flex: "1 1 180px" }}>Use cloud ({ch.cloudCount})</Btn>
+          <Btn disabled={busy} onClick={() => run(() => ctl.choose(ch, "device"))} style={{ flex: "1 1 180px" }}>Use this device ({ch.localCount})</Btn>
+        </div>
+        <p className="nsf-hint">Tip: export a backup first if you're unsure — the other copy gets overwritten.</p>
+      </div>
+    );
+  }
+  if (cloud.enabled) {
+    return (
+      <div className="stack" style={{ gap: 10 }}>
+        <div className="inset row" style={{ gap: 10 }}>
+          <span style={{ color: syncColor(sync.state), display: "flex" }}><Icon name="cloud" /></span>
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontSize: 14, fontWeight: 600 }}>{SYNC_LABELS[sync.state]}{sync.state === "ok" && cloud.syncedAt ? ` · ${fmtClock(cloud.syncedAt)}` : ""}</div>
+            <div className="nsf-hint">{sync.msg || "Changes upload a second after you make them and download when you open the app."}</div>
+          </div>
+        </div>
+        {result && <Alert color={result.ok ? C.green : C.red} icon={result.ok ? "check" : "alert"} role="status">{result.msg || result.error}</Alert>}
+        <div className="row" style={{ flexWrap: "wrap" }}>
+          <Btn icon="refresh" disabled={busy || sync.state === "syncing"} onClick={() => { setResult(null); ctl.syncNow(); }} style={{ flex: "1 1 160px" }}>Sync now</Btn>
+          <Btn variant="ghost" onClick={() => { ctl.disconnect(); setResult({ ok: true, msg: "Sync turned off on this device. Your data here stays." }); }} style={{ flex: "1 1 160px" }}>Turn off on this device</Btn>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="stack" style={{ gap: 10 }}>
+      <p className="nsf-hint" style={{ fontSize: 13 }}>Keep the same trades on your phone and computer. Data is stored privately in your own Vercel account.</p>
+      <div className="row" style={{ alignItems: "flex-end", flexWrap: "wrap" }}>
+        <Input label="Passcode" type="password" className="text" autoComplete="current-password" value={pass} onChange={e => setPass(e.target.value)} placeholder="Your sync passcode" wrapStyle={{ flex: "1 1 200px" }} aria-invalid={result && !result.ok}
+          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); if (pass && !busy) run(() => ctl.connect(pass)); } }} />
+        <Btn variant="accent" icon="cloud" disabled={!pass || busy} onClick={() => run(() => ctl.connect(pass))}>{busy ? "Connecting…" : "Connect"}</Btn>
+      </div>
+      {result && <Alert color={result.ok ? C.green : C.red} icon={result.ok ? "check" : "alert"} role={result.ok ? "status" : "alert"}>{result.msg || result.error}</Alert>}
+    </div>
   );
 }
 
