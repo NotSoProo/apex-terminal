@@ -35,12 +35,14 @@ const loadInitial = (big = {}) => {
   let fills = arr(big.nsf_fills).filter(f => f && typeof f === "object" && f.key);
   let ignored = arr(big.nsf_ignored).filter(k => typeof k === "string");
   let trades = arr(big.nsf_trades).filter(t => t && typeof t === "object" && t.id);
-  // Rebuild Kite positions when the engine changed, or when another version's copy was just combined in (see storage.js)
-  if ((store.get("nsf_engine", 1) < ENGINE_VERSION || big.combined) && fills.some(f => f.source === "kite")) trades = rebuildKite(trades, fills, ignored, settings);
+  // Rebuild Kite positions when the engine changed, or when another version's copy just came in (see storage.js)
+  if ((store.get("nsf_engine", 1) < ENGINE_VERSION || big.foreign) && fills.some(f => f.source === "kite")) trades = rebuildKite(trades, fills, ignored, settings);
   ({ trades, fills, ignored } = normalizeKiteData({ trades, fills, ignored }, settings));
-  // Another version's copy was folded in (see storage.js): it may hold more than the cloud does, so upload it
+  // Rolled back past the mirror and forward again (storage.js "union"): the older version started from nothing and may
+  // have uploaded a near-empty journal, so upload the combined copy, merging with nothing treated as deleted.
+  // (An upgrade or an ordinary rollback leaves the device exactly where that version's syncing left it.)
   const cloudCfg = store.get("nsf_cloud", null);
-  if (big.combined && cloudCfg?.enabled) store.set("nsf_cloud_pending", true);
+  if (big.foreign === "union" && cloudCfg?.enabled) store.set("nsf_cloud_pending", true);
   // A device with no trades and no fills never claims to match the cloud (its storage may have been cleared): forget
   // the version it last synced, so the next check loads the cloud copy instead of uploading an empty journal over it.
   if (storageMode() !== "degraded" && !trades.length && !fills.length && cloudCfg?.enabled && cloudCfg.version && !store.get("nsf_cloud_pending", false)) {
@@ -91,7 +93,14 @@ export default function App({ big }) {
   const lastPushedCore = useRef(null); // what the cloud already has, so an unchanged state never costs a write
   const lastPullAt = useRef(0);
   const syncFns = useRef({});
-  const syncBase = useRef(big?.[SYNC_BASE_KEY] || null); // { version, data }: what this device and the cloud last agreed on
+  // { version, data }: what this device and the cloud last agreed on. It always moves with cloud.version; if they differ
+  // (an older version of the app synced in between), it no longer describes that agreement, so it isn't used.
+  const [initialBase] = useState(() => {
+    const b = big?.foreign === "union" ? null : big?.[SYNC_BASE_KEY] || null;
+    const v = store.get("nsf_cloud", null)?.version;
+    return b && v && b.version !== v ? null : b;
+  });
+  const syncBase = useRef(initialBase);
 
   // Persist. Trades, fills and ignored keys go to IndexedDB together, a moment after edits pause (typing a note
   // doesn't rewrite megabytes per keystroke) and straight away when the app is hidden or closed.
@@ -101,7 +110,7 @@ export default function App({ big }) {
   const [degraded] = useState(() => storageMode() === "degraded");
   const saveTimer = useRef(null);
   // After another version's copy was folded in, Kite positions were rebuilt in memory: save that straight away
-  const savedBig = useRef(big?.combined ? { trades: null, fills: null, ignored: null } : { trades: init.trades, fills: init.fills, ignored: init.ignored });
+  const savedBig = useRef(big?.foreign ? { trades: null, fills: null, ignored: null } : { trades: init.trades, fills: init.fills, ignored: init.ignored });
   const saveNow = useRef(async () => true);
   // Layout effects: a text field that commits while the app is being hidden or closed (see useDraft) renders
   // synchronously, and these must be up to date by the time the app's own hide/close handlers save.

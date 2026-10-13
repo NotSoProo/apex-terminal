@@ -2,7 +2,7 @@
 uploads, pulls, automatic merging when both changed, the connect choices, cheap 'unchanged' checks and cloud backups."""
 import json
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, PASSCODE as PASS, Cloud, check, finish, launch, fast_sync_js
+from _nsf import BASE, PASSCODE as PASS, Cloud, check, finish, launch, fast_sync_js, ready
 from _seed import build
 
 cloud = Cloud(gzip_replies=True)  # also exercises the app's unpacking of compressed replies
@@ -174,6 +174,23 @@ with sync_playwright() as p:
     pg_g.get_by_role("button", name="Connect").click(); pg_g.wait_for_timeout(600)
     check(cloud.puts == puts0 and pg_g.get_by_text("Both have data").count() == 1, "a cloud that only looks empty still gets the 'how to combine' choice")
     pg_g.close()
+
+    # First launch after upgrading from the previous version, which kept data in localStorage: the device carries on
+    # where that version's syncing left it — a newer cloud copy is applied, not merged over with this device winning
+    ctx_u = b.new_context(viewport={"width": 1366, "height": 860}); ctx_u.route("**/api/data*", cloud.handler())
+    pu = ctx_u.new_page(); pu.goto(BASE)
+    old_cloud = json.loads(json.dumps(cloud.state))
+    stale = [dict(t, grade="B") if i == 0 else t for i, t in enumerate(old_cloud["data"]["trades"])] + [{**own, "id": "deleted-elsewhere"}]
+    pu.evaluate("""([trades, version]) => { localStorage.clear(); localStorage.setItem('nsf_trades', JSON.stringify(trades));
+      localStorage.setItem('nsf_cloud', JSON.stringify({ enabled: true, passcode: '%s', version: 'v-before-upgrade', syncedAt: 1 })); }""" % PASS,
+      [stale, "v-before-upgrade"])
+    pu.evaluate(fast_sync_js())
+    puts_u = cloud.puts
+    pu.reload(); ready(pu); pu.wait_for_timeout(1500)
+    tu = by_id(trades(pu))
+    check("deleted-elsewhere" not in tu and tu[stale[0]["id"]].get("grade") == old_cloud["data"]["trades"][0].get("grade"), "upgrade: the newer cloud copy wins, as it would have before")
+    check(cloud.puts == puts_u, "and nothing is uploaded over it")
+    pu.close()
 
     # Passcode changed in Vercel: the device keeps its connection and history, just takes the new passcode
     pd.evaluate("() => { const c = JSON.parse(localStorage.getItem('nsf_cloud')); c.passcode = 'old-passcode-rotated'; localStorage.setItem('nsf_cloud', JSON.stringify(c)); }")

@@ -111,8 +111,12 @@ const combine = (mine, theirs) => ({
 });
 const withTimeout = (p, ms) => Promise.race([p, new Promise((_, reject) => setTimeout(() => reject(new Error("IndexedDB timed out")), ms))]);
 
-/** Load trades, fills and ignored keys (and the sync base). `combined: true` means another version's copy was
- *  folded in, so derived data (Kite positions) should be rebuilt. See the note above for which copy wins. */
+/** Load trades, fills and ignored keys (and the sync base). See the note above for which copy wins.
+ *  foreign says whether another version's copy came in (then Kite positions are rebuilt and saved):
+ *    "migrated"   — IndexedDB had nothing yet (first launch after upgrading): that copy simply becomes the data
+ *    "descendant" — an older version carried on from our last save (a rollback): its copy is taken whole
+ *    "union"      — an older version started from nothing while IndexedDB held data (rolled back past the mirror):
+ *                   both are combined, and the result may hold more than the cloud does */
 export async function loadBig() {
   let fromDb = null;
   try { fromDb = await withTimeout(dbRead([...BIG_KEYS, META_KEY, SYNC_BASE_KEY]), IDB_TIMEOUT_MS); } catch { forget(); }
@@ -129,21 +133,25 @@ export async function loadBig() {
     const idb = Object.fromEntries(BIG_KEYS.map(k => [k, fromDb[k]]));
     const idbSeq = +fromDb[META_KEY]?.seq || 0;
     lastSeq = Math.max(idbSeq, +meta?.seq || 0);
-    let data = idb, combined = false, resave = false;
+    let data = idb, foreign = null, resave = false;
+    const hasIdb = BIG_KEYS.some(k => fromDb[k] !== undefined);
+    const keyByKey = () => Object.fromEntries(BIG_KEYS.map(k => [k, mirror[k] !== undefined ? mirror[k] : idb[k]]));
     if (mirror && mirrorOurs && +meta.seq > idbSeq) { data = mirror; resave = true; }  // IndexedDB missed the last save
     else if (mirror && !mirrorOurs) {
       // Another version changed the mirror. If it started from our latest save (the meta is still there and at least
-      // as new as IndexedDB), its copy simply carries on from ours, deletions included: take it. If it started from
-      // nothing (no meta: the mirror had been dropped, or this is the first launch after upgrading), combine the two.
-      data = meta && +meta.seq >= idbSeq ? Object.fromEntries(BIG_KEYS.map(k => [k, mirror[k] !== undefined ? mirror[k] : idb[k]])) : combine(idb, mirror);
-      combined = resave = true;
+      // as new as IndexedDB), its copy carries on from ours, deletions included: take it. If IndexedDB is empty, it's
+      // the first launch after upgrading: take it. Otherwise it started from nothing while IndexedDB held data: combine.
+      if (!hasIdb) { data = keyByKey(); foreign = "migrated"; }
+      else if (meta && +meta.seq >= idbSeq) { data = keyByKey(); foreign = "descendant"; }
+      else { data = combine(idb, mirror); foreign = "union"; }
+      resave = true;
     }
     if (resave) {
       const seq = nextSeq();
       mirrorFor(data, seq);
       try { await dbWrite({ ...data, [META_KEY]: { seq } }); noteSaved(seq, data); } catch { forget(); }
     }
-    return { ...data, [SYNC_BASE_KEY]: fromDb[SYNC_BASE_KEY] ?? null, combined };
+    return { ...data, [SYNC_BASE_KEY]: fromDb[SYNC_BASE_KEY] ?? null, foreign };
   }
   // IndexedDB missing or not answering. Carry on from the mirror unless IndexedDB is known to hold more or newer data
   // than it (then saving here would later replace that data): in that case stay read-only.
@@ -153,11 +161,11 @@ export async function loadBig() {
     const idbAhead = hint && (mirrorOurs ? +meta.seq < +hint.seq : +hint.n > count(mirror));
     mode = idbAhead ? "degraded" : "local";
     lastSeq = +meta?.seq || 0;
-    return idbAhead ? { [SYNC_BASE_KEY]: null, combined: false } : { ...mirror, [SYNC_BASE_KEY]: null, combined: !mirrorOurs };
+    return idbAhead ? { [SYNC_BASE_KEY]: null, foreign: null } : { ...mirror, [SYNC_BASE_KEY]: null, foreign: mirrorOurs ? null : "migrated" };
   }
   // No copy here at all. If IndexedDB held data before, or this device was synced, don't pretend the journal is empty.
   mode = (hint && +hint.n > 0) || (cloud?.enabled && cloud?.version) ? "degraded" : "local";
-  return { [SYNC_BASE_KEY]: null, combined: false };
+  return { [SYNC_BASE_KEY]: null, foreign: null };
 }
 // When a save can't be mirrored (too big, or localStorage full), the mirror left behind is older than the data. It
 // isn't removed until IndexedDB confirms that same save, so it can never be the only copy that goes missing.
