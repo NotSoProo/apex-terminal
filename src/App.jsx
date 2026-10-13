@@ -39,7 +39,7 @@ const loadInitial = (big = {}) => {
   if ((store.get("nsf_engine", 1) < ENGINE_VERSION || big.foreign) && fills.some(f => f.source === "kite")) trades = rebuildKite(trades, fills, ignored, settings);
   ({ trades, fills, ignored } = normalizeKiteData({ trades, fills, ignored }, settings));
   // Rolled back past the mirror and forward again (storage.js "union"): the older version started from nothing and may
-  // have uploaded a near-empty journal, so upload the combined copy, merging with nothing treated as deleted.
+  // have uploaded a near-empty journal, so upload the combined copy (its first merge deletes nothing this device has).
   // (An upgrade or an ordinary rollback leaves the device exactly where that version's syncing left it.)
   const cloudCfg = store.get("nsf_cloud", null);
   if (big.foreign === "union" && cloudCfg?.enabled) store.set("nsf_cloud_pending", true);
@@ -95,8 +95,10 @@ export default function App({ big }) {
   const syncFns = useRef({});
   // { version, data }: what this device and the cloud last agreed on. It always moves with cloud.version; if they differ
   // (an older version of the app synced in between), it no longer describes that agreement, so it isn't used.
+  // After a rollback past the mirror (storage.js "union"), the first merge keeps everything this device has
+  const keepLocalOnce = useRef(big?.foreign === "union");
   const [initialBase] = useState(() => {
-    const b = big?.foreign === "union" ? null : big?.[SYNC_BASE_KEY] || null;
+    const b = big?.[SYNC_BASE_KEY] || null;
     const v = store.get("nsf_cloud", null)?.version;
     return b && v && b.version !== v ? null : b;
   });
@@ -181,7 +183,7 @@ export default function App({ big }) {
   const mergeIn = (remote, base = syncBase.current?.data || null) => {
     if (!remote?.version || !Array.isArray(remote.data?.trades)) return null; // never merge with a cloud copy we didn't get
     const cur = latest.current.data;
-    const m = mergeData(base, cur, remote.data || {});
+    const m = mergeData(base, cur, remote.data || {}, { keepLocal: keepLocalOnce.current });
     const s = { ...DEFAULT_SETTINGS, ...m.settings };
     const norm = normalizeKiteData(m, s);
     // Kite positions are rebuilt from the combined fills, carrying over grades and notes from either side
@@ -214,6 +216,7 @@ export default function App({ big }) {
     noteCloud(res);
     if (res.status === 200) {
       lastPushedCore.current = syncCore(data);
+      keepLocalOnce.current = false;
       setBase(res.version, data);
       if (sameCore(latest.current.data, data)) store.set("nsf_cloud_pending", false); // edits made meanwhile stay pending
       setCloudVersion(res.version, res.etag);

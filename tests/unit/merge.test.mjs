@@ -163,3 +163,14 @@ test("flags the app recomputed don't count as edits: a deletion still goes throu
   assert.deepEqual(ids(mergeData(base, local, D({ trades: [T("a", { grade: "C", behaviourFlags: ["x"] }), T("b")] }))), ["a", "b"],
     "a real edit still beats a delete");
 });
+
+test("keepLocal: after a rollback past the mirror, a near-empty cloud deletes nothing, but edits still merge", () => {
+  const base = D({ trades: [T("t"), T("y")], ignored: ["k1"] });
+  const local = D({ trades: [T("t"), T("y")], ignored: ["k1"] });
+  const remote = D({ trades: [T("t", { grade: "A" }), T("new")], ignored: [] }); // y and k1 missing upstream
+  const m = mergeData(base, local, remote, { keepLocal: true });
+  assert.deepEqual(ids(m), ["new", "t", "y"]);
+  assert.equal(byId(m, "t").grade, "A", "the other device's edit still applies (base kept)");
+  assert.deepEqual(m.ignored, ["k1"]);
+  assert.deepEqual(ids(mergeData(base, local, remote)), ["new", "t"], "normally y would be deleted");
+});

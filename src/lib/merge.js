@@ -43,7 +43,7 @@ export const mergeFields = (b, first, second) => {
 
 // Lists of records with a stable id (trades by id, fills by key). Keeps local order, then records new from remote.
 // unchanged(x, b) decides whether a record still matches its base copy (by default: exactly equal).
-export const mergeRecords = (base, local, remote, idOf, unchanged = deepEqual) => {
+export const mergeRecords = (base, local, remote, idOf, unchanged = deepEqual, keepLocal = false) => {
   const B = base ? new Map(base.map(x => [idOf(x), x])) : null;
   const R = new Map(remote.map(x => [idOf(x), x]));
   const out = [], seen = new Set();
@@ -52,7 +52,7 @@ export const mergeRecords = (base, local, remote, idOf, unchanged = deepEqual) =
     if (seen.has(id)) continue;
     seen.add(id);
     const r = R.get(id), b = B?.get(id);
-    if (r === undefined) { if (!B || b === undefined || !unchanged(l, b)) out.push(l); continue; }
+    if (r === undefined) { if (keepLocal || !B || b === undefined || !unchanged(l, b)) out.push(l); continue; }
     out.push(deepEqual(l, r) ? l : mergeFields(b ?? null, l, r)); // no base for this record → fill gaps
   }
   for (const r of remote) {
@@ -77,10 +77,10 @@ const userPart = (t) => {
 const tradeUnchanged = (x, b) => deepEqual(userPart(x), userPart(b));
 
 // Sets of strings (ignored fill keys): added on either side stays; removed on either side goes.
-export const mergeSets = (base, local, remote) => {
+export const mergeSets = (base, local, remote, keepLocal = false) => {
   const B = base ? new Set(base) : null, L = new Set(local), R = new Set(remote);
   const keep = (x, other) => other.has(x) || !B || !B.has(x);
-  return [...new Set([...local.filter(x => keep(x, R)), ...remote.filter(x => keep(x, L))])];
+  return [...new Set([...local.filter(x => keepLocal || keep(x, R)), ...remote.filter(x => keep(x, L))])];
 };
 
 // Maps of whole entries (reviews by period): when both sides changed the same entry, `pick` chooses one.
@@ -110,16 +110,18 @@ const obj = (v) => isObj(v) ? v : {};
  * Without a base (first connect of a device that already has data) everything from both sides is kept and the
  * cloud's settings win, since the cloud copy is the one every other device already uses.
  */
-export const mergeData = (base, local, remote) => {
+// keepLocal: nothing this device has is deleted because the cloud lacks it (used once after a rollback past the mirror,
+// when an older version may have uploaded a near-empty journal); edits still merge against the base.
+export const mergeData = (base, local, remote, { keepLocal = false } = {}) => {
   const b = base && typeof base === "object" ? base : null;
   const settings = b
     ? mergeFields(obj(b.settings), obj(local.settings), obj(remote.settings))
     : mergeFields(null, obj(remote.settings), obj(local.settings));
   const lk = local.kiteLive, rk = remote.kiteLive;
   return {
-    trades: mergeRecords(b ? arr(b.trades) : null, arr(local.trades), arr(remote.trades), t => t.id, tradeUnchanged),
-    fills: mergeRecords(b ? arr(b.fills) : null, arr(local.fills), arr(remote.fills), f => f.key),
-    ignored: mergeSets(b ? arr(b.ignored) : null, arr(local.ignored), arr(remote.ignored)),
+    trades: mergeRecords(b ? arr(b.trades) : null, arr(local.trades), arr(remote.trades), t => t.id, tradeUnchanged, keepLocal),
+    fills: mergeRecords(b ? arr(b.fills) : null, arr(local.fills), arr(remote.fills), f => f.key, deepEqual, keepLocal),
+    ignored: mergeSets(b ? arr(b.ignored) : null, arr(local.ignored), arr(remote.ignored), keepLocal),
     settings,
     reviews: mergeMap(b ? obj(b.reviews) : null, obj(local.reviews), obj(remote.reviews), laterReview),
     kiteLive: (rk?.syncedAt || 0) > (lk?.syncedAt || 0) ? rk : lk ?? rk ?? null,
