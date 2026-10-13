@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { SYNC_LABELS } from "../lib/cloud.js";
+import { SYNC_LABELS, cloudError } from "../lib/cloud.js";
 import { DISPLAY_MODES, DISPLAY_NAMES } from "../lib/constants.js";
 import { fmtDay, fmtClock } from "../lib/dates.js";
 import { USD_INR, fmt } from "../lib/money.js";
@@ -63,7 +63,7 @@ export function SettingsModal({ cloudCtl, settings, onSave, hideMode, setHideMod
         <Input label="Quick-stop presets (% from entry)" value={s.stopPresets} onChange={up("stopPresets")} placeholder="0.25, 0.5, 1" hint={`One-tap stop buttons when reviewing a trade. Up to 4 · now: ${presets.length ? presets.map(p => p + "%").join(" · ") : "default"}`} />
 
         <h3 className="sub-head">Cloud sync</h3>
-        <CloudSection ctl={cloudCtl} />
+        <CloudSection ctl={cloudCtl} backup={backup} />
 
         <h3 className="sub-head">Display</h3>
         <Group label="Show amounts as" hint="Switches instantly. R uses your average risk per trade; % uses the selected account's capital.">
@@ -82,40 +82,52 @@ export function SettingsModal({ cloudCtl, settings, onSave, hideMode, setHideMod
   );
 }
 
-function CloudSection({ ctl }) {
+function CloudSection({ ctl, backup }) {
   const [pass, setPass] = useState("");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null); // { ok, error?, msg?, choice? }
-  const { cloud, sync } = ctl;
+  const { cloud, sync, info } = ctl;
   const run = async (fn) => { setBusy(true); const r = await fn(); setBusy(false); setResult(r); if (r?.ok && !r.choice) setPass(""); };
   if (result?.choice) {
     const ch = result.choice;
     return (
       <div className="stack" style={{ gap: 10 }}>
-        <Alert color={C.amber} icon="cloud"><b>Both have data.</b> The cloud has {ch.cloudCount} trades{ch.updatedAt ? ` (updated ${fmtDay(ch.updatedAt.slice(0, 10))} ${fmtClock(Date.parse(ch.updatedAt))})` : ""}; this device has {ch.localCount}. Which should every device use from now on?</Alert>
+        <Alert color={C.amber} icon="cloud"><b>Both have data.</b> The cloud has {ch.cloudCount} trades{ch.updatedAt ? ` (updated ${fmtDay(ch.updatedAt.slice(0, 10))} ${fmtClock(Date.parse(ch.updatedAt))})` : ""}; this device has {ch.localCount}. How should they come together?</Alert>
+        <Btn variant="accent" icon="check" disabled={busy} onClick={() => run(() => ctl.choose(ch, "merge"))}>Combine both (recommended)</Btn>
         <div className="row" style={{ flexWrap: "wrap" }}>
-          <Btn variant="accent" disabled={busy} onClick={() => run(() => ctl.choose(ch, "cloud"))} style={{ flex: "1 1 180px" }}>Use cloud ({ch.cloudCount})</Btn>
-          <Btn disabled={busy} onClick={() => run(() => ctl.choose(ch, "device"))} style={{ flex: "1 1 180px" }}>Use this device ({ch.localCount})</Btn>
+          <Btn variant="ghost" disabled={busy} onClick={() => run(() => ctl.choose(ch, "cloud"))} style={{ flex: "1 1 180px" }}>Use cloud only ({ch.cloudCount})</Btn>
+          <Btn variant="ghost" disabled={busy} onClick={() => run(() => ctl.choose(ch, "device"))} style={{ flex: "1 1 180px" }}>Use this device only ({ch.localCount})</Btn>
         </div>
-        <p className="nsf-hint">Tip: export a backup first if you're unsure — the other copy gets overwritten.</p>
+        <p className="nsf-hint">Combine keeps every trade, fill and review from both, and uses the cloud's settings. The other two overwrite one side, so export a backup first if you pick them.</p>
       </div>
     );
   }
   if (cloud.enabled) {
+    const u = info?.usage;
     return (
       <div className="stack" style={{ gap: 10 }}>
         <div className="inset row" style={{ gap: 10 }}>
           <span style={{ color: syncColor(sync.state), display: "flex" }}><Icon name="cloud" /></span>
           <div style={{ minWidth: 0 }}>
             <div style={{ fontSize: 14, fontWeight: 600 }}>{SYNC_LABELS[sync.state]}{sync.state === "ok" && cloud.syncedAt ? ` · ${fmtClock(cloud.syncedAt)}` : ""}</div>
-            <div className="nsf-hint">{sync.msg || "Changes upload a second after you make them and download when you open the app."}</div>
+            <div className="nsf-hint">{sync.msg || "Changes upload a few seconds after you stop editing (or when you leave the app) and download when you open it. If two devices changed things at once, both sets of changes are kept."}</div>
           </div>
         </div>
+        {u && (
+          <div className="nsf-hint" style={{ color: u.stopped ? C.red : u.slow ? C.amber : undefined }}>
+            Cloud writes in the last 30 days: <b className="tnum">{u.writes30.toLocaleString("en-IN")}</b> of {u.allowance.toLocaleString("en-IN")} free.
+            {u.stopped ? " Uploads are paused until older days drop out of the 30 days; your data stays safe on each device." : u.slow ? " Uploads are being spaced out to stay inside the free limit." : ""}
+          </div>
+        )}
+        {info?.weakPasscode && (
+          <Alert color={C.amber} icon="alert"><b>Your passcode is short.</b> Anyone who guesses it can read your trades. Use a passphrase of 12+ characters: change <code>APP_PASSCODE</code> in Vercel, then reconnect each device with it.</Alert>
+        )}
         {result && <Alert color={result.ok ? C.green : C.red} icon={result.ok ? "check" : "alert"} role="status">{result.msg || result.error}</Alert>}
         <div className="row" style={{ flexWrap: "wrap" }}>
           <Btn icon="refresh" disabled={busy || sync.state === "syncing"} onClick={() => { setResult(null); ctl.syncNow(); }} style={{ flex: "1 1 160px" }}>Sync now</Btn>
           <Btn variant="ghost" onClick={() => { ctl.disconnect(); setResult({ ok: true, msg: "Sync turned off on this device. Your data here stays." }); }} style={{ flex: "1 1 160px" }}>Turn off on this device</Btn>
         </div>
+        <CloudBackups ctl={ctl} backup={backup} />
       </div>
     );
   }
@@ -128,6 +140,56 @@ function CloudSection({ ctl }) {
         <Btn variant="accent" icon="cloud" disabled={!pass || busy} onClick={() => run(() => ctl.connect(pass))}>{busy ? "Connecting…" : "Connect"}</Btn>
       </div>
       {result && <Alert color={result.ok ? C.green : C.red} icon={result.ok ? "check" : "alert"} role={result.ok ? "status" : "alert"}>{result.msg || result.error}</Alert>}
+    </div>
+  );
+}
+
+// The cloud keeps how your data looked at the end of each day you used the app. Bringing one back is two steps,
+// like restoring a backup file, and what it replaces downloads first.
+function CloudBackups({ ctl, backup }) {
+  const [days, setDays] = useState(null); // null until loaded
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [pending, setPending] = useState(null); // { day, data, trades }
+  const nice = (d) => fmtDay(d, { day: "numeric", month: "short", year: "numeric" });
+  const load = async () => {
+    setBusy(true); setErr("");
+    const r = await ctl.loadBackups();
+    setBusy(false);
+    if (r.status === 200) setDays(r.days || []); else setErr(cloudError(r));
+  };
+  const pick = async (day) => {
+    setBusy(true); setErr("");
+    const r = await ctl.readBackup(day);
+    setBusy(false);
+    if (r.status === 200 && r.data) setPending({ day, data: r.data, trades: (r.data.trades || []).length }); else setErr(cloudError(r));
+  };
+  if (days === null) {
+    return (
+      <div className="stack" style={{ gap: 8 }}>
+        <Btn variant="quiet" icon="calendar" disabled={busy} onClick={load} style={{ alignSelf: "flex-start" }}>{busy ? "Loading…" : "Daily cloud backups"}</Btn>
+        {err && <Alert color={C.red} role="alert">{err}</Alert>}
+      </div>
+    );
+  }
+  return (
+    <div className="stack" style={{ gap: 8 }}>
+      <div className="nsf-hint">{days.length ? "End-of-day copies kept in the cloud. Pick a day to bring it back." : "No daily copies yet. The first one appears the day after your first sync."}</div>
+      {days.length > 0 && (
+        <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
+          {days.slice(0, 30).map(d => <Btn key={d} size="sm" variant="ghost" disabled={busy} onClick={() => pick(d)}>{fmtDay(d, { day: "numeric", month: "short" })}</Btn>)}
+        </div>
+      )}
+      {err && <Alert color={C.red} role="alert">{err}</Alert>}
+      {pending && (
+        <Alert color={C.amber} role="alert">
+          <b>Go back to {nice(pending.day)}?</b> That copy has {pending.trades} trade{pending.trades !== 1 ? "s" : ""}. It replaces your data on this device and in the cloud. A copy of what you have now downloads first, so you can undo this.
+          <div className="row" style={{ gap: 8, marginTop: 10, flexWrap: "wrap" }}>
+            <Btn size="sm" variant="accent" onClick={() => { backup.apply(pending.data); setPending(null); }}>Bring back {nice(pending.day)}</Btn>
+            <Btn size="sm" variant="ghost" onClick={() => setPending(null)}>Cancel</Btn>
+          </div>
+        </Alert>
+      )}
     </div>
   );
 }

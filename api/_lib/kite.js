@@ -1,10 +1,22 @@
 // Kite Connect (Personal API) helpers — pure functions, testable without the network.
-import { createHash } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 
 export const KITE_API = "https://api.kite.trade";
 export const SESSION_PATH = "nsf/kite-session.json";
 
-export const loginUrl = (apiKey) => `https://kite.zerodha.com/connect/login?v=3&api_key=${encodeURIComponent(apiKey)}`;
+// Zerodha hands `redirect_params` back to the callback untouched. A signed, 10-minute `state` in there proves the
+// login was started from NSF² by someone with the passcode, so nobody can push their own Kite session into yours.
+const STATE_TTL_MS = 10 * 60e3;
+const sign = (secret, exp) => createHmac("sha256", String(secret)).update("nsf-kite-login:" + exp).digest("base64url");
+export const makeLoginState = (secret, nowMs) => { const exp = String(nowMs + STATE_TTL_MS); return `${exp}.${sign(secret, exp)}`; };
+export const loginStateValid = (secret, state, nowMs) => {
+  const [exp, sig] = String(state || "").split(".");
+  if (!/^\d+$/.test(exp || "") || !sig || +exp < nowMs || +exp > nowMs + STATE_TTL_MS + 60e3) return false;
+  const want = Buffer.from(sign(secret, exp)), got = Buffer.from(sig);
+  return want.length === got.length && timingSafeEqual(want, got);
+};
+export const loginUrl = (apiKey, state) => `https://kite.zerodha.com/connect/login?v=3&api_key=${encodeURIComponent(apiKey)}`
+  + (state ? `&redirect_params=${encodeURIComponent(`state=${state}`)}` : "");
 export const checksum = (apiKey, requestToken, apiSecret) => createHash("sha256").update(apiKey + requestToken + apiSecret).digest("hex");
 
 // Kite access tokens die at 06:00 IST (00:30 UTC) every day.

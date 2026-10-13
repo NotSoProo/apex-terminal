@@ -3,13 +3,14 @@ import { AccountBar } from "./components/AccountBar.jsx";
 import { QuickAdd } from "./components/QuickAdd.jsx";
 import { MonthlyReviewModal, WeeklyReviewModal } from "./components/Reviews.jsx";
 import { SettingsModal } from "./components/Settings.jsx";
-import { cloudCall, cloudError, deviceName, PUSH_DEBOUNCE_MS, PULL_MIN_GAP_MS, syncCore, SYNC_LABELS } from "./lib/cloud.js";
+import { autoAllowance, cloudCall, cloudError, coreOf, deviceName, PUSH_DEBOUNCE_MS, PULL_MIN_GAP_MS, sameCore, startKiteLogin, syncCore, SYNC_LABELS, SYNC_TIMING } from "./lib/cloud.js";
 import { PROP_PLATFORMS, DISPLAY_MODES, DISPLAY_NAMES, DEFAULT_SETTINGS } from "./lib/constants.js";
 import { today, weekStart, monthStart, shiftMonth, fmtClock, fmtToday, istDayOfMonth, istWeekday } from "./lib/dates.js";
 import { reflagAll } from "./lib/flags.js";
 import { ENGINE_VERSION, rebuildKite, normalizeKiteData } from "./lib/kite.js";
+import { mergeData } from "./lib/merge.js";
 import { fmt, amt, pct } from "./lib/money.js";
-import { store, saveBig } from "./lib/storage.js";
+import { store, saveBig, saveSyncBase, SYNC_BASE_KEY } from "./lib/storage.js";
 import { platformOf, netInr, personalCapital, capitalFor, riskInrOf, nameOf, closedDate, isClosed, activeFlagsOf } from "./lib/trades.js";
 import { Calculator } from "./pages/Calculator.jsx";
 import { Dashboard } from "./pages/Dashboard.jsx";
@@ -65,12 +66,15 @@ export default function App({ big }) {
   const [kiteLive, setKiteLive] = usePersisted("nsf_kite_live", null); // { syncedAt, positions, missing } — last Kite snapshot
   const [kiteBusy, setKiteBusy] = useState(false);
   const [kiteNeedsLogin, setKiteNeedsLogin] = useState(false);
+  const kiteNeedsLoginRef = useRef(false);
+  useEffect(() => { kiteNeedsLoginRef.current = kiteNeedsLogin; }, [kiteNeedsLogin]);
   const [kiteSnooze, setKiteSnooze] = usePersisted("nsf_kite_snooze", "");
   const lastAutoKite = useRef(0);
   const kiteInFlight = useRef(false);
-  const [cloud, setCloud] = usePersisted("nsf_cloud", { enabled: false, passcode: "", version: null, syncedAt: null });
+  const [cloud, setCloud] = usePersisted("nsf_cloud", { enabled: false, passcode: "", version: null, syncedAt: null, etag: null });
   const [sync, setSync] = useState(() => ({ state: store.get("nsf_cloud", {})?.enabled ? "idle" : "off" }));
-  const [conflict, setConflict] = useState(null); // { data, version, updatedAt } from the cloud
+  const [cloudInfo, setCloudInfo] = usePersisted("nsf_cloud_info", null); // { usage: { writes30, allowance, slow, stopped }, weakPasscode }
+  const [conflict, setConflict] = useState(null); // { data, version, updatedAt } — only if merging keeps losing a race
   const latest = useRef(null);
   const skipPush = useRef(false);  // remote applies aren't local edits
   const pushing = useRef(false);
@@ -78,6 +82,7 @@ export default function App({ big }) {
   const lastPushedCore = useRef(null); // what the cloud already has, so an unchanged state never costs a write
   const lastPullAt = useRef(0);
   const syncFns = useRef({});
+  const syncBase = useRef(big?.[SYNC_BASE_KEY] || null); // { version, data }: what this device and the cloud last agreed on
 
   // Persist. Trades, fills and ignored keys go to IndexedDB together, a moment after edits pause (typing a note
   // doesn't rewrite megabytes per keystroke) and straight away when the app is hidden or closed.
@@ -116,9 +121,21 @@ export default function App({ big }) {
 
   // ── Cloud sync ──
   useEffect(() => { latest.current = { data: { trades, fills, ignored, settings, reviews, kiteLive }, cloud }; });
-  // Read-only window into the live data, for debugging and the test suite: window.__nsf.data(), await window.__nsf.flush()
-  useEffect(() => { window.__nsf = { data: () => latest.current?.data, flush: () => saveNow.current() }; }, []);
-  const applyRemote = (data, version) => {
+  // Read-only window into the live data, for debugging and the test suite:
+  // window.__nsf.data(), await window.__nsf.flush() (save to this device), await window.__nsf.sync() (upload now)
+  useEffect(() => { window.__nsf = { data: () => latest.current?.data, flush: () => saveNow.current(), sync: () => syncFns.current.push() }; }, []);
+  const setBase = (version, data) => {
+    syncBase.current = data ? { version, data: coreOf(data) } : null;
+    saveSyncBase(syncBase.current);
+  };
+  const noteCloud = (res) => {
+    if (res.usage || res.weakPasscode != null) setCloudInfo(i => ({ ...(i || {}), ...(res.usage ? { usage: res.usage } : {}), ...(res.weakPasscode != null ? { weakPasscode: res.weakPasscode } : {}) }));
+  };
+  const setCloudVersion = (version, etag, synced = true) => {
+    setCloud(c => ({ ...c, version, etag: etag || null, ...(synced ? { syncedAt: Date.now() } : {}) }));
+    if (latest.current) latest.current = { ...latest.current, cloud: { ...latest.current.cloud, version, etag: etag || null } };
+  };
+  const applyRemote = (data, version, etag) => {
     skipPush.current = true;
     const nextSettings = data?.settings ? { ...DEFAULT_SETTINGS, ...data.settings } : settings;
     const norm = normalizeKiteData(data || {}, nextSettings);
@@ -129,49 +146,84 @@ export default function App({ big }) {
     setReviews(data?.reviews || {});
     if (data && "kiteLive" in data) setKiteLive(data.kiteLive || null);
     store.set("nsf_cloud_pending", false);
-    setCloud(c => ({ ...c, version, syncedAt: Date.now() }));
+    setBase(version, data);
+    lastPushedCore.current = null;
+    setCloudVersion(version, etag);
     setConflict(null);
     setSync({ state: "ok" });
+  };
+  // This device and the cloud both changed since they last matched: combine the two (merge.js), show the result here,
+  // and make the cloud copy the new common ground. The caller uploads the result. `base: null` = no shared history.
+  const mergeIn = (remote, base = syncBase.current?.data || null) => {
+    const cur = latest.current.data;
+    const m = mergeData(base, cur, remote.data || {});
+    const s = { ...DEFAULT_SETTINGS, ...m.settings };
+    const norm = normalizeKiteData(m, s);
+    // Kite positions are rebuilt from the combined fills, carrying over grades and notes from either side
+    const mergedTrades = norm.fills.some(f => f.source === "kite") ? rebuildKite(norm.trades, norm.fills, norm.ignored, s) : reflagAll(norm.trades, s);
+    const merged = { trades: mergedTrades, fills: norm.fills, ignored: norm.ignored, settings: s, reviews: m.reviews, kiteLive: m.kiteLive ?? null };
+    skipPush.current = true;
+    setTrades(merged.trades); setFills(merged.fills); setIgnored(merged.ignored); setSettings(merged.settings); setReviews(merged.reviews); setKiteLive(merged.kiteLive);
+    latest.current = { ...latest.current, data: merged };
+    store.set("nsf_cloud_pending", true);
+    setBase(remote.version, remote.data);
+    setCloudVersion(remote.version, remote.etag, false);
+    return merged;
   };
   const push = async (force = false) => {
     const cur = latest.current;
     if (!cur?.cloud.enabled) return;
     if (pushing.current) { pushAgain.current = true; return; }
-    const core = syncCore(cur.data);
-    if (!force && cur.cloud.version && core === lastPushedCore.current) { store.set("nsf_cloud_pending", false); setSync({ state: "ok" }); return; }
+    if (!force && cur.cloud.version && syncCore(cur.data) === lastPushedCore.current) { store.set("nsf_cloud_pending", false); setSync({ state: "ok" }); return; }
     pushing.current = true;
     setSync({ state: "syncing" });
-    const res = await cloudCall("PUT", cur.cloud.passcode, { data: cur.data, baseVersion: cur.cloud.version, force, device: deviceName() });
+    let data = cur.data, baseVersion = cur.cloud.version, res;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      res = await cloudCall("PUT", cur.cloud.passcode, { data, baseVersion, force, device: deviceName() });
+      if (res.status !== 409 || force) break;
+      data = mergeIn(res); baseVersion = res.version; // another device uploaded first: combine, then try again
+    }
     pushing.current = false;
+    noteCloud(res);
     if (res.status === 200) {
-      lastPushedCore.current = core;
-      store.set("nsf_cloud_pending", false);
-      setCloud(c => ({ ...c, version: res.version, syncedAt: Date.now() }));
-      latest.current = { ...latest.current, cloud: { ...latest.current.cloud, version: res.version } };
+      lastPushedCore.current = syncCore(data);
+      setBase(res.version, data);
+      if (sameCore(latest.current.data, data)) store.set("nsf_cloud_pending", false); // edits made meanwhile stay pending
+      setCloudVersion(res.version, res.etag);
+      setConflict(null);
       setSync({ state: "ok" });
       if (pushAgain.current) { pushAgain.current = false; syncFns.current.push(); }
     } else if (res.status === 409) { pushAgain.current = false; setConflict(res); setSync({ state: "conflict" }); }
+    else if (res.status === 429 && res.usage) setSync({ state: "paused", msg: res.error });
     else setSync({ state: res.status === 401 ? "auth" : "error", msg: cloudError(res) });
   };
-  const pull = async () => {
+  const pull = async ({ auto = false } = {}) => {
     const cur = latest.current;
     if (!cur?.cloud.enabled || pushing.current) return;
+    if (auto && !autoAllowance("pull")) return;
     lastPullAt.current = Date.now();
     setSync({ state: "syncing" });
-    const res = await cloudCall("GET", cur.cloud.passcode);
+    // Knowing the cloud's etag, an unchanged cloud copy costs a tiny reply instead of a full download
+    const res = await cloudCall("GET", cur.cloud.passcode, null, "/api/data", { etag: cur.cloud.version ? cur.cloud.etag : null });
     if (res.status !== 200) { setSync({ state: res.status === 401 ? "auth" : "error", msg: cloudError(res) }); return; }
+    noteCloud(res);
     const pending = store.get("nsf_cloud_pending", false);
-    if (!res.version || res.version === cur.cloud.version) {
-      if (pending || !res.version) syncFns.current.push();
-      else { setCloud(c => ({ ...c, syncedAt: Date.now() })); setSync({ state: "ok" }); }
+    if (res.unchanged || !res.version || res.version === cur.cloud.version) {
+      if (!res.unchanged && res.version && !syncBase.current && !pending) setBase(res.version, res.data); // first sync since this update
+      if (pending || (!res.unchanged && !res.version)) syncFns.current.push(); // local edits to upload, or an empty cloud
+      else { setCloudVersion(cur.cloud.version, res.etag || cur.cloud.etag); setSync({ state: "ok" }); }
       return;
     }
-    if (pending) { setConflict(res); setSync({ state: "conflict" }); } // both sides changed
-    else applyRemote(res.data, res.version);                          // another device changed it
+    if (pending) { mergeIn(res); syncFns.current.push(); } // both sides changed: combine, then upload the result
+    else applyRemote(res.data, res.version, res.etag);     // only another device changed it
   };
-  // Local edit → mark pending and push once editing pauses. The Kite live snapshot changes on every sync, so it
-  // isn't a reason to upload on its own; it rides along with the next real change.
+  // Local edit → mark pending and push once editing pauses (longer when the month's cloud writes run high).
+  // The Kite live snapshot changes on every sync, so it isn't a reason to upload on its own; it rides along.
   const seenData = useRef(null);
+  // When the server says the 30-day write count is high, wait longer between uploads; when it says stop, only upload
+  // on "Sync now" (edits stay pending on this device and go up once the count drops).
+  const pushPolicy = useRef({ delay: PUSH_DEBOUNCE_MS, stopped: false });
+  useEffect(() => { pushPolicy.current = { delay: cloudInfo?.usage?.slow ? SYNC_TIMING.pushSlow : PUSH_DEBOUNCE_MS, stopped: !!cloudInfo?.usage?.stopped }; }, [cloudInfo]);
   useEffect(() => {
     const now = [trades, fills, ignored, settings, reviews];
     const prev = seenData.current;
@@ -180,18 +232,20 @@ export default function App({ big }) {
     if (skipPush.current) { skipPush.current = false; return; }
     if (!latest.current?.cloud.enabled) return;
     store.set("nsf_cloud_pending", true);
-    const t = setTimeout(() => syncFns.current.push(), PUSH_DEBOUNCE_MS);
+    if (pushPolicy.current.stopped) return;
+    const t = setTimeout(() => syncFns.current.push(), pushPolicy.current.delay);
     return () => clearTimeout(t);
   }, [trades, fills, ignored, settings, reviews]);
-  // Pull on open, when the app comes back to the foreground, and when the connection returns
+  // Pull on open, when the app comes back to the foreground (at most every few minutes) and when the connection returns
   useEffect(() => {
     const t = setTimeout(async () => {
       const h = window.location.hash;
-      if (!h.startsWith("#kite")) { await syncFns.current.pull(); autoKite(); return; }
+      if (!h.startsWith("#kite")) { await syncFns.current.pull({ auto: true }); autoKite(); return; }
       try { history.replaceState(null, "", window.location.pathname + window.location.search); } catch { /* ignore */ }
       await syncFns.current.pull();
       await new Promise(r => setTimeout(r, 150)); // let the pulled data render before merging Kite fills
       if (h === "#kite=ok") syncFns.current.kiteSync();
+      else if (h === "#kite=start") syncFns.current.kiteLogin(); // an old link to /api/kite/login
       else syncFns.current.notify(decodeURIComponent(h.split("error:")[1] || "Zerodha login failed"));
     }, 50);
     // Background Kite sync — only once you've used Kite sync on this account (a snapshot exists)
@@ -200,57 +254,73 @@ export default function App({ big }) {
       if (latest.current?.data?.kiteLive) syncFns.current.kiteSync({ auto: true });
     };
     const onVis = async () => {
-      if (document.visibilityState === "hidden") { if (store.get("nsf_cloud_pending", false)) syncFns.current.push(); return; } // leaving: upload what's pending now
-      if (Date.now() - lastPullAt.current >= PULL_MIN_GAP_MS) await syncFns.current.pull();
+      if (document.visibilityState === "hidden") { if (store.get("nsf_cloud_pending", false) && !pushPolicy.current.stopped) syncFns.current.push(); return; } // leaving: upload what's pending now
+      if (Date.now() - lastPullAt.current >= PULL_MIN_GAP_MS) await syncFns.current.pull({ auto: true });
       autoKite();
     };
-    const onOnline = () => syncFns.current.pull();
+    const onOnline = () => syncFns.current.pull({ auto: true });
     document.addEventListener("visibilitychange", onVis);
     window.addEventListener("online", onOnline);
     return () => { clearTimeout(t); document.removeEventListener("visibilitychange", onVis); window.removeEventListener("online", onOnline); };
   }, []);
+  const localCore = () => ({ trades, fills, ignored, settings, reviews, kiteLive });
+  const uploadAll = async (passcode, baseVersion) => {
+    const data = localCore();
+    const up = await cloudCall("PUT", passcode, { data, baseVersion, force: true, device: deviceName() });
+    if (up.status !== 200) return up;
+    noteCloud(up);
+    lastPushedCore.current = syncCore(data);
+    store.set("nsf_cloud_pending", false);
+    setBase(up.version, data);
+    setCloud({ enabled: true, passcode, version: up.version, etag: up.etag || null, syncedAt: Date.now() });
+    setSync({ state: "ok" });
+    return up;
+  };
   const cloudCtl = {
-    cloud, sync,
-    // Returns { ok, error?, msg?, choice? } — choice means both sides have data and the person must pick
+    cloud, sync, info: cloudInfo,
+    // Returns { ok, error?, msg?, choice? } — choice means both sides have data and the person picks how to combine
     connect: async (passcode) => {
       const res = await cloudCall("GET", passcode);
       if (res.status !== 200) return { ok: false, error: cloudError(res) };
+      noteCloud(res);
       if (!res.data || !res.version) {
-        const up = await cloudCall("PUT", passcode, { data: { trades, fills, ignored, settings, reviews, kiteLive }, baseVersion: null, force: true, device: deviceName() });
+        const up = await uploadAll(passcode, null);
         if (up.status !== 200) return { ok: false, error: cloudError(up) };
-        lastPushedCore.current = syncCore({ trades, fills, ignored, settings, reviews });
-        store.set("nsf_cloud_pending", false);
-        setCloud({ enabled: true, passcode, version: up.version, syncedAt: Date.now() });
-        setSync({ state: "ok" });
         return { ok: true, msg: `Connected. Uploaded ${trades.length} trade${trades.length !== 1 ? "s" : ""} to the cloud.` };
       }
-      if (trades.length === 0) {
-        setCloud({ enabled: true, passcode, version: null, syncedAt: null });
-        applyRemote(res.data, res.version);
+      if (trades.length === 0 && fills.length === 0) {
+        setCloud({ enabled: true, passcode, version: null, syncedAt: null, etag: null });
+        applyRemote(res.data, res.version, res.etag);
         return { ok: true, msg: `Connected. Loaded ${res.data.trades.length} trades from the cloud.` };
       }
-      return { ok: true, choice: { passcode, data: res.data, version: res.version, updatedAt: res.updatedAt, cloudCount: res.data.trades.length, localCount: trades.length } };
+      return { ok: true, choice: { passcode, data: res.data, version: res.version, etag: res.etag, updatedAt: res.updatedAt, cloudCount: res.data.trades.length, localCount: trades.length } };
     },
     choose: async (choice, which) => {
       if (which === "cloud") {
-        setCloud({ enabled: true, passcode: choice.passcode, version: null, syncedAt: null });
-        applyRemote(choice.data, choice.version);
+        setCloud({ enabled: true, passcode: choice.passcode, version: null, syncedAt: null, etag: null });
+        applyRemote(choice.data, choice.version, choice.etag);
         return { ok: true, msg: `Loaded ${choice.cloudCount} trades from the cloud.` };
       }
-      const up = await cloudCall("PUT", choice.passcode, { data: { trades, fills, ignored, settings, reviews, kiteLive }, baseVersion: choice.version, force: true, device: deviceName() });
+      if (which === "merge") {
+        // No shared history yet, so nothing counts as deleted: everything from both copies is kept
+        setCloud({ enabled: true, passcode: choice.passcode, version: choice.version, syncedAt: null, etag: choice.etag || null });
+        latest.current = { ...latest.current, cloud: { enabled: true, passcode: choice.passcode, version: choice.version, etag: choice.etag || null } };
+        const merged = mergeIn(choice, null);
+        setTimeout(() => syncFns.current.push(), 0);
+        return { ok: true, msg: `Combined: ${merged.trades.length} trades on every device.` };
+      }
+      const up = await uploadAll(choice.passcode, choice.version);
       if (up.status !== 200) return { ok: false, error: cloudError(up) };
-      lastPushedCore.current = syncCore({ trades, fills, ignored, settings, reviews });
-      store.set("nsf_cloud_pending", false);
-      setCloud({ enabled: true, passcode: choice.passcode, version: up.version, syncedAt: Date.now() });
-      setSync({ state: "ok" });
       return { ok: true, msg: `Cloud now matches this device (${trades.length} trades).` };
     },
     syncNow: () => pull(),
-    disconnect: () => { setCloud({ enabled: false, passcode: "", version: null, syncedAt: null }); setConflict(null); setSync({ state: "off" }); },
+    disconnect: () => { setCloud({ enabled: false, passcode: "", version: null, syncedAt: null, etag: null }); setBase(null, null); lastPushedCore.current = null; setConflict(null); setSync({ state: "off" }); },
+    loadBackups: () => cloudCall("GET", cloud.passcode, null, "/api/data?backups"),
+    readBackup: (day) => cloudCall("GET", cloud.passcode, null, `/api/data?backup=${encodeURIComponent(day)}`),
   };
   const resolveConflict = (which) => {
     if (!conflict) return;
-    if (which === "cloud") { applyRemote(conflict.data, conflict.version); notify("Loaded the cloud version"); }
+    if (which === "cloud") { applyRemote(conflict.data, conflict.version, conflict.etag); notify("Loaded the cloud version"); }
     else { setConflict(null); push(true); notify("Cloud updated from this device"); }
   };
 
@@ -298,12 +368,20 @@ export default function App({ big }) {
     return added;
   };
   // ── Kite daily sync (today's fills + open positions, via /api/kite/sync) ──
-  // auto = background sync on open / return to the app: never redirects, never nags, throttled to once a minute
+  const kiteLogin = async () => {
+    const cur = latest.current;
+    if (!cur?.cloud.enabled) { notify("Turn on cloud sync first — Kite login uses the same passcode"); setModal("settings"); return; }
+    const err = await startKiteLogin(cur.cloud.passcode);
+    if (err) notify(err);
+  };
+  // auto = background sync on open / return to the app: never redirects, never nags, at most every few minutes
+  // (every quarter hour while a login is needed) and within a daily allowance
   const kiteSync = async ({ auto = false } = {}) => {
     const cur = latest.current;
     if (!cur?.cloud.enabled) { if (!auto) { notify("Turn on cloud sync first — Kite sync uses the same passcode"); setModal("settings"); } return; }
     if (auto) {
-      if (Date.now() - lastAutoKite.current < 60_000 || kiteInFlight.current) return;
+      const gap = kiteNeedsLoginRef.current ? SYNC_TIMING.kiteLogin : SYNC_TIMING.kite;
+      if (Date.now() - lastAutoKite.current < gap || kiteInFlight.current || !autoAllowance("kite")) return;
       lastAutoKite.current = Date.now();
     }
     kiteInFlight.current = true;
@@ -311,7 +389,7 @@ export default function App({ big }) {
     const res = await cloudCall("GET", cur.cloud.passcode, null, "/api/kite/sync");
     kiteInFlight.current = false;
     setKiteBusy(false);
-    if (res.status === 200 && res.needLogin) { if (auto) setKiteNeedsLogin(true); else window.location.href = "/api/kite/login"; return; }
+    if (res.status === 200 && res.needLogin) { if (auto) setKiteNeedsLogin(true); else kiteLogin(); return; }
     if (res.status !== 200) { if (!auto) notify(res.notConfigured ? "Kite isn't set up yet — add your Kite API key in Vercel" : cloudError(res)); return; }
     setKiteNeedsLogin(false);
     const known = new Set(cur.data.fills.filter(f => f.source === "kite").map(f => f.sym));
@@ -321,7 +399,7 @@ export default function App({ big }) {
     setKiteLive({ syncedAt: Date.parse(res.syncedAt) || Date.now(), positions: res.positions || [], missing });
     if (!auto || added) notify(added ? `Kite synced · ${added} new fill${added !== 1 ? "s" : ""}` : "Kite synced · nothing new");
   };
-  useEffect(() => { syncFns.current = { push, pull, kiteSync, notify }; });
+  useEffect(() => { syncFns.current = { push, pull, kiteSync, kiteLogin, notify }; });
   const deleteTrade = (t) => {
     const prevTrades = trades, prevIgnored = ignored;
     if (t.source === "kite_import" && t.fillKeys?.length) setIgnored([...new Set([...ignored, ...t.fillKeys])]); // stays deleted on re-import
@@ -429,7 +507,7 @@ export default function App({ big }) {
     else if (item.kind === "close") document.getElementById("open-positions")?.scrollIntoView({ behavior: "smooth", block: "center" });
     else if (item.kind === "weekly") setModal("weekly");
     else if (item.kind === "monthly") setModal("monthly");
-    else if (item.kind === "kite") window.location.href = "/api/kite/login";
+    else if (item.kind === "kite") kiteLogin();
   };
   const dateLabel = fmtToday();
 
@@ -538,7 +616,7 @@ export default function App({ big }) {
             <Alert color={C.accent} icon="refresh" style={{ marginBottom: 16 }}>
               <b>Log in to Zerodha to sync today.</b> One login keeps Kite syncing by itself on all your devices until 6 AM tomorrow.
               <div className="row" style={{ gap: 8, marginTop: 10, flexWrap: "wrap" }}>
-                <Btn size="sm" variant="primary" onClick={() => { window.location.href = "/api/kite/login"; }}>Log in to Zerodha</Btn>
+                <Btn size="sm" variant="primary" onClick={kiteLogin}>Log in to Zerodha</Btn>
                 <Btn size="sm" variant="quiet" onClick={() => setKiteSnooze(today())}>Not today</Btn>
               </div>
             </Alert>

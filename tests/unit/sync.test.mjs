@@ -1,35 +1,200 @@
-import { handle } from "../../api/_lib/sync.js";
+// The cloud-sync endpoint against an in-memory store that behaves like Vercel Blob (etags, conditional reads and
+// writes). Also checks the free-plan meter: how many reads and writes each action costs.
 import assert from "node:assert/strict";
+import { test, beforeEach } from "node:test";
+import { gzipSync, gunzipSync } from "node:zlib";
+import { handle, STATE_PATH, WRITES_SLOW, WRITES_STOP, _resetForTests } from "../../api/_lib/sync.js";
+import { resetPasscodeLimiter, WRONG_PER_MINUTE } from "../../api/_lib/http.js";
 
-const mem = new Map();
-let writes = 0;
-const store = { read: async p => mem.get(p) ?? null, write: async (p, t) => { writes++; mem.set(p, t); } };
-let clock = Date.parse("2026-10-13T04:00:00Z"); // 09:30 IST
-const opts = { store, passcode: "Pass$1", denyDelayMs: 0, now: () => clock };
-const req = (method, body, pass = "Pass$1") => new Request("http://x/api/data", { method, headers: { "x-nsf-passcode": pass, "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
-const call = async (...a) => { const r = await handle(req(...a), opts); return [r.status, await r.json()]; };
+const PASS = "a-long-test-passphrase";
+const mkStore = () => {
+  const mem = new Map(), ops = { reads: 0, writes: 0, lists: 0 };
+  let n = 0;
+  return {
+    mem, ops,
+    async read(p, { ifNoneMatch } = {}) {
+      ops.reads++;
+      const e = mem.get(p);
+      if (!e) return null;
+      if (ifNoneMatch && ifNoneMatch === e.etag) return { status: 304, etag: e.etag };
+      return { status: 200, bytes: Buffer.from(e.bytes), etag: e.etag };
+    },
+    async write(p, bytes, { ifMatch } = {}) {
+      ops.writes++;
+      const e = mem.get(p);
+      if (ifMatch && (!e || e.etag !== ifMatch)) { const err = new Error("precondition"); err.precondition = true; throw err; }
+      const etag = `"e${++n}"`;
+      mem.set(p, { bytes: Buffer.from(bytes), etag });
+      return { etag };
+    },
+    async list(prefix) { ops.lists++; return [...mem.keys()].filter(k => k.startsWith(prefix)); },
+  };
+};
 
-let [s, j] = await call("GET", null, "nope"); assert.equal(s, 401);
-[s, j] = await call("GET"); assert.equal(s, 200); assert.equal(j.data, null);
-[s, j] = await call("PUT", { data: { trades: [1] }, baseVersion: null }); assert.equal(s, 200); let v = j.version;
-[s, j] = await call("GET"); assert.deepEqual(j.data, { trades: [1] }); assert.equal(j.version, v);
-[s, j] = await call("PUT", { data: { trades: [2] }, baseVersion: "stale" }); assert.equal(s, 409); assert.deepEqual(j.data, { trades: [1] });
-[s, j] = await call("PUT", { data: { trades: [2] }, baseVersion: "stale", force: true }); assert.equal(s, 200); v = j.version;
-[s, j] = await call("PUT", { data: { nope: 1 }, baseVersion: v }); assert.equal(s, 400);
-assert.equal((await handle(req("GET"), { ...opts, passcode: "" })).status, 503);
+let store, clock;
+const opts = () => ({ store, passcode: PASS, denyDelayMs: 0, now: () => clock });
+const req = (method, { body, pass = PASS, gzip = false, etag, query = "" } = {}) => {
+  const headers = { "x-nsf-passcode": pass };
+  if (etag) headers["x-nsf-etag"] = etag;
+  let payload;
+  if (body !== undefined) { const text = typeof body === "string" ? body : JSON.stringify(body); payload = gzip ? gzipSync(text) : text; }
+  return new Request(`http://x/api/data${query}`, { method, headers, body: payload });
+};
+const call = async (method, o = {}) => { const r = await handle(req(method, o), { ...opts(), ...(o.opts || {}) }); return [r.status, await r.json()]; };
+const put = (data, baseVersion, extra = {}) => call("PUT", { body: { data, baseVersion, ...extra }, ...(extra.req || {}) });
+const stored = () => JSON.parse(gunzipSync(store.mem.get(STATE_PATH).bytes).toString());
 
-// Writes are metered on Vercel's free plan: same-day uploads cost exactly one write each, no backup copies
-writes = 0;
-for (let i = 3; i <= 6; i++) { [s, j] = await call("PUT", { data: { trades: [i] }, baseVersion: v }); assert.equal(s, 200); v = j.version; clock += 3600e3; }
-assert.equal(writes, 4, "4 same-day uploads → 4 writes");
-assert.ok(![...mem.keys()].some(k => k.startsWith("nsf/backups/")), "no backup yet on day one");
-// First upload of the next IST day archives the previous day's final state, once
-clock = Date.parse("2026-10-13T19:00:00Z"); // 00:30 IST on the 14th
-writes = 0;
-[s, j] = await call("PUT", { data: { trades: [7] }, baseVersion: v }); assert.equal(s, 200); v = j.version;
-assert.equal(writes, 2, "day change → state + one backup");
-const backup = JSON.parse(mem.get("nsf/backups/2026-10-13.json"));
-assert.deepEqual(backup.data, { trades: [6] }, "the backup holds the 13th's final state");
-writes = 0;
-[s, j] = await call("PUT", { data: { trades: [8] }, baseVersion: v }); assert.equal(writes, 1, "later uploads that day cost one write");
-console.log("sync core: all assertions passed");
+beforeEach(() => { store = mkStore(); clock = Date.parse("2026-10-13T04:00:00Z"); resetPasscodeLimiter(); _resetForTests(); });
+
+test("passcode: wrong → 401, missing config → 503, and guessing is rate limited", async () => {
+  assert.equal((await call("GET", { pass: "nope" }))[0], 401);
+  assert.equal((await handle(req("GET"), { ...opts(), passcode: "" })).status, 503);
+  resetPasscodeLimiter();
+  for (let i = 0; i < WRONG_PER_MINUTE; i++) assert.equal((await call("GET", { pass: "guess" + i }))[0], 401);
+  assert.equal((await call("GET", { pass: "guess-x" }))[0], 429, "the 21st wrong guess in a minute is refused");
+  assert.equal((await call("GET"))[0], 429, "everything waits out the minute");
+  clock += 61_000;
+  assert.equal((await call("GET"))[0], 200, "a minute later the right passcode works again");
+});
+
+test("empty cloud, first upload, then a cheap 'unchanged' check", async () => {
+  let [s, j] = await call("GET");
+  assert.equal(s, 200); assert.equal(j.data, null); assert.equal(j.usage.writes30, 0); assert.equal(j.weakPasscode, false);
+  [s, j] = await put({ trades: [1] }, null);
+  assert.equal(s, 200); assert.ok(j.version && j.etag); assert.equal(j.usage.writes30, 1);
+  const { version, etag } = j;
+  [s, j] = await call("GET");
+  assert.deepEqual(j.data, { trades: [1] }); assert.equal(j.version, version); assert.equal(j.etag, etag);
+  [s, j] = await call("GET", { etag });
+  assert.deepEqual(j, { unchanged: true, etag }, "same etag → nothing downloaded");
+  assert.equal((await handle(req("GET"), { ...opts(), passcode: "123456" })).status, 401);
+  const [, weak] = await call("GET", { pass: "123456", opts: { passcode: "123456" } });
+  assert.equal(weak.weakPasscode, true, "a 6-digit passcode is flagged as weak");
+});
+
+test("uploads may be gzip; the cloud copy is stored gzip; old plain-JSON copies still read", async () => {
+  store.mem.set(STATE_PATH, { bytes: Buffer.from(JSON.stringify({ data: { trades: ["old"] }, version: "v-old", updatedAt: "2026-10-13T03:00:00Z" })), etag: '"legacy"' });
+  let [s, j] = await call("GET");
+  assert.deepEqual(j.data, { trades: ["old"] }, "legacy plain JSON");
+  [s, j] = await put({ trades: ["new"] }, "v-old", { req: { gzip: true } });
+  assert.equal(s, 200);
+  const raw = store.mem.get(STATE_PATH).bytes;
+  assert.ok(raw[0] === 0x1f && raw[1] === 0x8b, "stored compressed");
+  assert.deepEqual(stored().data, { trades: ["new"] });
+});
+
+test("conflicts: stale base → 409 with the cloud copy; force overrides", async () => {
+  let [, j] = await put({ trades: [1] }, null);
+  const v1 = j.version;
+  let s;
+  [s, j] = await put({ trades: [2] }, "stale");
+  assert.equal(s, 409); assert.equal(j.error, "conflict"); assert.deepEqual(j.data, { trades: [1] }); assert.equal(j.version, v1);
+  [s, j] = await put({ trades: [2] }, "stale", { force: true });
+  assert.equal(s, 200);
+  assert.deepEqual(stored().data, { trades: [2] });
+});
+
+test("two uploads racing: the one that loses gets a conflict, not a silent overwrite", async () => {
+  let [, j] = await put({ trades: ["base"] }, null);
+  const v = j.version;
+  // Another device's upload lands between this request's read and its write
+  const realWrite = store.write;
+  let raced = false;
+  store.write = async (p, bytes, o) => {
+    if (!raced && p === STATE_PATH) {
+      raced = true;
+      await realWrite(p, Buffer.from(JSON.stringify({ data: { trades: ["phone"] }, version: "v-phone", updatedAt: new Date(clock).toISOString() })), {});
+    }
+    return realWrite(p, bytes, o);
+  };
+  const [s, c] = await put({ trades: ["computer"] }, v);
+  assert.equal(s, 409, "conditional write refused");
+  assert.deepEqual(c.data, { trades: ["phone"] }, "and the winner's copy comes back to merge with");
+});
+
+test("if the store's conditional write misfires, uploads still go through", async () => {
+  let [, j] = await put({ trades: [1] }, null);
+  const realWrite = store.write;
+  let misfires = 0;
+  store.write = async (p, bytes, o) => {
+    if (o?.ifMatch) { misfires++; const e = new Error("precondition"); e.precondition = true; throw e; }
+    return realWrite(p, bytes, o);
+  };
+  let s;
+  [s, j] = await put({ trades: [2] }, j.version);
+  assert.equal(s, 200); assert.deepEqual(stored().data, { trades: [2] });
+  [s, j] = await put({ trades: [3] }, j.version);
+  assert.equal(s, 200); assert.equal(misfires, 1, "after one misfire, conditional writes are switched off");
+});
+
+test("free-plan meter: one read + one write per upload, one read per check, a backup once a day", async () => {
+  let [, j] = await put({ trades: [0] }, null);
+  let v = j.version;
+  store.ops.reads = 0; store.ops.writes = 0;
+  for (let i = 1; i <= 4; i++) { [, j] = await put({ trades: [i] }, v); v = j.version; clock += 3600e3; }
+  assert.deepEqual([store.ops.reads, store.ops.writes, store.ops.lists], [4, 4, 0], "same-day uploads: 1 read + 1 write each");
+  assert.ok(![...store.mem.keys()].some(k => k.includes("backups/")), "no backup on day one");
+  store.ops.reads = 0;
+  await call("GET", { etag: j.etag });
+  assert.equal(store.ops.reads, 1);
+  clock = Date.parse("2026-10-13T19:00:00Z"); // 00:30 IST on the 14th
+  store.ops.writes = 0;
+  [, j] = await put({ trades: [5] }, v); v = j.version;
+  assert.equal(store.ops.writes, 2, "day change → state + one backup");
+  const backup = JSON.parse(gunzipSync(store.mem.get("nsf/backups/2026-10-13.json").bytes).toString());
+  assert.deepEqual(backup.data, { trades: [4] }, "the backup holds the 13th's final state");
+  assert.equal(j.usage.writes30, 7, "5 uploads + 1 first + 1 backup counted");
+  store.ops.writes = 0;
+  await put({ trades: [6] }, v);
+  assert.equal(store.ops.writes, 1, "later uploads that day cost one write");
+});
+
+test("write allowance: slows down at 1,200, stops at 1,800, counts a rolling 30 days", async () => {
+  const today = "2026-10-13", old = "2026-09-01";
+  const seed = (usage) => store.mem.set(STATE_PATH, { bytes: gzipSync(JSON.stringify({ data: { trades: [] }, version: "v", updatedAt: "2026-10-13T03:00:00Z", usage, backups: [] })), etag: '"s"' });
+  seed({ [today]: WRITES_SLOW - 1, [old]: 5000 });
+  let [s, j] = await put({ trades: [1] }, "v");
+  assert.equal(s, 200); assert.equal(j.usage.writes30, WRITES_SLOW, "days older than 30 don't count"); assert.equal(j.usage.slow, true);
+  assert.ok(!("2026-09-01" in stored().usage), "old days are dropped from the counter");
+  seed({ [today]: WRITES_STOP });
+  const before = store.ops.writes;
+  [s, j] = await put({ trades: [2] }, "v");
+  assert.equal(s, 429); assert.equal(j.usage.stopped, true); assert.equal(store.ops.writes, before, "nothing written");
+  [s, j] = await call("GET");
+  assert.equal(s, 200, "reading still works"); assert.equal(j.usage.stopped, true);
+});
+
+test("daily backups: listed newest first without Blob's list call, and readable", async () => {
+  let [, j] = await put({ trades: ["d13"] }, null);
+  clock = Date.parse("2026-10-14T05:00:00Z"); [, j] = await put({ trades: ["d14"] }, j.version);
+  clock = Date.parse("2026-10-15T05:00:00Z"); [, j] = await put({ trades: ["d15"] }, j.version);
+  store.ops.lists = 0;
+  let s;
+  [s, j] = await call("GET", { query: "?backups" });
+  assert.deepEqual(j.days, ["2026-10-14", "2026-10-13"]); assert.equal(store.ops.lists, 0);
+  [s, j] = await call("GET", { query: "?backup=2026-10-13" });
+  assert.equal(s, 200); assert.deepEqual(j.data, { trades: ["d13"] });
+  assert.equal((await call("GET", { query: "?backup=2026-01-01" }))[0], 404);
+  assert.equal((await call("GET", { query: "?backup=../state" }))[0], 400);
+});
+
+test("backups made before the list existed are found once", async () => {
+  store.mem.set("nsf/backups/2026-10-01.json", { bytes: Buffer.from(JSON.stringify({ data: { trades: ["oct1"] } })), etag: '"b"' });
+  store.mem.set(STATE_PATH, { bytes: Buffer.from(JSON.stringify({ data: { trades: [] }, version: "v", updatedAt: "2026-10-13T03:00:00Z" })), etag: '"s"' });
+  let [, j] = await put({ trades: [1] }, "v");
+  assert.equal(store.ops.lists, 1);
+  assert.deepEqual(stored().backups, ["2026-10-01"]);
+  await put({ trades: [2] }, j.version);
+  assert.equal(store.ops.lists, 1, "only once");
+});
+
+test("bad requests", async () => {
+  assert.equal((await put({ nope: 1 }, null))[0], 400);
+  assert.equal((await call("PUT", { body: "{not json" }))[0], 400);
+  assert.equal((await call("PUT", { body: "x".repeat(4_100_000) }))[0], 413);
+  assert.equal((await call("DELETE"))[0], 405);
+  assert.equal((await call("PUT"))[0], 400, "empty body");
+  const bomb = gzipSync(Buffer.alloc(70_000_000, 32)); // 70 MB of spaces, ~70 KB compressed
+  const r = await handle(new Request("http://x/api/data", { method: "PUT", headers: { "x-nsf-passcode": PASS }, body: bomb }), opts());
+  assert.equal(r.status, 400, "oversized after decompression → refused");
+});

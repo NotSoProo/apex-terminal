@@ -1,0 +1,113 @@
+// Combining two copies of your data that both changed since they last matched — the way git combines branches.
+//
+// base   = the copy this device and the cloud last agreed on (null when unknown: nothing then counts as deleted)
+// local  = this device now;  remote = the cloud now
+//
+// Per record and per field: a change made on only one side is kept; when both sides changed the same field of the
+// same record, this device wins. Something deleted on one side and left alone on the other is deleted; deleted on
+// one side but edited on the other is kept, so an edit is never silently lost.
+
+const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+
+// Structural equality that ignores key order and keys set to undefined (JSON round trips drop those)
+export const deepEqual = (a, b) => {
+  if (a === b) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return Number.isNaN(a) && Number.isNaN(b);
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a)) return a.length === b.length && a.every((x, i) => deepEqual(x, b[i]));
+  const ka = Object.keys(a).filter(k => a[k] !== undefined), kb = Object.keys(b).filter(k => b[k] !== undefined);
+  return ka.length === kb.length && ka.every(k => Object.prototype.hasOwnProperty.call(b, k) && deepEqual(a[k], b[k]));
+};
+
+const blank = (v) => v === undefined || v === null || v === "" || (Array.isArray(v) && !v.length) || (isObj(v) && !Object.keys(v).length);
+
+// One record, field by field. Nested objects (a trade's checklist, settings.propSizes) merge the same way.
+// Without a base, gaps on one side are filled from the other and `first` wins real disagreements.
+export const mergeFields = (b, first, second) => {
+  const out = {};
+  for (const k of new Set([...Object.keys(first), ...Object.keys(second)])) {
+    const fv = first[k], sv = second[k], bv = b ? b[k] : undefined;
+    let v;
+    if (deepEqual(fv, sv)) v = fv;
+    else if (!b) v = blank(fv) ? sv : fv;
+    else if (deepEqual(fv, bv)) v = sv;   // only the other side changed it
+    else if (deepEqual(sv, bv)) v = fv;   // only this side changed it
+    else if (isObj(fv) && isObj(sv)) v = mergeFields(isObj(bv) ? bv : {}, fv, sv);
+    else v = fv;                          // both changed it differently
+    if (v !== undefined) out[k] = v;
+  }
+  return out;
+};
+
+// Lists of records with a stable id (trades by id, fills by key). Keeps local order, then records new from remote.
+export const mergeRecords = (base, local, remote, idOf) => {
+  const B = base ? new Map(base.map(x => [idOf(x), x])) : null;
+  const R = new Map(remote.map(x => [idOf(x), x]));
+  const out = [], seen = new Set();
+  for (const l of local) {
+    const id = idOf(l);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const r = R.get(id), b = B?.get(id);
+    if (r === undefined) { if (!B || b === undefined || !deepEqual(l, b)) out.push(l); continue; }
+    out.push(deepEqual(l, r) ? l : mergeFields(b ?? null, l, r)); // no base for this record → fill gaps
+  }
+  for (const r of remote) {
+    const id = idOf(r);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const b = B?.get(id);
+    if (!B || b === undefined || !deepEqual(r, b)) out.push(r);
+  }
+  return out;
+};
+
+// Sets of strings (ignored fill keys): added on either side stays; removed on either side goes.
+export const mergeSets = (base, local, remote) => {
+  const B = base ? new Set(base) : null, L = new Set(local), R = new Set(remote);
+  const keep = (x, other) => other.has(x) || !B || !B.has(x);
+  return [...new Set([...local.filter(x => keep(x, R)), ...remote.filter(x => keep(x, L))])];
+};
+
+// Maps of whole entries (reviews by period): when both sides changed the same entry, `pick` chooses one.
+export const mergeMap = (base, local, remote, pick) => {
+  const out = {};
+  for (const k of new Set([...Object.keys(local), ...Object.keys(remote)])) {
+    const lv = local[k], rv = remote[k], bv = base ? base[k] : undefined;
+    let v;
+    if (lv === undefined) v = base && bv !== undefined && deepEqual(rv, bv) ? undefined : rv;
+    else if (rv === undefined) v = base && bv !== undefined && deepEqual(lv, bv) ? undefined : lv;
+    else if (deepEqual(lv, rv)) v = lv;
+    else if (base && deepEqual(lv, bv)) v = rv;
+    else if (base && deepEqual(rv, bv)) v = lv;
+    else v = pick(lv, rv);
+    if (v !== undefined) out[k] = v;
+  }
+  return out;
+};
+
+const laterReview = (l, r) => String(r?.completedAt || "") > String(l?.completedAt || "") ? r : l;
+const arr = (v) => Array.isArray(v) ? v : [];
+const obj = (v) => isObj(v) ? v : {};
+
+/**
+ * Merge the synced parts of two copies: { trades, fills, ignored, settings, reviews, kiteLive }.
+ * Kite positions are derived from fills, so callers rebuild them from the merged fills afterwards.
+ * Without a base (first connect of a device that already has data) everything from both sides is kept and the
+ * cloud's settings win, since the cloud copy is the one every other device already uses.
+ */
+export const mergeData = (base, local, remote) => {
+  const b = base && typeof base === "object" ? base : null;
+  const settings = b
+    ? mergeFields(obj(b.settings), obj(local.settings), obj(remote.settings))
+    : mergeFields(null, obj(remote.settings), obj(local.settings));
+  const lk = local.kiteLive, rk = remote.kiteLive;
+  return {
+    trades: mergeRecords(b ? arr(b.trades) : null, arr(local.trades), arr(remote.trades), t => t.id),
+    fills: mergeRecords(b ? arr(b.fills) : null, arr(local.fills), arr(remote.fills), f => f.key),
+    ignored: mergeSets(b ? arr(b.ignored) : null, arr(local.ignored), arr(remote.ignored)),
+    settings,
+    reviews: mergeMap(b ? obj(b.reviews) : null, obj(local.reviews), obj(remote.reviews), laterReview),
+    kiteLive: (rk?.syncedAt || 0) > (lk?.syncedAt || 0) ? rk : lk ?? rk ?? null,
+  };
+};

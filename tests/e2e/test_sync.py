@@ -1,19 +1,14 @@
-"""Two simulated devices syncing through a mocked /api/data that mirrors api/_lib/sync.js."""
+"""Two (then four) simulated devices syncing through a mocked /api/data that mirrors api/_lib/sync.js:
+uploads, pulls, automatic merging when both changed, the connect choices, cheap 'unchanged' checks and cloud backups."""
 import json
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, PASSCODE as PASS, Cloud, check, finish, launch
+from _nsf import BASE, PASSCODE as PASS, Cloud, check, finish, launch, fast_sync_js
 from _seed import build
-cloud_box = Cloud()
+
+cloud = Cloud()
 offline = {"A": False, "B": False}
-class _CloudView:  # keeps the original cloud["state"] reads working
-    def __getitem__(self, k): return cloud_box.state
-cloud = _CloudView()
-
-def make_handler(dev):
-    return cloud_box.handler(lambda: offline[dev])
-
 seed = build()
-init = "".join(f"localStorage.setItem({json.dumps(k)}, {json.dumps(json.dumps(v))});" for k, v in seed.items())
+init = "".join(f"localStorage.setItem({json.dumps(k)}, {json.dumps(json.dumps(v))});" for k, v in seed.items()) + fast_sync_js()
 
 def open_settings(pg):
     pg.locator("nav").get_by_role("button", name="Settings").click(); pg.wait_for_timeout(150)
@@ -21,71 +16,143 @@ def open_settings(pg):
 def connect(pg, passcode):
     open_settings(pg)
     pg.get_by_label("Passcode").fill(passcode)
-    pg.get_by_role("button", name="Connect").click(); pg.wait_for_timeout(400)
+    pg.get_by_role("button", name="Connect").click(); pg.wait_for_timeout(500)
 
-def local(pg): return pg.evaluate("window.__nsf.data().trades")
+def trades(pg): return pg.evaluate("window.__nsf.data().trades")
+def by_id(ts): return {t["id"]: t for t in ts}
+def cloud_by_id(): return by_id(cloud.state["data"]["trades"])
+
+def grade(pg, nth, g):
+    """Grade the nth trade on the Trades page; returns that trade's id."""
+    before = by_id(trades(pg))
+    pg.locator("nav").get_by_role("button", name="Trades").click(); pg.wait_for_timeout(200)
+    pg.locator(".grade-group").nth(nth).get_by_role("button", name=f"Grade {g}").click(); pg.wait_for_timeout(100)
+    after = trades(pg)
+    changed = [t["id"] for t in after if before.get(t["id"], {}).get("grade") != t.get("grade")]
+    return changed[0] if changed else None
+
+def settle(pg, ms=1200): pg.wait_for_timeout(ms)
 
 with sync_playwright() as p:
     b = launch(p)
-    A = b.new_context(viewport={"width": 1366, "height": 860}); B = b.new_context(viewport={"width": 1366, "height": 860})
-    A.route("**/api/data", make_handler("A")); B.route("**/api/data", make_handler("B"))
-    pa = A.new_page(); pb = B.new_page()
     errs = []
-    for pg in (pa, pb): pg.on("pageerror", lambda e: errs.append(str(e)))
+    def device(name, **kw):
+        ctx = b.new_context(viewport={"width": 1366, "height": 860}, accept_downloads=True, **kw)
+        ctx.route("**/api/data*", cloud.handler(lambda: offline.get(name, False)))
+        pg = ctx.new_page(); pg.on("pageerror", lambda e: errs.append(str(e)))
+        return pg
+    pa, pb = device("A"), device("B")
     pa.goto(BASE); pa.evaluate(init); pa.reload(); pa.wait_for_timeout(400)
     check(pa.get_by_text("Cloud sync off").count() == 1, "A shows sync off")
 
     connect(pa, "wrong")
     check(pa.get_by_text("Wrong passcode").count() >= 1, "wrong passcode rejected")
-    pa.get_by_label("Passcode").fill(PASS); pa.get_by_role("button", name="Connect").click(); pa.wait_for_timeout(400)
-    check(cloud["state"] is not None and len(cloud["state"]["data"]["trades"]) == len(seed["nsf_trades"]), "A uploads its trades on first connect")
+    pa.get_by_label("Passcode").fill(PASS); pa.get_by_role("button", name="Connect").click(); pa.wait_for_timeout(500)
+    check(cloud.state is not None and len(cloud.state["data"]["trades"]) == len(seed["nsf_trades"]), "A uploads its trades on first connect")
+    check(cloud.gzipped >= 1, "uploads are gzip-compressed")
     pa.keyboard.press("Escape"); pa.wait_for_timeout(150)
 
-    # A edits → auto push
-    v0 = cloud["state"]["version"]
-    pa.locator("nav").get_by_role("button", name="Trades").click(); pa.wait_for_timeout(200)
-    pa.locator(".grade-group").first.get_by_role("button", name="Grade B").click(); pa.wait_for_timeout(3800)
-    check(cloud["state"]["version"] != v0, "A's edit auto-pushed")
-    graded_id = [t for t in local(pa) if t.get("grade") == "B"]
-    check(any(t.get("grade") == "B" for t in cloud["state"]["data"]["trades"]), "cloud has A's grade")
+    # A edits → uploaded after a short pause
+    v0 = cloud.state["version"]
+    gid = grade(pa, 0, "B"); settle(pa)
+    check(cloud.state["version"] != v0 and cloud_by_id()[gid].get("grade") == "B", "A's edit auto-uploaded")
 
     # B (empty) connects → loads
-    pb.goto(BASE); pb.wait_for_timeout(300)
+    pb.goto(BASE); pb.evaluate(fast_sync_js()); pb.reload(); pb.wait_for_timeout(300)
     connect(pb, PASS)
-    check(len(local(pb)) == len(seed["nsf_trades"]), "B loads all trades from cloud")
+    check(len(trades(pb)) == len(seed["nsf_trades"]), "B loads all trades from cloud")
     check(pb.get_by_text("Loaded").count() >= 1, "B told it loaded from cloud")
     pb.keyboard.press("Escape")
 
-    # B edits → A picks it up on next open
-    pb.locator("nav").get_by_role("button", name="Trades").click(); pb.wait_for_timeout(200)
-    ungraded_before = sum(1 for t in local(pb) if not t.get("grade"))
-    pb.locator(".grade-group").first.get_by_role("button", name="Grade A").click(); pb.wait_for_timeout(3800)
-    pa.reload(); pa.wait_for_timeout(700)
-    check(sum(1 for t in local(pa) if not t.get("grade")) == ungraded_before - 1, "A pulls B's edit on reopen")
+    # B edits → A picks it up on next open; an unchanged cloud costs only a tiny reply
+    gid_b = grade(pb, 1, "A"); settle(pb)
+    pa.reload(); pa.wait_for_timeout(800)
+    check(by_id(trades(pa))[gid_b].get("grade") == "A", "A pulls B's edit on reopen")
     check(pa.get_by_text("Synced").count() >= 1, "A shows Synced")
+    u0, p0 = cloud.unchanged, cloud.puts
+    pa.reload(); pa.wait_for_timeout(1200)
+    check(cloud.unchanged == u0 + 1, "reopening with nothing new: 'unchanged', no download")
+    check(cloud.puts == p0, "and no upload")
 
-    # Conflict: A offline edits, B edits meanwhile, A comes back
+    # Both change while A is offline → merged automatically, nothing lost, no banner
     offline["A"] = True
-    pa.locator("nav").get_by_role("button", name="Trades").click(); pa.wait_for_timeout(200)
-    pa.locator(".grade-group").first.get_by_role("button", name="Grade C").click(); pa.wait_for_timeout(3800)
+    gid_a2 = grade(pa, 2, "C"); settle(pa)
     check(pa.get_by_text("Sync failed").count() >= 1, "A shows sync failed while offline")
     pb.reload(); pb.wait_for_timeout(500)
-    pb.locator("nav").get_by_role("button", name="Trades").click(); pb.wait_for_timeout(200)
-    pb.locator(".grade-group").first.get_by_role("button", name="Grade A").click(); pb.wait_for_timeout(3800)
+    gid_b2 = grade(pb, 3, "B"); settle(pb)
     offline["A"] = False
-    pa.reload(); pa.wait_for_timeout(800)
-    check(pa.get_by_text("This device and the cloud both changed").count() == 1, "A shows conflict banner")
-    pa.get_by_role("button", name="Use cloud version").click(); pa.wait_for_timeout(300)
-    check(json.dumps(sorted(t["id"] + str(t.get("grade")) for t in local(pa))) == json.dumps(sorted(t["id"] + str(t.get("grade")) for t in cloud["state"]["data"]["trades"])), "A now matches cloud")
-    check(pa.get_by_text("This device and the cloud both changed").count() == 0, "banner cleared")
+    pa.reload(); pa.wait_for_timeout(1500)
+    ta = by_id(trades(pa))
+    check(ta[gid_a2].get("grade") == "C" and ta[gid_b2].get("grade") == "B", "A keeps its offline edit and gets B's")
+    check(cloud_by_id()[gid_a2].get("grade") == "C" and cloud_by_id()[gid_b2].get("grade") == "B", "the cloud has both edits")
+    check(pa.get_by_text("This device and the cloud both changed").count() == 0, "no conflict banner: merged automatically")
+    pb.reload(); pb.wait_for_timeout(700)
+    check(by_id(trades(pb))[gid_a2].get("grade") == "C", "B gets A's offline edit")
 
-    # Fresh device with its own data → must choose
-    C2 = b.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True); C2.route("**/api/data", make_handler("A"))
-    pc = C2.new_page(); pc.goto(BASE); pc.evaluate("localStorage.setItem('nsf_trades', JSON.stringify([{id:'x1',status:'Closed',platform:'Kite',market:'MCX Gold',stockName:'Gold',direction:'Long',entry:'1',exitPrice:'2',qty:'1',pnl:1,date:'2026-10-01',exitDate:'2026-10-01'}]))"); pc.reload(); pc.wait_for_timeout(300)
+    # Same trade, different fields, both offline-ish: A grades it, B sets how it felt → both kept
+    check(json.dumps(sorted(by_id(trades(pa)))) == json.dumps(sorted(by_id(trades(pb)))), "A and B match before the next round")
+    offline["A"] = True
+    same = grade(pa, 0, "A"); settle(pa)
+    pb.locator("nav").get_by_role("button", name="Trades").click(); pb.wait_for_timeout(200)
+    row_b = pb.locator("[data-trade-row]").filter(has=pb.locator(".grade-group")).nth(0)
+    row_b.locator(".trade-toggle").click(); pb.wait_for_timeout(200)
+    mood = "Hesitant" if by_id(trades(pb))[same].get("mood") == "Calm" else "Calm"
+    pb.locator(".trade.open").get_by_role("button", name=mood, exact=True).click(); settle(pb)
+    check(by_id(trades(pb))[same].get("mood") == mood, "B changed the same trade's mood")
+    offline["A"] = False
+    pa.reload(); pa.wait_for_timeout(1500)
+    t = by_id(trades(pa))[same]
+    check(t.get("grade") == "A" and t.get("mood") == mood, f"same trade: A's grade and B's mood both kept ({t.get('grade')}, {t.get('mood')})")
+    check(cloud_by_id()[same].get("grade") == "A" and cloud_by_id()[same].get("mood") == mood, "cloud has both fields")
+
+    # A deletion on B reaches A (A hadn't touched that trade)
+    pb.reload(); pb.wait_for_timeout(700)
+    pb.locator("nav").get_by_role("button", name="Trades").click(); pb.wait_for_timeout(200)
+    n_before = len(trades(pb))
+    row = pb.locator("[data-trade-row]").filter(has_text="XAUUSD").first
+    row.locator(".trade-toggle").click(); pb.wait_for_timeout(200)
+    pb.locator(".trade.open").get_by_role("button", name="Delete").click(); settle(pb)
+    check(len(trades(pb)) == n_before - 1, "B deleted a trade")
+    gone = set(by_id(trades(pa))) - set(by_id(trades(pb)))
+    pa.reload(); pa.wait_for_timeout(900)
+    check(len(gone) == 1 and not (gone & set(by_id(trades(pa)))) and len(trades(pa)) == len(trades(pb)), "the deletion reaches A")
+
+    # A fresh device with its own data → offered to combine
+    pc = device("C", is_mobile=True, has_touch=True)
+    pc.set_viewport_size({"width": 390, "height": 844})
+    own = {"id": "x1", "status": "Closed", "platform": "Kite", "market": "MCX Gold", "stockName": "Gold", "direction": "Long", "entry": "1", "exitPrice": "2", "qty": "1", "pnl": 1, "date": "2026-10-01", "exitDate": "2026-10-01"}
+    pc.goto(BASE); pc.evaluate(f"localStorage.setItem('nsf_trades', JSON.stringify([{json.dumps(own)}]));" + fast_sync_js()); pc.reload(); pc.wait_for_timeout(300)
     pc.get_by_role("button", name="Settings").click(); pc.wait_for_timeout(150)
     pc.get_by_label("Passcode").fill(PASS); pc.get_by_role("button", name="Connect").click(); pc.wait_for_timeout(400)
-    check(pc.get_by_text("Both have data").count() == 1, "device with its own data is asked to choose")
-    pc.get_by_role("button", name="Use cloud").click(); pc.wait_for_timeout(300)
-    check(len(local(pc)) == len(cloud["state"]["data"]["trades"]), "choose cloud replaces local")
+    check(pc.get_by_text("Both have data").count() == 1, "device with its own data is asked how to combine")
+    cloud_n = len(cloud.state["data"]["trades"])
+    pc.get_by_role("button", name="Combine both").click(); pc.wait_for_timeout(1200)
+    check(len(trades(pc)) == cloud_n + 1 and "x1" in by_id(trades(pc)), "combine keeps both sides' trades")
+    check("x1" in cloud_by_id() and len(cloud.state["data"]["trades"]) == cloud_n + 1, "and the cloud gets the combined set")
+
+    # Another fresh device → 'Use cloud only' replaces local
+    pd = device("D")
+    pd.goto(BASE); pd.evaluate(f"localStorage.setItem('nsf_trades', JSON.stringify([{json.dumps({**own, 'id': 'x2'})}]));" + fast_sync_js()); pd.reload(); pd.wait_for_timeout(300)
+    connect(pd, PASS)
+    pd.get_by_role("button", name="Use cloud only").click(); pd.wait_for_timeout(400)
+    check(len(trades(pd)) == len(cloud.state["data"]["trades"]) and "x2" not in by_id(trades(pd)), "'use cloud only' replaces local")
+
+    # Daily cloud backups: list, pick a day, confirm → restored here and uploaded
+    cloud.snapshot("2026-10-10")
+    snap_n = len(cloud.backups["2026-10-10"]["trades"])
+    cloud.state["data"]["trades"] = cloud.state["data"]["trades"][:5]  # (pretend the cloud lost most trades since)
+    cloud.state["version"] = "v-lost"; cloud.state["etag"] = '"lost"'
+    pd.reload(); pd.wait_for_timeout(700)
+    check(len(trades(pd)) == 5, "D pulled the damaged cloud copy")
+    open_settings(pd)
+    pd.get_by_role("button", name="Daily cloud backups").click(); pd.wait_for_timeout(300)
+    pd.get_by_role("button", name="10 Oct").click(); pd.wait_for_timeout(300)
+    check(pd.get_by_text("Go back to").count() == 1, "restoring a cloud backup asks first")
+    with pd.expect_download() as dl:
+        pd.get_by_role("button", name="Bring back").click()
+    check("before-restore" in dl.value.suggested_filename, "current data downloads first")
+    pd.wait_for_timeout(1500)
+    check(len(trades(pd)) == snap_n, f"backup restored on this device ({len(trades(pd))} of {snap_n})")
+    check(len(cloud.state["data"]["trades"]) == snap_n, "and uploaded to the cloud")
     b.close()
 finish(errs)

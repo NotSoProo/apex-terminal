@@ -4,7 +4,7 @@ Environment:
   NSF_BASE    app URL (default http://localhost:4173/, i.e. `npm run build && npx vite preview --port 4173`)
   NSF_CHROME  optional Chromium executable; without it Playwright's own Chromium is used
 """
-import csv, collections, json, math, os, sys, uuid
+import csv, collections, gzip, json, math, os, sys, uuid
 from decimal import Decimal, ROUND_HALF_UP
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -60,22 +60,47 @@ def nsf(pg, key):
     """The app's live data (trades, fills, ignored, settings, reviews) via its read-only test hook."""
     return pg.evaluate("k => { const d = window.__nsf && window.__nsf.data(); return d ? d[k] : null; }", key)
 
-# ── a mocked /api/data that behaves like api/_lib/sync.js ──
+# Sync timing for tests: upload half a second after an edit instead of waiting for a long pause
+FAST_SYNC = {"nsf_sync_timing": {"push": 400, "pull": 0, "kite": 0}}
+def fast_sync_js():
+    return "".join(f"localStorage.setItem({json.dumps(k)}, {json.dumps(json.dumps(v))});" for k, v in FAST_SYNC.items())
+
+# ── a mocked /api/data that behaves like api/_lib/sync.js (gzip uploads, etags, conflicts, daily backups) ──
 class Cloud:
-    def __init__(self): self.state = None; self.puts = 0
+    def __init__(self):
+        self.state = None; self.puts = 0; self.gets = 0; self.unchanged = 0; self.gzipped = 0; self._n = 0
+        self.backups = {}  # day → data
+    def _usage(self): return {"writes30": self.puts, "allowance": 2000, "slow": False, "stopped": False}
+    def snapshot(self, day):
+        """Keep the current cloud copy as the backup for `day` (the server does this on the first upload of a new day)."""
+        self.backups[day] = json.loads(json.dumps(self.state["data"]))
     def handler(self, offline=lambda: False):
         def h(route, request):
             if offline(): return route.abort()
             if request.headers.get("x-nsf-passcode") != PASSCODE: return route.fulfill(status=401, json={"error": "Wrong passcode"})
             st = self.state
+            q = request.url.split("?", 1)[1] if "?" in request.url else ""
+            if request.method == "GET" and q.startswith("backups"):
+                return route.fulfill(json={"days": sorted(self.backups, reverse=True)})
+            if request.method == "GET" and q.startswith("backup="):
+                day = q.split("=", 1)[1]
+                if day not in self.backups: return route.fulfill(status=404, json={"error": "No backup for that day"})
+                return route.fulfill(json={"data": self.backups[day], "updatedAt": day + "T15:00:00.000Z"})
             if request.method == "GET":
-                return route.fulfill(json={"data": st and st["data"], "version": st and st["version"], "updatedAt": st and st["updatedAt"]})
-            body = json.loads(request.post_data)
+                self.gets += 1
+                if st and request.headers.get("x-nsf-etag") == st["etag"]:
+                    self.unchanged += 1
+                    return route.fulfill(json={"unchanged": True, "etag": st["etag"]})
+                return route.fulfill(json={"data": st and st["data"], "version": st and st["version"], "updatedAt": st and st["updatedAt"],
+                                           "etag": st and st["etag"], "usage": self._usage(), "weakPasscode": False})
+            raw = request.post_data_buffer or b""
+            if raw[:2] == b"\x1f\x8b": raw = gzip.decompress(raw); self.gzipped += 1
+            body = json.loads(raw.decode() or "null")
             if not body.get("force") and st and st["version"] != body.get("baseVersion"):
                 return route.fulfill(status=409, json={"error": "conflict", **st})
-            self.puts += 1
-            self.state = {"data": body["data"], "version": str(uuid.uuid4()), "updatedAt": "2026-10-12T14:00:00.000Z"}
-            return route.fulfill(json={"version": self.state["version"], "updatedAt": self.state["updatedAt"]})
+            self.puts += 1; self._n += 1
+            self.state = {"data": body["data"], "version": str(uuid.uuid4()), "updatedAt": "2026-10-12T14:00:00.000Z", "etag": f'"e{self._n}"'}
+            return route.fulfill(json={"version": self.state["version"], "updatedAt": self.state["updatedAt"], "etag": self.state["etag"], "usage": self._usage()})
         return h
 
 # ── reference money formatting (mirrors fmtAbs/amt in src/App.jsx, written independently) ──

@@ -15,6 +15,8 @@ export const store = {
 // IndexedDB holds hundreds of MB, stores objects without converting them to text, and writes all three keys in one
 // transaction, so a save is all-or-nothing. If IndexedDB isn't available (some private modes), localStorage is used.
 export const BIG_KEYS = ["nsf_trades", "nsf_fills", "nsf_ignored"];
+// The copy this device and the cloud last agreed on, kept so two devices' changes can be merged (see merge.js)
+export const SYNC_BASE_KEY = "nsf_sync_base";
 const DB_NAME = "nsf", DB_STORE = "kv";
 let dbPromise = null;
 const openDb = () => dbPromise ??= new Promise((resolve, reject) => {
@@ -58,10 +60,11 @@ const withTimeout = (p, ms) => Promise.race([p, new Promise((_, reject) => setTi
 export async function loadBig() {
   let fromDb = {};
   // Never leave the app stuck on its splash screen: if IndexedDB doesn't answer in time, carry on with localStorage
-  try { fromDb = await withTimeout(dbRead(BIG_KEYS), 4000); } catch { backend = "local"; dbPromise = null; }
+  try { fromDb = await withTimeout(dbRead([...BIG_KEYS, SYNC_BASE_KEY]), 4000); } catch { backend = "local"; dbPromise = null; }
   const legacy = Object.fromEntries(BIG_KEYS.map(k => [k, store.get(k, undefined)]));
   const hasLegacy = BIG_KEYS.some(k => legacy[k] !== undefined);
   const data = Object.fromEntries(BIG_KEYS.map(k => [k, hasLegacy ? legacy[k] : fromDb[k]]));
+  data[SYNC_BASE_KEY] = fromDb[SYNC_BASE_KEY] ?? null;
   if (hasLegacy && backend === "idb") {
     try {
       await dbWrite(Object.fromEntries(BIG_KEYS.map(k => [k, data[k] ?? []])));
@@ -78,4 +81,11 @@ export async function saveBig(obj) {
     try { return await dbWrite(obj); } catch { backend = "local"; }
   }
   return Object.entries(obj).every(([k, v]) => store.set(k, v));
+}
+
+// The sync base is a second full copy, so it only lives in IndexedDB. Without it, merges keep everything from both
+// sides (nothing counts as deleted), which is safe, just less tidy.
+export async function saveSyncBase(value) {
+  if (backend !== "idb") return false;
+  try { return await dbWrite({ [SYNC_BASE_KEY]: value }); } catch { return false; }
 }
