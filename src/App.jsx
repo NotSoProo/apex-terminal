@@ -413,8 +413,9 @@ export default function App({ big }) {
     syncFns.current.notify(`${nameOf(t)} deleted`, { label: "Undo", fn: () => { setTrades(prevTrades); setIgnored(prevIgnored); } });
   }, []);
   const restoreDeletedKite = () => { setIgnored([]); setTrades(rebuildKite(trades, fills, [], settings)); notify("Deleted Kite trades restored"); };
-  const clearKite = () => { setFills(fills.filter(f => f.source !== "kite")); setIgnored([]); setTrades(trades.filter(t => t.source !== "kite_import")); };
-  const clearAll = () => { setFills([]); setIgnored([]); setTrades([]); };
+  // Both clears download a backup first: grades and notes on the cleared trades can't be re-imported
+  const clearKite = () => { exportData("before-clear"); setFills(fills.filter(f => f.source !== "kite")); setIgnored([]); setTrades(trades.filter(t => t.source !== "kite_import")); };
+  const clearAll = () => { exportData("before-clear"); setFills([]); setIgnored([]); setTrades([]); };
   // Adds the exit Kite never sent (expiry settlement, or a close outside the uploaded dates) as a fill, so the rebuild closes it
   const settleKitePosition = (t, price, date) => {
     const qty = t.openQty || +t.qty || 0;
