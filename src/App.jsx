@@ -35,8 +35,15 @@ const loadInitial = (big = {}) => {
   let fills = arr(big.nsf_fills).filter(f => f && typeof f === "object" && f.key);
   let ignored = arr(big.nsf_ignored).filter(k => typeof k === "string");
   let trades = arr(big.nsf_trades).filter(t => t && typeof t === "object" && t.id);
-  if (store.get("nsf_engine", 1) < ENGINE_VERSION && fills.some(f => f.source === "kite")) trades = rebuildKite(trades, fills, ignored, settings);
+  // Rebuild Kite positions when the engine changed, or when another version's copy was just combined in (see storage.js)
+  if ((store.get("nsf_engine", 1) < ENGINE_VERSION || big.combined) && fills.some(f => f.source === "kite")) trades = rebuildKite(trades, fills, ignored, settings);
   ({ trades, fills, ignored } = normalizeKiteData({ trades, fills, ignored }, settings));
+  // A device with no trades and no fills never claims to match the cloud (its storage may have been cleared): forget
+  // the version it last synced, so the next check loads the cloud copy instead of uploading an empty journal over it.
+  const cloudCfg = store.get("nsf_cloud", null);
+  if (storageMode() !== "degraded" && !trades.length && !fills.length && cloudCfg?.enabled && cloudCfg.version && !store.get("nsf_cloud_pending", false)) {
+    store.set("nsf_cloud", { ...cloudCfg, version: null, etag: null });
+  }
   const reviews = store.get("nsf_reviews", {});
   // Gentle review nudges: 1st of the month → monthly; Sunday → weekly (each once)
   let modal = null;

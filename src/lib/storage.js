@@ -10,17 +10,23 @@ export const store = {
   set(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); return true; } catch { return false; } },
 };
 
-// ── Your trading data: IndexedDB, mirrored to localStorage while it fits ──
-// IndexedDB holds hundreds of MB and writes all three keys in one transaction (all or nothing). While the data is
-// small enough (years, at a normal pace) the same three keys are also kept in localStorage, where versions of NSF²
-// before IndexedDB stored them, so rolling the app back on Vercel still finds your data. A signature of that mirror
-// tells the next launch whether something else changed it since (an older version during a rollback, or this version
-// while IndexedDB was down); if so, it's the newer copy and moves into IndexedDB.
+// ── Your trading data ──
+// IndexedDB is the main store: it holds hundreds of MB and writes all keys in one transaction (all or nothing).
+// While the data is small enough (about two years at a normal pace) the same three keys are also mirrored to
+// localStorage, where versions of NSF² before IndexedDB kept them, so rolling the app back on Vercel still finds your
+// data. Every save carries an increasing sequence number in both places, so the next launch knows which copy is newer:
+//   · mirror written by this version, newer than IndexedDB → the IndexedDB write didn't land: use the mirror
+//   · mirror changed by something else (an older version during a rollback, a tool) → combine it into IndexedDB's copy
+//     (records from both are kept; where both have one, the other version's wins), so neither side's work is lost
+//   · otherwise IndexedDB.
+// A copy is never removed before IndexedDB has confirmed a newer save.
 export const BIG_KEYS = ["nsf_trades", "nsf_fills", "nsf_ignored"];
 // The copy this device and the cloud last agreed on, kept so two devices' changes can be merged (see merge.js)
 export const SYNC_BASE_KEY = "nsf_sync_base";
-const SIG_KEY = "nsf_mirror_sig";
-const MIRROR_MAX_CHARS = 3_000_000; // localStorage holds about 5M characters for the whole site
+const META_KEY = "nsf_meta";          // in IndexedDB: { seq } of the saved data
+const MIRROR_META = "nsf_mirror_meta"; // in localStorage: { seq, h } — h fingerprints the three mirrored strings
+const HINT_KEY = "nsf_idb_hint";       // in localStorage: { seq, n } after each confirmed IndexedDB save
+const MIRROR_MAX_CHARS = 1_500_000;    // localStorage is ~5 MB, and Safari counts 2 bytes per character
 const IDB_TIMEOUT_MS = 10_000;
 const DB_NAME = "nsf", DB_STORE = "kv";
 
@@ -52,7 +58,7 @@ const dbRead = async (keys) => {
 };
 // When the database is already open, the transaction starts in the same tick and is committed at once. That matters
 // when the app is being closed: a save started from the close handler must not wait for the event loop, which may
-// never turn again for this page.
+// never turn again for this page. Transactions commit in the order they start.
 const writeTx = (db, obj) => new Promise((resolve, reject) => {
   const tx = db.transaction(DB_STORE, "readwrite"), st = tx.objectStore(DB_STORE);
   Object.entries(obj).forEach(([k, v]) => st.put(v, k));
@@ -65,75 +71,108 @@ const dbWrite = async (obj) => writeTx(dbHandle || await openDb(), obj);
 
 // ── The localStorage mirror ──
 const fnv = (s) => { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193); } return (h >>> 0).toString(36) + "." + s.length; };
-const sigOf = (raw) => BIG_KEYS.map(k => raw[k] == null ? "-" : fnv(raw[k])).join("|");
-const removeMirror = () => { for (const k of [...BIG_KEYS, SIG_KEY]) { try { localStorage.removeItem(k); } catch { /* ignore */ } } };
-// All three keys or none, so a later launch never sees half a save. primary: which copy is the newest —
-// "local" until IndexedDB confirms the same save, then "idb".
-const writeMirror = (obj, primary) => {
-  const roughSize = (obj.nsf_fills?.length || 0) * 280 + (obj.nsf_trades?.length || 0) * 600;
-  if (roughSize > MIRROR_MAX_CHARS) { removeMirror(); return false; }
+const fingerprint = (raw) => BIG_KEYS.map(k => raw[k] == null ? "-" : fnv(raw[k])).join("|");
+const removeMirror = () => { for (const k of [MIRROR_META, ...BIG_KEYS]) { try { localStorage.removeItem(k); } catch { /* ignore */ } } };
+const tooBigToMirror = (obj) => (obj.nsf_fills?.length || 0) * 280 + (obj.nsf_trades?.length || 0) * 600 > MIRROR_MAX_CHARS;
+// The three keys, then the meta that vouches for them. If any key fails, the meta is removed, so whatever is left
+// reads as "written by something else" and gets combined, never trusted as complete.
+const writeMirror = (obj, seq) => {
+  if (tooBigToMirror(obj)) return false;
   try {
     const raw = Object.fromEntries(BIG_KEYS.map(k => [k, JSON.stringify(obj[k] ?? [])]));
-    if (BIG_KEYS.reduce((n, k) => n + raw[k].length, 0) > MIRROR_MAX_CHARS) { removeMirror(); return false; }
+    if (BIG_KEYS.reduce((n, k) => n + raw[k].length, 0) > MIRROR_MAX_CHARS) return false;
+    try { localStorage.removeItem(MIRROR_META); } catch { /* ignore */ }
     for (const k of BIG_KEYS) localStorage.setItem(k, raw[k]);
-    localStorage.setItem(SIG_KEY, JSON.stringify({ h: sigOf(raw), primary }));
+    localStorage.setItem(MIRROR_META, JSON.stringify({ seq, h: fingerprint(raw) }));
     return true;
-  } catch { removeMirror(); return false; }
+  } catch {
+    try { localStorage.removeItem(MIRROR_META); } catch { /* ignore */ }
+    return false;
+  }
 };
-const markMirror = (primary) => { const s = store.get(SIG_KEY, null); if (s) store.set(SIG_KEY, { ...s, primary }); };
 
-let mode = "idb"; // "idb" | "local" (no IndexedDB in this browser, or it isn't answering) | "degraded" (data couldn't be read)
+let lastSeq = 0;
+const nextSeq = () => (lastSeq = Math.max(Date.now(), lastSeq + 1)); // comparable across tabs and launches
+
+let mode = "idb"; // "idb" | "local" (IndexedDB unavailable: localStorage is the store) | "degraded" (saved data couldn't be read)
 export const storageMode = () => mode;
 
 const parse = (s) => { if (s == null) return undefined; try { return JSON.parse(s); } catch { return undefined; } };
-const isEmpty = (d) => BIG_KEYS.every(k => !Array.isArray(d[k]) || d[k].length === 0);
+const arr = (v) => Array.isArray(v) ? v : [];
+const unionBy = (mine, theirs, keyOf) => {
+  const m = new Map();
+  for (const x of [...arr(mine), ...arr(theirs)]) if (x && typeof x === "object" && keyOf(x) != null) m.set(keyOf(x), x); // theirs wins a clash
+  return [...m.values()];
+};
+const combine = (mine, theirs) => ({
+  nsf_trades: unionBy(mine.nsf_trades, theirs.nsf_trades, t => t.id),
+  nsf_fills: unionBy(mine.nsf_fills, theirs.nsf_fills, f => f.key),
+  nsf_ignored: [...new Set([...arr(mine.nsf_ignored), ...arr(theirs.nsf_ignored)].filter(k => typeof k === "string"))],
+});
 const withTimeout = (p, ms) => Promise.race([p, new Promise((_, reject) => setTimeout(() => reject(new Error("IndexedDB timed out")), ms))]);
 
-// Load trades, fills, ignored keys and the sync base. See the note at the top for which copy wins.
+/** Load trades, fills and ignored keys (and the sync base). `combined: true` means another version's copy was
+ *  folded in, so derived data (Kite positions) should be rebuilt. See the note above for which copy wins. */
 export async function loadBig() {
   let fromDb = null;
-  try { fromDb = await withTimeout(dbRead([...BIG_KEYS, SYNC_BASE_KEY]), IDB_TIMEOUT_MS); } catch { forget(); }
+  try { fromDb = await withTimeout(dbRead([...BIG_KEYS, META_KEY, SYNC_BASE_KEY]), IDB_TIMEOUT_MS); } catch { forget(); }
   const raw = {};
-  let anyLegacy = false;
-  for (const k of BIG_KEYS) { let v = null; try { v = localStorage.getItem(k); } catch { /* blocked */ } raw[k] = v; if (v != null) anyLegacy = true; }
-  const legacy = anyLegacy ? Object.fromEntries(BIG_KEYS.map(k => [k, parse(raw[k])])) : null;
+  let hasMirror = false;
+  for (const k of BIG_KEYS) { let v = null; try { v = localStorage.getItem(k); } catch { /* blocked */ } raw[k] = v; if (v != null) hasMirror = true; }
+  const mirror = hasMirror ? Object.fromEntries(BIG_KEYS.map(k => [k, parse(raw[k])])) : null;
+  const meta = store.get(MIRROR_META, null);
+  const mirrorOurs = !!(mirror && meta && meta.h === fingerprint(raw));
   try { navigator.storage?.persist?.(); } catch { /* best effort: ask the browser not to evict this data */ }
 
   if (fromDb) {
     mode = "idb";
     const idb = Object.fromEntries(BIG_KEYS.map(k => [k, fromDb[k]]));
-    const hasIdb = BIG_KEYS.some(k => fromDb[k] !== undefined);
-    const sig = store.get(SIG_KEY, null);
-    const ours = !!(legacy && sig && sig.primary === "idb" && sig.h === sigOf(raw));
-    // An empty localStorage copy never replaces real data (an older version that couldn't see it writes "[]")
-    const legacyNewer = legacy && (!hasIdb || !ours) && !(hasIdb && isEmpty(legacy) && !isEmpty(idb));
-    const data = legacyNewer ? Object.fromEntries(BIG_KEYS.map(k => [k, legacy[k] !== undefined ? legacy[k] : idb[k]])) : idb;
-    if (legacyNewer) {
-      try { await dbWrite(Object.fromEntries(BIG_KEYS.map(k => [k, data[k] ?? []]))); writeMirror(data, "idb"); }
-      catch { /* it stays the newer copy in localStorage; the next save tries IndexedDB again */ }
-    } else if (legacy && !ours) {
-      writeMirror(data, "idb"); // the localStorage copy was empty or stale: put the real data back there
+    const idbSeq = +fromDb[META_KEY]?.seq || 0;
+    lastSeq = Math.max(idbSeq, +meta?.seq || 0);
+    let data = idb, combined = false, resave = false;
+    if (mirror && mirrorOurs && +meta.seq > idbSeq) { data = mirror; resave = true; }  // IndexedDB missed the last save
+    else if (mirror && !mirrorOurs) { data = combine(idb, mirror); combined = resave = true; } // another version wrote it
+    if (resave) {
+      const seq = nextSeq();
+      mirrorFor(data, seq);
+      try { await dbWrite({ ...data, [META_KEY]: { seq } }); noteSaved(seq, data); } catch { forget(); }
     }
-    return { ...data, [SYNC_BASE_KEY]: fromDb[SYNC_BASE_KEY] ?? null };
+    return { ...data, [SYNC_BASE_KEY]: fromDb[SYNC_BASE_KEY] ?? null, combined };
   }
-  // IndexedDB missing or not answering: carry on from the localStorage copy if there is one
-  if (legacy) { mode = "local"; return { ...legacy, [SYNC_BASE_KEY]: null }; }
-  mode = typeof indexedDB === "undefined" ? "local" : "degraded";
-  return { [SYNC_BASE_KEY]: null };
+  // IndexedDB missing or not answering
+  if (mirror) { mode = "local"; lastSeq = +meta?.seq || 0; return { ...mirror, [SYNC_BASE_KEY]: null, combined: !mirrorOurs }; }
+  // No copy here at all. If IndexedDB held data before, or this device was synced, don't pretend the journal is empty.
+  const hint = store.get(HINT_KEY, null), cloud = store.get("nsf_cloud", null);
+  mode = (hint && +hint.n > 0) || (cloud?.enabled && cloud?.version) ? "degraded" : "local";
+  return { [SYNC_BASE_KEY]: null, combined: false };
 }
+// When a save can't be mirrored (too big, or localStorage full), the mirror left behind is older than the data. It
+// isn't removed until IndexedDB confirms that same save, so it can never be the only copy that goes missing.
+let dropMirrorAtSeq = 0;
+const mirrorFor = (obj, seq) => {
+  if (writeMirror(obj, seq)) { dropMirrorAtSeq = 0; return true; }
+  dropMirrorAtSeq = seq;
+  return false;
+};
+const noteSaved = (seq, data) => {
+  store.set(HINT_KEY, { seq, n: arr(data.nsf_trades).length + arr(data.nsf_fills).length });
+  if (dropMirrorAtSeq === seq) { removeMirror(); dropMirrorAtSeq = 0; }
+};
 
-// Save trades, fills and ignored keys. Resolves true when the next launch is sure to find them.
+/** Save trades, fills and ignored keys. Resolves true only when the main store has them (IndexedDB, or localStorage
+ *  in "local" mode), so the app can warn otherwise. */
 export async function saveBig(obj) {
   if (mode === "degraded") return false; // nothing was loaded: saving would replace real data with nothing
-  const mirrored = writeMirror(obj, "local"); // synchronous, so it lands even if the page is closing
+  const seq = nextSeq();
+  const mirrored = mirrorFor(obj, seq); // synchronous, so it lands even as the page closes
   if (mode === "local") return mirrored;
   try {
-    await dbWrite(obj);
-    if (mirrored) markMirror("idb");
+    await dbWrite({ ...obj, [META_KEY]: { seq } });
+    noteSaved(seq, obj);
     return true;
   } catch {
     forget(); // reopen next time
-    return mirrored;
+    return false;
   }
 }
 

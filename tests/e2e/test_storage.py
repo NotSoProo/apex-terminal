@@ -84,6 +84,13 @@ with sync_playwright() as p:
     check(len(nsf(pg, "fills")) == n, f"all {n} fills reload from IndexedDB ({len(nsf(pg, 'fills') or [])})")
     check(pg.get_by_text("couldn't save your latest changes").count() == 0, "no save warning")
     check(pg.evaluate("localStorage.getItem('nsf_fills')") is None, "too big to mirror: the localStorage copy is removed, not left half-written")
+    # rolled back with no mirror: the older version starts empty and logs one trade; rolling forward keeps everything
+    n_trades = len(nsf(pg, "trades"))
+    one = {**seed[0], "id": "logged-during-rollback"}
+    pg.evaluate("t => { localStorage.setItem('nsf_trades', JSON.stringify([t])); localStorage.setItem('nsf_fills', '[]'); localStorage.setItem('nsf_ignored', '[]'); }", one)
+    pg.reload(); ready(pg); pg.wait_for_timeout(2500)
+    ts = nsf(pg, "trades")
+    check(len(nsf(pg, "fills")) == n and any(t["id"] == "logged-during-rollback" for t in ts) and len(ts) >= n_trades, f"an older version's one trade is added, nothing lost ({len(ts)} trades, {len(nsf(pg, 'fills'))} fills)")
 
     # 4. A damaged record shows the recovery screen, with a working backup button
     ctx_b = b.new_context(viewport={"width": 1400, "height": 900}, accept_downloads=True)
@@ -125,6 +132,8 @@ with sync_playwright() as p:
         pg5.get_by_role("button", name="Tap again to delete all 3 trades").click()
     check("before-clear" in dl3.value.suggested_filename and len(json.load(open(dl3.value.path()))["trades"]) == 3, "a backup of what's cleared downloads first")
     check(len(nsf(pg5, "trades")) == 0, "then everything is cleared")
+    pg5.reload(); ready(pg5); pg5.wait_for_timeout(400)  # straight after: the clear must not come undone
+    check(len(nsf(pg5, "trades")) == 0, "and stays cleared after an immediate reload")
     pg5.close()
 
     # 5c. IndexedDB not answering at launch: carry on from the localStorage copy, and hand edits back to IndexedDB later
@@ -149,7 +158,7 @@ with sync_playwright() as p:
     ctx_f.add_init_script("indexedDB.open = function () { const r = {}; setTimeout(() => { r.error = new Error('broken'); r.onerror && r.onerror(); }, 0); return r; };")
     calls = []
     ctx_f.route("**/api/**", lambda route, request: (calls.append(request.url), route.fulfill(json={}))[1])
-    pg8 = ctx_f.new_page(); pg8.goto(BASE)
+    pg8 = ctx_f.new_page(); pg8.goto(BASE); ready(pg8)
     pg8.evaluate("localStorage.setItem('nsf_cloud', JSON.stringify({ enabled: true, passcode: 'x', version: 'v1', syncedAt: 1 }))")
     pg8.reload(); pg8.wait_for_timeout(1200)
     check(pg8.get_by_text("couldn't open its saved trades").count() == 1, "a clear warning instead of an empty journal")

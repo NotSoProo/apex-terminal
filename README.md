@@ -133,10 +133,12 @@ logged in) can replace the session. NSF² only ever calls Kite's read endpoints 
 
 - **Deploy:** merge to `main`; Vercel builds and deploys. CI (lint, build, unit and browser suites) runs on every PR.
 - **Roll back:** Vercel → Deployments → Instant Rollback. The live cloud copy stays plain JSON that older versions read,
-  and each device keeps its trade data mirrored in localStorage (where versions before IndexedDB look) while it fits
-  (about 3M characters — years at a normal pace), so an older version still finds it; when you roll forward, anything
-  it changed is picked up. Past that size the mirror is dropped and rolling back to a pre-IndexedDB version would show
-  an empty journal — export a backup and turn off cloud sync on devices before doing that.
+  and each device mirrors its trade data in localStorage (where versions before IndexedDB look) while it fits — about
+  1.5M characters, roughly two years at a normal pace — so an older version still finds it. Every save carries a
+  sequence number in both places; when you roll forward, a copy changed by the older version is combined with
+  IndexedDB's (records from both kept), never swapped in wholesale, and an empty copy never wins. Past the mirror size a
+  pre-IndexedDB version would start from an empty journal (and could upload it), so export a backup and turn off cloud
+  sync on your devices before rolling back that far.
 - **Offline / service worker:** pages load network-first (new deploys show at once) and fall back to the cached app
   after 4 s or when offline. If a service worker ever needed removing, deploy a `sw.js` that calls
   `self.registration.unregister()`.
