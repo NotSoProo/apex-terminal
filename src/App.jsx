@@ -9,7 +9,7 @@ import { today, weekStart, monthStart, shiftMonth, fmtClock, fmtToday, istDayOfM
 import { reflagAll } from "./lib/flags.js";
 import { ENGINE_VERSION, rebuildKite, normalizeKiteData } from "./lib/kite.js";
 import { fmt, amt, pct } from "./lib/money.js";
-import { store } from "./lib/storage.js";
+import { store, saveBig } from "./lib/storage.js";
 import { platformOf, netInr, personalCapital, capitalFor, riskInrOf, nameOf, closedDate, isClosed, activeFlagsOf } from "./lib/trades.js";
 import { Calculator } from "./pages/Calculator.jsx";
 import { Dashboard } from "./pages/Dashboard.jsx";
@@ -26,13 +26,14 @@ const PAGES = {
   import: { label: "Import", icon: "upload" },
 };
 
-const loadInitial = () => {
+// big = { nsf_trades, nsf_fills, nsf_ignored } read from IndexedDB before the first render (see main.jsx)
+const loadInitial = (big = {}) => {
   const settings = { ...DEFAULT_SETTINGS, ...store.get("nsf_settings", {}) };
   // Stored data is checked on the way in: one damaged record must never take the app down
   const arr = (v) => Array.isArray(v) ? v : [];
-  let fills = arr(store.get("nsf_fills", [])).filter(f => f && typeof f === "object" && f.key);
-  let ignored = arr(store.get("nsf_ignored", [])).filter(k => typeof k === "string");
-  let trades = arr(store.get("nsf_trades", [])).filter(t => t && typeof t === "object" && t.id);
+  let fills = arr(big.nsf_fills).filter(f => f && typeof f === "object" && f.key);
+  let ignored = arr(big.nsf_ignored).filter(k => typeof k === "string");
+  let trades = arr(big.nsf_trades).filter(t => t && typeof t === "object" && t.id);
   if (store.get("nsf_engine", 1) < ENGINE_VERSION && fills.some(f => f.source === "kite")) trades = rebuildKite(trades, fills, ignored, settings);
   ({ trades, fills, ignored } = normalizeKiteData({ trades, fills, ignored }, settings));
   const reviews = store.get("nsf_reviews", {});
@@ -46,8 +47,8 @@ const loadInitial = () => {
   return { settings, fills, ignored, trades, reviews, modal, hideMode };
 };
 
-export default function App() {
-  const [init] = useState(loadInitial);
+export default function App({ big }) {
+  const [init] = useState(() => loadInitial(big));
   const isMobile = useIsMobile();
   const [page, setPage] = usePersisted("nsf_page", "dashboard");
   const [settings, setSettings] = useState(init.settings);
@@ -78,10 +79,35 @@ export default function App() {
   const lastPullAt = useRef(0);
   const syncFns = useRef({});
 
-  // Persist
-  useEffect(() => { store.set("nsf_trades", trades); }, [trades]);
-  useEffect(() => { store.set("nsf_fills", fills); }, [fills]);
-  useEffect(() => { store.set("nsf_ignored", ignored); }, [ignored]);
+  // Persist. Trades, fills and ignored keys go to IndexedDB together, a moment after edits pause (typing a note
+  // doesn't rewrite megabytes per keystroke) and straight away when the app is hidden or closed.
+  const [saveFailed, setSaveFailed] = useState(false);
+  const saveTimer = useRef(null);
+  const savedBig = useRef({ trades: init.trades, fills: init.fills, ignored: init.ignored });
+  const saveNow = useRef(async () => true);
+  useEffect(() => {
+    saveNow.current = async () => {
+      clearTimeout(saveTimer.current); saveTimer.current = null;
+      const d = { trades, fills, ignored };
+      if (d.trades === savedBig.current.trades && d.fills === savedBig.current.fills && d.ignored === savedBig.current.ignored) return true;
+      const ok = await saveBig({ nsf_trades: d.trades, nsf_fills: d.fills, nsf_ignored: d.ignored });
+      if (ok) savedBig.current = d;
+      setSaveFailed(!ok);
+      return ok;
+    };
+  });
+  useEffect(() => {
+    if (trades === savedBig.current.trades && fills === savedBig.current.fills && ignored === savedBig.current.ignored) return;
+    clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(() => saveNow.current(), 400);
+  }, [trades, fills, ignored]);
+  useEffect(() => {
+    const flush = () => { if (saveTimer.current) saveNow.current(); };
+    const onHide = () => { if (document.visibilityState === "hidden") flush(); };
+    document.addEventListener("visibilitychange", onHide);
+    window.addEventListener("pagehide", flush);
+    return () => { document.removeEventListener("visibilitychange", onHide); window.removeEventListener("pagehide", flush); };
+  }, []);
   useEffect(() => { store.set("nsf_settings", settings); }, [settings]);
   useEffect(() => { store.set("nsf_reviews", reviews); }, [reviews]);
   useEffect(() => { store.set("nsf_hide", hideMode); }, [hideMode]);
@@ -90,6 +116,8 @@ export default function App() {
 
   // ── Cloud sync ──
   useEffect(() => { latest.current = { data: { trades, fills, ignored, settings, reviews, kiteLive }, cloud }; });
+  // Read-only window into the live data, for debugging and the test suite: window.__nsf.data(), await window.__nsf.flush()
+  useEffect(() => { window.__nsf = { data: () => latest.current?.data, flush: () => saveNow.current() }; }, []);
   const applyRemote = (data, version) => {
     skipPush.current = true;
     const nextSettings = data?.settings ? { ...DEFAULT_SETTINGS, ...data.settings } : settings;
@@ -317,27 +345,39 @@ export default function App() {
     reflag(trades.map(x => x.id === t.id ? { ...x, exitPrice: String(exitPx), exitDate: exitDt, status: "Closed", pnl: Math.round(pnl * 100) / 100 } : x));
     notify(`${nameOf(t)} closed`);
   };
-  const exportData = () => {
-    const data = { trades, fills, ignored, settings, reviews, kiteLive, exportedAt: new Date().toISOString(), version: 31 };
+  const exportData = (suffix = "") => {
+    const data = { trades, fills, ignored, settings, reviews, kiteLive, exportedAt: new Date().toISOString(), version: 40 };
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
-    const a = document.createElement("a"); a.href = url; a.download = `nsf-backup-${today()}.json`; a.click();
+    const a = document.createElement("a"); a.href = url; a.download = `nsf-backup-${today()}${suffix ? "-" + suffix : ""}.json`; a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
-  const importData = (file, done) => {
-    const reader = new FileReader();
-    reader.onload = (ev) => {
-      try {
-        const data = JSON.parse(ev.target.result);
-        if (!data || typeof data !== "object" || (!data.trades && !data.settings)) throw new Error("not a backup");
-        const norm = normalizeKiteData({ trades: data.trades ?? trades, fills: data.fills ?? fills, ignored: data.ignored ?? ignored }, settings);
-        if (Array.isArray(data.trades) || Array.isArray(data.fills)) { setTrades(norm.trades); setFills(norm.fills); setIgnored(norm.ignored); }
-        if (data.settings) setSettings({ ...DEFAULT_SETTINGS, ...data.settings });
-        if (data.reviews) setReviews(data.reviews);
-        done?.(true);
-      } catch { done?.(false); }
-    };
-    reader.readAsText(file);
+  // Restore is two steps (see RestoreBackup): read and show what's in the file, then replace, after downloading
+  // a copy of what's being replaced.
+  const backup = {
+    cloudOn: cloud.enabled,
+    read: (file) => new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        try {
+          const data = JSON.parse(ev.target.result);
+          if (!data || typeof data !== "object" || (!Array.isArray(data.trades) && !data.settings)) throw new Error("not a backup");
+          resolve({ ok: true, data, trades: Array.isArray(data.trades) ? data.trades.length : 0, exportedAt: data.exportedAt || null });
+        } catch { resolve({ ok: false }); }
+      };
+      reader.onerror = () => resolve({ ok: false });
+      reader.readAsText(file);
+    }),
+    apply: (data) => {
+      exportData("before-restore");
+      const arr = (v, ok) => Array.isArray(v) ? v.filter(ok) : null;
+      const bt = arr(data.trades, t => t && typeof t === "object" && t.id), bf = arr(data.fills, f => f && typeof f === "object" && f.key), bi = arr(data.ignored, k => typeof k === "string");
+      const norm = normalizeKiteData({ trades: bt ?? trades, fills: bf ?? fills, ignored: bi ?? ignored }, settings);
+      if (bt || bf) { setTrades(norm.trades); setFills(norm.fills); setIgnored(norm.ignored); }
+      if (data.settings && typeof data.settings === "object") setSettings({ ...DEFAULT_SETTINGS, ...data.settings });
+      if (data.reviews && typeof data.reviews === "object") setReviews(data.reviews);
+      notify("Backup restored. Your previous data downloaded first.");
+    },
   };
 
   // ── Display basis for ₹ / R / % modes ──
@@ -479,6 +519,12 @@ export default function App() {
 
         <main id="main" tabIndex={-1} className={cx("content", page === "import" && "narrow")}>
           <div key={page} className="page-enter">
+          {saveFailed && (
+            <Alert color={C.red} role="alert" style={{ marginBottom: 16 }}>
+              <b>This device couldn't save your latest changes.</b> Its storage is full or blocked{cloud.enabled ? ", but they're still going to your cloud copy" : ""}. Export a backup now to be safe.
+              <div className="row" style={{ gap: 8, marginTop: 10 }}><Btn size="sm" variant="accent" icon="download" onClick={() => exportData()}>Export backup</Btn></div>
+            </Alert>
+          )}
           {conflict && (
             <Alert color={C.red} icon="cloud" role="alert" style={{ marginBottom: 16 }}>
               <b>This device and the cloud both changed.</b> The cloud copy was updated{conflict.updatedAt ? ` at ${fmtClock(Date.parse(conflict.updatedAt))}` : ""} with {conflict.data?.trades?.length ?? 0} trades; this device has {trades.length}. Pick which one to keep — the other is overwritten.
@@ -500,7 +546,7 @@ export default function App() {
           {page === "trades" && <AccountBar account={account} setAccount={setAccount} />}
           {page === "dashboard" && <Dashboard kiteLive={account === "All" || account === "Kite" ? kiteLive : null} onKiteSync={cloud.enabled ? kiteSync : null} kiteBusy={kiteBusy} trades={viewTrades} allTrades={trades} settings={settings} setSettings={setSettings} disp={disp} account={account} setAccount={setAccount} reviews={reviews} onCloseManual={closeManualTrade} onSettle={settleKitePosition} onNeed={onNeed} go={go} onAdd={() => setQuickAdd({ prefill: null })} />}
           {page === "trades" && <Journal key={journalPreset?.at || "j"} preset={journalPreset} trades={trades} account={account} setTrades={saveTrades} reflag={reflag} settings={settings} disp={disp} onDelete={deleteTrade} onAdd={() => setQuickAdd({ prefill: null })} go={go} />}
-          {page === "import" && <Import kite={{ live: kiteLive, busy: kiteBusy, sync: kiteSync, cloudOn: cloud.enabled }} openSettings={() => setModal("settings")} trades={trades} fills={fills} ignored={ignored} onImportFills={applyKiteFills} onReflag={() => { reflag(trades); notify("Behaviour flags re-analysed"); }} onRestore={restoreDeletedKite} onClearKite={clearKite} onClearAll={clearAll} onExport={exportData} onImportBackup={importData} notify={notify} />}
+          {page === "import" && <Import kite={{ live: kiteLive, busy: kiteBusy, sync: kiteSync, cloudOn: cloud.enabled }} openSettings={() => setModal("settings")} trades={trades} fills={fills} ignored={ignored} onImportFills={applyKiteFills} onReflag={() => { reflag(trades); notify("Behaviour flags re-analysed"); }} onRestore={restoreDeletedKite} onClearKite={clearKite} onClearAll={clearAll} onExport={exportData} backup={backup} notify={notify} />}
           {page === "calculator" && <Calculator settings={settings} trades={trades} disp={disp} isMobile={isMobile} recommendedRisk={shell.recommendedRisk} onLogTrade={(pf) => setQuickAdd({ prefill: pf })} />}
           </div>
         </main>
@@ -527,7 +573,7 @@ export default function App() {
         if (!Object.keys(patch).length && !Object.keys(props).length) return;
         setSettings(prev => ({ ...prev, ...patch, propSizes: { ...(prev.propSizes || {}), ...props } }));
         notify("Settings saved");
-      }} hideMode={hideMode} setHideMode={setHideMode} onClose={() => setModal(null)} onExport={exportData} onImport={(file) => importData(file, (ok) => notify(ok ? "Backup restored" : "That file isn't an NSF backup"))} />}
+      }} hideMode={hideMode} setHideMode={setHideMode} onClose={() => setModal(null)} onExport={exportData} backup={backup} notify={notify} />}
       {modal === "monthly" && <MonthlyReviewModal trades={trades} settings={settings} disp={disp} reviews={reviews} onSave={(key, form) => { setReviews({ ...reviews, [key]: { ...form, completedAt: new Date().toISOString() } }); notify("Monthly review saved"); }} onClose={() => { setSettings(s => ({ ...s, reviewShownDate: today() })); setModal(null); }} />}
       {modal === "weekly" && <WeeklyReviewModal trades={trades} settings={settings} disp={disp} reviews={reviews} onSave={(key, form) => { setReviews({ ...reviews, [key]: { ...form, completedAt: new Date().toISOString() } }); notify("Weekly review saved"); }} onClose={() => { store.set("nsf_weekly_snooze", today()); setModal(null); }} onOpenTrades={() => { setModal(null); go("trades"); }} />}
       <div className="sr-only" role="status" aria-live="polite">{toast?.msg || ""}</div>

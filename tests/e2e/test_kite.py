@@ -47,7 +47,7 @@ with sync_playwright() as p:
     # sync → needLogin → login → back with #kite=ok → auto sync
     pg.get_by_role("button", name="Sync Kite now").click()
     pg.wait_for_url("**/#kite=ok", timeout=5000) if False else pg.wait_for_timeout(2500)
-    trades = pg.evaluate("JSON.parse(localStorage.getItem('nsf_trades'))")
+    trades = pg.evaluate("window.__nsf.data().trades")
     crude = [t for t in trades if t["stockName"] == CRUDE]
     check(len(crude) == 1 and crude[0]["status"] == "Closed" and round(crude[0]["pnl"]) == 5000, f"crude round trip built from synced fills (pnl {crude and crude[0]['pnl']})")
     gold = [t for t in trades if t["stockName"] == GOLD]

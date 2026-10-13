@@ -23,7 +23,7 @@ def connect(pg, passcode):
     pg.get_by_label("Passcode").fill(passcode)
     pg.get_by_role("button", name="Connect").click(); pg.wait_for_timeout(400)
 
-def local(pg): return pg.evaluate("JSON.parse(localStorage.getItem('nsf_trades'))")
+def local(pg): return pg.evaluate("window.__nsf.data().trades")
 
 with sync_playwright() as p:
     b = launch(p)

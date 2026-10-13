@@ -1,0 +1,105 @@
+"""On-device storage: IndexedDB move-over, saves surviving reloads, data far beyond localStorage's ~5 MB,
+the recovery screen, two-step backup restore, and a loud warning when the device refuses to save."""
+import json, os, random
+from playwright.sync_api import sync_playwright
+from _nsf import BASE, check, finish, launch, nsf, reset, tmp_path
+
+H = "symbol,isin,trade_date,exchange,segment,series,trade_type,auction,quantity,price,trade_id,order_id,order_execution_time,expiry_date"
+
+def big_csv(n_round_trips):
+    """~4 fills per round trip, all synthetic."""
+    rng = random.Random(5); rows = []; tid = 1_000_000; oid = 5_000_000
+    for i in range(n_round_trips):
+        y, m, d = 2021 + i // 3000, 1 + (i // 250) % 12, 1 + i % 27
+        sym = f"S{i % 80:02d}{y % 100:02d}{['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'][m-1]}FUT"
+        day = f"{y}-{m:02d}-{d:02d}"; px = rng.uniform(100, 3000)
+        for side, hh, p in (("buy", 10, px), ("sell", 14, px * rng.uniform(0.97, 1.04))):
+            oid += 1
+            for k in range(2):
+                tid += 1
+                rows.append(f"{sym},,{day},NSE,FO,,{side},false,250,{p:.2f},{tid},{oid},{day}T{hh}:{10+k:02d}:00,{day}")
+    path = tmp_path("big_storage.csv"); open(path, "w").write(H + "\n" + "\n".join(rows) + "\n")
+    return path, len(rows)
+
+errs = []
+with sync_playwright() as p:
+    b = launch(p)
+    ctx = b.new_context(viewport={"width": 1400, "height": 900}, accept_downloads=True)
+    pg = ctx.new_page(); pg.on("pageerror", lambda e: errs.append(str(e)))
+
+    # 1. Data saved by the old version (localStorage) moves into IndexedDB once
+    pg.goto(BASE); reset(pg)
+    seed = [{"id": f"m{i}", "source": "manual", "platform": "Offline", "market": "MCX Gold Mini", "stockName": "Gold Mini", "direction": "Long",
+             "entry": "72000", "exitPrice": "72100", "qty": "1", "multiplier": 10, "pnl": 1000, "status": "Closed", "date": "2026-10-01", "exitDate": "2026-10-01", "segment": "COM"} for i in range(3)]
+    pg.evaluate("t => localStorage.setItem('nsf_trades', JSON.stringify(t))", seed)
+    pg.reload(); pg.wait_for_timeout(800)
+    check(len(nsf(pg, "trades")) == 3, "old localStorage trades load")
+    check(pg.evaluate("localStorage.getItem('nsf_trades')") is None, "and move out of localStorage into IndexedDB")
+    pg.reload(); pg.wait_for_timeout(800)
+    check(len(nsf(pg, "trades")) == 3, "still there after a reload (read from IndexedDB)")
+
+    # 2. An edit survives a reload
+    pg.locator("nav").get_by_role("button", name="Trades").click(); pg.wait_for_timeout(300)
+    pg.locator(".grade-group").first.get_by_role("button", name="Grade A").click(); pg.wait_for_timeout(700)
+    pg.reload(); pg.wait_for_timeout(800)
+    check(any(t.get("grade") == "A" for t in nsf(pg, "trades")), "a grade survives a reload")
+
+    # 3. Far more than localStorage could ever hold (~6 MB of fills): nothing is lost
+    path, n = big_csv(3800)
+    pg.locator("nav").get_by_role("button", name="Import").click()
+    pg.set_input_files("input[type=file][accept*=csv]", path)
+    pg.get_by_role("button", name="Import all").wait_for(timeout=60000); pg.get_by_role("button", name="Import all").click()
+    pg.wait_for_timeout(2500)
+    size = pg.evaluate("JSON.stringify(window.__nsf.data().fills).length + JSON.stringify(window.__nsf.data().trades).length")
+    check(size > 5_200_000, f"test data is beyond localStorage's limit ({size / 1e6:.1f} M chars)")
+    pg.evaluate("window.__nsf.flush()"); pg.reload(); pg.wait_for_timeout(2500)
+    check(len(nsf(pg, "fills")) == n, f"all {n} fills reload from IndexedDB ({len(nsf(pg, 'fills') or [])})")
+    check(pg.get_by_text("couldn't save your latest changes").count() == 0, "no save warning")
+
+    # 4. A damaged record shows the recovery screen, with a working backup button
+    ctx_b = b.new_context(viewport={"width": 1400, "height": 900}, accept_downloads=True)
+    pg2 = ctx_b.new_page(); pg2.on("pageerror", lambda e: None)
+    pg2.goto(BASE); reset(pg2)
+    pg2.evaluate("""localStorage.setItem('nsf_trades', JSON.stringify([{ id: 'z', status: 'Closed', date: 12345, pnl: 1, platform: 'Kite' }]))""")
+    pg2.reload(); pg2.wait_for_timeout(1000)
+    check(pg2.get_by_text("Something broke on this screen").count() == 1, "recovery screen instead of a blank page")
+    with pg2.expect_download() as dl:
+        pg2.get_by_role("button", name="Download a backup").click()
+    saved = json.load(open(dl.value.path()))
+    check(len(saved.get("trades", [])) == 1, "recovery backup contains the data")
+    pg2.close()
+
+    # 5. Restore is two steps, and what it replaces downloads first
+    ctx_c = b.new_context(viewport={"width": 1400, "height": 900}, accept_downloads=True)
+    pg3 = ctx_c.new_page(); pg3.goto(BASE); reset(pg3)
+    pg3.evaluate("t => localStorage.setItem('nsf_trades', JSON.stringify(t))", seed[:2]); pg3.reload(); pg3.wait_for_timeout(800)
+    bk = tmp_path("restore.json"); json.dump({"trades": seed, "settings": {"totalCapital": 777}, "exportedAt": "2026-10-01T10:00:00Z"}, open(bk, "w"))
+    pg3.locator("nav").get_by_role("button", name="Settings").click(); pg3.wait_for_timeout(200)
+    pg3.locator("input[type=file][accept*=json]").set_input_files(bk); pg3.wait_for_timeout(300)
+    check(pg3.get_by_text("Replace everything with this backup?").count() == 1, "restore asks first, showing what's in the file")
+    check(len(nsf(pg3, "trades")) == 2, "nothing replaced before confirming")
+    with pg3.expect_download() as dl2:
+        pg3.get_by_role("button", name="Replace with backup").click()
+    check("before-restore" in dl2.value.suggested_filename, f"current data downloaded first ({dl2.value.suggested_filename})")
+    pg3.wait_for_timeout(400)
+    check(len(nsf(pg3, "trades")) == 3, "backup applied after confirming")
+    pg3.close()
+
+    # 6. When the device refuses to save, say so
+    ctx2 = b.new_context(viewport={"width": 1400, "height": 900})
+    ctx2.add_init_script("""
+      IDBObjectStore.prototype.put = function () { throw new DOMException('full', 'QuotaExceededError'); };
+      const orig = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (k, v) { if (String(k).startsWith('nsf_trades') || String(k).startsWith('nsf_fills') || String(k).startsWith('nsf_ignored')) throw new DOMException('full', 'QuotaExceededError'); return orig.call(this, k, v); };
+    """)
+    pg4 = ctx2.new_page(); pg4.goto(BASE); pg4.wait_for_timeout(500)
+    pg4.keyboard.press("n"); pg4.wait_for_timeout(200)
+    qa = pg4.locator(".qa")
+    qa.get_by_role("button", name="Offline").click(); qa.get_by_role("button", name="Gold Mini").click(); qa.get_by_role("button", name="Long").click()
+    pg4.get_by_label("Entry", exact=True).fill("72000"); pg4.get_by_label("Exit", exact=True).fill("72100")
+    qa.get_by_role("button", name="Next", exact=True).click(); pg4.get_by_label("Lots / quantity").fill("1")
+    qa.get_by_role("button", name="Next", exact=True).click(); qa.get_by_role("button", name="Save trade").click()
+    pg4.wait_for_timeout(1000)
+    check(pg4.get_by_text("couldn't save your latest changes").count() == 1, "a refused save shows a warning with an export button")
+    b.close()
+finish([e for e in errs if "12345" not in e])

@@ -4,14 +4,14 @@ import { parseKiteCsv, buildKitePositions } from "../lib/kite.js";
 import { px, fmt } from "../lib/money.js";
 import { Icon, Btn, Badge, Card, Stat, Alert } from "../ui/kit.jsx";
 import { C, cx, tone } from "../ui/theme.js";
+import { RestoreBackup } from "../components/RestoreBackup.jsx";
 
-export function Import({ kite, openSettings, trades, fills, ignored, onImportFills, onReflag, onRestore, onClearKite, onClearAll, onExport, onImportBackup, notify }) {
+export function Import({ kite, openSettings, trades, fills, ignored, onImportFills, onReflag, onRestore, onClearKite, onClearAll, onExport, backup, notify }) {
   const [status, setStatus] = useState(null); // { tone: "ok"|"warn"|"err", text }
   const [pending, setPending] = useState(null); // { fills, newCount, preview, fileName }
   const [drag, setDrag] = useState(false);
   const [confirming, setConfirming] = useState(null);
   const confirmTimer = useRef(null);
-  const backupRef = useRef(null);
   useEffect(() => () => clearTimeout(confirmTimer.current), []);
 
   const kiteFills = fills.filter(f => f.source === "kite");
@@ -119,8 +119,7 @@ export function Import({ kite, openSettings, trades, fills, ignored, onImportFil
         <div className="row btn-row" style={{ flexWrap: "wrap" }}>
           <Btn icon="refresh" onClick={onReflag}>Re-check behaviour flags</Btn>
           <Btn icon="download" onClick={onExport}>Export backup</Btn>
-          <Btn icon="upload" onClick={() => backupRef.current?.click()}>Restore backup</Btn>
-          <input ref={backupRef} type="file" accept=".json,application/json" className="sr-only" tabIndex={-1} aria-hidden="true" onChange={(e) => { const f = e.target.files?.[0]; if (f) onImportBackup(f, ok => notify(ok ? "Backup restored" : "That file isn't an NSF backup")); e.target.value = ""; }} />
+          <RestoreBackup backup={backup} notify={notify} />
           {hiddenPositions > 0 && <Btn icon="undo" variant="accent" onClick={onRestore}>Restore {hiddenPositions} deleted Kite trade{hiddenPositions !== 1 ? "s" : ""}</Btn>}
         </div>
       </Card>

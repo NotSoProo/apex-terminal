@@ -46,6 +46,20 @@ def axe(pg, label):
     for v in res: print(f"   axe[{label}] {v['impact']} {v['id']} x{v['n']} {v['ex']}")
     check(not [v for v in res if v["impact"] in ("serious", "critical")], f"axe {label}: no serious/critical violations")
 
+def ready(pg, timeout=15000):
+    """Wait until the app has loaded its data and mounted (boot is asynchronous: IndexedDB)."""
+    pg.wait_for_function("() => !!window.__nsf", timeout=timeout)
+
+def reset(pg):
+    """Fresh app state: clear localStorage and the IndexedDB data store. Waits for the app to finish booting
+    first, otherwise its first save could land after the reset."""
+    ready(pg)
+    pg.evaluate("() => { localStorage.clear(); try { indexedDB.deleteDatabase('nsf'); } catch (e) {} }")
+
+def nsf(pg, key):
+    """The app's live data (trades, fills, ignored, settings, reviews) via its read-only test hook."""
+    return pg.evaluate("k => { const d = window.__nsf && window.__nsf.data(); return d ? d[k] : null; }", key)
+
 # ── a mocked /api/data that behaves like api/_lib/sync.js ──
 class Cloud:
     def __init__(self): self.state = None; self.puts = 0

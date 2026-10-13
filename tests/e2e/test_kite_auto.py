@@ -47,12 +47,12 @@ with sync_playwright() as p:
     # first manual sync → login → back → synced
     pg.locator("nav").get_by_role("button", name="Import").click(); pg.wait_for_timeout(150)
     pg.get_by_role("button", name="Sync Kite now").click(); pg.wait_for_timeout(2500)
-    check(len([t for t in pg.evaluate("JSON.parse(localStorage.getItem('nsf_trades'))") if t["stockName"] == CRUDE]) == 1, "manual first sync works")
+    check(len([t for t in pg.evaluate("window.__nsf.data().trades") if t["stockName"] == CRUDE]) == 1, "manual first sync works")
     # reopen later in the day → silent auto sync, no redirect, no toast spam
     FILLS.append({"key": "kite:MCX:9004", "source": "kite", "sym": GOLD, "side": "sell", "qty": 10, "price": 72400, "date": TODAY, "time": "15:30", "ts": f"{TODAY}T15:30:00", "orderId": "o4", "exchange": "MCX", "segment": "COM"})
     n1 = kite["calls"]; pg.reload(); pg.wait_for_timeout(1500)
     check(kite["calls"] == n1 + 1, "reopening the app syncs Kite by itself")
-    gold = [t for t in pg.evaluate("JSON.parse(localStorage.getItem('nsf_trades'))") if t["stockName"] == GOLD]
+    gold = [t for t in pg.evaluate("window.__nsf.data().trades") if t["stockName"] == GOLD]
     check(gold and gold[0]["status"] == "Closed", "new fill from auto sync closes the gold trade")
     check(pg.get_by_text("1 new fill").count() >= 1, "toast only when something new")
     check(pg.get_by_text("Kite synced").count() >= 1, "sidebar shows Kite synced time")

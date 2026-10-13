@@ -1,7 +1,7 @@
 """Kite engine cases behind a P&L gap: partial closes, expired contracts, positions closed outside the uploaded dates."""
 import datetime as dt
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, check, finish, launch, tmp_path
+from _nsf import BASE, check, finish, launch, tmp_path, reset
 from _seed import future_contract
 LIVE = future_contract("DIXON", 2)   # still trading: only a Kite sync can say it was closed
 LIVE_EXPIRY = (dt.date.today() + dt.timedelta(days=60)).isoformat()
@@ -17,7 +17,7 @@ with sync_playwright() as p:
     b = launch(p)
     pg = b.new_page(viewport={"width": 1440, "height": 1000}); errs = []
     pg.on("pageerror", lambda e: errs.append(str(e)))
-    pg.goto(BASE); pg.evaluate("localStorage.clear()")
+    pg.goto(BASE); reset(pg)
     pg.evaluate("localStorage.setItem('nsf_settings', JSON.stringify({totalCapital: 1000000}))")
     # a Kite sync from today that no longer has DIXON open
     pg.evaluate(f"localStorage.setItem('nsf_kite_live', JSON.stringify({{syncedAt: Date.now(), positions: [], missing: []}}))")
@@ -25,7 +25,7 @@ with sync_playwright() as p:
     pg.locator("nav").get_by_role("button", name="Import").click()
     pg.set_input_files("input[type=file][accept*=csv]", csv_path); pg.wait_for_timeout(300)
     pg.get_by_role("button", name="Import all").click(); pg.wait_for_timeout(400)
-    tr = pg.evaluate("JSON.parse(localStorage.getItem('nsf_trades'))")
+    tr = pg.evaluate("window.__nsf.data().trades")
     dlf = [t for t in tr if t["stockName"] == "DLF26SEPFUT"]
     closed = [t for t in dlf if t["status"] == "Closed"]; opn = [t for t in dlf if t["status"] == "Open"]
     check(len(closed) == 1 and abs(closed[0]["pnl"] - round((700 - 685.92) * 5000, 2)) < 0.01, f"DLF partial close booked: {closed and closed[0]['pnl']}")
@@ -44,7 +44,7 @@ with sync_playwright() as p:
     pg.get_by_label("Settlement price").fill("2100")
     check(pg.get_by_label("Exit date").input_value() == "2026-09-29", "exit date defaults to expiry")
     row.get_by_role("button", name="Close trade").click(); pg.wait_for_timeout(500)
-    tr = pg.evaluate("JSON.parse(localStorage.getItem('nsf_trades'))")
+    tr = pg.evaluate("window.__nsf.data().trades")
     cof = [t for t in tr if t["stockName"] == "COFORGE26SEPFUT"]
     check(len(cof) == 1 and cof[0]["status"] == "Closed" and abs(cof[0]["pnl"] - round((2100 - 1992.9) * 2375, 2)) < 0.01, f"Coforge settled: {cof and cof[0]['pnl']}")
     check(cof[0]["exitDate"] == "2026-09-29", "settled on expiry date")
@@ -52,7 +52,7 @@ with sync_playwright() as p:
     pg.locator("nav").get_by_role("button", name="Import").click()
     pg.set_input_files("input[type=file][accept*=csv]", csv_path); pg.wait_for_timeout(300)
     check(pg.get_by_text("already in the app").count() > 0, "re-upload adds nothing")
-    tr2 = pg.evaluate("JSON.parse(localStorage.getItem('nsf_trades'))")
+    tr2 = pg.evaluate("window.__nsf.data().trades")
     check(len(tr2) == len(tr), "trade count unchanged after re-upload")
     b.close()
 finish(errs)

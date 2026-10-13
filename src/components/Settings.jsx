@@ -1,4 +1,4 @@
-import { useState, useRef } from "react";
+import { useState } from "react";
 import { SYNC_LABELS } from "../lib/cloud.js";
 import { DISPLAY_MODES, DISPLAY_NAMES } from "../lib/constants.js";
 import { fmtDay, fmtClock } from "../lib/dates.js";
@@ -6,8 +6,9 @@ import { USD_INR, fmt } from "../lib/money.js";
 import { personalCapital } from "../lib/trades.js";
 import { Icon, Btn, Segmented, Alert, Input, Group, Modal } from "../ui/kit.jsx";
 import { C, syncColor } from "../ui/theme.js";
+import { RestoreBackup } from "./RestoreBackup.jsx";
 
-export function SettingsModal({ cloudCtl, settings, onSave, hideMode, setHideMode, onClose, onExport, onImport }) {
+export function SettingsModal({ cloudCtl, settings, onSave, hideMode, setHideMode, onClose, onExport, backup, notify }) {
   const str = (v) => v == null || v === 0 ? "" : String(v);
   const [init] = useState(() => ({
     totalCapital: str(personalCapital(settings)),
@@ -17,7 +18,6 @@ export function SettingsModal({ cloudCtl, settings, onSave, hideMode, setHideMod
     stopPresets: (settings.stopPresets || [0.25, 0.5, 1]).join(", "),
   }));
   const [s, setS] = useState(init);
-  const fileRef = useRef(null);
   const up = (k) => (e) => setS({ ...s, [k]: e.target.value });
   const presets = s.stopPresets.split(",").map(x => parseFloat(x.trim())).filter(x => !isNaN(x) && x > 0).slice(0, 4);
   const riskBad = +s.defaultRiskPct > +s.maxRiskPct;
@@ -73,11 +73,9 @@ export function SettingsModal({ cloudCtl, settings, onSave, hideMode, setHideMod
         <h3 className="sub-head">Backup</h3>
         <div className="row" style={{ flexWrap: "wrap" }}>
           <Btn icon="download" onClick={onExport} style={{ flex: "1 1 160px" }}>Export backup</Btn>
-          <Btn icon="upload" onClick={() => fileRef.current?.click()} style={{ flex: "1 1 160px" }}>Restore backup</Btn>
-          <input ref={fileRef} type="file" accept=".json,application/json" className="sr-only" tabIndex={-1} aria-hidden="true"
-            onChange={(e) => { const f = e.target.files?.[0]; if (f) onImport(f); e.target.value = ""; }} />
+          <RestoreBackup backup={backup} notify={notify} style={{ flex: "1 1 160px" }} />
         </div>
-        <p className="nsf-hint" style={{ marginTop: -6 }}>Your data lives in this browser. Export a backup before clearing browser data or switching phones.</p>
+        <p className="nsf-hint" style={{ marginTop: -6 }}>Your data lives in this browser. Export a backup before clearing browser data or switching phones. The cloud also keeps a copy of each day.</p>
         <button type="submit" hidden />
       </form>
     </Modal>

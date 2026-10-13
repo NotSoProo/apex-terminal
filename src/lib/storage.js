@@ -1,3 +1,4 @@
+// ── Small settings: localStorage (synchronous, tiny) ──
 export const store = {
   get(key, fallback) {
     let v;
@@ -5,5 +6,76 @@ export const store = {
     if (v == null) return fallback;
     try { return JSON.parse(v); } catch { return v; } // a few old keys were saved as plain strings
   },
-  set(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* storage full or blocked */ } },
+  // Returns false when the browser refused (storage full or blocked), so callers can say so.
+  set(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); return true; } catch { return false; } },
 };
+
+// ── Your trading data: IndexedDB ──
+// localStorage holds ~5 MB and fails silently when full; about five years of fills at a busy pace would hit that.
+// IndexedDB holds hundreds of MB, stores objects without converting them to text, and writes all three keys in one
+// transaction, so a save is all-or-nothing. If IndexedDB isn't available (some private modes), localStorage is used.
+export const BIG_KEYS = ["nsf_trades", "nsf_fills", "nsf_ignored"];
+const DB_NAME = "nsf", DB_STORE = "kv";
+let dbPromise = null;
+const openDb = () => dbPromise ??= new Promise((resolve, reject) => {
+  if (typeof indexedDB === "undefined") return reject(new Error("no IndexedDB"));
+  const req = indexedDB.open(DB_NAME, 1);
+  req.onupgradeneeded = () => req.result.createObjectStore(DB_STORE);
+  req.onsuccess = () => {
+    const db = req.result;
+    db.onversionchange = () => db.close(); // a newer version of the app in another tab needs to upgrade: step aside
+    resolve(db);
+  };
+  req.onerror = () => reject(req.error);
+  req.onblocked = () => reject(new Error("IndexedDB blocked"));
+});
+const dbRead = async (keys) => {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(DB_STORE, "readonly"), st = tx.objectStore(DB_STORE), out = {};
+    keys.forEach(k => { const r = st.get(k); r.onsuccess = () => { out[k] = r.result; }; });
+    tx.oncomplete = () => resolve(out);
+    tx.onerror = () => reject(tx.error);
+  });
+};
+const dbWrite = async (obj) => {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(DB_STORE, "readwrite"), st = tx.objectStore(DB_STORE);
+    Object.entries(obj).forEach(([k, v]) => st.put(v, k));
+    tx.oncomplete = () => resolve(true);
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error || new Error("write aborted"));
+  });
+};
+
+let backend = "idb";
+export const storageBackend = () => backend;
+
+// Load trades, fills and ignored keys. Data still in localStorage (from before this storage existed, or put there by
+// a backup/test) is the most recent explicit write: it wins, moves into IndexedDB, and is then removed from localStorage.
+const withTimeout = (p, ms) => Promise.race([p, new Promise((_, reject) => setTimeout(() => reject(new Error("IndexedDB timed out")), ms))]);
+export async function loadBig() {
+  let fromDb = {};
+  // Never leave the app stuck on its splash screen: if IndexedDB doesn't answer in time, carry on with localStorage
+  try { fromDb = await withTimeout(dbRead(BIG_KEYS), 4000); } catch { backend = "local"; dbPromise = null; }
+  const legacy = Object.fromEntries(BIG_KEYS.map(k => [k, store.get(k, undefined)]));
+  const hasLegacy = BIG_KEYS.some(k => legacy[k] !== undefined);
+  const data = Object.fromEntries(BIG_KEYS.map(k => [k, hasLegacy ? legacy[k] : fromDb[k]]));
+  if (hasLegacy && backend === "idb") {
+    try {
+      await dbWrite(Object.fromEntries(BIG_KEYS.map(k => [k, data[k] ?? []])));
+      BIG_KEYS.forEach(k => { try { localStorage.removeItem(k); } catch { /* ignore */ } });
+    } catch { backend = "local"; }
+  }
+  try { navigator.storage?.persist?.(); } catch { /* best effort: ask the browser not to evict this data */ }
+  return data;
+}
+
+// Save trades, fills and ignored together. Resolves true on success, false if the device refused.
+export async function saveBig(obj) {
+  if (backend === "idb") {
+    try { return await dbWrite(obj); } catch { backend = "local"; }
+  }
+  return Object.entries(obj).every(([k, v]) => store.set(k, v));
+}

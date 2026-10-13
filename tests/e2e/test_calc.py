@@ -4,7 +4,7 @@ the app's values, and every period × account combination is compared."""
 import json, sys, datetime as dt
 from decimal import Decimal, ROUND_HALF_UP
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, launch
+from _nsf import BASE, launch, reset
 TODAY = dt.date.today()
 D = lambda k: (TODAY - dt.timedelta(days=k)).isoformat()
 CAP = 1_000_000
@@ -165,7 +165,7 @@ with sync_playwright() as p:
     b = launch(p)
     pg = b.new_page(viewport={"width": 1440, "height": 1000})
     errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
-    pg.goto(BASE); pg.evaluate("localStorage.clear()")
+    pg.goto(BASE); reset(pg)
     pg.evaluate(f"localStorage.setItem('nsf_trades', {json.dumps(json.dumps(SEED))}); localStorage.setItem('nsf_settings', {json.dumps(json.dumps({'totalCapital': CAP, 'inrCapital': CAP, 'weeklyCeilingPct': 2, 'propSizes': {'FundingPips': 100000, 'FundedNext': 50000}}))})")
     pg.reload(); pg.wait_for_timeout(600)
     sweep(pg, SEED, "before"); secondary(pg, SEED, "before")
@@ -179,7 +179,7 @@ with sync_playwright() as p:
     pg.get_by_label("Lots / quantity").fill("2"); qa.get_by_role("button", name="Next", exact=True).click()
     check(pg.get_by_label("P&L (₹)").input_value() == "6000", "quick-add computed P&L 6000")
     qa.get_by_role("button", name="Save trade").click(); pg.wait_for_timeout(500)
-    stored = [t for t in pg.evaluate("JSON.parse(localStorage.getItem('nsf_trades'))") if t["source"] == "manual" and t["id"].startswith("m_")]
+    stored = [t for t in pg.evaluate("window.__nsf.data().trades") if t["source"] == "manual" and t["id"].startswith("m_")]
     check(len(stored) == 1, "added trade stored")
     after = SEED + [{**ADDED, "id": "added", "exitPrice": str(ADDED["exitPrice"]), "entry": str(ADDED["entry"]), "qty": str(ADDED["qty"]), "platform": "Offline"}]
     sweep(pg, after, "after add"); secondary(pg, after, "after add")
