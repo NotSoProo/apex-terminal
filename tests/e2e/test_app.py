@@ -128,7 +128,7 @@ with sync_playwright() as p:
         pg.get_by_label("Stop loss").fill("72100"); pg.wait_for_timeout(100)
         check(pg.get_by_text("Stop is on the wrong side").count() == 1, f"[{tag}] wrong-side stop caught")
         pg.get_by_role("button", name="Options", exact=True).first.click(); pg.wait_for_timeout(150)
-        check(pg.get_by_text("Time budget").count() >= 1, f"[{tag}] options calculator renders")
+        check(pg.get_by_text("Your futures setup, as an option").count() >= 1, f"[{tag}] options calculator renders")
         if not mobile: axe(pg, "options calc")
 
         # ── Modals: settings, weekly; Esc closes ──

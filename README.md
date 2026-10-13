@@ -3,8 +3,8 @@
 A trading journal built for one trader: Zerodha Kite (F&O, MCX, equity), offline MCX trades and USD prop accounts in one
 place. It shows P&L **after** every charge and tax (Zerodha's exact figures for synced days), your capital through
 deposits and withdrawals, what prop firms really paid you, trade plans locked before the entry and compared with what you
-did, discipline flags (revenge trades, overtrading, stops not followed), weekly and monthly reviews, a position-size and
-options calculator, and the same data on phone and computer.
+did, discipline flags (revenge trades, overtrading, stops not followed), weekly and monthly reviews, a position-size
+calculator, an options calculator built around your futures levels, and the same data on phone and computer.
 
 Live: <https://apex-terminal-chi.vercel.app> · deploys from `main` on Vercel (Hobby plan, functions in Mumbai `bom1`).
 
@@ -34,7 +34,7 @@ between devices and to keep daily backups.
 
 | Path | What lives there |
 | --- | --- |
-| `src/lib/` | Pure logic, importable from Node for unit tests: charges (`charges.js`), trade maths (`trades.js`), accounts and views (`accounts.js`), capital, ledger and prop money (`capital.js`), trade plans (`plans.js`), Kite CSV/positions engine (`kite.js`), behaviour flags (`flags.js`), sync merge (`merge.js`), cloud client (`cloud.js`), storage, dates, money formatting, periods, chart series |
+| `src/lib/` | Pure logic, importable from Node for unit tests: charges (`charges.js`), trade maths (`trades.js`), option pricing and the options calculator (`options.js`, `optcalc.js`), accounts and views (`accounts.js`), capital, ledger and prop money (`capital.js`), trade plans (`plans.js`), Kite CSV/positions engine (`kite.js`), behaviour flags (`flags.js`), sync merge (`merge.js`), cloud client (`cloud.js`), storage, dates, money formatting, periods, chart series |
 | `src/pages/` | Dashboard, Trades (journal), Calculator, Import |
 | `src/components/` | Quick add, Accounts & capital, plans (card, editor, plan vs actual, planning stats), Settings (cloud, backups), weekly/monthly reviews, recovery screen, restore |
 | `src/ui/` | Design kit, theme, hooks (`useDraft` for text fields over big data) |
@@ -57,6 +57,16 @@ between devices and to keep daily backups.
 (F&O STT changed on 1 Oct 2024 and 1 Apr 2026): brokerage per executed order, STT/CTT, exchange, SEBI, stamp duty, GST,
 DP charges on delivery sells. Days synced from Kite use Zerodha's own figures instead (its charges API, per order).
 All dates are India dates (IST), whatever the device's timezone.
+
+**Options calculator.** Built for buying an option in place of a future: you give the futures levels from your chart
+(entry, SL, target, and how soon you expect the target) and the option from Kite's chain (strike, premium, expiry; IV and
+delta as cross-checks). It prices with Black-76 on the future (`src/lib/options.js`), takes the volatility from the
+premium so the chosen strike is priced exactly, counts time to expiry to the hour (MCX 23:30, NSE 15:30 IST by default),
+and returns the premium at your entry, SL and target, lots for your risk % of capital now (charges included), the future
+sized for the same risk beside it, nearby strikes at the same IV, the breakeven move, the 1R premium, what a late move
+is worth, and the chance of touching the target in time (`src/lib/optcalc.js`). Lot size, strike step, tick, expiry
+time and futures margin are kept per instrument in `settings.optionPresets`. A locked option plan keeps the futures
+levels (`under`) and links to the Kite fill by symbol (`CRUDEOIL 8500 CE` ↔ `CRUDEOIL26NOV8500CE`).
 
 **Your money vs prop money.** Every view is in one currency. *Personal* is every ₹ account: your own money, with capital
 = starting capital + deposits − withdrawals + net P&L, taken as it stood at the time for risk %, the weekly ceiling

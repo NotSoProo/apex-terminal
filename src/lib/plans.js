@@ -36,6 +36,8 @@ export const newPlan = (f, now = Date.now()) => {
     direction: f.direction === "Short" ? "Short" : "Long", isOption: !!f.isOption,
     entry: String(f.entry ?? ""), stopLoss: String(f.stopLoss ?? ""), target: String(f.target ?? ""), qty: String(f.qty ?? ""),
     confidence: conf(f.confidence), date: istYmd(now), plannedAt: now,
+    // An option bought for a futures setup also keeps the futures levels it was planned on
+    ...(f.under && typeof f.under === "object" ? { under: f.under } : {}),
   };
   return { ...p, history: [{ at: now, ...pick(p) }] };
 };
