@@ -1,8 +1,21 @@
 // Shared by every endpoint: JSON responses and the passcode check.
 import { createHash, timingSafeEqual } from "node:crypto";
+import { gzipSync } from "node:zlib";
 
 export const json = (body, status = 200, headers = {}) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store", ...headers } });
+
+// Replies that carry your data are gzip-compressed for apps that ask (x-nsf-gzip: 1), so they stay far inside
+// Vercel's 4.5 MB response limit as your history grows. Sent as plain bytes with a marker header, so nothing between
+// here and the app can re-encode them; the app unpacks them itself.
+const GZIP_OVER = 64 * 1024;
+export const dataJson = (request, body, status = 200) => {
+  const text = JSON.stringify(body);
+  if (request.headers.get("x-nsf-gzip") !== "1" || text.length <= GZIP_OVER) {
+    return new Response(text, { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
+  }
+  return new Response(gzipSync(Buffer.from(text)), { status, headers: { "content-type": "application/octet-stream", "x-nsf-encoding": "gzip", "cache-control": "no-store" } });
+};
 
 // Hashing first makes the comparison constant-time whatever the lengths, so timing reveals nothing about the passcode.
 const digest = (s) => createHash("sha256").update(String(s)).digest();

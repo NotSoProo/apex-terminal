@@ -1,12 +1,13 @@
 // Core of the NSF² cloud-sync endpoint. Kept free of Vercel imports so it can be tested with an in-memory store.
 import { randomUUID } from "node:crypto";
-import { bytesToText, jsonToGzip } from "./codec.js";
-import { json, checkPasscode, weakPasscode } from "./http.js";
+import { gzipSync } from "node:zlib";
+import { bytesToText, isGzip } from "./codec.js";
+import { json, dataJson, checkPasscode, weakPasscode } from "./http.js";
 
 export { json } from "./http.js";
 export const STATE_PATH = "nsf/state.json";
 export const BACKUP_PREFIX = "nsf/backups/";
-const MAX_BYTES = 4_000_000; // stay under Vercel's 4.5 MB request limit (uploads are gzip, so ~40 MB of data)
+const MAX_BYTES = 4_000_000; // stay under Vercel's 4.5 MB request limit (the app uploads gzip, so ~40 MB of data)
 
 // Vercel Blob's free plan allows 2,000 writes a month, and going over locks the store for 30 days. Every write this
 // server makes is counted per India day inside the state itself (no extra writes). Over a rolling 30 days: past
@@ -55,7 +56,7 @@ export async function handle(request, { store, passcode, denyDelayMs = 600, now 
     if (!r || r.status === 304) return r;
     try { return { obj: JSON.parse(bytesToText(r.bytes)), etag: r.etag, bytes: r.bytes }; } catch { return null; }
   };
-  const conflict = (cur) => json({ error: "conflict", data: cur.obj.data, version: cur.obj.version, updatedAt: cur.obj.updatedAt, etag: cur.etag }, 409);
+  const conflict = (cur) => dataJson(request, { error: "conflict", data: cur.obj.data, version: cur.obj.version, updatedAt: cur.obj.updatedAt, etag: cur.etag }, 409);
 
   try {
     if (request.method === "GET") {
@@ -71,12 +72,12 @@ export async function handle(request, { store, passcode, denyDelayMs = 600, now 
         const r = await store.read(`${BACKUP_PREFIX}${day}.json`);
         if (!r || r.status !== 200) return json({ error: "No backup for that day" }, 404);
         const obj = JSON.parse(bytesToText(r.bytes));
-        return json({ data: obj?.data ?? null, updatedAt: obj?.updatedAt ?? null });
+        return dataJson(request, { data: obj?.data ?? null, updatedAt: obj?.updatedAt ?? null });
       }
       const cur = await readState(request.headers.get("x-nsf-etag") || undefined);
       if (cur?.status === 304) return json({ unchanged: true, etag: cur.etag });
       const o = cur?.obj;
-      return json({ data: o?.data ?? null, version: o?.version ?? null, updatedAt: o?.updatedAt ?? null, etag: cur?.etag ?? null,
+      return dataJson(request, { data: o?.data ?? null, version: o?.version ?? null, updatedAt: o?.updatedAt ?? null, etag: cur?.etag ?? null,
         usage: usageSummary(o?.usage, now()), weakPasscode: weakPasscode(passcode) });
     }
 
@@ -104,7 +105,9 @@ export async function handle(request, { store, passcode, denyDelayMs = 600, now 
       if (backup) backups = [...new Set([...backups, prevDay])].sort();
       const version = randomUUID();
       const updatedAt = new Date(t).toISOString();
-      const bytes = jsonToGzip({ data: body.data, version, updatedAt, device: String(body.device || "").slice(0, 80), usage, backups });
+      // The live copy stays plain JSON, so an older deployment (a rollback, or a preview build sharing this store) can
+      // still read it. Daily backups are gzip: they pile up, and only this version reads them.
+      const bytes = Buffer.from(JSON.stringify({ data: body.data, version, updatedAt, device: String(body.device || "").slice(0, 80), usage, backups }));
 
       let etag;
       try {
@@ -117,7 +120,8 @@ export async function handle(request, { store, passcode, denyDelayMs = 600, now 
         ({ etag } = await store.write(STATE_PATH, bytes));
       }
       if (backup) {
-        try { await store.write(`${BACKUP_PREFIX}${prevDay}.json`, cur.bytes); } catch { /* the new state is saved; a missed backup isn't fatal */ }
+        try { await store.write(`${BACKUP_PREFIX}${prevDay}.json`, isGzip(cur.bytes) ? cur.bytes : gzipSync(cur.bytes)); }
+        catch { /* the new state is saved; a missed backup isn't fatal */ }
       }
       return json({ version, updatedAt, etag, usage: usageSummary(usage, t) });
     }

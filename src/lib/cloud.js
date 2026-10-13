@@ -15,6 +15,13 @@ const gzip = async (text) => {
   catch { return null; }
 };
 
+const canGunzip = typeof DecompressionStream !== "undefined";
+const readJson = async (r) => {
+  // Big replies come gzip-compressed (see api/_lib/http.js dataJson) and are unpacked here
+  if (r.headers.get("x-nsf-encoding") === "gzip") return JSON.parse(await new Response(r.body.pipeThrough(new DecompressionStream("gzip"))).text());
+  return r.json();
+};
+
 export const cloudCall = async (method, passcode, body, path = "/api/data", { etag } = {}) => {
   const headers = { "x-nsf-passcode": passcode };
   let payload;
@@ -25,10 +32,11 @@ export const cloudCall = async (method, passcode, body, path = "/api/data", { et
     headers["content-type"] = z ? "application/octet-stream" : "application/json";
   }
   if (etag) headers["x-nsf-etag"] = etag; // "only send the data if it changed since this"
+  if (canGunzip) headers["x-nsf-gzip"] = "1";
   try {
     const r = await fetch(path, { method, cache: "no-store", headers, body: payload, signal: timeout(TIMEOUT_MS) });
     let j = {};
-    try { j = await r.json(); } catch { /* not JSON (e.g. local preview without the API) */ }
+    try { j = await readJson(r); } catch { /* not JSON (e.g. local preview without the API) */ }
     return { ...j, status: r.status };
   } catch (err) {
     return { status: 0, error: err?.name === "TimeoutError" ? "The cloud didn't answer in time" : "No internet connection" };

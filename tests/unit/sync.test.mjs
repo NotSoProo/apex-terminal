@@ -5,6 +5,7 @@ import { test, beforeEach } from "node:test";
 import { gzipSync, gunzipSync } from "node:zlib";
 import { handle, STATE_PATH, WRITES_SLOW, WRITES_STOP, _resetForTests } from "../../api/_lib/sync.js";
 import { resetPasscodeLimiter, WRONG_PER_MINUTE } from "../../api/_lib/http.js";
+import { bytesToText } from "../../api/_lib/codec.js";
 
 const PASS = "a-long-test-passphrase";
 const mkStore = () => {
@@ -42,7 +43,7 @@ const req = (method, { body, pass = PASS, gzip = false, etag, query = "" } = {})
 };
 const call = async (method, o = {}) => { const r = await handle(req(method, o), { ...opts(), ...(o.opts || {}) }); return [r.status, await r.json()]; };
 const put = (data, baseVersion, extra = {}) => call("PUT", { body: { data, baseVersion, ...extra }, ...(extra.req || {}) });
-const stored = () => JSON.parse(gunzipSync(store.mem.get(STATE_PATH).bytes).toString());
+const stored = () => JSON.parse(bytesToText(store.mem.get(STATE_PATH).bytes));
 
 beforeEach(() => { store = mkStore(); clock = Date.parse("2026-10-13T04:00:00Z"); resetPasscodeLimiter(); _resetForTests(); });
 
@@ -72,15 +73,30 @@ test("empty cloud, first upload, then a cheap 'unchanged' check", async () => {
   assert.equal(weak.weakPasscode, true, "a 6-digit passcode is flagged as weak");
 });
 
-test("uploads may be gzip; the cloud copy is stored gzip; old plain-JSON copies still read", async () => {
+test("uploads may be gzip; the live copy stays plain JSON so older deployments can read it", async () => {
   store.mem.set(STATE_PATH, { bytes: Buffer.from(JSON.stringify({ data: { trades: ["old"] }, version: "v-old", updatedAt: "2026-10-13T03:00:00Z" })), etag: '"legacy"' });
   let [s, j] = await call("GET");
-  assert.deepEqual(j.data, { trades: ["old"] }, "legacy plain JSON");
+  assert.deepEqual(j.data, { trades: ["old"] }, "an older plain copy reads");
   [s, j] = await put({ trades: ["new"] }, "v-old", { req: { gzip: true } });
   assert.equal(s, 200);
   const raw = store.mem.get(STATE_PATH).bytes;
-  assert.ok(raw[0] === 0x1f && raw[1] === 0x8b, "stored compressed");
-  assert.deepEqual(stored().data, { trades: ["new"] });
+  assert.equal(String.fromCharCode(raw[0]), "{", "stored as plain JSON (a rollback can still read it)");
+  assert.deepEqual(JSON.parse(raw.toString()).data, { trades: ["new"] });
+});
+
+test("big replies are gzip for apps that ask; small ones and older apps get plain JSON", async () => {
+  const big = { trades: Array.from({ length: 3000 }, (_, i) => ({ id: "t" + i, notes: "x".repeat(30) })) };
+  await put(big, null);
+  const asked = await handle(new Request("http://x/api/data", { headers: { "x-nsf-passcode": PASS, "x-nsf-gzip": "1" } }), opts());
+  assert.equal(asked.headers.get("x-nsf-encoding"), "gzip");
+  assert.equal(asked.headers.get("content-type"), "application/octet-stream");
+  const body = Buffer.from(await asked.arrayBuffer());
+  assert.equal(JSON.parse(gunzipSync(body).toString()).data.trades.length, 3000);
+  assert.ok(body.length < 20_000, `compressed to ${body.length} bytes`);
+  const plain = await handle(req("GET"), opts());
+  assert.equal(plain.headers.get("content-type"), "application/json", "no header, no gzip");
+  const small = await handle(new Request("http://x/api/data?backups", { headers: { "x-nsf-passcode": PASS, "x-nsf-gzip": "1" } }), opts());
+  assert.equal(small.headers.get("content-type"), "application/json", "small replies stay plain");
 });
 
 test("conflicts: stale base → 409 with the cloud copy; force overrides", async () => {
@@ -151,7 +167,7 @@ test("free-plan meter: one read + one write per upload, one read per check, a ba
 
 test("write allowance: slows down at 1,200, stops at 1,800, counts a rolling 30 days", async () => {
   const today = "2026-10-13", old = "2026-09-01";
-  const seed = (usage) => store.mem.set(STATE_PATH, { bytes: gzipSync(JSON.stringify({ data: { trades: [] }, version: "v", updatedAt: "2026-10-13T03:00:00Z", usage, backups: [] })), etag: '"s"' });
+  const seed = (usage) => store.mem.set(STATE_PATH, { bytes: Buffer.from(JSON.stringify({ data: { trades: [] }, version: "v", updatedAt: "2026-10-13T03:00:00Z", usage, backups: [] })), etag: '"s"' });
   seed({ [today]: WRITES_SLOW - 1, [old]: 5000 });
   let [s, j] = await put({ trades: [1] }, "v");
   assert.equal(s, 200); assert.equal(j.usage.writes30, WRITES_SLOW, "days older than 30 don't count"); assert.equal(j.usage.slow, true);

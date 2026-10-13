@@ -5,7 +5,7 @@ from playwright.sync_api import sync_playwright
 from _nsf import BASE, PASSCODE as PASS, Cloud, check, finish, launch, fast_sync_js
 from _seed import build
 
-cloud = Cloud()
+cloud = Cloud(gzip_replies=True)  # also exercises the app's unpacking of compressed replies
 offline = {"A": False, "B": False}
 seed = build()
 init = "".join(f"localStorage.setItem({json.dumps(k)}, {json.dumps(json.dumps(v))});" for k, v in seed.items()) + fast_sync_js()

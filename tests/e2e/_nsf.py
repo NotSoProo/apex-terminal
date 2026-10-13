@@ -74,13 +74,19 @@ def fast_sync_js():
 
 # ── a mocked /api/data that behaves like api/_lib/sync.js (gzip uploads, etags, conflicts, daily backups) ──
 class Cloud:
-    def __init__(self):
+    def __init__(self, gzip_replies=False):
         self.state = None; self.puts = 0; self.gets = 0; self.unchanged = 0; self.gzipped = 0; self._n = 0
         self.backups = {}  # day → data
+        self.gzip_replies = gzip_replies  # answer data with gzip bytes, as the server does for big replies
     def _usage(self): return {"writes30": self.puts, "allowance": 2000, "slow": False, "stopped": False}
     def snapshot(self, day):
         """Keep the current cloud copy as the backup for `day` (the server does this on the first upload of a new day)."""
         self.backups[day] = json.loads(json.dumps(self.state["data"]))
+    def _data(self, route, request, body, status=200):
+        if self.gzip_replies and request.headers.get("x-nsf-gzip") == "1":
+            return route.fulfill(status=status, body=gzip.compress(json.dumps(body).encode()),
+                                 headers={"content-type": "application/octet-stream", "x-nsf-encoding": "gzip"})
+        return route.fulfill(status=status, json=body)
     def handler(self, offline=lambda: False):
         def h(route, request):
             if offline(): return route.abort()
@@ -92,19 +98,19 @@ class Cloud:
             if request.method == "GET" and q.startswith("backup="):
                 day = q.split("=", 1)[1]
                 if day not in self.backups: return route.fulfill(status=404, json={"error": "No backup for that day"})
-                return route.fulfill(json={"data": self.backups[day], "updatedAt": day + "T15:00:00.000Z"})
+                return self._data(route, request, {"data": self.backups[day], "updatedAt": day + "T15:00:00.000Z"})
             if request.method == "GET":
                 self.gets += 1
                 if st and request.headers.get("x-nsf-etag") == st["etag"]:
                     self.unchanged += 1
                     return route.fulfill(json={"unchanged": True, "etag": st["etag"]})
-                return route.fulfill(json={"data": st and st["data"], "version": st and st["version"], "updatedAt": st and st["updatedAt"],
-                                           "etag": st and st["etag"], "usage": self._usage(), "weakPasscode": False})
+                return self._data(route, request, {"data": st and st["data"], "version": st and st["version"], "updatedAt": st and st["updatedAt"],
+                                                   "etag": st and st["etag"], "usage": self._usage(), "weakPasscode": False})
             raw = request.post_data_buffer or b""
             if raw[:2] == b"\x1f\x8b": raw = gzip.decompress(raw); self.gzipped += 1
             body = json.loads(raw.decode() or "null")
             if not body.get("force") and st and st["version"] != body.get("baseVersion"):
-                return route.fulfill(status=409, json={"error": "conflict", **st})
+                return self._data(route, request, {"error": "conflict", **st}, 409)
             self.puts += 1; self._n += 1
             self.state = {"data": body["data"], "version": str(uuid.uuid4()), "updatedAt": "2026-10-12T14:00:00.000Z", "etag": f'"e{self._n}"'}
             return route.fulfill(json={"version": self.state["version"], "updatedAt": self.state["updatedAt"], "etag": self.state["etag"], "usage": self._usage()})
