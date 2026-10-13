@@ -131,7 +131,13 @@ export async function loadBig() {
     lastSeq = Math.max(idbSeq, +meta?.seq || 0);
     let data = idb, combined = false, resave = false;
     if (mirror && mirrorOurs && +meta.seq > idbSeq) { data = mirror; resave = true; }  // IndexedDB missed the last save
-    else if (mirror && !mirrorOurs) { data = combine(idb, mirror); combined = resave = true; } // another version wrote it
+    else if (mirror && !mirrorOurs) {
+      // Another version changed the mirror. If it started from our latest save (the meta is still there and at least
+      // as new as IndexedDB), its copy simply carries on from ours, deletions included: take it. If it started from
+      // nothing (no meta: the mirror had been dropped, or this is the first launch after upgrading), combine the two.
+      data = meta && +meta.seq >= idbSeq ? Object.fromEntries(BIG_KEYS.map(k => [k, mirror[k] !== undefined ? mirror[k] : idb[k]])) : combine(idb, mirror);
+      combined = resave = true;
+    }
     if (resave) {
       const seq = nextSeq();
       mirrorFor(data, seq);
@@ -139,10 +145,17 @@ export async function loadBig() {
     }
     return { ...data, [SYNC_BASE_KEY]: fromDb[SYNC_BASE_KEY] ?? null, combined };
   }
-  // IndexedDB missing or not answering
-  if (mirror) { mode = "local"; lastSeq = +meta?.seq || 0; return { ...mirror, [SYNC_BASE_KEY]: null, combined: !mirrorOurs }; }
-  // No copy here at all. If IndexedDB held data before, or this device was synced, don't pretend the journal is empty.
+  // IndexedDB missing or not answering. Carry on from the mirror unless IndexedDB is known to hold more or newer data
+  // than it (then saving here would later replace that data): in that case stay read-only.
   const hint = store.get(HINT_KEY, null), cloud = store.get("nsf_cloud", null);
+  const count = (d) => arr(d.nsf_trades).length + arr(d.nsf_fills).length;
+  if (mirror) {
+    const idbAhead = hint && (mirrorOurs ? +meta.seq < +hint.seq : +hint.n > count(mirror));
+    mode = idbAhead ? "degraded" : "local";
+    lastSeq = +meta?.seq || 0;
+    return idbAhead ? { [SYNC_BASE_KEY]: null, combined: false } : { ...mirror, [SYNC_BASE_KEY]: null, combined: !mirrorOurs };
+  }
+  // No copy here at all. If IndexedDB held data before, or this device was synced, don't pretend the journal is empty.
   mode = (hint && +hint.n > 0) || (cloud?.enabled && cloud?.version) ? "degraded" : "local";
   return { [SYNC_BASE_KEY]: null, combined: false };
 }

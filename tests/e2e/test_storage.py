@@ -45,7 +45,12 @@ with sync_playwright() as p:
     pg.reload(); pg.wait_for_timeout(800)
     check(nsf(pg, "trades")[0].get("grade") == "C", "an edit an older version made (rollback) is picked up")
     check(in_idb() == 3, "and saved into IndexedDB")
-    pg.evaluate("() => { localStorage.setItem('nsf_trades', '[]'); localStorage.setItem('nsf_fills', '[]'); localStorage.setItem('nsf_ignored', '[]'); }")
+    pg.evaluate("""() => { const t = JSON.parse(localStorage.getItem('nsf_trades')); localStorage.setItem('nsf_trades', JSON.stringify(t.filter(x => x.id !== 'm1'))); }""")
+    pg.reload(); pg.wait_for_timeout(800)
+    check(sorted(t["id"] for t in nsf(pg, "trades")) == ["m0", "m2"], "a trade the older version deleted stays deleted")
+    pg.evaluate("t => localStorage.setItem('nsf_trades', JSON.stringify(t))", seed); pg.reload(); pg.wait_for_timeout(800)  # put m1 back
+    # an older version that saw no mirror (it had been dropped) starts empty and writes "[]": never replaces the journal
+    pg.evaluate("() => { localStorage.removeItem('nsf_mirror_meta'); localStorage.setItem('nsf_trades', '[]'); localStorage.setItem('nsf_fills', '[]'); localStorage.setItem('nsf_ignored', '[]'); }")
     pg.reload(); pg.wait_for_timeout(800)
     check(len(nsf(pg, "trades")) == 3, "an empty copy from an older version doesn't wipe the journal")
     check(len(json.loads(pg.evaluate("localStorage.getItem('nsf_trades')") or "[]")) == 3, "and the copy is refilled")
@@ -152,6 +157,38 @@ with sync_playwright() as p:
     pg6.reload(); ready(pg6); pg6.wait_for_timeout(500)
     check(any(t.get("grade") == "B" for t in nsf(pg6, "trades")), "and has moved into IndexedDB")
     pg6.close()
+
+    # 5c2. Kite positions rebuilt after combining another version's copy are saved, not just shown
+    ctx_k = b.new_context(viewport={"width": 1400, "height": 900})
+    pk = ctx_k.new_page(); pk.goto(BASE); reset(pk); pk.reload(); ready(pk)
+    pk.locator("nav").get_by_role("button", name="Import").click()
+    pk.set_input_files("input[type=file][accept*=csv]", os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "fixtures", "fo_tradebook.csv"))
+    pk.get_by_role("button", name="Import all").wait_for(timeout=30000); pk.get_by_role("button", name="Import all").click(); pk.wait_for_timeout(1500)
+    pk.evaluate("window.__nsf.flush()"); pk.wait_for_timeout(300)
+    kt = [t for t in nsf(pk, "trades") if t.get("source") == "kite_import" and t.get("status") == "Closed"][0]
+    # an older version (no mirror meta: it started from scratch) deleted that position: its fills are ignored there
+    pk.evaluate("""k => { localStorage.removeItem('nsf_mirror_meta');
+      const t = JSON.parse(localStorage.getItem('nsf_trades')).filter(x => x.id !== k.id); localStorage.setItem('nsf_trades', JSON.stringify(t));
+      const ig = JSON.parse(localStorage.getItem('nsf_ignored') || '[]'); localStorage.setItem('nsf_ignored', JSON.stringify([...ig, ...k.fillKeys])); }""", kt)
+    pk.reload(); ready(pk); pk.wait_for_timeout(1200)
+    check(not any(t["id"] == kt["id"] for t in nsf(pk, "trades")), "combined: the deleted Kite position stays out (its fills are ignored)")
+    pk.reload(); ready(pk); pk.wait_for_timeout(800)
+    check(not any(t["id"] == kt["id"] for t in nsf(pk, "trades")), "and still out on the next launch (the rebuild was saved)")
+    pk.close()
+
+    # 5c3. IndexedDB down while the only other copy is a partial one from another version: read-only, not a fresh start
+    ctx_p = b.new_context(viewport={"width": 1400, "height": 900})
+    ctx_p.add_init_script("""(() => { if (localStorage.getItem('test_idb_broken') !== '1') return;
+      indexedDB.open = function () { const r = {}; setTimeout(() => { r.error = new Error('broken'); r.onerror && r.onerror(); }, 0); return r; }; })()""")
+    pp = ctx_p.new_page(); pp.goto(BASE); reset(pp)
+    pp.evaluate("t => localStorage.setItem('nsf_trades', JSON.stringify(t))", seed); pp.reload(); ready(pp); pp.wait_for_timeout(600)
+    pp.evaluate("t => { localStorage.removeItem('nsf_mirror_meta'); localStorage.setItem('nsf_trades', JSON.stringify([t])); localStorage.setItem('test_idb_broken', '1'); }", {**seed[0], "id": "only-one"})
+    pp.reload(); pp.wait_for_timeout(1200)
+    check(pp.get_by_text("couldn't open its saved trades").count() == 1, "IndexedDB down + a smaller copy from another version: read-only warning")
+    pp.evaluate("localStorage.removeItem('test_idb_broken')"); pp.reload(); ready(pp); pp.wait_for_timeout(800)
+    ids_now = sorted(t["id"] for t in nsf(pp, "trades"))
+    check(ids_now == ["m0", "m1", "m2", "only-one"], f"once IndexedDB is back, both copies are combined ({ids_now})")
+    pp.close()
 
     # 5d. IndexedDB failing with no other copy: show nothing, save nothing, sync nothing
     ctx_f = b.new_context(viewport={"width": 1400, "height": 900})

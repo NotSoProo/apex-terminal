@@ -38,9 +38,11 @@ const loadInitial = (big = {}) => {
   // Rebuild Kite positions when the engine changed, or when another version's copy was just combined in (see storage.js)
   if ((store.get("nsf_engine", 1) < ENGINE_VERSION || big.combined) && fills.some(f => f.source === "kite")) trades = rebuildKite(trades, fills, ignored, settings);
   ({ trades, fills, ignored } = normalizeKiteData({ trades, fills, ignored }, settings));
+  // Another version's copy was folded in (see storage.js): it may hold more than the cloud does, so upload it
+  const cloudCfg = store.get("nsf_cloud", null);
+  if (big.combined && cloudCfg?.enabled) store.set("nsf_cloud_pending", true);
   // A device with no trades and no fills never claims to match the cloud (its storage may have been cleared): forget
   // the version it last synced, so the next check loads the cloud copy instead of uploading an empty journal over it.
-  const cloudCfg = store.get("nsf_cloud", null);
   if (storageMode() !== "degraded" && !trades.length && !fills.length && cloudCfg?.enabled && cloudCfg.version && !store.get("nsf_cloud_pending", false)) {
     store.set("nsf_cloud", { ...cloudCfg, version: null, etag: null });
   }
@@ -98,7 +100,8 @@ export default function App({ big }) {
   // shows nothing and must not save or sync, or it would replace the real data with an empty journal.
   const [degraded] = useState(() => storageMode() === "degraded");
   const saveTimer = useRef(null);
-  const savedBig = useRef({ trades: init.trades, fills: init.fills, ignored: init.ignored });
+  // After another version's copy was folded in, Kite positions were rebuilt in memory: save that straight away
+  const savedBig = useRef(big?.combined ? { trades: null, fills: null, ignored: null } : { trades: init.trades, fills: init.fills, ignored: init.ignored });
   const saveNow = useRef(async () => true);
   // Layout effects: a text field that commits while the app is being hidden or closed (see useDraft) renders
   // synchronously, and these must be up to date by the time the app's own hide/close handlers save.
