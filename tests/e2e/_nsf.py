@@ -48,7 +48,7 @@ def axe(pg, label):
 
 # ── a mocked /api/data that behaves like api/_lib/sync.js ──
 class Cloud:
-    def __init__(self): self.state = None
+    def __init__(self): self.state = None; self.puts = 0
     def handler(self, offline=lambda: False):
         def h(route, request):
             if offline(): return route.abort()
@@ -59,6 +59,7 @@ class Cloud:
             body = json.loads(request.post_data)
             if not body.get("force") and st and st["version"] != body.get("baseVersion"):
                 return route.fulfill(status=409, json={"error": "conflict", **st})
+            self.puts += 1
             self.state = {"data": body["data"], "version": str(uuid.uuid4()), "updatedAt": "2026-10-12T14:00:00.000Z"}
             return route.fulfill(json={"version": self.state["version"], "updatedAt": self.state["updatedAt"]})
         return h

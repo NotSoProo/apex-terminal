@@ -505,6 +505,11 @@ const cloudCall = async (method, passcode, body, path = "/api/data") => {
 const cloudError = (res) => res.status === 0 ? "No internet connection" : res.status === 401 ? "Wrong passcode" : res.status === 404 ? "Cloud sync isn't deployed yet" : res.error || `Cloud error (${res.status})`;
 const deviceName = () => /iPhone|iPad|Android|Mobi/i.test(navigator.userAgent) ? "Phone" : "Computer";
 const fmtClock = (ms) => ms ? new Date(ms).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" }) : "";
+// Vercel Blob's free plan allows 2,000 writes a month and locks storage for 30 days past that, so the app only
+// uploads when your data really changed, waits for a pause in editing, and re-checks the cloud at most twice a minute.
+const PUSH_DEBOUNCE_MS = 3000;
+const PULL_MIN_GAP_MS = 30_000;
+const syncCore = (d) => JSON.stringify([d.trades, d.fills, d.ignored, d.settings, d.reviews]);
 const SYNC_LABELS = { off: "Cloud sync off", idle: "Cloud sync on", syncing: "Syncing…", ok: "Synced", error: "Sync failed — will retry", auth: "Passcode rejected", conflict: "Sync conflict" };
 const syncColor = (st) => ({ ok: C.green, syncing: C.textM, error: C.amber, auth: C.red, conflict: C.red })[st] || C.textD;
 
@@ -607,6 +612,8 @@ export default function App() {
   const skipPush = useRef(false);  // remote applies aren't local edits
   const pushing = useRef(false);
   const pushAgain = useRef(false);
+  const lastPushedCore = useRef(null); // what the cloud already has, so an unchanged state never costs a write
+  const lastPullAt = useRef(0);
   const syncFns = useRef({});
 
   // Persist
@@ -640,11 +647,14 @@ export default function App() {
     const cur = latest.current;
     if (!cur?.cloud.enabled) return;
     if (pushing.current) { pushAgain.current = true; return; }
+    const core = syncCore(cur.data);
+    if (!force && cur.cloud.version && core === lastPushedCore.current) { store.set("nsf_cloud_pending", false); setSync({ state: "ok" }); return; }
     pushing.current = true;
     setSync({ state: "syncing" });
     const res = await cloudCall("PUT", cur.cloud.passcode, { data: cur.data, baseVersion: cur.cloud.version, force, device: deviceName() });
     pushing.current = false;
     if (res.status === 200) {
+      lastPushedCore.current = core;
       store.set("nsf_cloud_pending", false);
       setCloud(c => ({ ...c, version: res.version, syncedAt: Date.now() }));
       latest.current = { ...latest.current, cloud: { ...latest.current.cloud, version: res.version } };
@@ -656,6 +666,7 @@ export default function App() {
   const pull = async () => {
     const cur = latest.current;
     if (!cur?.cloud.enabled || pushing.current) return;
+    lastPullAt.current = Date.now();
     setSync({ state: "syncing" });
     const res = await cloudCall("GET", cur.cloud.passcode);
     if (res.status !== 200) { setSync({ state: res.status === 401 ? "auth" : "error", msg: cloudError(res) }); return; }
@@ -668,19 +679,20 @@ export default function App() {
     if (pending) { setConflict(res); setSync({ state: "conflict" }); } // both sides changed
     else applyRemote(res.data, res.version);                          // another device changed it
   };
-  // Local edit → mark pending and push shortly after typing stops
+  // Local edit → mark pending and push once editing pauses. The Kite live snapshot changes on every sync, so it
+  // isn't a reason to upload on its own; it rides along with the next real change.
   const seenData = useRef(null);
   useEffect(() => {
-    const now = [trades, fills, ignored, settings, reviews, kiteLive];
+    const now = [trades, fills, ignored, settings, reviews];
     const prev = seenData.current;
     seenData.current = now;
     if (!prev || now.every((x, i) => x === prev[i])) return; // first run / StrictMode re-run
     if (skipPush.current) { skipPush.current = false; return; }
     if (!latest.current?.cloud.enabled) return;
     store.set("nsf_cloud_pending", true);
-    const t = setTimeout(() => syncFns.current.push(), 1200);
+    const t = setTimeout(() => syncFns.current.push(), PUSH_DEBOUNCE_MS);
     return () => clearTimeout(t);
-  }, [trades, fills, ignored, settings, reviews, kiteLive]);
+  }, [trades, fills, ignored, settings, reviews]);
   // Pull on open, when the app comes back to the foreground, and when the connection returns
   useEffect(() => {
     const t = setTimeout(async () => {
@@ -697,7 +709,11 @@ export default function App() {
       await new Promise(r => setTimeout(r, 150));
       if (latest.current?.data?.kiteLive) syncFns.current.kiteSync({ auto: true });
     };
-    const onVis = async () => { if (document.visibilityState === "visible") { await syncFns.current.pull(); autoKite(); } };
+    const onVis = async () => {
+      if (document.visibilityState === "hidden") { if (store.get("nsf_cloud_pending", false)) syncFns.current.push(); return; } // leaving: upload what's pending now
+      if (Date.now() - lastPullAt.current >= PULL_MIN_GAP_MS) await syncFns.current.pull();
+      autoKite();
+    };
     const onOnline = () => syncFns.current.pull();
     document.addEventListener("visibilitychange", onVis);
     window.addEventListener("online", onOnline);
@@ -712,6 +728,7 @@ export default function App() {
       if (!res.data || !res.version) {
         const up = await cloudCall("PUT", passcode, { data: { trades, fills, ignored, settings, reviews, kiteLive }, baseVersion: null, force: true, device: deviceName() });
         if (up.status !== 200) return { ok: false, error: cloudError(up) };
+        lastPushedCore.current = syncCore({ trades, fills, ignored, settings, reviews });
         store.set("nsf_cloud_pending", false);
         setCloud({ enabled: true, passcode, version: up.version, syncedAt: Date.now() });
         setSync({ state: "ok" });
@@ -732,6 +749,7 @@ export default function App() {
       }
       const up = await cloudCall("PUT", choice.passcode, { data: { trades, fills, ignored, settings, reviews, kiteLive }, baseVersion: choice.version, force: true, device: deviceName() });
       if (up.status !== 200) return { ok: false, error: cloudError(up) };
+      lastPushedCore.current = syncCore({ trades, fills, ignored, settings, reviews });
       store.set("nsf_cloud_pending", false);
       setCloud({ enabled: true, passcode: choice.passcode, version: up.version, syncedAt: Date.now() });
       setSync({ state: "ok" });
@@ -783,6 +801,7 @@ export default function App() {
     const map = new Map(fills.map(f => [f.key, f]));
     let added = 0;
     newFills.forEach(f => { if (!map.has(f.key)) { map.set(f.key, f); added++; } });
+    if (!added) return 0; // nothing new: leave the data (and the cloud) untouched
     const all = [...map.values()];
     setFills(all);
     setTrades(rebuildKite(trades, all, ignored, settings));

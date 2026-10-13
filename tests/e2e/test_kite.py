@@ -59,7 +59,9 @@ with sync_playwright() as p:
     check("Open positions · 2" in main, "dashboard shows 2 open positions (1 built + 1 from Kite only)")
     check("+₹2,000" in main or "+₹2.0K" in main, "gold floating P&L from Kite")
     check("not in your trade history yet" in main, "Kite-only position labelled")
-    check(cloud["state"] and cloud["state"]["data"].get("kiteLive", {}).get("positions"), "Kite snapshot synced to cloud")
+    pg.wait_for_timeout(3800)  # uploads wait for a 3 s pause; the snapshot rides along with the new fills
+    check(cloud["state"] and (cloud["state"]["data"].get("kiteLive") or {}).get("positions"), "Kite snapshot reaches the cloud with the next upload")
+    check(cloud_box.puts >= 2, "new fills uploaded")
     # second sync dedupes
     pg.get_by_role("button", name="Sync Kite").click(); pg.wait_for_timeout(600)
     check(pg.get_by_text("nothing new").count() >= 1, "second sync finds nothing new")

@@ -56,6 +56,10 @@ with sync_playwright() as p:
     check(gold and gold[0]["status"] == "Closed", "new fill from auto sync closes the gold trade")
     check(pg.get_by_text("1 new fill").count() >= 1, "toast only when something new")
     check(pg.get_by_text("Kite synced").count() >= 1, "sidebar shows Kite synced time")
+    # nothing new from Kite → no upload (Vercel Blob's free plan meters writes)
+    pg.wait_for_timeout(3800); puts0 = cloud_box.puts
+    pg.reload(); pg.wait_for_timeout(4200)
+    check(cloud_box.puts == puts0, f"an unchanged Kite sync costs no cloud write ({cloud_box.puts - puts0} writes)")
     # throttle: immediate tab return doesn't re-hit Kite
     n2 = kite["calls"]
     pg.evaluate("document.dispatchEvent(new Event('visibilitychange'))"); pg.wait_for_timeout(600)
