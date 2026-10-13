@@ -154,6 +154,18 @@ def secondary(pg, trades, label):
     wbw = pg.locator('section[aria-labelledby]').filter(has_text="Week by week").first.inner_text()
     wk_all = sum(net(t) for t in trades if t["date"] >= PSTART["Week"])
     check(amt(wk_all, signed=True) in wbw, f"[{label}] week-by-week this week {amt(wk_all, signed=True)}")
+    # max drawdown under the equity curve: deepest fall of cumulative net from an earlier high (the start counts as 0)
+    times = {t["id"]: t.get("entryTime") or "" for t in pg.evaluate("window.__nsf.data().trades")}  # order within a day
+    added_time = next((v for k, v in times.items() if k.startswith("m_")), "")  # the quick-add trade's id is the app's
+    when = lambda t: (t["date"], added_time if t["id"] == "added" else times.get(t["id"], t.get("entryTime", "")))
+    eq, peak, dd = 0.0, 0.0, 0.0
+    for t in sorted(trades, key=when):
+        eq += net(t); peak = max(peak, eq); dd = max(dd, peak - eq)
+    line = pg.locator('[data-stat="Max drawdown"]')
+    if dd > 0.5:
+        check(line.count() == 1 and amt(-dd) in line.inner_text(), f"[{label}] max drawdown {amt(-dd)} in {line.inner_text() if line.count() else None!r}")
+    else:
+        check(line.count() == 0, f"[{label}] no drawdown line when equity never fell")
     # trades page total
     pg.locator("nav").get_by_role("button", name="Trades").first.click(); pg.wait_for_timeout(400)
     txt = pg.inner_text("main")

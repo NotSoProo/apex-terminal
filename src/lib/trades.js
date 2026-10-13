@@ -6,9 +6,21 @@ export const isUsd = (t) => USD_PLATFORMS.includes(t.platform);
 export const platformOf = (t) => PLATFORMS.includes(t.platform) || isUsd(t) ? t.platform : "Kite"; // legacy "AB" → Kite
 export const fxOf = (t) => isUsd(t) ? USD_INR : 1;
 export const curOf = (t) => isUsd(t) ? "$" : "₹";
-export const chargesInr = (t) => isUsd(t) ? 0 : (calcCharges(t)?.totalInr || 0);
-export const grossInr = (t) => (calcMetrics(t).pnl || 0) * fxOf(t);
-export const netInr = (t) => grossInr(t) - chargesInr(t);
+
+// Trades are never changed in place (every edit makes a new object), so per-trade results can be remembered for
+// as long as the object lives. The dashboard asks for each trade's net P&L dozens of times per render; with years of
+// history that was most of the time spent drawing it.
+const memo = new WeakMap();
+const remember = (t, key, fn) => {
+  if (!t || typeof t !== "object") return fn();
+  let m = memo.get(t);
+  if (!m) memo.set(t, m = {});
+  return key in m ? m[key] : (m[key] = fn());
+};
+export const chargesOf = (t) => remember(t, "c", () => isUsd(t) ? null : calcCharges(t)); // itemised Indian charges (null for USD)
+export const chargesInr = (t) => remember(t, "ch", () => chargesOf(t)?.totalInr || 0);
+export const grossInr = (t) => remember(t, "g", () => (calcMetrics(t).pnl || 0) * fxOf(t));
+export const netInr = (t) => remember(t, "n", () => grossInr(t) - chargesInr(t));
 export const personalCapital = (s) => +s.totalCapital || +s.inrCapital || 0;
 const propCapitalInr = (s, p) => (+((s.propSizes || {})[p]) || 0) * USD_INR;
 export const capitalFor = (s, acct) => PROP_PLATFORMS.includes(acct) ? propCapitalInr(s, acct) : personalCapital(s);
@@ -55,7 +67,8 @@ export const scalingFlagsOf = (t) => {
   }
   return flags;
 };
-export const activeFlagsOf = (t) => {
+export const activeFlagsOf = (t) => remember(t, "f", () => activeFlagsUncached(t));
+const activeFlagsUncached = (t) => {
   const dis = t.dismissedFlags || [];
   let base = (t.behaviourFlags || []).filter(f => !dis.includes(f));
   if (t.reentryVerdict === "genuine") base = base.filter(f => !f.startsWith("Tilt re-entry"));

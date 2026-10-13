@@ -96,3 +96,23 @@ test("money and ranges", () => {
   assert.equal(px(13094.88), "13,095"); assert.equal(px(6.7834), "6.78"); assert.equal(px(1.08345, true), "1.08345");
   assert.deepEqual(periodRange("custom", { from: "2026-09-30", to: "2026-09-01" }), ["2026-09-01", "2026-09-30"]);
 });
+
+import { thinSeries, maxDrawdown } from "../../src/lib/series.js";
+test("max drawdown: deepest fall from a high, counting the start as a high of 0", () => {
+  const eq = [["d1", 100], ["d2", 300], ["d3", 50], ["d4", 200], ["d5", 400], ["d6", 350]].map(([date, pnl]) => ({ date, pnl }));
+  const dd = maxDrawdown(eq);
+  assert.deepEqual([dd.amount, dd.peak, dd.peakDate, dd.troughDate, dd.current, dd.recovered], [250, 300, "d2", "d3", 50, true]);
+  const fromStart = maxDrawdown([{ date: "a", pnl: -80 }, { date: "b", pnl: -20 }]);
+  assert.deepEqual([fromStart.amount, fromStart.peakDate, fromStart.troughDate, fromStart.recovered], [80, null, "a", false]);
+  assert.equal(maxDrawdown([]).amount, 0);
+});
+test("thinning a long series keeps its ends, highs and lows", () => {
+  const pts = Array.from({ length: 5000 }, (_, i) => ({ i, v: Math.sin(i / 50) * 100 + (i === 2345 ? 1000 : 0) + (i === 4000 ? -1000 : 0) }));
+  const t = thinSeries(pts, "v", 400);
+  assert.ok(t.length <= 400 && t.length > 300, `${t.length} points`);
+  assert.equal(t[0], pts[0]); assert.equal(t[t.length - 1], pts[4999]);
+  assert.ok(t.includes(pts[2345]) && t.includes(pts[4000]), "spikes survive");
+  assert.ok(t.every((p, k) => k === 0 || t[k - 1].i < p.i), "still in time order");
+  const short = pts.slice(0, 10);
+  assert.equal(thinSeries(short, "v"), short, "short series untouched");
+});

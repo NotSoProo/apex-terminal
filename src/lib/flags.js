@@ -12,8 +12,12 @@ const exitTimeOf = (t) => {
 export const detectBehaviourFlags = (newTrades, existingTrades, settings = {}) => {
   // Run on all trades combined (new + existing) to detect cross-trade patterns.
   // Rules are TIGHTENED to minimise false positives — when data is ambiguous, we do NOT flag.
-  const all = [...existingTrades.filter(t => t.status === "Closed"), ...newTrades]
-    .sort((a,b) => (a.date+' '+(a.entryTime||'00:00')).localeCompare(b.date+' '+(b.entryTime||'00:00')));
+  const all = [...existingTrades.filter(t => t.status === "Closed"), ...newTrades];
+  // Every rule below only looks at trades from the same day, so index them by day once instead of scanning the
+  // whole history for every trade (with years of trades that scan was millions of steps on each re-flag).
+  const byClose = new Map(), byEntry = new Map();
+  const add = (map, k, t) => { const a = map.get(k); if (a) a.push(t); else map.set(k, [t]); };
+  for (const t of all) { add(byClose, closedDate(t), t); add(byEntry, t.date, t); }
 
   const getNet = t => netInr(t);
   const maxPerDay = +settings.maxTradesDay > 0 ? +settings.maxTradesDay : 3;
@@ -32,7 +36,7 @@ export const detectBehaviourFlags = (newTrades, existingTrades, settings = {}) =
     const net = getNet(trade);
     const hasTimes = tradeTime !== "00:00";
     // Losses booked earlier today, before this entry: [{ t, mins }] with minutes between booking and this entry
-    const bookedLossesBefore = hasTimes ? all.filter(t => t.id !== trade.id && closedDate(t) === tradeDate && getNet(t) < 0)
+    const bookedLossesBefore = hasTimes ? (byClose.get(tradeDate) || []).filter(t => t.id !== trade.id && getNet(t) < 0)
       .map(t => ({ t, xt: exitTimeOf(t) })).filter(({ xt }) => xt && xt <= tradeTime)
       .map(({ t, xt }) => ({ t, mins: minsBetween(xt, tradeTime) })) : [];
 
@@ -41,7 +45,7 @@ export const detectBehaviourFlags = (newTrades, existingTrades, settings = {}) =
     if (bookedLossesBefore.some(x => x.mins !== null && x.mins <= 30)) flags.push("Revenge trade");
 
     // 2. OVERTRADING — strictly above the user's max trades/day (default 3).
-    const dayCount = all.filter(t => t.date === tradeDate).length;
+    const dayCount = (byEntry.get(tradeDate) || []).length;
     if (dayCount > maxPerDay) flags.push(`Overtrading (${dayCount} trades)`);
 
     // 3. ADDING TO LOSER — same symbol re-entered after a loss on it was booked earlier the same day.
@@ -82,7 +86,7 @@ export const detectBehaviourFlags = (newTrades, existingTrades, settings = {}) =
     //    loss on the same instrument. User confirms Genuine vs Tilt during review (reentryVerdict).
     if (hasTimes) {
       const sym = trade.stockName || trade.market;
-      const sameSymToday = all.filter(t => t.date === tradeDate && (t.stockName||t.market) === sym);
+      const sameSymToday = (byEntry.get(tradeDate) || []).filter(t => (t.stockName||t.market) === sym);
       const priorSameSym = sameSymToday.filter(t => (t.entryTime||"00:00") < tradeTime && (t.entryTime||"00:00") !== "00:00");
       const entryIndex = priorSameSym.length; // 0 = first, so >=2 means this is the 3rd+ entry
       const recentLoss = bookedLossesBefore.some(x => (x.t.stockName || x.t.market) === sym && x.mins !== null && x.mins <= 60);
@@ -93,10 +97,20 @@ export const detectBehaviourFlags = (newTrades, existingTrades, settings = {}) =
   });
 };
 
-// Recompute behaviour flags for every closed trade (cross-trade patterns need the full set).
+// Recompute behaviour flags for every closed trade (cross-trade patterns need the full set). Trades whose flags
+// didn't change are returned as the very same objects (and the same list if nothing changed), so remembered
+// per-trade numbers and unchanged rows on screen stay as they are.
+const sameFlags = (a, b) => { const x = a || [], y = b || []; return x.length === y.length && x.every((f, i) => f === y[i]); };
 export const reflagAll = (trades, settings) => {
   const closed = trades.filter(t => t.status === 'Closed' && !t.isPaper);
   const flagged = detectBehaviourFlags(closed, [], settings);
-  const byId = Object.fromEntries(flagged.map(t => [t.id, t]));
-  return trades.map(t => byId[t.id] || t);
+  const byId = new Map(flagged.map(t => [t.id, t]));
+  let changed = false;
+  const out = trades.map(t => {
+    const f = byId.get(t.id);
+    if (!f || sameFlags(f.behaviourFlags, t.behaviourFlags)) return t;
+    changed = true;
+    return f;
+  });
+  return changed ? out : trades;
 };

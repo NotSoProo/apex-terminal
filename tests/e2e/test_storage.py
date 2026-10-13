@@ -2,7 +2,7 @@
 the recovery screen, two-step backup restore, and a loud warning when the device refuses to save."""
 import json, os, random
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, check, finish, launch, nsf, reset, tmp_path
+from _nsf import BASE, check, finish, launch, nsf, ready, reset, tmp_path
 
 H = "symbol,isin,trade_date,exchange,segment,series,trade_type,auction,quantity,price,trade_id,order_id,order_execution_time,expiry_date"
 
@@ -38,11 +38,27 @@ with sync_playwright() as p:
     pg.reload(); pg.wait_for_timeout(800)
     check(len(nsf(pg, "trades")) == 3, "still there after a reload (read from IndexedDB)")
 
-    # 2. An edit survives a reload
+    # 2. An edit survives a reload, even one made the instant before closing
     pg.locator("nav").get_by_role("button", name="Trades").click(); pg.wait_for_timeout(300)
     pg.locator(".grade-group").first.get_by_role("button", name="Grade A").click(); pg.wait_for_timeout(700)
     pg.reload(); pg.wait_for_timeout(800)
     check(any(t.get("grade") == "A" for t in nsf(pg, "trades")), "a grade survives a reload")
+    pg.locator("nav").get_by_role("button", name="Trades").click(); pg.wait_for_timeout(300)
+    pg.locator(".grade-group").first.get_by_role("button", name="Grade B").click()
+    pg.reload(); ready(pg); pg.wait_for_timeout(300)  # no pause: the save starts from the close handler itself
+    check(any(t.get("grade") == "B" for t in nsf(pg, "trades")), "a grade made just before closing survives")
+    pg.locator("nav").get_by_role("button", name="Trades").click(); pg.wait_for_timeout(300)
+    row = pg.locator("[data-trade-row]").first; row.locator(".trade-toggle").click(); pg.wait_for_timeout(200)
+    note = row.get_by_label("Why did you enter?"); note.click(); note.press_sequentially("typed then closed", delay=0)
+    pg.reload(); ready(pg); pg.wait_for_timeout(300)
+    check(any(t.get("whyEntered") == "typed then closed" for t in nsf(pg, "trades")), "a note typed just before closing survives")
+    pg.locator("nav").get_by_role("button", name="Trades").click(); pg.wait_for_timeout(300)
+    row = pg.locator("[data-trade-row]").first; row.locator(".trade-toggle").click(); pg.wait_for_timeout(200)
+    stop = row.get_by_label("Stop loss"); stop.click(); stop.press_sequentially("71950", delay=0)
+    pg.evaluate("() => { Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true }); document.dispatchEvent(new Event('visibilitychange')); }")
+    check(any(t.get("stopLoss") == "71950" for t in nsf(pg, "trades")), "switching away mid-typing keeps what was typed")
+    pg.reload(); ready(pg); pg.wait_for_timeout(300)
+    check(any(t.get("stopLoss") == "71950" for t in nsf(pg, "trades")), "and it was saved")
 
     # 3. Far more than localStorage could ever hold (~6 MB of fills): nothing is lost
     path, n = big_csv(3800)

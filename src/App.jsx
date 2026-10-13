@@ -1,11 +1,11 @@
-import { useState, useEffect, useMemo, useRef } from "react";
+import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback } from "react";
 import { AccountBar } from "./components/AccountBar.jsx";
 import { QuickAdd } from "./components/QuickAdd.jsx";
 import { MonthlyReviewModal, WeeklyReviewModal } from "./components/Reviews.jsx";
 import { SettingsModal } from "./components/Settings.jsx";
 import { autoAllowance, cloudCall, cloudError, coreOf, deviceName, PUSH_DEBOUNCE_MS, PULL_MIN_GAP_MS, sameCore, startKiteLogin, syncCore, SYNC_LABELS, SYNC_TIMING } from "./lib/cloud.js";
 import { PROP_PLATFORMS, DISPLAY_MODES, DISPLAY_NAMES, DEFAULT_SETTINGS } from "./lib/constants.js";
-import { today, weekStart, monthStart, shiftMonth, fmtClock, fmtToday, istDayOfMonth, istWeekday } from "./lib/dates.js";
+import { cmp, today, weekStart, monthStart, shiftMonth, fmtClock, fmtToday, istDayOfMonth, istWeekday } from "./lib/dates.js";
 import { reflagAll } from "./lib/flags.js";
 import { ENGINE_VERSION, rebuildKite, normalizeKiteData } from "./lib/kite.js";
 import { mergeData } from "./lib/merge.js";
@@ -90,7 +90,9 @@ export default function App({ big }) {
   const saveTimer = useRef(null);
   const savedBig = useRef({ trades: init.trades, fills: init.fills, ignored: init.ignored });
   const saveNow = useRef(async () => true);
-  useEffect(() => {
+  // Layout effects: a text field that commits while the app is being hidden or closed (see useDraft) renders
+  // synchronously, and these must be up to date by the time the app's own hide/close handlers save.
+  useLayoutEffect(() => {
     saveNow.current = async () => {
       clearTimeout(saveTimer.current); saveTimer.current = null;
       const d = { trades, fills, ignored };
@@ -101,7 +103,7 @@ export default function App({ big }) {
       return ok;
     };
   });
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (trades === savedBig.current.trades && fills === savedBig.current.fills && ignored === savedBig.current.ignored) return;
     clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(() => saveNow.current(), 400);
@@ -120,7 +122,7 @@ export default function App({ big }) {
   useEffect(() => () => clearTimeout(toastTimer.current), []);
 
   // ── Cloud sync ──
-  useEffect(() => { latest.current = { data: { trades, fills, ignored, settings, reviews, kiteLive }, cloud }; });
+  useLayoutEffect(() => { latest.current = { data: { trades, fills, ignored, settings, reviews, kiteLive }, cloud }; });
   // Read-only window into the live data, for debugging and the test suite:
   // window.__nsf.data(), await window.__nsf.flush() (save to this device), await window.__nsf.sync() (upload now)
   useEffect(() => { window.__nsf = { data: () => latest.current?.data, flush: () => saveNow.current(), sync: () => syncFns.current.push() }; }, []);
@@ -224,7 +226,7 @@ export default function App({ big }) {
   // on "Sync now" (edits stay pending on this device and go up once the count drops).
   const pushPolicy = useRef({ delay: PUSH_DEBOUNCE_MS, stopped: false });
   useEffect(() => { pushPolicy.current = { delay: cloudInfo?.usage?.slow ? SYNC_TIMING.pushSlow : PUSH_DEBOUNCE_MS, stopped: !!cloudInfo?.usage?.stopped }; }, [cloudInfo]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const now = [trades, fills, ignored, settings, reviews];
     const prev = seenData.current;
     seenData.current = now;
@@ -354,8 +356,11 @@ export default function App({ big }) {
   };
 
   // ── Data actions ──
-  const saveTrades = (next) => setTrades(next);
-  const reflag = (next) => setTrades(reflagAll(next, settings));
+  // Stable functions for the journal (they read the latest data when called), so editing one trade redraws only
+  // that trade's row. reflag takes a list, or a function of the current list.
+  const settingsRef = useRef(settings);
+  useEffect(() => { settingsRef.current = settings; }, [settings]);
+  const reflag = useCallback((next) => setTrades(prev => reflagAll(typeof next === "function" ? next(prev) : next, settingsRef.current)), []);
   const applyKiteFills = (newFills) => {
     const { fills, trades, ignored } = latest.current?.data || { fills: [], trades: [], ignored: [] };
     const map = new Map(fills.map(f => [f.key, f]));
@@ -400,12 +405,12 @@ export default function App({ big }) {
     if (!auto || added) notify(added ? `Kite synced · ${added} new fill${added !== 1 ? "s" : ""}` : "Kite synced · nothing new");
   };
   useEffect(() => { syncFns.current = { push, pull, kiteSync, kiteLogin, notify }; });
-  const deleteTrade = (t) => {
-    const prevTrades = trades, prevIgnored = ignored;
-    if (t.source === "kite_import" && t.fillKeys?.length) setIgnored([...new Set([...ignored, ...t.fillKeys])]); // stays deleted on re-import
-    setTrades(reflagAll(trades.filter(x => x.id !== t.id), settings));
-    notify(`${nameOf(t)} deleted`, { label: "Undo", fn: () => { setTrades(prevTrades); setIgnored(prevIgnored); } });
-  };
+  const deleteTrade = useCallback((t) => {
+    const { trades: prevTrades, ignored: prevIgnored } = latest.current.data;
+    if (t.source === "kite_import" && t.fillKeys?.length) setIgnored([...new Set([...prevIgnored, ...t.fillKeys])]); // stays deleted on re-import
+    setTrades(reflagAll(prevTrades.filter(x => x.id !== t.id), settingsRef.current));
+    syncFns.current.notify(`${nameOf(t)} deleted`, { label: "Undo", fn: () => { setTrades(prevTrades); setIgnored(prevIgnored); } });
+  }, []);
   const restoreDeletedKite = () => { setIgnored([]); setTrades(rebuildKite(trades, fills, [], settings)); notify("Deleted Kite trades restored"); };
   const clearKite = () => { setFills(fills.filter(f => f.source !== "kite")); setIgnored([]); setTrades(trades.filter(t => t.source !== "kite_import")); };
   const clearAll = () => { setFills([]); setIgnored([]); setTrades([]); };
@@ -463,7 +468,7 @@ export default function App({ big }) {
     const risks = trades.filter(isClosed).map(riskInrOf).filter(r => r > 0);
     return risks.length ? risks.reduce((a, b) => a + b, 0) / risks.length : 0;
   }, [trades]);
-  const disp = { mode: hideMode, cap: capitalFor(settings, account === "All" ? "Kite" : account), avgRisk };
+  const disp = useMemo(() => ({ mode: hideMode, cap: capitalFor(settings, account === "All" ? "Kite" : account), avgRisk }), [hideMode, settings, account, avgRisk]);
   const cycleDisplay = () => setHideMode(m => DISPLAY_MODES[(DISPLAY_MODES.findIndex(([k]) => k === m) + 1) % DISPLAY_MODES.length][0]);
 
   // ── Shell metrics ──
@@ -474,7 +479,8 @@ export default function App({ big }) {
     const todayNet = closed.filter(x => x.exitDate === t).reduce((a, x) => a + netInr(x), 0);
     const todayCount = closed.filter(x => x.exitDate === t).length;
     const allTimePersonal = personal.reduce((a, x) => a + netInr(x), 0);
-    const monthNet = personal.filter(x => closedDate(x) >= monthStart()).reduce((a, x) => a + netInr(x), 0);
+    const m0 = monthStart();
+    const monthNet = personal.filter(x => closedDate(x) >= m0).reduce((a, x) => a + netInr(x), 0);
     const cap = personalCapital(settings);
     const monthPct = cap > 0 ? monthNet / cap * 100 : 0;
     const mLimit = settings.monthlyDDLimit || 10;
@@ -482,7 +488,7 @@ export default function App({ big }) {
     const baseRisk = +settings.defaultRiskPct > 0 ? +settings.defaultRiskPct : 1;
     const recommendedRisk = monthPct <= -(mLimit * 0.7) ? baseRisk / 4 : monthPct <= -(mLimit * 0.4) ? baseRisk / 2 : baseRisk;
     const clean = closed.filter(x => activeFlagsOf(x).length === 0).length;
-    const recent = [...closed].sort((a, b) => closedDate(b).localeCompare(closedDate(a)) || (b.entryTime || "").localeCompare(a.entryTime || ""));
+    const recent = [...closed].sort((a, b) => cmp(closedDate(b), closedDate(a)) || cmp(b.entryTime || "", a.entryTime || ""));
     let streak = 0;
     for (const x of recent) { if (activeFlagsOf(x).length === 0) streak++; else break; }
     let run = 0;
@@ -623,7 +629,7 @@ export default function App({ big }) {
           )}
           {page === "trades" && <AccountBar account={account} setAccount={setAccount} />}
           {page === "dashboard" && <Dashboard kiteLive={account === "All" || account === "Kite" ? kiteLive : null} onKiteSync={cloud.enabled ? kiteSync : null} kiteBusy={kiteBusy} trades={viewTrades} allTrades={trades} settings={settings} setSettings={setSettings} disp={disp} account={account} setAccount={setAccount} reviews={reviews} onCloseManual={closeManualTrade} onSettle={settleKitePosition} onNeed={onNeed} go={go} onAdd={() => setQuickAdd({ prefill: null })} />}
-          {page === "trades" && <Journal key={journalPreset?.at || "j"} preset={journalPreset} trades={trades} account={account} setTrades={saveTrades} reflag={reflag} settings={settings} disp={disp} onDelete={deleteTrade} onAdd={() => setQuickAdd({ prefill: null })} go={go} />}
+          {page === "trades" && <Journal key={journalPreset?.at || "j"} preset={journalPreset} trades={trades} account={account} setTrades={setTrades} reflag={reflag} settings={settings} disp={disp} onDelete={deleteTrade} onAdd={() => setQuickAdd({ prefill: null })} go={go} />}
           {page === "import" && <Import kite={{ live: kiteLive, busy: kiteBusy, sync: kiteSync, cloudOn: cloud.enabled }} openSettings={() => setModal("settings")} trades={trades} fills={fills} ignored={ignored} onImportFills={applyKiteFills} onReflag={() => { reflag(trades); notify("Behaviour flags re-analysed"); }} onRestore={restoreDeletedKite} onClearKite={clearKite} onClearAll={clearAll} onExport={exportData} backup={backup} notify={notify} />}
           {page === "calculator" && <Calculator settings={settings} trades={trades} disp={disp} isMobile={isMobile} recommendedRisk={shell.recommendedRisk} onLogTrade={(pf) => setQuickAdd({ prefill: pf })} />}
           </div>

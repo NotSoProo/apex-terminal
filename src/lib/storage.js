@@ -19,13 +19,15 @@ export const BIG_KEYS = ["nsf_trades", "nsf_fills", "nsf_ignored"];
 export const SYNC_BASE_KEY = "nsf_sync_base";
 const DB_NAME = "nsf", DB_STORE = "kv";
 let dbPromise = null;
+let dbHandle = null; // the open database, once ready: lets a save start synchronously (see dbWrite)
 const openDb = () => dbPromise ??= new Promise((resolve, reject) => {
   if (typeof indexedDB === "undefined") return reject(new Error("no IndexedDB"));
   const req = indexedDB.open(DB_NAME, 1);
   req.onupgradeneeded = () => req.result.createObjectStore(DB_STORE);
   req.onsuccess = () => {
     const db = req.result;
-    db.onversionchange = () => db.close(); // a newer version of the app in another tab needs to upgrade: step aside
+    db.onversionchange = () => { db.close(); dbHandle = null; dbPromise = null; }; // a newer version in another tab needs to upgrade: step aside
+    dbHandle = db;
     resolve(db);
   };
   req.onerror = () => reject(req.error);
@@ -40,16 +42,18 @@ const dbRead = async (keys) => {
     tx.onerror = () => reject(tx.error);
   });
 };
-const dbWrite = async (obj) => {
-  const db = await openDb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(DB_STORE, "readwrite"), st = tx.objectStore(DB_STORE);
-    Object.entries(obj).forEach(([k, v]) => st.put(v, k));
-    tx.oncomplete = () => resolve(true);
-    tx.onerror = () => reject(tx.error);
-    tx.onabort = () => reject(tx.error || new Error("write aborted"));
-  });
-};
+// When the database is already open, the transaction starts in the same tick and is committed at once. That matters
+// when the app is being closed: a save started from the close handler must not wait for the event loop, which may
+// never turn again for this page.
+const writeTx = (db, obj) => new Promise((resolve, reject) => {
+  const tx = db.transaction(DB_STORE, "readwrite"), st = tx.objectStore(DB_STORE);
+  Object.entries(obj).forEach(([k, v]) => st.put(v, k));
+  tx.oncomplete = () => resolve(true);
+  tx.onerror = () => reject(tx.error);
+  tx.onabort = () => reject(tx.error || new Error("write aborted"));
+  try { tx.commit?.(); } catch { /* older browsers commit on their own */ }
+});
+const dbWrite = async (obj) => writeTx(dbHandle || await openDb(), obj);
 
 let backend = "idb";
 export const storageBackend = () => backend;

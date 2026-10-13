@@ -1,15 +1,16 @@
 import { useState, useEffect, useRef } from "react";
 import { AreaChart, Area, ResponsiveContainer, XAxis, YAxis, Tooltip, CartesianGrid, ReferenceLine } from "recharts";
 import { AccountBar } from "../components/AccountBar.jsx";
-import { calcCharges, CHARGE_PARTS, segOf } from "../lib/charges.js";
+import { CHARGE_PARTS, segOf } from "../lib/charges.js";
 import { CONTRACT_MULTIPLIERS, PROP_PLATFORMS } from "../lib/constants.js";
-import { pad2, today, addDays, weekStart, monthStart, shiftMonth, fmtDay, fmtClock, istDayOfMonth, istYmd } from "../lib/dates.js";
+import { cmp, pad2, today, addDays, weekStart, monthStart, shiftMonth, fmtDay, fmtClock, istDayOfMonth, istYmd } from "../lib/dates.js";
 import { fmtAbs, px, amt, axisAmt, pct } from "../lib/money.js";
 import { PERIODS, fyRange, periodRange, periodName } from "../lib/periods.js";
-import { isUsd, platformOf, fxOf, chargesInr, grossInr, netInr, personalCapital, capitalFor, rMultipleOf, nameOf, closedDate, isClosed, activeFlagsOf, flagLabel } from "../lib/trades.js";
+import { maxDrawdown, thinSeries } from "../lib/series.js";
+import { isUsd, platformOf, fxOf, chargesOf, chargesInr, grossInr, netInr, personalCapital, capitalFor, rMultipleOf, nameOf, closedDate, isClosed, activeFlagsOf, flagLabel } from "../lib/trades.js";
 import { underlyingOf } from "../lib/kite.js";
 
-import { usePersisted } from "../ui/hooks.js";
+import { useIsMobile, usePersisted } from "../ui/hooks.js";
 import { Icon, Btn, IconBtn, Chip, Segmented, Badge, Card, Stat, Meter, Empty, Input } from "../ui/kit.jsx";
 import { C, F_MONO, cx, tone } from "../ui/theme.js";
 
@@ -142,6 +143,7 @@ function OpenPositions({ trades, disp, onCloseManual, onSettle, kiteLive, onKite
   const [closing, setClosing] = useState(null);
   const [exitPx, setExitPx] = useState("");
   const [exitDt, setExitDt] = useState(today());
+  const [showAll, setShowAll] = useState(false);
   const live = kiteLive?.positions || [];
   const liveBySym = new Map(live.map(p => [p.sym, p]));
   const matched = new Set(open.filter(t => platformOf(t) === "Kite" && liveBySym.has(t.stockName)).map(t => t.stockName));
@@ -150,12 +152,16 @@ function OpenPositions({ trades, disp, onCloseManual, onSettle, kiteLive, onKite
   if (count === 0) return null;
   const syncedLabel = kiteLive?.syncedAt ? `Kite ${fmtClock(kiteLive.syncedAt)}` : null;
   const stale = open.filter(t => staleOf(t, kiteLive));
+  // The ones that need you (expired or already closed in Kite) first; a long list shows its first few
+  const ordered = stale.length ? [...stale, ...open.filter(t => !staleOf(t, kiteLive))] : open;
+  const LIMIT = 8;
+  const shown = showAll ? ordered : ordered.slice(0, LIMIT);
   return (
     <Card title={`Open positions · ${count}`} sub={stale.length ? `${stale.length} can't still be open — close ${stale.length === 1 ? "it" : "them"} to count the P&L.` : "Floating P&L isn't counted in your stats until the trade closes."}
       toneColor={stale.length ? C.amber : undefined}
       aside={onKiteSync && <Btn size="sm" variant="ghost" icon="refresh" onClick={onKiteSync} disabled={kiteBusy}>{kiteBusy ? "Syncing…" : "Sync Kite"}</Btn>}>
       <div id="open-positions">
-        {open.map(t => {
+        {shown.map(t => {
           const qtyOpen = t.openQty || +t.qty || 0;
           const lp = platformOf(t) === "Kite" ? liveBySym.get(t.stockName) : null;
           const fl = lp ? lp.pnl : t.floatingPnl != null ? t.floatingPnl * fxOf(t) : null;
@@ -191,6 +197,9 @@ function OpenPositions({ trades, disp, onCloseManual, onSettle, kiteLive, onKite
             </div>
           );
         })}
+        {ordered.length > shown.length && (
+          <div style={{ textAlign: "center", paddingTop: 10 }}><Btn size="sm" variant="ghost" onClick={() => setShowAll(true)}>Show all {ordered.length}</Btn></div>
+        )}
         {extra.map(p => (
           <div key={"k-" + p.sym} className="list-row">
             <div style={{ minWidth: 0 }}>
@@ -214,6 +223,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
   const [tab, setTab] = usePersisted("nsf_dash_tab", "overview");
   const [breakdownTab, setBreakdownTab] = useState("instrument");
   const [calMonth, setCalMonth] = useState(today().slice(0, 7));
+  const isMobile = useIsMobile();
 
   if (allTrades.length === 0) {
     return (
@@ -236,7 +246,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
   const totalGross = filtered.reduce((s, t) => s + grossInr(t), 0);
   const totalCharges = filtered.reduce((s, t) => s + chargesInr(t), 0);
   const chargeParts = Object.fromEntries(CHARGE_PARTS.map(([k]) => [k, 0]));
-  filtered.forEach(t => { if (isUsd(t)) return; const c = calcCharges(t); CHARGE_PARTS.forEach(([k]) => { chargeParts[k] += c[k] || 0; }); });
+  filtered.forEach(t => { const c = chargesOf(t); if (c) CHARGE_PARTS.forEach(([k]) => { chargeParts[k] += c[k] || 0; }); });
   const wins = filtered.filter(t => net(t) > 0);
   const losses = filtered.filter(t => net(t) < 0);
   const winSum = wins.reduce((s, t) => s + net(t), 0);
@@ -256,7 +266,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
   const cleanWR = cleanTrades.length ? cleanTrades.filter(t => net(t) > 0).length / cleanTrades.length * 100 : 0;
   const flaggedWR = flaggedTrades.length ? flaggedTrades.filter(t => net(t) > 0).length / flaggedTrades.length * 100 : 0;
   let discStreak = 0;
-  for (const t of [...closedTrades].sort((a, b) => closedDate(b).localeCompare(closedDate(a)))) { if (activeFlagsOf(t).length === 0) discStreak++; else break; }
+  for (const t of [...closedTrades].sort((a, b) => cmp(closedDate(b), closedDate(a)))) { if (activeFlagsOf(t).length === 0) discStreak++; else break; }
 
   // ── Fear cost + mood ──
   let leftOnTable = 0, earlyCount = 0, stopLeak = 0, stopCount = 0, tiltLoss = 0, tiltCount = 0;
@@ -289,7 +299,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
   const totalFear = leftOnTable + stopLeak + tiltLoss;
 
   // ── Streaks ──
-  const chrono = [...closedTrades].sort((a, b) => closedDate(a).localeCompare(closedDate(b)) || (a.entryTime || "").localeCompare(b.entryTime || ""));
+  const chrono = [...closedTrades].sort((a, b) => cmp(closedDate(a), closedDate(b)) || cmp(a.entryTime || "", b.entryTime || ""));
   let maxWin = 0, maxLoss = 0, w = 0, l = 0;
   chrono.forEach(t => { if (net(t) > 0) { w++; l = 0; maxWin = Math.max(maxWin, w); } else { l++; w = 0; maxLoss = Math.max(maxLoss, l); } });
   const curStreak = w > 0 ? w : -l;
@@ -298,6 +308,11 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
   const equityData = [];
   for (const t of chrono) equityData.push({ date: closedDate(t), pnl: (equityData.length ? equityData[equityData.length - 1].pnl : 0) + net(t) });
   const running = equityData.length ? equityData[equityData.length - 1].pnl : 0;
+  const drawdown = maxDrawdown(equityData);
+  const equityChart = thinSeries(equityData, "pnl", 400); // years of trades draw as fast as a month
+  // A handful of evenly spaced dates for the axis, so the chart doesn't measure a label for every point
+  const tickCount = isMobile ? 4 : 7;
+  const eqTicks = equityChart.length > 1 ? [...new Set(Array.from({ length: tickCount }, (_, i) => equityChart[Math.round(i * (equityChart.length - 1) / (tickCount - 1))].date))] : [];
 
   // ── Calendar (all closed trades — the month arrows pick the month) ──
   const calData = {};
@@ -347,7 +362,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
   // ── Monthly consistency ──
   const byMonth = {};
   closedTrades.forEach(t => { const m = closedDate(t).slice(0, 7); if (m) byMonth[m] = (byMonth[m] || 0) + net(t); });
-  const months = Object.entries(byMonth).sort((a, b) => a[0].localeCompare(b[0]));
+  const months = Object.entries(byMonth).sort((a, b) => cmp(a[0], b[0]));
   const profitableMonths = months.filter(([, p]) => p > 0).length;
 
   const flagCounts = {};
@@ -362,7 +377,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
 
   // Running net P&L inside the selected period, for the hero sparkline
   const periodCurve = [];
-  [...filtered].sort((a, b) => closedDate(a).localeCompare(closedDate(b)) || (a.entryTime || "").localeCompare(b.entryTime || ""))
+  [...filtered].sort((a, b) => cmp(closedDate(a), closedDate(b)) || cmp(a.entryTime || "", b.entryTime || ""))
     .forEach(t => periodCurve.push({ v: (periodCurve.length ? periodCurve[periodCurve.length - 1].v : 0) + net(t) }));
   if (periodCurve.length) periodCurve.unshift({ v: 0 });
   const capBase = account !== "All" && PROP_PLATFORMS.includes(account) ? capitalFor(settings, account) : personalCapital(settings);
@@ -415,7 +430,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
         <div className="hero-chart" aria-hidden="true">
           {periodCurve.length > 1 && (
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={periodCurve} margin={{ top: 6, right: 0, bottom: 0, left: 0 }} accessibilityLayer={false}>
+              <AreaChart data={thinSeries(periodCurve, "v", 240)} margin={{ top: 6, right: 0, bottom: 0, left: 0 }} accessibilityLayer={false}>
                 <defs><linearGradient id="heroFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={totalNet >= 0 ? C.green : C.red} stopOpacity={0.25} /><stop offset="100%" stopColor={totalNet >= 0 ? C.green : C.red} stopOpacity={0} /></linearGradient></defs>
                 <ReferenceLine y={0} stroke={C.borderH} strokeDasharray="3 4" />
                 <Area type="monotone" dataKey="v" stroke={totalNet >= 0 ? C.green : C.red} strokeWidth={2} fill="url(#heroFill)" dot={false} isAnimationActive={false} />
@@ -453,7 +468,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
             {equityData.length > 1 ? (
               <div style={{ height: 220, marginLeft: -6 }} role="img" aria-label={`Equity curve from ${fmtDay(equityData[0].date)} to ${fmtDay(equityData[equityData.length - 1].date)}, ending at ${money(running, { signed: true })}`}>
                 <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart data={equityData} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
+                  <AreaChart data={equityChart} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
                     <defs>
                       <linearGradient id="eqFill" x1="0" y1="0" x2="0" y2="1">
                         <stop offset="0%" stopColor={running >= 0 ? C.green : C.red} stopOpacity={0.28} />
@@ -461,16 +476,26 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
                       </linearGradient>
                     </defs>
                     <CartesianGrid strokeDasharray="2 6" stroke={C.border} vertical={false} />
-                    <XAxis dataKey="date" tick={{ fontSize: 11, fill: C.textD }} tickLine={false} axisLine={false} minTickGap={36} tickFormatter={d => fmtDay(d)} />
+                    <XAxis dataKey="date" ticks={eqTicks} interval={0} tick={{ fontSize: 11, fill: C.textD }} tickLine={false} axisLine={false} tickFormatter={d => fmtDay(d)} />
                     <YAxis tick={{ fontSize: 11, fill: C.textD, fontFamily: F_MONO }} tickLine={false} axisLine={false} width={disp.mode === "hidden" ? 8 : 58} tickFormatter={v => disp.mode === "hidden" ? "" : axisAmt(v, disp)} />
                     <ReferenceLine y={0} stroke={C.borderH} strokeDasharray="4 4" />
                     <Tooltip cursor={{ stroke: C.borderH }} contentStyle={{ background: C.surface3, border: `1px solid ${C.borderH}`, borderRadius: 10, fontSize: 12, color: C.text }} labelStyle={{ color: C.textM, marginBottom: 2 }}
                       labelFormatter={d => fmtDay(d, { weekday: "short", day: "numeric", month: "short", year: "numeric" })} formatter={(v) => [amt(v, disp, { signed: true }), "Cumulative net"]} />
-                    <Area type="monotone" dataKey="pnl" stroke={running >= 0 ? C.green : C.red} strokeWidth={2} fill="url(#eqFill)" dot={false} activeDot={{ r: 4, strokeWidth: 0 }} />
+                    <Area type="monotone" dataKey="pnl" stroke={running >= 0 ? C.green : C.red} strokeWidth={2} fill="url(#eqFill)" dot={false} activeDot={{ r: 4, strokeWidth: 0 }} isAnimationActive={equityChart.length < 200} />
                   </AreaChart>
                 </ResponsiveContainer>
               </div>
             ) : <p className="nsf-hint">The curve appears after your second closed trade.</p>}
+            {drawdown.amount > 0 && (() => {
+              const base = capBase > 0 ? capBase + drawdown.peak : 0; // equity at the high, when capital is set
+              const span = `${drawdown.peakDate ? fmtDay(drawdown.peakDate, { day: "numeric", month: "short", year: "2-digit" }) : "the start"} → ${fmtDay(drawdown.troughDate, { day: "numeric", month: "short", year: "2-digit" })}`;
+              return (
+                <div className="dd-line" data-stat="Max drawdown">
+                  <span>Max drawdown <b className="tnum" style={{ color: C.red }}>{money(-drawdown.amount)}</b>{base > 0 && disp.mode !== "hidden" ? <span className="tnum faint"> ({(drawdown.amount / base * 100).toFixed(1)}% from the high)</span> : null}</span>
+                  <span className="faint">{span} · {drawdown.recovered ? "recovered" : drawdown.current > 0 ? <>now <span className="tnum">{money(drawdown.current)}</span> below the high</> : "at a new high"}</span>
+                </div>
+              );
+            })()}
           </Card>
 
           <Card title="Calendar" sub={monthDays.length ? <>{monthDays.length} trading day{monthDays.length !== 1 ? "s" : ""} · <span className="tnum" style={{ color: tone(monthTotal) }}>{money(monthTotal, { signed: true })}</span></> : "No closed trades this month"}

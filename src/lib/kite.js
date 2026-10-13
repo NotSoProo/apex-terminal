@@ -1,4 +1,4 @@
-import { pad2 } from "./dates.js";
+import { cmp, pad2 } from "./dates.js";
 import { reflagAll } from "./flags.js";
 
 // The thing you actually traded, without the contract: DIXON26OCTFUT → DIXON, NIFTY26OCT25000CE → NIFTY,
@@ -159,7 +159,7 @@ export const buildKitePositions = (fills) => {
 
   const positions = [];
   Object.entries(legsBySym).forEach(([sym, legs]) => {
-    legs.sort((a, b) => (a.ts || a.date).localeCompare(b.ts || b.date));
+    legs.sort((a, b) => cmp(a.ts || a.date, b.ts || b.date));
     const lot = 1; // Kite tradebook quantities are already in units (shares, kg, barrels) — never multiply by lot size
     let pos = null;
     const expiryOf = () => [...legs].map(l => l.expiry).find(Boolean) || expiryFromSymbol(sym);

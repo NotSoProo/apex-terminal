@@ -1,11 +1,20 @@
 export const pad2 = (n) => String(n).padStart(2, "0");
+// Sorting ISO dates and HH:MM times: plain character order is exactly time order, and many times faster than
+// localeCompare (which goes through the full Unicode collation rules).
+export const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 export const ymd = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 // Trading days are Indian days. "Today" is the date in India (IST, UTC+5:30) whatever timezone the device is in,
 // so a trip abroad never shifts your trades, weeks or the weekly ceiling.
 const IST_MS = 5.5 * 3600e3;
 const istClock = (ms = Date.now()) => new Date(ms + IST_MS); // read with getUTC* to get Indian date parts
 export const istYmd = (ms = Date.now()) => istClock(ms).toISOString().slice(0, 10);
-export const today = () => istYmd();
+// Asked for thousands of times per render with a big history; the answer only changes once a day
+let todayCache = { at: -Infinity, v: "" };
+export const today = () => {
+  const now = Date.now();
+  if (now - todayCache.at > 1000 || now < todayCache.at) todayCache = { at: now, v: istYmd(now) };
+  return todayCache.v;
+};
 export const istWeekday = () => istClock().getUTCDay();   // 0 = Sunday
 export const istDayOfMonth = () => istClock().getUTCDate();
 const parseDay = (s) => new Date(s + "T00:00:00");
@@ -13,7 +22,24 @@ export const addDays = (s, k) => { const d = parseDay(s); d.setDate(d.getDate() 
 export const weekStart = (s = today()) => { const d = parseDay(s); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return ymd(d); }; // Monday
 export const monthStart = () => today().slice(0, 7) + "-01";
 export const shiftMonth = (ym, k) => { const [y, m] = ym.split("-").map(Number); const d = new Date(y, m - 1 + k, 1); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}`; };
-export const fmtDay = (s, opts = { day: "numeric", month: "short" }) => s ? parseDay(s).toLocaleDateString("en-GB", opts) : "—";
+// Building a date formatter is slow (charts format hundreds of labels to measure them), so formatters and the
+// labels they produce are kept and reused.
+const formatters = new Map(), labels = new Map();
+export const fmtDay = (s, opts = DAY_MONTH) => {
+  if (!s) return "—";
+  const key = JSON.stringify(opts);
+  const k = key + s;
+  let v = labels.get(k);
+  if (v === undefined) {
+    let f = formatters.get(key);
+    if (!f) formatters.set(key, f = new Intl.DateTimeFormat("en-GB", opts));
+    v = f.format(parseDay(s));
+    if (labels.size > 20000) labels.clear();
+    labels.set(k, v);
+  }
+  return v;
+};
+const DAY_MONTH = { day: "numeric", month: "short" };
 export const fmtToday = () => istClock().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 export const daysBetween = (a, b) => Math.round((parseDay(b) - parseDay(a)) / 864e5);
 export const fmtClock = (ms) => ms ? new Date(ms).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" }) : "";

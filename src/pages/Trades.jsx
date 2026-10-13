@@ -1,10 +1,11 @@
-import { useState, useId } from "react";
+import { memo, useCallback, useState, useId } from "react";
 import { MOODS, REVIEW_FIELDS, JOURNAL_QUESTIONS, MISTAKE_TAGS, SETUP_TAGS } from "../lib/constants.js";
-import { today, fmtDay, daysBetween } from "../lib/dates.js";
+import { cmp, today, fmtDay, daysBetween } from "../lib/dates.js";
 import { USD_INR, px, fmt, amt } from "../lib/money.js";
 import { isUsd, platformOf, curOf, chargesInr, grossInr, netInr, riskPctOf, rMultipleOf, nameOf, closedDate, isClosed, scalingFlagsOf, activeFlagsOf, flagLabel } from "../lib/trades.js";
 
 import { Icon, Btn, Chip, Badge, Card, Stat, Alert, Empty, Input, Select, Textarea, Group } from "../ui/kit.jsx";
+import { useDraft } from "../ui/hooks.js";
 import { C, GRADE_COLORS, cx, tone } from "../ui/theme.js";
 
 const PAGE_SIZE = 60;
@@ -21,8 +22,12 @@ export function Journal({ preset, trades, account, setTrades, reflag, settings, 
   const [expanded, setExpanded] = useState(null);
   const [limit, setLimit] = useState(PAGE_SIZE);
 
-  const update = (id, fields) => setTrades(trades.map(t => t.id === id ? { ...t, ...fields } : t));
-  const updateAndReflag = (id, fields) => reflag(trades.map(t => t.id === id ? { ...t, ...fields } : t));
+  // Edits apply to the latest list (not the one this screen last drew), and these functions never change, so a
+  // trade row redraws only when that trade does.
+  const update = useCallback((id, fields) => setTrades(prev => prev.map(t => t.id === id ? { ...t, ...fields } : t)), [setTrades]);
+  const updateAndReflag = useCallback((id, fields) => reflag(prev => prev.map(t => t.id === id ? { ...t, ...fields } : t)), [reflag]);
+  const toggle = useCallback((id) => setExpanded(e => e === id ? null : id), []);
+  const remove = useCallback((t) => { setExpanded(null); onDelete(t); }, [onDelete]);
 
   const inAccount = (t) => account === "All" || platformOf(t) === account;
   const closedTrades = trades.filter(t => isClosed(t) && inAccount(t));
@@ -42,7 +47,7 @@ export function Journal({ preset, trades, account, setTrades, reflag, settings, 
     if (noStopOnly && +t.stopLoss > 0) return false;
     if (since && closedDate(t) < since) return false;
     return true;
-  }).sort((a, b) => closedDate(b).localeCompare(closedDate(a)) || (b.entryTime || "").localeCompare(a.entryTime || ""));
+  }).sort((a, b) => cmp(closedDate(b), closedDate(a)) || cmp(b.entryTime || "", a.entryTime || ""));
 
   const needsReviewCount = closedTrades.filter(t => !t.grade).length;
   const overRiskCount = closedTrades.filter(t => overDefault(t) && t.grade !== "A").length;
@@ -113,8 +118,8 @@ export function Journal({ preset, trades, account, setTrades, reflag, settings, 
                 <span className="tnum" style={{ color: tone(dayNet[g.date]), fontWeight: 600 }}>{amt(dayNet[g.date], disp, { signed: true })}</span>
               </h2>
               {g.items.map(t => (
-                <TradeRow key={t.id} t={t} open={expanded === t.id} onToggle={() => setExpanded(expanded === t.id ? null : t.id)}
-                  update={update} updateAndReflag={updateAndReflag} reflagNow={() => reflag(trades)} settings={settings} disp={disp} onDelete={() => { setExpanded(null); onDelete(t); }} />
+                <TradeRow key={t.id} t={t} open={expanded === t.id} onToggle={toggle}
+                  update={update} updateAndReflag={updateAndReflag} settings={settings} disp={disp} onDelete={remove} />
               ))}
             </div>
           ))}
@@ -125,7 +130,7 @@ export function Journal({ preset, trades, account, setTrades, reflag, settings, 
   );
 }
 
-function TradeRow({ t, open, onToggle, update, updateAndReflag, reflagNow, settings, disp, onDelete }) {
+const TradeRow = memo(function TradeRow({ t, open, onToggle, update, updateAndReflag, settings, disp, onDelete }) {
   const bodyId = useId();
   const net = netInr(t);
   const flags = activeFlagsOf(t);
@@ -138,11 +143,13 @@ function TradeRow({ t, open, onToggle, update, updateAndReflag, reflagNow, setti
   const held = t.exitDate && t.date ? daysBetween(t.date, t.exitDate) : null;
   const name = nameOf(t);
   const isLong = (t.direction || "Long") === "Long";
+  const stopDraft = useDraft(t.stopLoss, v => updateAndReflag(t.id, { stopLoss: v }));
+  const targetDraft = useDraft(t.target, v => updateAndReflag(t.id, { target: v }));
 
   return (
     <article className={cx("trade", open && "open")} data-trade-row aria-label={`${name}, ${t.direction}, ${amt(net, disp, { signed: true })}`}>
       <div className="trade-head">
-        <button type="button" className="trade-toggle" aria-expanded={open} aria-controls={bodyId} onClick={onToggle}>
+        <button type="button" className="trade-toggle" aria-expanded={open} aria-controls={bodyId} onClick={() => onToggle(t.id)}>
           <div style={{ flex: 1, minWidth: 0 }}>
             <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
               <span className="row-title" style={{ marginRight: 2 }}>{name}</span>
@@ -202,14 +209,14 @@ function TradeRow({ t, open, onToggle, update, updateAndReflag, reflagNow, setti
           {(() => {
             const entry = +t.entry || 0;
             const presets = settings.stopPresets?.length ? settings.stopPresets : [0.25, 0.5, 1];
-            const curPct = entry && +t.stopLoss > 0 ? Math.abs(entry - +t.stopLoss) / entry * 100 : null;
+            const curPct = entry && +stopDraft.value > 0 ? Math.abs(entry - +stopDraft.value) / entry * 100 : null;
             const stopFor = (p) => Math.round((isLong ? entry * (1 - p / 100) : entry * (1 + p / 100)) * 100) / 100;
             return (
               <div className="stack" style={{ gap: 12 }}>
                 <div className="g2-fixed" style={{ gap: 12 }}>
-                  <Input label="Stop loss" type="number" value={t.stopLoss} placeholder="Your stop" onChange={e => update(t.id, { stopLoss: e.target.value })} onBlur={reflagNow}
+                  <Input label="Stop loss" type="number" {...stopDraft} placeholder="Your stop"
                     hint={curPct != null ? `${curPct.toFixed(2)}% from entry${riskPct != null ? ` · ${riskPct.toFixed(2)}% of capital` : ""}` : "Unlocks R and risk %"} />
-                  <Input label="Planned target" type="number" value={t.target} placeholder="Your target" onChange={e => update(t.id, { target: e.target.value })} onBlur={reflagNow}
+                  <Input label="Planned target" type="number" {...targetDraft} placeholder="Your target"
                     hint={r != null ? `Got ${r >= 0 ? "+" : "−"}${Math.abs(r).toFixed(2)}R` : "Used to spot early exits"} />
                 </div>
                 {entry > 0 && (
@@ -275,17 +282,22 @@ function TradeRow({ t, open, onToggle, update, updateAndReflag, reflagNow, setti
 
           <h3 className="sub-head">Notes</h3>
           <div className="stack" style={{ gap: 12 }}>
-            {JOURNAL_QUESTIONS.map(jq => <Textarea key={jq.key} label={jq.label} value={t[jq.key]} onChange={e => update(t.id, { [jq.key]: e.target.value })} rows={2} placeholder={jq.placeholder} />)}
+            {JOURNAL_QUESTIONS.map(jq => <DraftTextarea key={jq.key} label={jq.label} value={t[jq.key]} onCommit={v => update(t.id, { [jq.key]: v })} rows={2} placeholder={jq.placeholder} />)}
           </div>
 
           <div className="between" style={{ marginTop: 20, paddingTop: 16, borderTop: `1px solid ${C.border}` }}>
             <span className="nsf-hint">{t.source === "kite_import" ? "Imported from Kite. Deleting keeps it out of future imports." : "Added manually."}</span>
-            <Btn size="sm" variant="danger" icon="trash" onClick={onDelete}>Delete</Btn>
+            <Btn size="sm" variant="danger" icon="trash" onClick={() => onDelete(t)}>Delete</Btn>
           </div>
         </div>
       )}
     </article>
   );
+});
+
+function DraftTextarea({ value, onCommit, ...rest }) {
+  const d = useDraft(value, onCommit);
+  return <Textarea {...rest} {...d} />;
 }
 
 const Rule = ({ ok, label }) => <div className="row" style={{ gap: 8, fontSize: 13, color: ok ? C.green : C.red }}><Icon name={ok ? "check" : "x"} size={15} /><span>{label}</span></div>;

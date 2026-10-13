@@ -521,3 +521,7 @@ kbd { font-family: var(--font-mono); font-size: 11px; padding: 1px 6px; border-r
 .crash-actions { display: flex; gap: 10px; flex-wrap: wrap; margin: 20px 0; }
 .crash details { color: var(--text-3); font-size: 13px; }
 .crash pre { white-space: pre-wrap; font-size: 12px; max-height: 240px; overflow: auto; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 10px; }
+
+/* Max drawdown under the equity curve */
+.dd-line { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); font-size: 13px; color: var(--text-2); }
+.dd-line b { font-weight: 650; }
