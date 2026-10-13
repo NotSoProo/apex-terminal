@@ -20,7 +20,7 @@ with sync_playwright() as p:
     pg.goto(BASE)
     pg.evaluate(f"localStorage.setItem('nsf_trades', JSON.stringify([{json.dumps(trade)}]));" + fast_sync_js())
     pg.reload()
-    pg.wait_for_function("navigator.serviceWorker && navigator.serviceWorker.controller !== null", timeout=15000)
+    pg.wait_for_function("() => !!navigator.serviceWorker && navigator.serviceWorker.controller !== null", timeout=15000)
     check(True, "service worker installed and controlling the page")
     fonts = pg.evaluate("""async () => { const f = await document.fonts.load('16px "Geist Variable"'); return f.map(x => x.status); }""")
     check(fonts and all(s == "loaded" for s in fonts), f"Geist loads from this site {fonts}")
