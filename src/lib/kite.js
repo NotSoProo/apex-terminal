@@ -1,6 +1,17 @@
 import { pad2 } from "./dates.js";
 import { reflagAll } from "./flags.js";
 
+// The thing you actually traded, without the contract: DIXON26OCTFUT → DIXON, NIFTY26OCT25000CE → NIFTY,
+// NIFTY2660923900CE (weekly: YY + M + DD + strike) → NIFTY, SILVERM26JUNFUT → SILVERM. Anything else stays as is.
+export const underlyingOf = (sym) => {
+  const s = String(sym || "").trim();
+  const monthly = /^(.+?)\d{2}(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)(?:FUT|\d+(?:\.\d+)?(?:CE|PE))$/i.exec(s);
+  if (monthly) return monthly[1].toUpperCase();
+  const weekly = /^([A-Z]+)\d{2}[1-9OND]\d{2}\d+(?:\.\d+)?(?:CE|PE)$/i.exec(s);
+  if (weekly) return weekly[1].toUpperCase();
+  return s;
+};
+
 export const ENGINE_VERSION = 3; // bump when the Kite position builder changes, to rebuild stored positions once
 
 export const rebuildKite = (trades, fills, ignored, settings) => {
@@ -13,7 +24,7 @@ export const rebuildKite = (trades, fills, ignored, settings) => {
 // Both now become NFO/BFO, so a fill that arrives both ways (daily sync, then a CSV upload) is counted once.
 // Older data is renamed in place (and any fill already counted twice is dropped) whenever it's loaded.
 const KITE_FO_EXCH = { NSE: "NFO", BSE: "BFO" };
-const kiteExchange = (exchange, segment, sym) => {
+export const kiteExchange = (exchange, segment, sym) => {
   const e = String(exchange || "").toUpperCase();
   if (!KITE_FO_EXCH[e]) return e;
   const fo = segment ? /^(FO|NFO|BFO)$/i.test(segment) : /(FUT|\d(CE|PE))$/i.test(sym || "");
@@ -57,30 +68,81 @@ const expiryFromSymbol = (sym) => {
   return `${y}-${pad2(mo)}-${pad2(new Date(y, mo, 0).getDate())}`;
 };
 
-// One CSV row = one fill. Rows without a trade id get a content-based key so re-uploads still dedupe.
-export const parseKiteCsvFills = (csvText) => {
-  const lines = csvText.replace(/\r/g, '').trim().split('\n');
-  const headers = lines[0].split(',').map(h => h.trim().replace(/"/g, '').toLowerCase().replace(/ /g, '_'));
-  const out = [];
-  lines.slice(1).forEach((line, idx) => {
-    if (!line.trim()) return;
-    const vals = line.split(',').map(v => v.trim().replace(/"/g, ''));
-    const r = Object.fromEntries(headers.map((h, i) => [h, vals[i] || '']));
-    const sym = r.symbol || r.tradingsymbol || r.trading_symbol || '';
-    const qty = Math.abs(+r.quantity || 0), price = +r.price || 0;
-    if (!sym || !qty || !price) return;
-    const tt = (r.trade_type || r.transaction_type || '').toUpperCase();
-    const side = (tt === 'B' || tt === 'BUY') ? 'buy' : 'sell';
-    const dt = r.order_execution_time || r.trade_date || '';
-    const date = (r.trade_date || dt).slice(0, 10);
-    const time = dt.length > 10 ? dt.slice(11, 16) : '00:00';
-    const tid = r.trade_id || `${sym}|${r.order_id}|${dt}|${side}|${qty}|${price}|${idx}`;
-    const expiry = /^\d{4}-\d{2}-\d{2}/.test(r.expiry_date || '') ? r.expiry_date.slice(0, 10) : '';
-    const exchange = kiteExchange(r.exchange, r.segment, sym);
-    out.push({ key: fillKey('kite', exchange, tid), source: 'kite', sym, side, qty, price, date, time, ts: dt || date, orderId: r.order_id || tid, exchange, segment: r.segment || '', expiry });
-  });
+// ── Tradebook CSV ──
+// Quoted fields ("1,234.50"), Windows line endings and a byte-order mark are all handled.
+const splitCsvLine = (line) => {
+  const out = []; let cur = "", quoted = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (quoted) {
+      if (ch === '"') { if (line[i + 1] === '"') { cur += '"'; i++; } else quoted = false; }
+      else cur += ch;
+    } else if (ch === '"') quoted = true;
+    else if (ch === ",") { out.push(cur.trim()); cur = ""; }
+    else cur += ch;
+  }
+  out.push(cur.trim());
   return out;
 };
+// Dates as Kite writes them (2026-05-27, 2026-05-27T09:40:07) or as Excel re-saves them (27-05-2026, 27/05/2026 09:40).
+// Day-first is assumed for d/m/y (India); a month above 12 means the file is month-first and is read that way.
+const validYmd = (y, m, d) => {
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return y >= 2000 && y <= 2100 && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+};
+export const parseDateTime = (raw) => {
+  const v = String(raw || "").trim();
+  const time = (h, mi, se) => h != null ? `${pad2(+h)}:${mi}:${se || "00"}` : "";
+  let m = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[T ]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/.exec(v);
+  if (m && validYmd(+m[1], +m[2], +m[3])) return { date: `${m[1]}-${pad2(+m[2])}-${pad2(+m[3])}`, time: time(m[4], m[5], m[6]) };
+  m = /^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})(?:[T ]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/.exec(v);
+  if (m) {
+    let d = +m[1], mo = +m[2];
+    if (mo > 12 && d <= 12) [d, mo] = [mo, d];
+    if (validYmd(+m[3], mo, d)) return { date: `${m[3]}-${pad2(mo)}-${pad2(d)}`, time: time(m[4], m[5], m[6]) };
+  }
+  return null;
+};
+const SIDES = { B: "buy", BUY: "buy", S: "sell", SELL: "sell" };
+
+// One CSV row = one fill. Rows without a trade id get a content-based key so re-uploads still dedupe.
+// Returns { fills, skipped: [{ row, reason }], missing: [required columns not found] }.
+export const parseKiteCsv = (csvText) => {
+  const lines = String(csvText || "").replace(/^\uFEFF/, "").replace(/\r/g, "").split("\n").filter(l => l.trim());
+  if (!lines.length) return { fills: [], skipped: [], missing: ["header"] };
+  const headers = splitCsvLine(lines[0]).map(h => h.replace(/"/g, "").toLowerCase().replace(/[\s-]+/g, "_"));
+  const has = (...names) => names.some(n => headers.includes(n));
+  const missing = [
+    !has("symbol", "tradingsymbol", "trading_symbol") && "symbol",
+    !has("trade_type", "transaction_type") && "trade_type",
+    !has("quantity") && "quantity",
+    !has("price") && "price",
+    !has("trade_date", "order_execution_time") && "trade_date",
+  ].filter(Boolean);
+  if (missing.length) return { fills: [], skipped: [], missing };
+  const fills = [], skipped = [];
+  lines.slice(1).forEach((line, idx) => {
+    const vals = splitCsvLine(line);
+    const r = Object.fromEntries(headers.map((h, i) => [h, vals[i] ?? ""]));
+    const row = idx + 2; // spreadsheet row number, counting the header
+    const sym = (r.symbol || r.tradingsymbol || r.trading_symbol || "").trim();
+    const qty = Math.abs(+String(r.quantity).replace(/,/g, "") || 0), price = +String(r.price).replace(/,/g, "") || 0;
+    const side = SIDES[String(r.trade_type || r.transaction_type || "").trim().toUpperCase()];
+    const exec = parseDateTime(r.order_execution_time);
+    const day = parseDateTime(r.trade_date) || exec;
+    const reason = !sym ? "no symbol" : !side ? "no buy/sell" : !(qty > 0) ? "no quantity" : !(price > 0) ? "no price" : !day ? `unreadable date "${r.trade_date || r.order_execution_time}"` : null;
+    if (reason) { skipped.push({ row, reason }); return; }
+    const date = day.date;
+    const time = exec && exec.date === date && exec.time ? exec.time.slice(0, 5) : "00:00";
+    const ts = exec && exec.time ? `${exec.date}T${exec.time}` : date;
+    const tid = r.trade_id || `${sym}|${r.order_id}|${ts}|${side}|${qty}|${price}|${idx}`;
+    const exp = parseDateTime(r.expiry_date);
+    const exchange = kiteExchange(r.exchange, r.segment, sym);
+    fills.push({ key: fillKey("kite", exchange, tid), source: "kite", sym, side, qty, price, date, time, ts, orderId: r.order_id || tid, exchange, segment: r.segment || "", expiry: exp ? exp.date : "" });
+  });
+  return { fills, skipped, missing: [] };
+};
+export const parseKiteCsvFills = (csvText) => parseKiteCsv(csvText).fills;
 
 // Rebuild positions from fills: collapse each order into one leg, then walk legs FIFO per symbol.
 export const buildKitePositions = (fills) => {

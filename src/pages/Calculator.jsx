@@ -337,7 +337,7 @@ export function Calculator({ settings, trades, disp, isMobile, recommendedRisk, 
       {calcMode === "size" && (
         <div className="calc-grid">
           <div className="stack" style={{ gap: 16 }}>
-            {recommendedRisk < 1 && <Alert><b>Drawdown mode.</b> This month is down — recommended risk is {recommendedRisk}% per trade until you recover.</Alert>}
+            {recommendedRisk < (+settings.defaultRiskPct > 0 ? +settings.defaultRiskPct : 1) && <Alert><b>Drawdown mode.</b> This month is down — recommended risk is {+recommendedRisk.toFixed(2)}% per trade until you recover.</Alert>}
             <Card title="Setup">
               <div className="stack" style={{ gap: 16 }}>
                 <Group label="Account">

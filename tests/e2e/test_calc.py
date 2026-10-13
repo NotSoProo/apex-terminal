@@ -58,10 +58,11 @@ def charges(t):
         rb, rs = fo_rates(bd), fo_rates(sd)
         br = 20 * len(orders); stt = sell * rs["os"]; exch = buy * rb["oe"] + sell * rs["oe"]; stamp = 0.00003
     elif seg == "COM": br = sum(min(v * 0.0003, 20) for v in orders); stt = sell * 0.0001; exch = turn * 0.000021; stamp = 0.00002
-    elif seg == "EQ_DELIVERY": br = 0; stt = turn * 0.001; exch = turn * 0.0000297; stamp = 0.00015
-    else: br = sum(min(v * 0.0003, 20) for v in orders); stt = sell * 0.00025; exch = turn * 0.0000297; stamp = 0.00003
+    elif seg == "EQ_DELIVERY": br = 0; stt = turn * 0.001; exch = turn * 0.0000307; stamp = 0.00015
+    else: br = sum(min(v * 0.0003, 20) for v in orders); stt = sell * 0.00025; exch = turn * 0.0000307; stamp = 0.00003
     sebi = turn * 0.000001
-    return br + stt + exch + sebi + (br + exch + sebi) * 0.18 + buy * stamp
+    dp = 15.34 if seg == "EQ_DELIVERY" and sell > 0 else 0
+    return br + stt + exch + sebi + (br + exch + sebi) * 0.18 + buy * stamp + dp
 fx = lambda t: 100 if t["platform"] in ("FundingPips", "FundedNext") else 1
 net = lambda t: float(t["pnl"]) * fx(t) - charges(t)
 gross = lambda t: float(t["pnl"]) * fx(t)

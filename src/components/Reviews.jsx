@@ -1,5 +1,5 @@
 import { useState, useId } from "react";
-import { today, addDays, weekStart, shiftMonth, fmtDay } from "../lib/dates.js";
+import { today, addDays, weekStart, shiftMonth, fmtDay, istDayOfMonth, istWeekday } from "../lib/dates.js";
 import { amt, pct } from "../lib/money.js";
 import { netInr, personalCapital, riskPctOf, rMultipleOf, nameOf, closedDate, isClosed, activeFlagsOf, flagLabel } from "../lib/trades.js";
 
@@ -44,7 +44,7 @@ const reviewFooter = (formId, onClose, label) => <>
 export function MonthlyReviewModal({ trades, settings, disp, reviews, onSave, onClose }) {
   const formId = useId();
   const thisMonth = today().slice(0, 7);
-  const [month, setMonth] = useState(new Date().getDate() <= 10 ? shiftMonth(thisMonth, -1) : thisMonth);
+  const [month, setMonth] = useState(istDayOfMonth() <= 10 ? shiftMonth(thisMonth, -1) : thisMonth);
   const monthName = (m) => new Date(+m.slice(0, 4), +m.slice(5) - 1, 1).toLocaleDateString("en-GB", { month: "long", year: "numeric" });
   const closed = trades.filter(t => isClosed(t) && closedDate(t).startsWith(month));
   const st = periodStats(closed, settings);
@@ -71,7 +71,7 @@ export function MonthlyReviewModal({ trades, settings, disp, reviews, onSave, on
 export function WeeklyReviewModal({ trades, settings, disp, reviews, onSave, onClose, onOpenTrades }) {
   const formId = useId();
   const thisWeek = weekStart();
-  const [ws, setWs] = useState(new Date().getDay() === 1 ? addDays(thisWeek, -7) : thisWeek);
+  const [ws, setWs] = useState(istWeekday() === 1 ? addDays(thisWeek, -7) : thisWeek);
   const we = addDays(ws, 6);
   const key = "week_" + ws;
   const closed = trades.filter(t => isClosed(t) && closedDate(t) >= ws && closedDate(t) <= we);

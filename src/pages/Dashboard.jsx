@@ -1,12 +1,13 @@
 import { useState, useEffect, useRef } from "react";
 import { AreaChart, Area, ResponsiveContainer, XAxis, YAxis, Tooltip, CartesianGrid, ReferenceLine } from "recharts";
 import { AccountBar } from "../components/AccountBar.jsx";
-import { calcCharges, CHARGE_PARTS } from "../lib/charges.js";
+import { calcCharges, CHARGE_PARTS, segOf } from "../lib/charges.js";
 import { CONTRACT_MULTIPLIERS, PROP_PLATFORMS } from "../lib/constants.js";
-import { pad2, ymd, today, addDays, weekStart, monthStart, shiftMonth, fmtDay, fmtClock } from "../lib/dates.js";
+import { pad2, today, addDays, weekStart, monthStart, shiftMonth, fmtDay, fmtClock, istDayOfMonth, istYmd } from "../lib/dates.js";
 import { fmtAbs, px, amt, axisAmt, pct } from "../lib/money.js";
 import { PERIODS, fyRange, periodRange, periodName } from "../lib/periods.js";
 import { isUsd, platformOf, fxOf, chargesInr, grossInr, netInr, personalCapital, capitalFor, rMultipleOf, nameOf, closedDate, isClosed, activeFlagsOf, flagLabel } from "../lib/trades.js";
+import { underlyingOf } from "../lib/kite.js";
 
 import { usePersisted } from "../ui/hooks.js";
 import { Icon, Btn, IconBtn, Chip, Segmented, Badge, Card, Stat, Meter, Empty, Input } from "../ui/kit.jsx";
@@ -102,11 +103,10 @@ const needsYouItems = ({ trades, kiteLive, reviews }) => {
   if (ungraded) items.push({ kind: "grade", since, text: `Grade ${ungraded} recent trade${ungraded !== 1 ? "s" : ""}`, action: "Review" });
   const noStop = recent.filter(t => !(+t.stopLoss > 0)).length;
   if (noStop) items.push({ kind: "stops", since, text: `${noStop} recent trade${noStop !== 1 ? "s have" : " has"} no stop`, action: "Add" });
-  const d = new Date();
   const lastWeek = addDays(weekStart(), -7);
   if (reviews && !reviews["week_" + lastWeek] && !reviews["week_" + weekStart()] && closed.some(t => closedDate(t) >= lastWeek && closedDate(t) < weekStart())) items.push({ kind: "weekly", text: "Last week's review", action: "Start" });
   const lastMonth = shiftMonth(today().slice(0, 7), -1);
-  if (reviews && d.getDate() <= 10 && !reviews[lastMonth] && closed.some(t => closedDate(t).startsWith(lastMonth))) items.push({ kind: "monthly", text: `${new Date(d.getFullYear(), d.getMonth() - 1, 1).toLocaleDateString("en-GB", { month: "long" })} review`, action: "Start" });
+  if (reviews && istDayOfMonth() <= 10 && !reviews[lastMonth] && closed.some(t => closedDate(t).startsWith(lastMonth))) items.push({ kind: "monthly", text: `${new Date(+lastMonth.slice(0, 4), +lastMonth.slice(5) - 1, 1).toLocaleDateString("en-GB", { month: "long" })} review`, action: "Start" });
   return items;
 };
 function NeedsYou({ items, onAction }) {
@@ -128,7 +128,8 @@ function NeedsYou({ items, onAction }) {
 }
 
 // An "open" Kite position that can't really be open: its contract has expired, or today's Kite sync doesn't have it.
-const kiteSyncedToday = (kiteLive) => !!kiteLive?.syncedAt && ymd(new Date(kiteLive.syncedAt)) === today();
+const SEGMENT_NAMES = { OPT: "Options", COM: "MCX commodities", EQ_FUT: "Index / stock futures", EQ_DELIVERY: "Equity · delivery", EQ_INTRADAY: "Equity · intraday", CDS: "Currency" };
+const kiteSyncedToday = (kiteLive) => !!kiteLive?.syncedAt && istYmd(kiteLive.syncedAt) === today();
 const staleOf = (t, kiteLive) => {
   if (t.status !== "Open" || t.source !== "kite_import") return null;
   if (t.expiry && t.expiry < today()) return { kind: "expired", label: `Expired ${fmtDay(t.expiry)}`, date: t.expiry };
@@ -318,9 +319,9 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
 
   // ── Breakdown ──
   const keyFns = {
-    instrument: t => nameOf(t),
+    instrument: t => underlyingOf(nameOf(t)), // DIXON across every month's contract, not one row per contract
     setup: t => t.setupTag || "No setup",
-    segment: t => t.isOption ? "Options" : isUsd(t) ? "Prop (USD)" : (t.segment === "COM" || (t.market || "").startsWith("MCX")) ? "MCX commodities" : t.segment === "EQ_DELIVERY" || t.market === "Stocks" ? "Equity" : "Index / stock futures",
+    segment: t => isUsd(t) ? "Prop (USD)" : SEGMENT_NAMES[segOf(t)] || "Other",
     account: t => platformOf(t),
   };
   const bd = {};
@@ -664,7 +665,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
                 <Stat size="sm" label="Net" value={money(totalNet, { signed: true })} color={tone(totalNet)} />
               </div>
               <dl className="charge-list">
-                {CHARGE_PARTS.map(([k, label]) => (
+                {CHARGE_PARTS.filter(([k]) => k !== "dp" || chargeParts.dp > 0).map(([k, label]) => (
                   <div key={k} className="between"><dt>{label}</dt><dd className="tnum">{money(chargeParts[k])}</dd></div>
                 ))}
               </dl>

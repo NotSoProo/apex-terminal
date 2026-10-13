@@ -1,7 +1,15 @@
 
-import { netInr } from "./trades.js";
+import { netInr, closedDate } from "./trades.js";
 
-const detectBehaviourFlags = (newTrades, existingTrades, settings = {}) => {
+// When a trade's loss was actually booked: its last exit order's time (Kite fills carry it). Unknown → null,
+// and rules that depend on ordering then stay quiet rather than guess.
+const exitTimeOf = (t) => {
+  const x = t.exitLegs || [];
+  const tm = x.length ? x[x.length - 1].time : t.exitTime;
+  return tm && tm !== "00:00" ? tm : null;
+};
+
+export const detectBehaviourFlags = (newTrades, existingTrades, settings = {}) => {
   // Run on all trades combined (new + existing) to detect cross-trade patterns.
   // Rules are TIGHTENED to minimise false positives — when data is ambiguous, we do NOT flag.
   const all = [...existingTrades.filter(t => t.status === "Closed"), ...newTrades]
@@ -21,36 +29,24 @@ const detectBehaviourFlags = (newTrades, existingTrades, settings = {}) => {
     const flags = [];
     const tradeDate = trade.date;
     const tradeTime = trade.entryTime || "00:00";
-    const tradesOnDay = all.filter(t => t.date === tradeDate && t.id !== trade.id);
     const net = getNet(trade);
     const hasTimes = tradeTime !== "00:00";
+    // Losses booked earlier today, before this entry: [{ t, mins }] with minutes between booking and this entry
+    const bookedLossesBefore = hasTimes ? all.filter(t => t.id !== trade.id && closedDate(t) === tradeDate && getNet(t) < 0)
+      .map(t => ({ t, xt: exitTimeOf(t) })).filter(({ xt }) => xt && xt <= tradeTime)
+      .map(({ t, xt }) => ({ t, mins: minsBetween(xt, tradeTime) })) : [];
 
-    // 1. REVENGE TRADE — tightened: needs a real prior LOSS, entry within 30 min, and we have timestamps.
-    //    Without timestamps we cannot tell ordering reliably -> do NOT flag.
-    if (hasTimes) {
-      const priorLosses = tradesOnDay.filter(t => {
-        const tt = t.entryTime || "00:00";
-        return getNet(t) < 0 && tt !== "00:00" && tt < tradeTime;
-      });
-      const recentRevenge = priorLosses.some(t => {
-        const gap = minsBetween(t.entryTime, tradeTime);
-        return gap !== null && gap <= 30;
-      });
-      if (recentRevenge) flags.push("Revenge trade");
-    }
+    // 1. REVENGE TRADE — a new entry within 30 min of BOOKING a loss (not of entering a trade that later lost).
+    //    Needs real times on both sides; without them we do NOT flag.
+    if (bookedLossesBefore.some(x => x.mins !== null && x.mins <= 30)) flags.push("Revenge trade");
 
     // 2. OVERTRADING — strictly above the user's max trades/day (default 3).
     const dayCount = all.filter(t => t.date === tradeDate).length;
     if (dayCount > maxPerDay) flags.push(`Overtrading (${dayCount} trades)`);
 
-    // 3. ADDING TO LOSER — same symbol re-entered same day after a prior loss (needs ordering).
-    if (hasTimes) {
-      const prevLossSameSym = tradesOnDay.filter(t =>
-        (t.stockName||t.market) === (trade.stockName||trade.market) &&
-        getNet(t) < 0 && (t.entryTime||"00:00") !== "00:00" && (t.entryTime||"00:00") < tradeTime
-      );
-      if (prevLossSameSym.length > 0) flags.push("Added to loser");
-    }
+    // 3. ADDING TO LOSER — same symbol re-entered after a loss on it was booked earlier the same day.
+    const sym0 = trade.stockName || trade.market;
+    if (bookedLossesBefore.some(x => (x.t.stockName || x.t.market) === sym0)) flags.push("Added to loser");
 
     // 4. SL NOT FOLLOWED — ONLY when a real stop is recorded AND exit clearly breached it.
     //    Removed the inferred "exceeded planned risk / 1:3" variants (too many false positives on CSV imports).
@@ -89,10 +85,7 @@ const detectBehaviourFlags = (newTrades, existingTrades, settings = {}) => {
       const sameSymToday = all.filter(t => t.date === tradeDate && (t.stockName||t.market) === sym);
       const priorSameSym = sameSymToday.filter(t => (t.entryTime||"00:00") < tradeTime && (t.entryTime||"00:00") !== "00:00");
       const entryIndex = priorSameSym.length; // 0 = first, so >=2 means this is the 3rd+ entry
-      const recentLoss = priorSameSym.some(t => {
-        const gap = minsBetween(t.entryTime, tradeTime);
-        return getNet(t) < 0 && gap !== null && gap <= 60;
-      });
+      const recentLoss = bookedLossesBefore.some(x => (x.t.stockName || x.t.market) === sym && x.mins !== null && x.mins <= 60);
       if (entryIndex >= 2 && recentLoss) flags.push(`Tilt re-entry (${entryIndex+1}th today)`);
     }
 

@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { fmtDay, fmtClock } from "../lib/dates.js";
-import { parseKiteCsvFills, buildKitePositions } from "../lib/kite.js";
+import { parseKiteCsv, buildKitePositions } from "../lib/kite.js";
 import { px, fmt } from "../lib/money.js";
 import { Icon, Btn, Badge, Card, Stat, Alert } from "../ui/kit.jsx";
 import { C, cx, tone } from "../ui/theme.js";
@@ -27,16 +27,18 @@ export function Import({ kite, openSettings, trades, fills, ignored, onImportFil
     const reader = new FileReader();
     reader.onload = (ev) => {
       try {
-        const parsed = parseKiteCsvFills(String(ev.target.result || ""));
-        if (!parsed.length) { setPending(null); setStatus({ tone: "err", text: "No trades found in this file. Is it a Kite tradebook CSV?" }); return; }
+        const { fills: parsed, skipped, missing } = parseKiteCsv(String(ev.target.result || ""));
+        if (missing.length) { setPending(null); setStatus({ tone: "err", text: `This doesn't look like a Kite tradebook: no ${missing.join(", ")} column. Download it again from Console → Reports → Tradebook.` }); return; }
+        const skipNote = skipped.length ? ` ${skipped.length} row${skipped.length !== 1 ? "s" : ""} skipped as unreadable (row ${skipped.slice(0, 3).map(x => `${x.row}: ${x.reason}`).join("; row ")}${skipped.length > 3 ? "…" : ""}).` : "";
+        if (!parsed.length) { setPending(null); setStatus({ tone: "err", text: `No trades could be read from this file.${skipNote}` }); return; }
         const have = new Set(fills.map(f => f.key));
         const fresh = parsed.filter(f => !have.has(f.key));
         const freshKeys = new Set(fresh.map(f => f.key));
         const preview = buildKitePositions([...kiteFills, ...fresh].filter(f => !ignored.includes(f.key))).filter(p => p.fillKeys.some(k => freshKeys.has(k)));
         setPending(fresh.length ? { fills: parsed, newCount: fresh.length, preview, fileName: file.name } : null);
         setStatus(fresh.length
-          ? { tone: "warn", text: `Found ${fresh.length} new fill${fresh.length !== 1 ? "s" : ""}${parsed.length > fresh.length ? ` (${parsed.length - fresh.length} already in the app)` : ""}. Check the preview, then import.` }
-          : { tone: "ok", text: `All ${parsed.length} fills in this file are already in the app. Nothing new.` });
+          ? { tone: "warn", text: `Found ${fresh.length} new fill${fresh.length !== 1 ? "s" : ""}${parsed.length > fresh.length ? ` (${parsed.length - fresh.length} already in the app)` : ""}. Check the preview, then import.${skipNote}` }
+          : { tone: skipped.length ? "warn" : "ok", text: `All ${parsed.length} fills in this file are already in the app. Nothing new.${skipNote}` });
       } catch (err) { setStatus({ tone: "err", text: "Couldn't read this file: " + err.message }); }
     };
     reader.readAsText(file);

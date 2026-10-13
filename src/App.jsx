@@ -5,7 +5,7 @@ import { MonthlyReviewModal, WeeklyReviewModal } from "./components/Reviews.jsx"
 import { SettingsModal } from "./components/Settings.jsx";
 import { cloudCall, cloudError, deviceName, PUSH_DEBOUNCE_MS, PULL_MIN_GAP_MS, syncCore, SYNC_LABELS } from "./lib/cloud.js";
 import { PROP_PLATFORMS, DISPLAY_MODES, DISPLAY_NAMES, DEFAULT_SETTINGS } from "./lib/constants.js";
-import { today, weekStart, monthStart, shiftMonth, fmtClock } from "./lib/dates.js";
+import { today, weekStart, monthStart, shiftMonth, fmtClock, fmtToday, istDayOfMonth, istWeekday } from "./lib/dates.js";
 import { reflagAll } from "./lib/flags.js";
 import { ENGINE_VERSION, rebuildKite, normalizeKiteData } from "./lib/kite.js";
 import { fmt, amt, pct } from "./lib/money.js";
@@ -28,19 +28,19 @@ const PAGES = {
 
 const loadInitial = () => {
   const settings = { ...DEFAULT_SETTINGS, ...store.get("nsf_settings", {}) };
-  let fills = store.get("nsf_fills", []);
-  let ignored = store.get("nsf_ignored", []);
-  let trades = store.get("nsf_trades", []);
-  if (!Array.isArray(trades)) trades = [];
+  // Stored data is checked on the way in: one damaged record must never take the app down
+  const arr = (v) => Array.isArray(v) ? v : [];
+  let fills = arr(store.get("nsf_fills", [])).filter(f => f && typeof f === "object" && f.key);
+  let ignored = arr(store.get("nsf_ignored", [])).filter(k => typeof k === "string");
+  let trades = arr(store.get("nsf_trades", [])).filter(t => t && typeof t === "object" && t.id);
   if (store.get("nsf_engine", 1) < ENGINE_VERSION && fills.some(f => f.source === "kite")) trades = rebuildKite(trades, fills, ignored, settings);
   ({ trades, fills, ignored } = normalizeKiteData({ trades, fills, ignored }, settings));
   const reviews = store.get("nsf_reviews", {});
   // Gentle review nudges: 1st of the month → monthly; Sunday → weekly (each once)
   let modal = null;
-  const d = new Date();
   const lastMonth = shiftMonth(today().slice(0, 7), -1);
-  if (d.getDate() === 1 && !reviews[lastMonth] && settings.reviewShownDate !== today()) modal = "monthly";
-  else if (d.getDay() === 0 && !reviews["week_" + weekStart()] && store.get("nsf_weekly_snooze", "") !== today()) modal = "weekly";
+  if (istDayOfMonth() === 1 && !reviews[lastMonth] && settings.reviewShownDate !== today()) modal = "monthly";
+  else if (istWeekday() === 0 && !reviews["week_" + weekStart()] && store.get("nsf_weekly_snooze", "") !== today()) modal = "weekly";
   const h = store.get("nsf_hide", "numbers");
   const hideMode = h === true ? "hidden" : DISPLAY_MODES.some(([m]) => m === h) ? h : "numbers";
   return { settings, fills, ignored, trades, reviews, modal, hideMode };
@@ -360,7 +360,9 @@ export default function App() {
     const cap = personalCapital(settings);
     const monthPct = cap > 0 ? monthNet / cap * 100 : 0;
     const mLimit = settings.monthlyDDLimit || 10;
-    const recommendedRisk = monthPct <= -(mLimit * 0.7) ? 0.25 : monthPct <= -(mLimit * 0.4) ? 0.5 : 1;
+    // Drawdown mode scales YOUR default risk: half after 40% of the monthly limit is gone, a quarter after 70%
+    const baseRisk = +settings.defaultRiskPct > 0 ? +settings.defaultRiskPct : 1;
+    const recommendedRisk = monthPct <= -(mLimit * 0.7) ? baseRisk / 4 : monthPct <= -(mLimit * 0.4) ? baseRisk / 2 : baseRisk;
     const clean = closed.filter(x => activeFlagsOf(x).length === 0).length;
     const recent = [...closed].sort((a, b) => closedDate(b).localeCompare(closedDate(a)) || (b.entryTime || "").localeCompare(a.entryTime || ""));
     let streak = 0;
@@ -389,7 +391,7 @@ export default function App() {
     else if (item.kind === "monthly") setModal("monthly");
     else if (item.kind === "kite") window.location.href = "/api/kite/login";
   };
-  const dateLabel = new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+  const dateLabel = fmtToday();
 
   return (
     <div className="shell">
@@ -486,7 +488,7 @@ export default function App() {
               </div>
             </Alert>
           )}
-          {kiteNeedsLogin && kiteSnooze !== today() && [1, 2, 3, 4, 5].includes(new Date().getDay()) && (
+          {kiteNeedsLogin && kiteSnooze !== today() && [1, 2, 3, 4, 5].includes(istWeekday()) && (
             <Alert color={C.accent} icon="refresh" style={{ marginBottom: 16 }}>
               <b>Log in to Zerodha to sync today.</b> One login keeps Kite syncing by itself on all your devices until 6 AM tomorrow.
               <div className="row" style={{ gap: 8, marginTop: 10, flexWrap: "wrap" }}>
