@@ -1,0 +1,87 @@
+import { calcCharges } from "./charges.js";
+import { CONTRACT_MULTIPLIERS, PLATFORMS, PROP_PLATFORMS, USD_PLATFORMS } from "./constants.js";
+import { USD_INR } from "./money.js";
+
+export const isUsd = (t) => USD_PLATFORMS.includes(t.platform);
+export const platformOf = (t) => PLATFORMS.includes(t.platform) || isUsd(t) ? t.platform : "Kite"; // legacy "AB" → Kite
+export const fxOf = (t) => isUsd(t) ? USD_INR : 1;
+export const curOf = (t) => isUsd(t) ? "$" : "₹";
+export const chargesInr = (t) => isUsd(t) ? 0 : (calcCharges(t)?.totalInr || 0);
+export const grossInr = (t) => (calcMetrics(t).pnl || 0) * fxOf(t);
+export const netInr = (t) => grossInr(t) - chargesInr(t);
+export const personalCapital = (s) => +s.totalCapital || +s.inrCapital || 0;
+const propCapitalInr = (s, p) => (+((s.propSizes || {})[p]) || 0) * USD_INR;
+export const capitalFor = (s, acct) => PROP_PLATFORMS.includes(acct) ? propCapitalInr(s, acct) : personalCapital(s);
+export const riskInrOf = (t) => {
+  const entry = +t.entry, sl = +t.stopLoss, qty = +t.qty;
+  const mult = +t.multiplier || CONTRACT_MULTIPLIERS[t.market] || 1;
+  if (!entry || !sl || !qty) return null;
+  return Math.abs(entry - sl) * qty * mult * fxOf(t);
+};
+export const riskPctOf = (t, s) => { const r = riskInrOf(t); const cap = capitalFor(s, platformOf(t)); return r != null && cap > 0 ? r / cap * 100 : null; };
+export const rMultipleOf = (t) => {
+  const sd = Math.abs(+t.entry - +(t.stopLoss || 0));
+  if (!(+t.stopLoss > 0) || !(sd > 0) || !t.exitPrice) return null;
+  return (t.direction === "Short" ? +t.entry - +t.exitPrice : +t.exitPrice - +t.entry) / sd;
+};
+export const nameOf = (t) => t.stockName || t.market || "Trade";
+export const closedDate = (t) => t.exitDate || t.date || "";
+export const isClosed = (t) => t.status === "Closed" && !t.isPaper;
+
+// Scaling discipline flags from a trade's own entry/exit ladders
+export const scalingFlagsOf = (t) => {
+  const flags = [];
+  const eLegs = t.entryLegs || [];
+  const xLegs = t.exitLegs || [];
+  const isLong = (t.direction || "Long") === "Long";
+  if (eLegs.length > 1) {
+    for (let i = 1; i < eLegs.length; i++) {
+      const better = isLong ? eLegs[i].price > eLegs[i - 1].price : eLegs[i].price < eLegs[i - 1].price;
+      if (!better) { flags.push("Added in loss"); break; }
+    }
+    for (let i = 1; i < eLegs.length; i++) {
+      if (eLegs[i].qty >= eLegs[i - 1].qty) { flags.push("Size not decreasing"); break; }
+    }
+    if (!t.pyramidTrailed) flags.push("Stop not trailed after add");
+  }
+  // Scale-out: flag only if the WHOLE runner was closed in one go below the first partial R
+  if (xLegs.length === 1 && t.stopLoss && +t.stopLoss > 0 && t.exitPrice && t.entry) {
+    const stopDist = Math.abs(+t.entry - +t.stopLoss);
+    if (stopDist > 0) {
+      const achievedR = isLong ? (+t.exitPrice - +t.entry) / stopDist : (+t.entry - +t.exitPrice) / stopDist;
+      const minR = +t.firstPartialR || 1;
+      if (achievedR > 0 && achievedR < minR) flags.push(`Whole runner closed < ${minR}R`);
+    }
+  }
+  return flags;
+};
+export const activeFlagsOf = (t) => {
+  const dis = t.dismissedFlags || [];
+  let base = (t.behaviourFlags || []).filter(f => !dis.includes(f));
+  if (t.reentryVerdict === "genuine") base = base.filter(f => !f.startsWith("Tilt re-entry"));
+  const scaling = scalingFlagsOf(t).filter(f => !dis.includes(f));
+  return [...base, ...scaling];
+};
+export const flagLabel = (f) => f.split(" (")[0].trim();
+
+export const calcMetrics = (t) => {
+  const entry = +t.entry, sl = +t.stopLoss, target = +t.target, qty = +t.qty;
+  const mult = +t.multiplier || CONTRACT_MULTIPLIERS[t.market] || 1;
+  const isLong = t.direction === "Long";
+  let pnl = t.pnl;
+  // Trust stored P&L (Kite is authoritative). Recompute only when none exists.
+  if ((pnl === undefined || pnl === null || pnl === "") && t.status === "Closed" && t.exitPrice && entry) {
+    pnl = (isLong ? +t.exitPrice - entry : entry - +t.exitPrice) * qty * mult;
+  }
+  if (!entry || !sl || !qty || Math.abs(entry - sl) < 0.0001) return { rr: 0, riskAmt: 0, posVal: entry * qty * mult, pnl, mult, stopDist: 0, slAtBE: false };
+  const stopDist = Math.abs(entry - sl);
+  const targetDist = target ? Math.abs(target - entry) : 0;
+  const rr = stopDist > 0 ? Math.round(targetDist / stopDist * 100) / 100 : 0;
+  const slAtBE = t.currentSL ? (isLong ? +t.currentSL >= entry - 0.01 : +t.currentSL <= entry + 0.01) : false;
+  const isOptionBuyer = !!t.isOption && !t.isWriter;
+  const isSpread = !!(t.optionStrategy && t.optionStrategy !== "naked");
+  const riskAmt = slAtBE ? 0 : isOptionBuyer
+    ? (+t.optionRiskAmt > 0 ? +t.optionRiskAmt : isSpread ? stopDist * 0.30 * qty * mult : entry * qty * mult)
+    : stopDist * qty * mult;
+  return { rr, riskAmt, posVal: entry * qty * mult, pnl, stopDist, mult, slAtBE };
+};
