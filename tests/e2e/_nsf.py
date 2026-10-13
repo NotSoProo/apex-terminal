@@ -29,8 +29,14 @@ def finish(errors=()):
     sys.exit(1 if fails or errors else 0)
 
 def launch(p):
+    """Chromium for the suites. Service workers are off unless a test asks for them (service_workers="allow"):
+    the app's offline cache would otherwise sit between the page and the mocked APIs."""
     exe = os.environ.get("NSF_CHROME")
-    return p.chromium.launch(executable_path=exe) if exe else p.chromium.launch()
+    b = p.chromium.launch(executable_path=exe) if exe else p.chromium.launch()
+    new_context, new_page = b.new_context, b.new_page
+    b.new_context = lambda **kw: new_context(**{"service_workers": "block", **kw})
+    b.new_page = lambda **kw: new_page(**{"service_workers": "block", **kw})
+    return b
 
 def tmp_path(name):
     os.makedirs(TMP, exist_ok=True)
@@ -40,7 +46,8 @@ def axe_source():
     return open(os.path.join(ROOT, "node_modules", "axe-core", "axe.min.js")).read()
 
 def axe(pg, label):
-    pg.add_script_tag(content=axe_source())
+    # Injected through DevTools rather than a <script> tag, which the app's Content Security Policy (rightly) refuses
+    if not pg.evaluate("typeof window.axe !== 'undefined'"): pg.evaluate(axe_source())
     res = pg.evaluate("""async () => { const r = await axe.run(document, { runOnly: ['wcag2a','wcag2aa','wcag21aa','best-practice'], rules: { region: { enabled: false } } });
       return r.violations.map(v => ({ id: v.id, impact: v.impact, n: v.nodes.length, ex: v.nodes.slice(0,2).map(x => x.target.join(' ')) })); }""")
     for v in res: print(f"   axe[{label}] {v['impact']} {v['id']} x{v['n']} {v['ex']}")
