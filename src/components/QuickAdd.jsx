@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef } from "react";
-import { PLATFORMS, PROP_PLATFORMS } from "../lib/constants.js";
+import { accountById, activeAccounts } from "../lib/accounts.js";
 import { today } from "../lib/dates.js";
-import { USD_INR, fmt } from "../lib/money.js";
+import { fmt } from "../lib/money.js";
+import { isUsd } from "../lib/trades.js";
 
 import { Btn, IconBtn, Meter, Alert, Input } from "../ui/kit.jsx";
 import { C } from "../ui/theme.js";
@@ -26,7 +27,7 @@ const QaTitle = ({ headRef, children }) => <h2 ref={headRef} tabIndex={-1} class
 
 // A saved manual trade, back into the form's fields (to edit it)
 const formOf = (t) => {
-  const usd = PROP_PLATFORMS.includes(t.platform);
+  const usd = isUsd(t);
   const preset = QA_INSTRUMENTS[usd ? "USD" : "INR"].find(it => !it.custom && it.market === t.market && it.label === (t.stockName || ""));
   const mult = +t.multiplier || 1;
   const auto = t.exitPrice && t.entry && t.qty ? (t.direction === "Long" ? +t.exitPrice - +t.entry : +t.entry - +t.exitPrice) * +t.qty * mult : null;
@@ -40,7 +41,8 @@ const formOf = (t) => {
 };
 
 // editing: a saved manual trade to change (its review — grade, notes, tags — is kept). prefill: fields to start a new one.
-export function QuickAdd({ prefill, editing, onSave, onClose, isMobile }) {
+export function QuickAdd({ settings, prefill, editing, fromPlan, onSave, onClose, isMobile }) {
+  const accounts = activeAccounts(settings);
   const [f, setF] = useState(() => ({
     platform: "", instrument: "", market: "", multiplier: "", direction: "",
     entry: "", stopLoss: "", target: "", exitPrice: "", qty: "", pnl: "", pnlEdited: false, entryTime: "",
@@ -58,7 +60,8 @@ export function QuickAdd({ prefill, editing, onSave, onClose, isMobile }) {
     return () => { document.removeEventListener("keydown", onKey); document.body.style.overflow = ov; };
   }, []);
 
-  const usd = PROP_PLATFORMS.includes(f.platform);
+  const acct = accountById(settings, f.platform);
+  const usd = acct ? acct.cur === "$" : isUsd({ platform: f.platform });
   const cur = usd ? "$" : "₹";
   const isOpen = !f.exitPrice;
   const mult = +f.multiplier || 1;
@@ -84,7 +87,7 @@ export function QuickAdd({ prefill, editing, onSave, onClose, isMobile }) {
     const review = editing ? {} : { setupTag: "", checklist: {}, mistakeTag: null };
     onSave({
       ...review,
-      id: editing ? editing.id : "m_" + Date.now(), source: "manual", platform: f.platform,
+      id: editing ? editing.id : "m_" + Date.now(), source: "manual", platform: f.platform, ...(usd ? { cur: "$" } : {}),
       market: f.market || f.instrument, stockName: f.instrument.trim(), direction: f.direction,
       entry: f.entry, stopLoss: f.stopLoss || "", target: f.target || "", exitPrice: isOpen ? "" : f.exitPrice,
       qty: String(f.qty), multiplier: mult, pnl: pnlNum,
@@ -113,9 +116,9 @@ export function QuickAdd({ prefill, editing, onSave, onClose, isMobile }) {
 
         {QA_STEPS[step] === "account" && <>
           <QaTitle headRef={headRef}>Which account?</QaTitle>
-          <p className="qa-hint">Kite and Offline are in ₹. Prop firms are in $.</p>
+          <p className="qa-hint">Your own accounts are in ₹. Prop firms are in $.</p>
           <div className="g2-fixed" style={{ gap: 10 }}>
-            {PLATFORMS.map(p => <button key={p} type="button" className="choice" aria-pressed={f.platform === p} onClick={() => pick({ platform: p, ...(PROP_PLATFORMS.includes(p) !== usd || !f.platform ? { instrument: "", market: "", multiplier: "", customPick: false } : {}) }, 1)}>{p}</button>)}
+            {accounts.map(a => <button key={a.id} type="button" className="choice" aria-pressed={f.platform === a.id} onClick={() => pick({ platform: a.id, ...((a.cur === "$") !== usd || !f.platform ? { instrument: "", market: "", multiplier: "", customPick: false } : {}) }, 1)}>{a.name}</button>)}
           </div>
           {f.platform === "Kite" && <Alert color={C.blue} icon="info" style={{ marginTop: 16 }}>Kite trades also arrive with your tradebook import. Log one here only if you won't import it, or it'll be counted twice.</Alert>}
         </>}
@@ -149,7 +152,7 @@ export function QuickAdd({ prefill, editing, onSave, onClose, isMobile }) {
 
         {QA_STEPS[step] === "prices" && <>
           <QaTitle headRef={headRef}>Prices</QaTitle>
-          <p className="qa-hint">Leave exit empty if the trade is still open.</p>
+          <p className="qa-hint">{fromPlan ? "Filled in from your plan. Change the entry to your real fill; leave exit empty while it's open." : "Leave exit empty if the trade is still open."}</p>
           <div className="stack" style={{ gap: 14 }}>
             <div className="g2-fixed" style={{ gap: 10 }}>
               <Input label="Entry" type="number" value={f.entry} onChange={e => up({ entry: e.target.value, pnlEdited: false })} placeholder="0.00" autoFocus={!prefill && !editing} />
@@ -183,7 +186,7 @@ export function QuickAdd({ prefill, editing, onSave, onClose, isMobile }) {
           <p className="qa-hint">Worked out from your prices, before charges. Edit it if your broker shows a different figure.</p>
           <Input label={`P&L (${cur})`} type="number" value={pnlVal} onChange={e => up({ pnl: e.target.value, pnlEdited: true })} placeholder="0"
             style={{ fontSize: 28, minHeight: 64, fontWeight: 650, color: (+pnlVal || 0) >= 0 ? C.green : C.red }} autoFocus
-            hint={usd && pnlVal !== "" ? `= ${fmt((+pnlVal || 0) * USD_INR)} at ₹${USD_INR}/$` : null} />
+            hint={usd ? "The account's P&L in $. It stays the firm's money until a payout." : null} />
         </>}
       </form>
 

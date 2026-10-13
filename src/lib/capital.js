@@ -1,0 +1,124 @@
+// Your capital over time, and the money that really reached you from prop firms.
+//
+// Personal capital (every ₹ account together, as you've always sized them) = the starting capital in Settings
+// + deposits − withdrawals (the ledger) + net P&L of every closed ₹ trade. Risk %, the weekly ceiling, drawdown mode
+// and returns all use the capital as it stood at the time, so a withdrawal or a good month moves them the way it
+// moves your real account.
+//
+// Prop accounts trade the firm's money: their P&L stays in $ and in the account. What's yours is what was paid out,
+// less what the challenges cost. Both are ledger entries in ₹ (what actually reached / left your bank).
+//
+// The ledger lives in settings.ledger as { [id]: { date, type, account, amount, usd?, note? } } so each entry merges
+// on its own between devices.
+import { accountsOf } from "./accounts.js";
+import { addDays, cmp, daysBetween, today } from "./dates.js";
+import { closedDate, isClosed, isUsd, netOf, personalCapital, platformOf } from "./trades.js";
+
+export const LEDGER_TYPES = [["deposit", "Deposit"], ["withdrawal", "Withdrawal"], ["payout", "Prop payout"], ["fee", "Prop fee"]];
+export const LEDGER_LABEL = Object.fromEntries(LEDGER_TYPES);
+const isDay = (d) => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d);
+const FLOW = { deposit: 1, withdrawal: -1 };
+
+/** Ledger entries, oldest first. Anything malformed (a half-synced entry, a bad edit) is left out. */
+export const ledgerOf = (settings) => {
+  const raw = settings?.ledger;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return [];
+  return Object.entries(raw)
+    .filter(([, e]) => e && typeof e === "object" && LEDGER_LABEL[e.type] && isDay(e.date) && +e.amount > 0)
+    .map(([id, e]) => ({ id, date: e.date, type: e.type, account: String(e.account || ""), amount: +e.amount, usd: +e.usd > 0 ? +e.usd : 0, note: String(e.note || "") }))
+    .sort((a, b) => cmp(a.date, b.date) || cmp(a.id, b.id));
+};
+export const newLedgerId = () => "l_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+
+// Sum of a sorted [{ date, v }] list up to a date (inclusive or not), by binary search over running totals
+const runner = (items) => {
+  const dates = items.map(x => x.date), cum = [];
+  let s = 0;
+  for (const x of items) cum.push(s += x.v);
+  const upTo = (d, inclusive) => {
+    let lo = 0, hi = dates.length; // first index whose date is past d
+    while (lo < hi) { const m = (lo + hi) >> 1; if (inclusive ? dates[m] <= d : dates[m] < d) lo = m + 1; else hi = m; }
+    return lo ? cum[lo - 1] : 0;
+  };
+  return { upTo, first: dates[0] || null };
+};
+
+let cache = { trades: null, settings: null, model: null };
+/**
+ * Personal capital through time. Remembered for the last (trades, settings) pair, since several screens ask.
+ *  on(d)          capital at the start of day d (that day's deposits/withdrawals already in)
+ *  now()          capital right now, every closed trade included
+ *  periodBase(from, to)  what a period's return is measured against (Modified Dietz: the capital at the start, plus
+ *                 money added or taken out during the period weighted by how long it was there)
+ */
+export const capitalModel = (trades, settings) => {
+  if (cache.trades === trades && cache.settings === settings) return cache.model;
+  const opening = personalCapital(settings);
+  const flows = ledgerOf(settings).filter(e => FLOW[e.type]).map(e => ({ date: e.date, v: FLOW[e.type] * e.amount }));
+  const byDay = new Map();
+  for (const t of trades) {
+    if (!isClosed(t) || isUsd(t)) continue;
+    const d = closedDate(t);
+    byDay.set(d, (byDay.get(d) || 0) + netOf(t));
+  }
+  const pnl = runner([...byDay.keys()].sort(cmp).map(d => ({ date: d, v: byDay.get(d) })));
+  const fl = runner(flows);
+  const contributed = (d, inclusive = true) => opening + fl.upTo(d, inclusive);
+  const on = (d) => contributed(d) + pnl.upTo(d, false);
+  const now = () => contributed("9999") + pnl.upTo("9999", true);
+  const firstDay = [pnl.first, fl.first].filter(Boolean).sort(cmp)[0] || today();
+  const periodBase = (from, to) => {
+    const start = !from || from === "0000" || from < firstDay ? firstDay : from;
+    const end = !to || to > today() ? today() : to;
+    const c0 = contributed(start, false) + pnl.upTo(start, false);
+    if (end < start) return c0;
+    const span = daysBetween(start, end) + 1;
+    let weighted = 0;
+    for (const f of flows) if (f.date >= start && f.date <= end) weighted += f.v * (daysBetween(f.date, end) + 1) / span;
+    return c0 + weighted;
+  };
+  const model = { opening, on, now, periodBase, contributed: (d) => contributed(d), pnlBefore: (d) => pnl.upTo(d, false) };
+  cache = { trades, settings, model };
+  return model;
+};
+
+/** The capital a trade's risk is measured against, in the trade's own currency: personal capital on the day it was
+ *  entered for ₹ trades, the account size for prop trades. */
+export const tradeCapital = (settings, model) => (t) => {
+  if (!isUsd(t)) return model.on(t.date || today());
+  const a = accountsOf(settings).find(x => x.id === platformOf(t));
+  return a?.kind === "prop" ? a.size : +settings.usdCapital || 0;
+};
+
+/** Capital to size a new trade on, in the account's currency: personal capital now, or the prop account's size. */
+export const accountCapital = (settings, model, id) => {
+  const a = accountsOf(settings).find(x => x.id === id);
+  if (!a || a.cur === "₹") return { cap: model.now(), dayStart: model.on(today()), cur: "₹" };
+  const cap = a.kind === "prop" ? a.size : +settings.usdCapital || 0;
+  return { cap, dayStart: cap, cur: "$" };
+};
+
+/**
+ * Money from prop firms between two dates (ledger dates), and what's still sitting in the accounts.
+ *  payouts / fees / net — ₹, inside [from, to]
+ *  accounts: [{ id, name, phase, split, pnl ($, all time), withdrawn ($), unpaid ($), share ($ your split of unpaid) }]
+ */
+export const propMoney = (settings, trades, { ids = null, from = "0000", to = "9999" } = {}) => {
+  const props = accountsOf(settings).filter(a => a.kind === "prop" && (!ids || ids.includes(a.id)));
+  const pid = new Set(props.map(a => a.id));
+  const entries = ledgerOf(settings).filter(e => pid.has(e.account));
+  const inside = entries.filter(e => e.date >= from && e.date <= to);
+  const payouts = inside.filter(e => e.type === "payout").reduce((s, e) => s + e.amount, 0);
+  const fees = inside.filter(e => e.type === "fee").reduce((s, e) => s + e.amount, 0);
+  const pnlBy = new Map();
+  for (const t of trades) if (isClosed(t) && isUsd(t) && pid.has(platformOf(t))) pnlBy.set(platformOf(t), (pnlBy.get(platformOf(t)) || 0) + netOf(t));
+  const accounts = props.map(a => {
+    const pnl = pnlBy.get(a.id) || 0;
+    const withdrawn = entries.filter(e => e.account === a.id && e.type === "payout").reduce((s, e) => s + e.usd, 0);
+    const unpaid = a.phase === "funded" ? Math.max(0, pnl - withdrawn) : 0;
+    return { id: a.id, name: a.name, phase: a.phase, split: a.split, size: a.size, archived: a.archived, pnl, withdrawn, unpaid, share: unpaid * a.split / 100 };
+  });
+  return { payouts, fees, net: payouts - fees, accounts, entries: inside, any: entries.length > 0 };
+};
+
+export const dayBefore = (d) => addDays(d, -1);

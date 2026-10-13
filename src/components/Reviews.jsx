@@ -1,28 +1,33 @@
 import { useState, useId } from "react";
 import { today, addDays, weekStart, shiftMonth, fmtDay, istDayOfMonth, istWeekday } from "../lib/dates.js";
-import { amt, pct } from "../lib/money.js";
-import { netInr, personalCapital, riskPctOf, rMultipleOf, nameOf, closedDate, isClosed, activeFlagsOf, flagLabel } from "../lib/trades.js";
+import { tradeCapital } from "../lib/capital.js";
+import { amt, fmt, pct } from "../lib/money.js";
+import { curOf, isUsd, netInr, netOf, riskPctOf, rMultipleOf, nameOf, closedDate, isClosed, activeFlagsOf, flagLabel } from "../lib/trades.js";
 
 import { Icon, Btn, Segmented, Stat, Alert, Empty, Textarea, Modal } from "../ui/kit.jsx";
 import { C, tone } from "../ui/theme.js";
 
-const periodStats = (closed, settings) => {
-  const net = closed.reduce((a, t) => a + netInr(t), 0);
-  const wins = closed.filter(t => netInr(t) > 0).length;
+// Money is your own (every ₹ account; prop P&L shown on its own, in $). Discipline counts every trade.
+const periodStats = (closed, capital, from, to) => {
+  const own = closed.filter(t => !isUsd(t)), prop = closed.filter(isUsd);
+  const net = own.reduce((a, t) => a + netOf(t), 0);
+  const propNet = prop.reduce((a, t) => a + netOf(t), 0);
+  const wins = closed.filter(t => netOf(t) > 0).length;
   const rs = closed.map(rMultipleOf).filter(r => r != null);
   const clean = closed.filter(t => activeFlagsOf(t).length === 0).length;
-  const cap = personalCapital(settings);
+  const cap = capital.periodBase(from, to);
   return {
-    net, n: closed.length,
+    net, propNet, propN: prop.length, n: closed.length,
     winRate: closed.length ? wins / closed.length * 100 : null,
     avgR: rs.length ? rs.reduce((a, b) => a + b, 0) / rs.length : null,
     adherence: closed.length ? clean / closed.length * 100 : null,
-    returnPct: cap > 0 ? net / cap * 100 : null,
+    returnPct: cap > 0 && own.length ? net / cap * 100 : null,
   };
 };
 const ReviewStats = ({ st, disp }) => (
   <div className="g4" style={{ gap: 8, marginBottom: 16 }}>
-    <div className="inset"><Stat size="sm" label="Net P&L" value={amt(st.net, disp, { signed: true })} color={tone(st.net)} sub={st.returnPct != null && disp.mode !== "hidden" ? `${st.returnPct >= 0 ? "+" : "−"}${Math.abs(st.returnPct).toFixed(2)}% of capital` : null} /></div>
+    <div className="inset"><Stat size="sm" label="Net P&L · your money" value={amt(st.net, disp, { signed: true })} color={tone(st.net)}
+      sub={<>{st.returnPct != null && disp.mode !== "hidden" ? `${st.returnPct >= 0 ? "+" : "−"}${Math.abs(st.returnPct).toFixed(2)}% of capital` : null}{st.propN ? <>{st.returnPct != null && disp.mode !== "hidden" ? " · " : ""}prop {disp.mode === "hidden" ? "•••" : `${st.propNet >= 0 ? "+" : "−"}${fmt(Math.abs(st.propNet), "$")}`}</> : null}</>} /></div>
     <div className="inset"><Stat size="sm" label="Trades · win rate" value={`${st.n} · ${pct(st.winRate)}`} /></div>
     <div className="inset"><Stat size="sm" label="Avg result" value={st.avgR == null ? "—" : `${st.avgR >= 0 ? "+" : "−"}${Math.abs(st.avgR).toFixed(2)}R`} color={st.avgR == null ? C.textD : tone(st.avgR)} sub={st.avgR == null ? "Add stops to see R" : null} /></div>
     <div className="inset"><Stat size="sm" label="Adherence" value={pct(st.adherence)} color={st.adherence == null ? C.textD : st.adherence >= 80 ? C.green : C.amber} /></div>
@@ -41,13 +46,13 @@ const reviewFooter = (formId, onClose, label) => <>
   <Btn variant="primary" size="lg" type="submit" form={formId} style={{ flex: 2 }}>{label}</Btn>
 </>;
 
-export function MonthlyReviewModal({ trades, settings, disp, reviews, onSave, onClose }) {
+export function MonthlyReviewModal({ trades, disp, capital, reviews, onSave, onClose }) {
   const formId = useId();
   const thisMonth = today().slice(0, 7);
   const [month, setMonth] = useState(istDayOfMonth() <= 10 ? shiftMonth(thisMonth, -1) : thisMonth);
   const monthName = (m) => new Date(+m.slice(0, 4), +m.slice(5) - 1, 1).toLocaleDateString("en-GB", { month: "long", year: "numeric" });
   const closed = trades.filter(t => isClosed(t) && closedDate(t).startsWith(month));
-  const st = periodStats(closed, settings);
+  const st = periodStats(closed, capital, month + "-01", `${month}-${String(new Date(+month.slice(0, 4), +month.slice(5), 0).getDate()).padStart(2, "0")}`);
   const mistakeCounts = {};
   closed.forEach(t => { if (t.mistakeTag) mistakeCounts[t.mistakeTag] = (mistakeCounts[t.mistakeTag] || 0) + 1; });
   const topMistake = Object.entries(mistakeCounts).sort((a, b) => b[1] - a[1])[0];
@@ -68,25 +73,26 @@ export function MonthlyReviewModal({ trades, settings, disp, reviews, onSave, on
   );
 }
 
-export function WeeklyReviewModal({ trades, settings, disp, reviews, onSave, onClose, onOpenTrades }) {
+export function WeeklyReviewModal({ trades, settings, disp, capital, reviews, onSave, onClose, onOpenTrades }) {
   const formId = useId();
   const thisWeek = weekStart();
   const [ws, setWs] = useState(istWeekday() === 1 ? addDays(thisWeek, -7) : thisWeek);
   const we = addDays(ws, 6);
   const key = "week_" + ws;
   const closed = trades.filter(t => isClosed(t) && closedDate(t) >= ws && closedDate(t) <= we);
-  const st = periodStats(closed, settings);
+  const st = periodStats(closed, capital, ws, we);
 
   const flagCounts = {};
   closed.forEach(t => activeFlagsOf(t).forEach(f => { const b = flagLabel(f); flagCounts[b] = (flagCounts[b] || 0) + 1; }));
   const defRisk = settings.defaultRiskPct ?? 1;
-  const overRisk = closed.filter(t => { const r = riskPctOf(t, settings); return r != null && r > defRisk + 0.05 && t.grade !== "A"; }).length;
+  const capOf = tradeCapital(settings, capital);
+  const overRisk = closed.filter(t => { const r = riskPctOf(t, capOf); return r != null && r > defRisk + 0.05 && t.grade !== "A"; }).length;
   if (overRisk > 0) flagCounts["Over default risk (not an A setup)"] = overRisk;
   const topFlags = Object.entries(flagCounts).sort((a, b) => b[1] - a[1]).slice(0, 4);
 
   const sorted = [...closed].sort((a, b) => netInr(b) - netInr(a));
   const bestT = sorted[0], worstT = sorted.length > 1 ? sorted[sorted.length - 1] : null;
-  const tName = (t) => t ? `${nameOf(t)} ${amt(netInr(t), disp, { signed: true })}` : "—";
+  const tName = (t) => t ? `${nameOf(t)} ${amt(netOf(t), disp, { signed: true, cur: curOf(t) })}` : "—";
 
   const progress = [
     ["Graded", closed.filter(t => t.grade).length],

@@ -1,0 +1,227 @@
+"""Accounts & capital, prop money, trade plans, exact Kite charges and chart links, end to end.
+Cloud sync and Kite are mocked (see _nsf.Cloud); a TradingView snapshot is served as a tiny PNG."""
+import base64, datetime as dt, json, re
+from playwright.sync_api import sync_playwright
+from _nsf import BASE, PASSCODE as PASS, Cloud, check, finish, launch, ready, reset, fast_sync_js
+from _seed import future_contract
+
+IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
+NOW = dt.datetime.now(IST)
+TODAY = NOW.date()
+iso = lambda d: d.isoformat()
+WEEK = TODAY - dt.timedelta(days=TODAY.weekday())
+PREV = (TODAY.replace(day=1) - dt.timedelta(days=1))
+PREV10, PREV15 = PREV.replace(day=10), PREV.replace(day=15)
+GOLD = future_contract("GOLDM", 2)
+PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
+
+def T(id_, platform, pnl, day, **k):
+    # no prices → no charges, so the arithmetic below stays exact
+    return {"id": id_, "source": "manual", "platform": platform, "market": "Stock Futures", "stockName": id_.upper(), "direction": "Long",
+            "entry": "", "exitPrice": "", "qty": "1", "multiplier": 1, "pnl": pnl, "status": "Closed", "date": iso(day), "exitDate": iso(day),
+            "entryTime": "10:00", "segment": "FO", "grade": "A", **k}
+SEED = [T("win", "Kite", 20000, PREV10), T("loss", "Offline", -5000, TODAY), T("prop", "FundingPips", 1300, TODAY)]
+SETTINGS = {"totalCapital": 1_000_000, "inrCapital": 1_000_000, "weeklyCeilingPct": 2, "propSizes": {"FundingPips": 100000, "FundedNext": 50000}}
+
+cloud = Cloud()
+kite = {"fills": [], "charges": None}
+def kite_handler(route, request):
+    if request.headers.get("x-nsf-passcode") != PASS: return route.fulfill(status=401, json={"error": "Wrong passcode"})
+    return route.fulfill(json={"fills": kite["fills"], "positions": [], "charges": kite["charges"], "syncedAt": dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00", "Z")})
+
+def data(pg): return pg.evaluate("window.__nsf.data()")
+def trades(pg): return data(pg)["trades"]
+def plans(pg): return [t for t in trades(pg) if t.get("source") == "plan"]
+def nav(pg, name): pg.locator("nav.sidebar").get_by_role("button", name=re.compile("^" + re.escape(name))).first.click(); pg.wait_for_timeout(350)
+def chip(pg, name): pg.locator('[aria-label="Account filter"]').get_by_role("button", name=name, exact=True).click(); pg.wait_for_timeout(700)
+def card(pg, title): return pg.locator("section.nsf-card").filter(has=pg.get_by_role("heading", name=title, exact=True)).first
+
+with sync_playwright() as p:
+    b = launch(p)
+    ctx = b.new_context(viewport={"width": 1440, "height": 1000})
+    ctx.route("**/api/data*", cloud.handler()); ctx.route("**/api/kite/sync", kite_handler)
+    ctx.route("https://s3.tradingview.com/**", lambda route, request: route.fulfill(status=200, body=PNG, headers={"content-type": "image/png"}))
+    pg = ctx.new_page(); errs = []
+    pg.on("pageerror", lambda e: errs.append(str(e)))
+    pg.on("console", lambda m: m.type == "error" and "Content Security Policy" in m.text and errs.append(m.text))
+    pg.goto(BASE); reset(pg)
+    pg.evaluate(f"localStorage.setItem('nsf_trades', {json.dumps(json.dumps(SEED))}); localStorage.setItem('nsf_settings', {json.dumps(json.dumps(SETTINGS))});" + fast_sync_js())
+    pg.reload(); ready(pg); pg.wait_for_timeout(500)
+
+    # ── Capital: starting capital + money in/out + P&L ──
+    side = lambda: pg.inner_text("nav.sidebar")
+    check("₹10.15L" in side(), "capital now = 10L + 20K − 5K (prop P&L isn't yours)")
+    nav(pg, "Accounts & capital")
+    dlg = pg.get_by_role("dialog", name="Accounts & capital")
+    def add_entry(kind, amount, day, account=None, usd=None, label="Amount (₹)"):
+        dlg.get_by_label("Type", exact=True).select_option(kind)
+        if account: dlg.get_by_label("Account", exact=True).select_option(label=account)
+        dlg.get_by_label("Date").fill(iso(day))
+        dlg.get_by_label(label).fill(str(amount))
+        if usd: dlg.get_by_label("Taken out of the account ($) · optional").fill(str(usd))
+        dlg.get_by_role("button", name=re.compile("^Add (deposit|withdrawal|prop payout|prop fee)$")).click(); pg.wait_for_timeout(200)
+    add_entry("deposit", 200000, WEEK)
+    add_entry("withdrawal", 50000, PREV15)
+    add_entry("fee", 9000, TODAY, account="FundingPips", label="Paid (₹)")
+    add_entry("payout", 40000, TODAY, account="FundingPips", usd=500, label="Received (₹)")
+    check(len(data(pg)["settings"].get("ledger", {})) == 4, "four ledger entries saved")
+    check("₹11.65L" in dlg.inner_text(), "capital now in the dialog: 10.15L + 2L − 50K")
+    dlg.get_by_role("button", name="Add deposit").count()  # form back to empty
+    dlg.get_by_label("Type", exact=True).select_option("deposit"); dlg.get_by_label("Amount (₹)").fill("0"); dlg.get_by_role("button", name="Add deposit").click()
+    check(dlg.get_by_role("alert").filter(has_text="Enter the amount").count() == 1, "an empty amount is refused")
+    # FundingPips is now a $50K account; add a custom prop account
+    row = dlg.locator(".list-row").filter(has_text="Prop · $").filter(has_text="FundingPips")
+    row.get_by_role("button", name="Edit").click(); dlg.get_by_label("Account size ($)").fill("50000"); dlg.get_by_role("button", name="Save account").click(); pg.wait_for_timeout(200)
+    dlg.get_by_role("button", name="Add an account").click()
+    dlg.get_by_label("Name").fill("Tradeify 50K"); dlg.get_by_label("Account size ($)").fill("50000"); dlg.get_by_role("button", name="Add account").click(); pg.wait_for_timeout(200)
+    accts = data(pg)["settings"]["accounts"]
+    custom = [k for k, v in accts.items() if v.get("name") == "Tradeify 50K"]
+    check(accts["FundingPips"]["size"] == 50000 and len(custom) == 1 and accts[custom[0]]["kind"] == "prop", "account size edited and a prop account added")
+    dlg.get_by_role("button", name="Done").click(); pg.wait_for_timeout(500)
+    check("₹11.65L" in side(), "sidebar capital follows deposits and withdrawals")
+    # weekly ceiling: 2% of the capital on Monday = (10L + 20K + 2L − 50K) × 2% = 23.4K
+    check("₹23.4K" in card(pg, "Weekly loss ceiling").inner_text(), "weekly ceiling measured on Monday's capital")
+    # Your money (Personal, this month): trading −5K + payout 40K − fee 9K = +26K
+    pg.locator('[aria-label="Period"]').get_by_role("button", name="Month", exact=True).click(); pg.wait_for_timeout(700)
+    money = card(pg, "Your money").inner_text()
+    check("+₹26.0K" in money and "+₹40.0K" in money and "−₹9.0K" in money, f"your money: trading + payouts − fees ({money[:120]!r})")
+    check("FundingPips $800 profit" in money and "$640" in money, "unpaid prop profit and your 80% share")
+    # Prop account view: dollars, % of its own size
+    chip(pg, "FundingPips")
+    hero = pg.inner_text(".hero")
+    check("+$1.3K" in pg.inner_text(".hero-value") and "2.60% of account size" in hero, f"prop P&L in $ and % of the $50K account ({hero!r})")
+    check(card(pg, "Weekly loss ceiling").count() == 0, "no weekly ceiling on a prop account")
+    chip(pg, "Personal")
+    check("−₹5.0K" in pg.inner_text(".hero-value"), "Personal hero leaves the prop P&L out")
+
+    # ── A trade on the new prop account ──
+    pg.keyboard.press("n"); pg.wait_for_timeout(200)
+    qa = pg.locator(".qa")
+    qa.get_by_role("button", name="Tradeify 50K").click(); qa.get_by_role("button", name="XAUUSD").click(); qa.get_by_role("button", name="Long").click()
+    pg.get_by_label("Entry", exact=True).fill("2650"); pg.get_by_label("Exit", exact=True).fill("2660")
+    qa.get_by_role("button", name="Next", exact=True).click(); pg.get_by_label("Lots / quantity").fill("1"); qa.get_by_role("button", name="Next", exact=True).click()
+    check(pg.get_by_label("P&L ($)").input_value() == "1000", "quick add works out the prop P&L in $")
+    qa.get_by_role("button", name="Save trade").click(); pg.wait_for_timeout(400)
+    tr = [t for t in trades(pg) if t.get("platform") == custom[0]]
+    check(len(tr) == 1 and tr[0].get("cur") == "$", "trade on the custom account carries its currency")
+    chip(pg, "Prop firms")
+    check("+$2.3K" in pg.inner_text(".hero-value"), "Prop firms view adds both prop accounts in $")
+    chip(pg, "Personal")
+    # archive it: gone from the pickers, its trade stays
+    nav(pg, "Accounts & capital")
+    dlg.locator(".list-row").filter(has_text="Tradeify 50K").get_by_role("button", name="Archive").click(); dlg.get_by_role("button", name="Done").click(); pg.wait_for_timeout(200)
+    pg.keyboard.press("n"); pg.wait_for_timeout(200)
+    check(pg.locator(".qa").get_by_role("button", name="Tradeify 50K").count() == 0, "archived account left out of quick add")
+    pg.keyboard.press("Escape"); pg.wait_for_timeout(150)
+    check(any(t.get("platform") == custom[0] for t in trades(pg)), "archived account's trade kept")
+
+    # ── Plans: lock in the calculator, edit, the Kite fill links itself ──
+    nav(pg, "Calculator")
+    pg.get_by_role("group", name="Account").get_by_role("button", name="Kite", exact=True).click()
+    pg.get_by_label("Market").select_option("MCX Gold Mini")
+    pg.get_by_label("Entry", exact=True).fill("72000"); pg.get_by_label("Stop loss", exact=True).fill("71800"); pg.get_by_label("Target · optional, sets R:R").fill("72800")
+    pg.wait_for_timeout(200)
+    pg.get_by_role("group", name="Confidence").get_by_role("button", name="4", exact=True).click()
+    pg.get_by_role("button", name=re.compile("^Lock plan")).first.click(); pg.wait_for_timeout(300)
+    pl = plans(pg)
+    check(len(pl) == 1 and pl[0]["status"] == "Planned" and pl[0]["confidence"] == 4 and pl[0]["stopLoss"] == "71800", "plan locked with its numbers and confidence")
+    nav(pg, "Dashboard")
+    pc = card(pg, "Plans · 1 open").inner_text()
+    check("Conf 4/5" in pc and "MCX Gold Mini" in pc, "plan shows on the dashboard")
+    card(pg, "Plans · 1 open").get_by_role("button", name=re.compile("^Edit plan")).click(); pg.wait_for_timeout(200)
+    ed = pg.get_by_role("dialog")
+    ed.get_by_label("Stop loss").fill("71850"); ed.get_by_role("button", name="Save plan").click(); pg.wait_for_timeout(300)
+    pl = plans(pg)[0]
+    check(len(pl["history"]) == 2 and pl["history"][1]["stopLoss"] == "71850", "an edit adds to the plan's history")
+    # Kite fills arrive two minutes after the plan, with Zerodha's own charges
+    at = dt.datetime.now(IST) + dt.timedelta(minutes=2)
+    day, hm = at.date().isoformat(), at.strftime("%H:%M")
+    oc = lambda total: {"total": total, "brokerage": 20, "stt": total - 45, "exchange": 15, "sebi": 0.2, "gst": 6.3, "stamp": 3.5}
+    kite["fills"] = [
+        {"key": "kite:MCX:701", "source": "kite", "sym": GOLD, "side": "buy", "qty": 20, "price": 72010, "date": day, "time": hm, "ts": f"{day}T{hm}:00", "orderId": "o701", "exchange": "MCX", "segment": "COM"},
+        {"key": "kite:MCX:702", "source": "kite", "sym": GOLD, "side": "sell", "qty": 20, "price": 72500, "date": day, "time": hm, "ts": f"{day}T{hm}:30", "orderId": "o702", "exchange": "MCX", "segment": "COM"},
+    ]
+    kite["charges"] = {"o701": oc(60), "o702": oc(80)}
+    nav(pg, "Settings"); pg.get_by_label("Passcode").fill(PASS); pg.get_by_role("button", name="Connect").click(); pg.wait_for_timeout(600)
+    pg.keyboard.press("Escape"); pg.wait_for_timeout(150)
+    nav(pg, "Import"); pg.get_by_role("button", name="Sync Kite now").click(); pg.wait_for_timeout(1500)
+    kt = [t for t in trades(pg) if t.get("source") == "kite_import"]
+    pl = plans(pg)[0]
+    check(len(kt) == 1 and kt[0].get("planId") == pl["id"] and pl["status"] == "Filled", "the Kite position linked itself to the plan")
+    check(kt[0].get("stopLoss") == "71850" and kt[0].get("target") == "72800", "the trade picked up the plan's stop and target")
+    check(abs(kt[0].get("exactCharges", {}).get("total", 0) - 140) < 0.01, "Zerodha's exact charges on the position")
+    nav(pg, "Trades")
+    row = pg.locator("[data-trade-row]").filter(has_text=GOLD).first
+    row.locator(".trade-toggle").click(); pg.wait_for_timeout(250)
+    body = row.inner_text()
+    check("Planned before entry" in body and "Conf 4/5" in body, "trade card: planned before the entry, with its confidence")
+    check("72,000 → 72,010" in body and "worse by ₹200" in body, "entry slippage against the plan")
+    check("(exact)" in body, "charges marked exact")
+    # unlink → never linked again by itself; link again by hand
+    row.get_by_role("button", name="Unlink plan").click(); pg.wait_for_timeout(300)
+    kt = [t for t in trades(pg) if t.get("source") == "kite_import"][0]
+    check(not kt.get("planId") and kt.get("noPlan") and plans(pg)[0]["status"] == "Planned", "unlinked: the plan is open again")
+    row.get_by_label("Link this trade to an open plan").select_option(index=1); pg.wait_for_timeout(300)
+    check([t for t in trades(pg) if t.get("source") == "kite_import"][0].get("planId") == plans(pg)[0]["id"], "linked again by hand")
+    # stop moved after the entry: kept with its time
+    row.get_by_label("Stop loss", exact=True).fill("71700"); row.get_by_label("Stop loss", exact=True).blur(); pg.wait_for_timeout(300)
+    kt = [t for t in trades(pg) if t.get("source") == "kite_import"][0]
+    check(kt["stopLoss"] == "71700" and kt.get("edits", [{}])[-1].get("f") == "stopLoss", "a moved stop is logged with its time")
+    check("Stop moved wider" in row.inner_text(), "trade card says the stop moved wider")
+    # chart link: a TradingView snapshot shows its picture (CSP allows it); anything but https is ignored
+    row.get_by_label("Chart link · optional").fill("javascript:alert(1)"); row.get_by_label("Chart link · optional").blur(); pg.wait_for_timeout(200)
+    check(row.locator(".chart-link").count() == 0, "a non-https link isn't shown")
+    row.get_by_label("Chart link · optional").fill("https://www.tradingview.com/x/AbCdEf12/"); row.get_by_label("Chart link · optional").blur(); pg.wait_for_timeout(600)
+    img = row.locator(".chart-link img")
+    check(img.count() == 1 and img.get_attribute("src") == "https://s3.tradingview.com/snapshots/a/AbCdEf12.png", "snapshot picture linked")
+    check(pg.evaluate("(el) => el.complete && el.naturalWidth > 0", img.element_handle()), "the picture loads under the content security policy")
+
+    # ── A plan on a manual account: Entered → quick add from the plan → linked ──
+    nav(pg, "Calculator")
+    pg.get_by_role("group", name="Account").get_by_role("button", name="Offline", exact=True).click()
+    pg.get_by_label("Market").select_option("MCX Silver Mini")
+    pg.get_by_label("Entry", exact=True).fill("88000"); pg.get_by_label("Stop loss", exact=True).fill("87500"); pg.get_by_label("Target · optional, sets R:R").fill("89500")
+    pg.wait_for_timeout(200)
+    pg.get_by_role("button", name=re.compile("^Lock plan")).first.click(); pg.wait_for_timeout(300)
+    nav(pg, "Dashboard")
+    pc = card(pg, "Plans · 1 open")
+    pc.get_by_role("button", name="Entered").click(); pg.wait_for_timeout(300)
+    check(pg.get_by_label("Entry", exact=True).input_value() == "88000" and pg.get_by_label("Stop loss · optional").input_value() == "87500", "quick add opens with the plan's numbers")
+    pg.get_by_label("Entry", exact=True).fill("88020"); pg.get_by_label("Exit", exact=True).fill("88600")
+    qa = pg.locator(".qa"); qa.get_by_role("button", name="Next", exact=True).click(); qa.get_by_role("button", name="Next", exact=True).click()
+    qa.get_by_role("button", name="Save trade").click(); pg.wait_for_timeout(400)
+    silver = [t for t in trades(pg) if t.get("source") == "manual" and t.get("platform") == "Offline" and t.get("entry") == "88020"]
+    sp = [x for x in plans(pg) if x["stopLoss"] == "87500"][0]
+    check(len(silver) == 1 and silver[0].get("planId") == sp["id"] and sp["status"] == "Filled", "the logged entry is linked to its plan")
+    # a plan not taken
+    nav(pg, "Calculator"); pg.get_by_role("button", name=re.compile("^Lock plan")).first.click(); pg.wait_for_timeout(300)
+    nav(pg, "Dashboard")
+    pc = card(pg, "Plans · 1 open")
+    pc.get_by_role("button", name="Not taken").click(); pc.get_by_role("button", name="Hesitated").click(); pg.wait_for_timeout(300)
+    gone = [x for x in plans(pg) if x["status"] == "Cancelled"]
+    check(len(gone) == 1 and gone[0]["cancelReason"] == "Hesitated", "plan marked not taken, with the reason")
+    nt = card(pg, "Plans · 0 open")
+    nt.get_by_role("button", name="Not taken · 1").click(); nt.get_by_role("button", name="Reopen").click(); pg.wait_for_timeout(300)
+    check(sum(1 for x in plans(pg) if x["status"] == "Planned") == 1, "a not-taken plan can be reopened")
+    card(pg, "Plans · 1 open").get_by_role("button", name="Not taken").click(); card(pg, "Plans · 1 open").get_by_role("button", name="Hesitated").click(); pg.wait_for_timeout(300)
+    # discipline: planning pays?
+    pg.locator('[aria-label="Period"]').get_by_role("button", name="Month", exact=True).click()
+    pg.get_by_role("button", name="Discipline", exact=True).click(); pg.wait_for_timeout(500)
+    planning = card(pg, "Planning").inner_text()
+    check("2 trades planned before the entry" in planning or "2 of" in planning, f"planning card counts the planned trades ({planning[:80]!r})")
+    check("1 because you hesitated" in planning, "hesitation counted from plans not taken")
+    pg.get_by_role("button", name="Breakdown", exact=True).click(); pg.wait_for_timeout(400)
+    check("Exact from Zerodha for 1 of" in card(pg, "Charges & taxes").inner_text(), "charges card says which figures are exact")
+
+    # ── Plans, ledger and accounts reach another device ──
+    pg.evaluate("window.__nsf.sync()"); pg.wait_for_timeout(1500)
+    ctx2 = b.new_context(viewport={"width": 1280, "height": 900})  # another device: its own storage, the same cloud
+    ctx2.route("**/api/data*", cloud.handler())
+    other = ctx2.new_page(); other.on("pageerror", lambda e: errs.append("B: " + str(e)))
+    other.goto(BASE); ready(other)
+    other.locator("nav.sidebar").get_by_role("button", name="Settings").click(); other.get_by_label("Passcode").fill(PASS); other.get_by_role("button", name="Connect").click(); other.wait_for_timeout(1200)
+    d2 = other.evaluate("window.__nsf.data()")
+    check(len([t for t in d2["trades"] if t.get("source") == "plan"]) == 3 and len(d2["settings"].get("ledger", {})) == 4 and custom[0] in d2["settings"].get("accounts", {}),
+          "the other device has the plans, the ledger and the accounts")
+    b.close()
+finish(errs)

@@ -1,8 +1,10 @@
 # NSF² · NotSoFolio Alpha
 
 A trading journal built for one trader: Zerodha Kite (F&O, MCX, equity), offline MCX trades and USD prop accounts in one
-place. It shows P&L **after** every charge and tax, discipline flags (revenge trades, overtrading, stops not followed),
-weekly and monthly reviews, a position-size and options calculator, and the same data on phone and computer.
+place. It shows P&L **after** every charge and tax (Zerodha's exact figures for synced days), your capital through
+deposits and withdrawals, what prop firms really paid you, trade plans locked before the entry and compared with what you
+did, discipline flags (revenge trades, overtrading, stops not followed), weekly and monthly reviews, a position-size and
+options calculator, and the same data on phone and computer.
 
 Live: <https://apex-terminal-chi.vercel.app> · deploys from `main` on Vercel (Hobby plan, functions in Mumbai `bom1`).
 
@@ -19,7 +21,7 @@ Live: <https://apex-terminal-chi.vercel.app> · deploys from `main` on Vercel (H
    ├─ /api/data ........ cloud copy: GET / PUT, daily backups        (api/_lib/sync.js)
    ├─ /api/kite/start .. signed Zerodha login URL                     (api/_lib/kite-handlers.js)
    ├─ /api/kite/callback  token exchange, account pin
-   └─ /api/kite/sync ... today's fills + open positions
+   └─ /api/kite/sync ... today's fills, open positions, exact charges per order
         │
         ▼
  Private Vercel Blob store: nsf/state.json, nsf/backups/YYYY-MM-DD.json, nsf/kite-session.json
@@ -32,9 +34,9 @@ between devices and to keep daily backups.
 
 | Path | What lives there |
 | --- | --- |
-| `src/lib/` | Pure logic, importable from Node for unit tests: charges (`charges.js`), trade maths (`trades.js`), Kite CSV/positions engine (`kite.js`), behaviour flags (`flags.js`), sync merge (`merge.js`), cloud client (`cloud.js`), storage, dates, money formatting, periods, chart series |
+| `src/lib/` | Pure logic, importable from Node for unit tests: charges (`charges.js`), trade maths (`trades.js`), accounts and views (`accounts.js`), capital, ledger and prop money (`capital.js`), trade plans (`plans.js`), Kite CSV/positions engine (`kite.js`), behaviour flags (`flags.js`), sync merge (`merge.js`), cloud client (`cloud.js`), storage, dates, money formatting, periods, chart series |
 | `src/pages/` | Dashboard, Trades (journal), Calculator, Import |
-| `src/components/` | Quick add, Settings (cloud, backups), weekly/monthly reviews, recovery screen, restore |
+| `src/components/` | Quick add, Accounts & capital, plans (card, editor, plan vs actual, planning stats), Settings (cloud, backups), weekly/monthly reviews, recovery screen, restore |
 | `src/ui/` | Design kit, theme, hooks (`useDraft` for text fields over big data) |
 | `api/` | Vercel functions; the logic is in `api/_lib/` with storage, clock and network passed in so it can be tested |
 | `tests/` | Unit tests (`node --test`) and browser suites (Playwright, Python) — see [tests/README.md](tests/README.md) |
@@ -43,17 +45,25 @@ between devices and to keep daily backups.
 
 | Key | Shape | Notes |
 | --- | --- | --- |
-| `trades` | `[{ id, source, platform, market, stockName, direction, entry, exitPrice, qty, multiplier, pnl, status, date, exitDate, entryTime, segment, … review fields }]` | `source: "manual"` (quick add) or `"kite_import"` (built from fills). Review fields: `grade`, `setupTag`, `mood`, `stopLoss`, `target`, notes, `checklist`, `dismissedFlags`… |
-| `fills` | `[{ key, sym, side, qty, price, date, time, ts, orderId, exchange, segment, expiry }]` | One per broker fill, keyed `kite:EXCH:trade_id`, so CSV uploads and daily syncs never double count. Kite positions are **rebuilt** from fills (FIFO per symbol) and inherit review work by id or shared fill |
+| `trades` | `[{ id, source, platform, market, stockName, direction, entry, exitPrice, qty, multiplier, pnl, status, date, exitDate, entryTime, segment, … review fields }]` | `source: "manual"` (quick add), `"kite_import"` (built from fills) or `"plan"` (below). `platform` is the account id; trades on accounts you add in $ carry `cur: "$"`. Review fields: `grade`, `setupTag`, `mood`, `stopLoss`, `target`, notes, `chart`, `checklist`, `dismissedFlags`, `planId` (+ `edits`: stop/target changes with their time)… |
+| plans (in `trades`) | `{ id: "p_…", source: "plan", status: "Planned" \| "Filled" \| "Cancelled", platform, stockName, market, direction, entry, stopLoss, target, qty, confidence, plannedAt, history: [{ at, …numbers }], tradeId?, cancelReason? }` | Locked from the calculator. Nothing is frozen: every save adds to `history` with its time. Kite positions link themselves (same instrument and direction, entered after the plan, only when unambiguous); other accounts link when you log the entry from the plan |
+| `fills` | `[{ key, sym, side, qty, price, date, time, ts, orderId, exchange, segment, expiry, oc? }]` | One per broker fill, keyed `kite:EXCH:trade_id`, so CSV uploads and daily syncs never double count. Kite positions are **rebuilt** from fills (FIFO per symbol) and inherit review work by id or shared fill. `oc`: Zerodha's exact charges for the fill's order, shared over positions by quantity |
 | `ignored` | `["kite:NFO:…"]` | Fill keys of Kite trades you deleted, so they stay deleted on re-import |
-| `settings` | `{ totalCapital, weeklyCeilingPct, defaultRiskPct, maxRiskPct, propSizes, stopPresets, … }` | `totalCapital` is the **starting** capital (Kite + Offline); capital now = starting + net P&L |
+| `settings` | `{ totalCapital, accounts, ledger, weeklyCeilingPct, defaultRiskPct, maxRiskPct, stopPresets, … }` | `totalCapital` is the **starting** capital of your ₹ accounts. `accounts: { [id]: { name, kind: "broker" \| "prop", cur, size, split, phase, archived } }` (the four originals keep their old names as ids). `ledger: { [id]: { date, type: deposit \| withdrawal \| payout \| fee, account, amount (₹), usd? } }`. Maps, so each account and entry merges on its own |
 | `reviews` | `{ "2026-09": {…}, "week_2026-10-05": {…} }` | Weekly and monthly reviews |
 | `kiteLive` | `{ syncedAt, positions, missing }` | Last Kite snapshot (floating P&L, never counted in stats) |
 
 **Money.** Net P&L = gross − charges. Charges follow Zerodha's rate card by segment and by the date of each side
 (F&O STT changed on 1 Oct 2024 and 1 Apr 2026): brokerage per executed order, STT/CTT, exchange, SEBI, stamp duty, GST,
-DP charges on delivery sells. USD prop trades have no Indian charges and convert at a fixed ₹100/$ (`USD_INR`).
+DP charges on delivery sells. Days synced from Kite use Zerodha's own figures instead (its charges API, per order).
 All dates are India dates (IST), whatever the device's timezone.
+
+**Your money vs prop money.** Every view is in one currency. *Personal* is every ₹ account: your own money, with capital
+= starting capital + deposits − withdrawals + net P&L, taken as it stood at the time for risk %, the weekly ceiling
+(capital on Monday), drawdown mode (capital on the 1st) and returns (Modified Dietz over the period). Prop accounts trade
+the firm's money: their P&L stays in $ (never converted), risk % is of the account size, and only payouts less fees (₹,
+from the ledger) count as yours — the *Your money* card adds them to your trading. The journal also has *All accounts*,
+each row in its own currency.
 
 ## Cloud sync
 
@@ -104,7 +114,9 @@ avoid doing it often.
 
 Logins start inside the app: `/api/kite/start` (needs the passcode) returns Zerodha's login URL carrying a signed,
 10-minute `state`, which the callback checks. Only the linked Zerodha account (`KITE_USER_ID`, or the first one that
-logged in) can replace the session. NSF² only ever calls Kite's read endpoints (`/trades`, `/portfolio/positions`).
+logged in) can replace the session. NSF² only calls Kite's read endpoints (`/trades`, `/portfolio/positions`) and its
+charges calculator (`POST /charges/orders`, which prices orders and places nothing). If Zerodha won't price them, the
+app keeps its own estimate.
 
 ## Security
 
@@ -160,6 +172,7 @@ Node 22, React 19, Vite 8, Recharts 3, `@vercel/blob` 2.
 
 ## Known limits and next decisions
 
-- USD prop P&L converts at a fixed ₹100/$.
-- Deposits and withdrawals aren't modelled: risk % and the weekly ceiling use the starting capital, not capital now.
+- Exact charges come only for days Kite synced; older CSV imports keep the rate-card estimate (Kite's calculator prices
+  at today's rates, so it isn't used for history).
+- A plan's "locked" time is your device's clock; proving it to other people needs a tamper-evident log (not built yet).
 - Daily backups are never pruned; gzip keeps that far below 1 GB for many years.

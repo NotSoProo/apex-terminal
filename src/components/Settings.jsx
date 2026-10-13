@@ -2,18 +2,15 @@ import { useState } from "react";
 import { SYNC_LABELS, cloudError } from "../lib/cloud.js";
 import { DISPLAY_MODES, DISPLAY_NAMES } from "../lib/constants.js";
 import { fmtDay, fmtClock } from "../lib/dates.js";
-import { USD_INR, fmt } from "../lib/money.js";
-import { personalCapital } from "../lib/trades.js";
+import { fmt } from "../lib/money.js";
 import { Icon, Btn, Segmented, Alert, Input, Group, Modal } from "../ui/kit.jsx";
 import { C, syncColor } from "../ui/theme.js";
 import { RestoreBackup } from "./RestoreBackup.jsx";
 
-export function SettingsModal({ cloudCtl, settings, onSave, hideMode, setHideMode, onClose, onExport, backup, notify }) {
+export function SettingsModal({ cloudCtl, settings, capitalNow, weekCapital, onSave, hideMode, setHideMode, onClose, onExport, backup, notify, openAccounts }) {
   const str = (v) => v == null || v === 0 ? "" : String(v);
   const [init] = useState(() => ({
-    totalCapital: str(personalCapital(settings)),
     weeklyCeilingPct: str(settings.weeklyCeilingPct),
-    fp: str((settings.propSizes || {}).FundingPips), fn: str((settings.propSizes || {}).FundedNext),
     defaultRiskPct: String(settings.defaultRiskPct ?? 1), maxRiskPct: String(settings.maxRiskPct ?? 2.5),
     stopPresets: (settings.stopPresets || [0.25, 0.5, 1]).join(", "),
   }));
@@ -24,15 +21,12 @@ export function SettingsModal({ cloudCtl, settings, onSave, hideMode, setHideMod
   // Only send the fields you changed, so a cloud update that landed while this was open isn't overwritten
   const save = () => {
     const ch = (k) => s[k] !== init[k];
-    const patch = {}, props = {};
-    if (ch("totalCapital")) { const cap = +s.totalCapital || 0; Object.assign(patch, { totalCapital: cap, inrCapital: cap, usdCapital: 0 }); }
+    const patch = {};
     if (ch("weeklyCeilingPct")) patch.weeklyCeilingPct = +s.weeklyCeilingPct || 0;
-    if (ch("fp")) props.FundingPips = +s.fp || 0;
-    if (ch("fn")) props.FundedNext = +s.fn || 0;
     if (ch("defaultRiskPct")) patch.defaultRiskPct = +s.defaultRiskPct || 1;
     if (ch("maxRiskPct")) patch.maxRiskPct = +s.maxRiskPct || 2.5;
     if (ch("stopPresets")) patch.stopPresets = presets.length ? presets : [0.25, 0.5, 1];
-    onSave(patch, props);
+    onSave(patch);
     onClose();
   };
   return (
@@ -42,18 +36,16 @@ export function SettingsModal({ cloudCtl, settings, onSave, hideMode, setHideMod
     </>}>
       <form onSubmit={(e) => { e.preventDefault(); if (!riskBad) save(); }} className="stack" style={{ gap: 16 }}>
         <h3 className="sub-head" style={{ marginTop: 0 }}>Capital</h3>
-        <div className="g2" style={{ gap: 14 }}>
-          <Input label="Starting capital (₹) · Kite + Offline" type="number" value={s.totalCapital} onChange={up("totalCapital")} placeholder="e.g. 1200000"
-            hint={<>{+s.totalCapital > 0 ? `= ${fmt(+s.totalCapital)}. ` : ""}What the accounts held before the trades in NSF². Capital now (this + your net P&L) shows in the sidebar; risk % and the weekly ceiling use this figure.</>} />
-          <Input label={<>Weekly loss ceiling (%) <span className="opt">· optional</span></>} type="number" value={s.weeklyCeilingPct} onChange={up("weeklyCeilingPct")} placeholder="e.g. 2" hint={+s.weeklyCeilingPct > 0 && +s.totalCapital > 0 ? `= ${fmt(+s.totalCapital * s.weeklyCeilingPct / 100)} a week` : "Leave empty to hide the card"} />
+        <div className="inset between" style={{ flexWrap: "wrap", gap: 10 }}>
+          <div>
+            <div className="nsf-stat-label">Capital now · your money</div>
+            <div className="tnum" style={{ fontSize: 18, fontWeight: 650, marginTop: 2 }}>{fmt(capitalNow)}</div>
+          </div>
+          <Btn variant="ghost" icon="layers" onClick={() => { if (riskBad) onClose(); else save(); openAccounts(); }}>Accounts &amp; capital</Btn>
         </div>
-
-        <h3 className="sub-head">Prop accounts ($)</h3>
-        <div className="g2-fixed" style={{ gap: 14 }}>
-          <Input label="FundingPips size" type="number" value={s.fp} onChange={up("fp")} placeholder="e.g. 100000" />
-          <Input label="FundedNext size" type="number" value={s.fn} onChange={up("fn")} placeholder="e.g. 50000" />
-        </div>
-        <p className="nsf-hint" style={{ marginTop: -6 }}>Used for risk % on prop trades. Prop P&L converts at a fixed ₹{USD_INR} per $.</p>
+        <p className="nsf-hint" style={{ marginTop: -6 }}>Starting capital, deposits and withdrawals, prop accounts, payouts and fees live in Accounts &amp; capital.</p>
+        <Input label={<>Weekly loss ceiling (%) <span className="opt">· optional</span></>} type="number" value={s.weeklyCeilingPct} onChange={up("weeklyCeilingPct")} placeholder="e.g. 2"
+          hint={+s.weeklyCeilingPct > 0 && weekCapital > 0 ? `= ${fmt(weekCapital * s.weeklyCeilingPct / 100)} this week (of your capital on Monday)` : "Leave empty to hide the card"} />
 
         <h3 className="sub-head">Risk per trade</h3>
         <div className="g2-fixed" style={{ gap: 14 }}>

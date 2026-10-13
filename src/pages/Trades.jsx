@@ -1,8 +1,12 @@
-import { memo, useCallback, useState, useId } from "react";
+import { memo, useCallback, useMemo, useState, useId } from "react";
+import { TradePlan } from "../components/Plans.jsx";
+import { accountName, accountsOf } from "../lib/accounts.js";
+import { tradeCapital } from "../lib/capital.js";
+import { isPlan, openPlans as openPlansOf, planFits } from "../lib/plans.js";
 import { MOODS, REVIEW_FIELDS, JOURNAL_QUESTIONS, MISTAKE_TAGS, SETUP_TAGS } from "../lib/constants.js";
 import { cmp, today, fmtDay, daysBetween } from "../lib/dates.js";
-import { USD_INR, px, fmt, amt } from "../lib/money.js";
-import { isUsd, platformOf, curOf, chargesInr, grossInr, netInr, riskPctOf, rMultipleOf, nameOf, closedDate, isClosed, scalingFlagsOf, activeFlagsOf, flagLabel } from "../lib/trades.js";
+import { px, amt } from "../lib/money.js";
+import { chartOf, isUsd, platformOf, curOf, chargesOf, chargesInr, grossOf, netOf, riskPctOf, rMultipleOf, nameOf, closedDate, isClosed, isOpen, scalingFlagsOf, activeFlagsOf, flagLabel } from "../lib/trades.js";
 
 import { Icon, Btn, Chip, Badge, Card, Stat, Alert, Empty, Input, Select, Textarea, Group } from "../ui/kit.jsx";
 import { useDraft } from "../ui/hooks.js";
@@ -10,7 +14,16 @@ import { C, GRADE_COLORS, cx, tone } from "../ui/theme.js";
 
 const PAGE_SIZE = 60;
 
-export function Journal({ preset, trades, account, setTrades, reflag, settings, disp, onDelete, onEdit, onAdd, go }) {
+const NONE = [];
+// Changes to a planned trade's stop and target are kept with their time (quick edits within a minute count as one)
+const logEdit = (edits, f, v, now = Date.now()) => {
+  const list = Array.isArray(edits) ? edits : [];
+  const last = list[list.length - 1];
+  if (last && last.f === f && now - last.at < 60e3) return [...list.slice(0, -1), { at: last.at, f, v }];
+  return [...list, { at: now, f, v }];
+};
+
+export function Journal({ preset, trades, view, capital, setTrades, reflag, settings, disp, udisp, plans, onDelete, onEdit, onAdd, go }) {
   const [search, setSearch] = useState("");
   const [filterSetup, setFilterSetup] = useState("All");
   const [filterResult, setFilterResult] = useState("All");
@@ -29,18 +42,34 @@ export function Journal({ preset, trades, account, setTrades, reflag, settings, 
   const toggle = useCallback((id) => setExpanded(e => e === id ? null : id), []);
   const remove = useCallback((t) => { setExpanded(null); onDelete(t); }, [onDelete]);
 
-  const inAccount = (t) => account === "All" || platformOf(t) === account;
-  const closedTrades = trades.filter(t => isClosed(t) && inAccount(t));
-  const openCount = trades.filter(t => t.status === "Open" && !t.isPaper && inAccount(t)).length;
+  const closedTrades = trades.filter(t => isClosed(t) && view.has(t));
+  const openCount = trades.filter(t => isOpen(t) && view.has(t)).length;
   const defRisk = settings.defaultRiskPct ?? 1;
-  const overDefault = (t) => { const r = riskPctOf(t, settings); return r != null && r > defRisk + 0.05; };
+  // Risk % against the capital behind each trade at the time (capital.js), worked out once per change
+  const riskPct = useMemo(() => {
+    const capOf = tradeCapital(settings, capital);
+    return new Map(trades.filter(isClosed).map(t => [t.id, riskPctOf(t, capOf)]));
+  }, [trades, settings, capital]);
+  const overDefault = (t) => { const r = riskPct.get(t.id); return r != null && r > defRisk + 0.05; };
+  const plansById = useMemo(() => new Map(trades.filter(isPlan).map(p => [p.id, p])), [trades]);
+  // Each row in its own currency: ₹ rows as the view shows them, prop rows as % of their own account's size
+  const usdDisps = useMemo(() => new Map(accountsOf(settings).filter(a => a.cur === "$").map(a => [a.id, { ...udisp, cap: a.size || 0 }])), [udisp, settings]);
+  const dispOf = (t) => !isUsd(t) || view.cur === "$" ? disp : usdDisps.get(platformOf(t)) || udisp;
+  // Totals: one per currency (the "All accounts" list has both)
+  const total = (list) => {
+    const inr = list.filter(t => !isUsd(t)).reduce((s, t) => s + netOf(t), 0), usd = list.filter(isUsd).reduce((s, t) => s + netOf(t), 0);
+    const hasInr = list.some(t => !isUsd(t)), hasUsd = list.some(isUsd);
+    const parts = [hasInr && [inr, amt(inr, disp, { signed: true, cur: "₹" })], hasUsd && [usd, amt(usd, view.cur === "$" ? disp : udisp, { signed: true, cur: "$" })]].filter(Boolean);
+    return parts.length ? parts.map(([v, s], i) => <span key={i} className="tnum" style={{ color: tone(v) }}>{i ? " · " : ""}{s}</span>) : <span className="tnum">{amt(0, disp)}</span>;
+  };
+  const waiting = useMemo(() => openPlansOf(trades), [trades]);
 
   const q = search.trim().toLowerCase();
   const list = closedTrades.filter(t => {
     if (q && !nameOf(t).toLowerCase().includes(q)) return false;
     if (filterSetup !== "All" && (t.setupTag || "") !== (filterSetup === "None" ? "" : filterSetup)) return false;
-    if (filterResult === "Win" && netInr(t) <= 0) return false;
-    if (filterResult === "Loss" && netInr(t) >= 0) return false;
+    if (filterResult === "Win" && netOf(t) <= 0) return false;
+    if (filterResult === "Loss" && netOf(t) >= 0) return false;
     if (filterFlag !== "All" && !activeFlagsOf(t).some(f => flagLabel(f) === filterFlag)) return false;
     if (reviewOnly && t.grade) return false;
     if (overRiskOnly && !overDefault(t)) return false;
@@ -57,12 +86,12 @@ export function Journal({ preset, trades, account, setTrades, reflag, settings, 
   const topMistakes = Object.entries(mistakeCounts).sort((a, b) => b[1] - a[1]).slice(0, 3);
   const filtersOn = q || filterSetup !== "All" || filterResult !== "All" || filterFlag !== "All" || reviewOnly || overRiskOnly || noStopOnly || since;
   const clearFilters = () => { setSearch(""); setFilterSetup("All"); setFilterResult("All"); setFilterFlag("All"); setReviewOnly(false); setOverRiskOnly(false); setNoStopOnly(false); setSince(""); };
-  const listNet = list.reduce((s, t) => s + netInr(t), 0);
+
 
   if (closedTrades.length === 0) {
     return (
       <Card>
-        <Empty icon="list" title={account === "All" ? "No closed trades yet" : `No closed ${account} trades yet`} action={<>
+        <Empty icon="list" title={view.id === "All" || view.id === "Every" ? "No closed trades yet" : `No closed ${view.label} trades yet`} action={<>
           <Btn variant="primary" icon="upload" onClick={() => go("import")}>Import Kite tradebook</Btn>
           <Btn icon="plus" onClick={onAdd}>Add a trade</Btn>
         </>}>Closed trades land here for review: grade them, tag the setup, add your stop, and the dashboard does the rest.{openCount > 0 ? ` You have ${openCount} open position${openCount !== 1 ? "s" : ""} on the Dashboard.` : ""}</Empty>
@@ -74,8 +103,8 @@ export function Journal({ preset, trades, account, setTrades, reflag, settings, 
   const shown = list.slice(0, limit);
   const groups = [];
   shown.forEach(t => { const d = closedDate(t); const g = groups[groups.length - 1]; if (g && g.date === d) g.items.push(t); else groups.push({ date: d, items: [t] }); });
-  const dayNet = {};
-  list.forEach(t => { dayNet[closedDate(t)] = (dayNet[closedDate(t)] || 0) + netInr(t); });
+  const dayList = {};
+  list.forEach(t => { (dayList[closedDate(t)] = dayList[closedDate(t)] || []).push(t); });
 
   return (
     <div className="stack" style={{ gap: 12 }}>
@@ -103,7 +132,7 @@ export function Journal({ preset, trades, account, setTrades, reflag, settings, 
           {since && <Chip on aria-label={`Remove filter: closed since ${fmtDay(since)}`} onClick={() => setSince("")}>Since {fmtDay(since)} <Icon name="x" size={12} /></Chip>}
           {filtersOn && <Btn size="sm" variant="quiet" icon="x" onClick={clearFilters}>Clear</Btn>}
         </div>
-        <div className="faint" style={{ fontSize: 13 }} aria-live="polite">{list.length} trade{list.length !== 1 ? "s" : ""} · <span className="tnum" style={{ color: tone(listNet) }}>{amt(listNet, disp, { signed: true })}</span></div>
+        <div className="faint" style={{ fontSize: 13 }} aria-live="polite">{list.length} trade{list.length !== 1 ? "s" : ""} · {total(list)}</div>
       </div>
       {openCount > 0 && <p className="nsf-hint">{openCount} open position{openCount !== 1 ? "s are" : " is"} on the <button type="button" onClick={() => go("dashboard")} style={{ background: "none", border: 0, padding: 0, color: C.accent, textDecoration: "underline", font: "inherit", cursor: "pointer" }}>Dashboard</button> until closed.</p>}
 
@@ -115,11 +144,12 @@ export function Journal({ preset, trades, account, setTrades, reflag, settings, 
             <div key={g.date}>
               <h2 className="day-head">
                 <span>{fmtDay(g.date, { weekday: "short", day: "numeric", month: "short", year: g.date.slice(0, 4) !== today().slice(0, 4) ? "numeric" : undefined })}</span>
-                <span className="tnum" style={{ color: tone(dayNet[g.date]), fontWeight: 600 }}>{amt(dayNet[g.date], disp, { signed: true })}</span>
+                <span style={{ fontWeight: 600 }}>{total(dayList[g.date])}</span>
               </h2>
               {g.items.map(t => (
-                <TradeRow key={t.id} t={t} open={expanded === t.id} onToggle={toggle}
-                  update={update} updateAndReflag={updateAndReflag} settings={settings} disp={disp} onDelete={remove} onEdit={onEdit} />
+                <TradeRow key={t.id} t={t} open={expanded === t.id} onToggle={toggle} riskPct={riskPct.get(t.id) ?? null}
+                  plan={t.planId ? plansById.get(t.planId) || null : null} candidates={expanded === t.id && !t.planId ? waiting.filter(p => planFits(p, t)) : NONE}
+                  update={update} updateAndReflag={updateAndReflag} settings={settings} disp={dispOf(t)} onDelete={remove} onEdit={onEdit} plans={plans} />
               ))}
             </div>
           ))}
@@ -130,12 +160,13 @@ export function Journal({ preset, trades, account, setTrades, reflag, settings, 
   );
 }
 
-const TradeRow = memo(function TradeRow({ t, open, onToggle, update, updateAndReflag, settings, disp, onDelete, onEdit }) {
+const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, plan, candidates, update, updateAndReflag, settings, disp, onDelete, onEdit, plans }) {
   const bodyId = useId();
-  const net = netInr(t);
+  const net = netOf(t);
+  const cur = curOf(t);
+  const money = (n, o) => amt(n, disp, { cur, ...o });
   const flags = activeFlagsOf(t);
   const r = rMultipleOf(t);
-  const riskPct = riskPctOf(t, settings);
   const defRisk = settings.defaultRiskPct ?? 1, maxRisk = settings.maxRiskPct ?? 2.5;
   const overMax = riskPct != null && riskPct > maxRisk;
   const overDef = riskPct != null && riskPct > defRisk + 0.05;
@@ -143,11 +174,14 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, update, updateAndRe
   const held = t.exitDate && t.date ? daysBetween(t.date, t.exitDate) : null;
   const name = nameOf(t);
   const isLong = (t.direction || "Long") === "Long";
-  const stopDraft = useDraft(t.stopLoss, v => updateAndReflag(t.id, { stopLoss: v }));
-  const targetDraft = useDraft(t.target, v => updateAndReflag(t.id, { target: v }));
+  const logged = (f, v) => t.planId ? { [f]: v, edits: logEdit(t.edits, f, v) } : { [f]: v };
+  const stopDraft = useDraft(t.stopLoss, v => updateAndReflag(t.id, logged("stopLoss", v)));
+  const targetDraft = useDraft(t.target, v => updateAndReflag(t.id, logged("target", v)));
+  const chartDraft = useDraft(t.chart, v => update(t.id, { chart: v.trim() }));
+  const chart = chartOf(t.chart);
 
   return (
-    <article className={cx("trade", open && "open")} data-trade-row aria-label={`${name}, ${t.direction}, ${amt(net, disp, { signed: true })}`}>
+    <article className={cx("trade", open && "open")} data-trade-row aria-label={`${name}, ${t.direction}, ${money(net, { signed: true })}`}>
       <div className="trade-head">
         <button type="button" className="trade-toggle" aria-expanded={open} aria-controls={bodyId} onClick={() => onToggle(t.id)}>
           <div style={{ flex: 1, minWidth: 0 }}>
@@ -159,13 +193,15 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, update, updateAndRe
               {flags.length > 0 && <Badge color={C.red} title={flags.join(", ")}>{flags.length === 1 ? flagLabel(flags[0]) : `${flags.length} flags`}</Badge>}
               {overDef && <Badge color={overMax ? C.red : C.amber}>{riskPct.toFixed(1)}% risk{t.grade === "A" && !overMax ? " · A" : ""}</Badge>}
               {scaled && <Badge color={C.blue}>Scaled</Badge>}
+              {plan && <Badge color={C.accent} title="Linked to a plan">Planned</Badge>}
+              {chart && <Badge color={C.textM} title="Has a chart">Chart</Badge>}
             </div>
             <div className="row-meta tnum" style={{ marginTop: 4 }}>
-              {platformOf(t)} · {t.qty} @ {px(t.entry, isUsd(t))}{t.exitPrice ? ` → ${px(t.exitPrice, isUsd(t))}` : ""}{t.entryTime && t.entryTime !== "00:00" ? ` · ${t.entryTime}` : ""}{held ? ` · ${held}d held` : ""}
+              {accountName(settings, platformOf(t))} · {t.qty} @ {px(t.entry, isUsd(t))}{t.exitPrice ? ` → ${px(t.exitPrice, isUsd(t))}` : ""}{t.entryTime && t.entryTime !== "00:00" ? ` · ${t.entryTime}` : ""}{held ? ` · ${held}d held` : ""}
             </div>
           </div>
           <div style={{ textAlign: "right", flexShrink: 0 }}>
-            <div className="tnum" style={{ fontSize: 15, fontWeight: 650, color: tone(net) }}>{amt(net, disp, { signed: true })}</div>
+            <div className="tnum" style={{ fontSize: 15, fontWeight: 650, color: tone(net) }}>{money(net, { signed: true })}</div>
             {r != null && <div className="tnum" style={{ fontSize: 12, marginTop: 2, color: r >= 0 ? C.green : C.red }}>{r >= 0 ? "+" : "−"}{Math.abs(r).toFixed(1)}R</div>}
           </div>
           <Icon name="chevD" size={18} style={{ flexShrink: 0 }} />
@@ -267,6 +303,8 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, update, updateAndRe
             </>
           )}
 
+          <TradePlan t={t} plan={plan} candidates={candidates} disp={disp} onLink={plans.link} onUnlink={plans.unlink} onEditPlan={plans.edit} />
+
           {scaled && <ScaledLadder t={t} update={update} />}
 
           <h3 className="sub-head">Details</h3>
@@ -275,14 +313,21 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, update, updateAndRe
               ["Entry", px(t.entry, isUsd(t)), `${fmtDay(t.date, { day: "numeric", month: "short", year: "numeric" })}${t.entryTime && t.entryTime !== "00:00" ? " · " + t.entryTime : ""}`],
               ["Exit", px(t.exitPrice, isUsd(t)), fmtDay(t.exitDate, { day: "numeric", month: "short", year: "numeric" })],
               ["Quantity", `${t.qty || "—"}`, +t.multiplier > 1 ? `× ${t.multiplier} per point` : null],
-              ["Net P&L", amt(net, disp, { signed: true }), `Gross ${amt(grossInr(t), disp, { signed: true })} · charges ${amt(chargesInr(t), disp)}`],
+              [isUsd(t) ? "Account P&L" : "Net P&L", money(net, { signed: true }), isUsd(t) ? "No charges counted" : `Gross ${money(grossOf(t), { signed: true })} · charges ${money(chargesInr(t))}${chargesOf(t)?.exact ? " (exact)" : ""}`],
             ].map(([k, v, sub]) => <div key={k} className="inset"><Stat size="sm" label={k} value={v} sub={sub} color={k === "Net P&L" ? tone(net) : undefined} /></div>)}
           </div>
-          {isUsd(t) && <p className="nsf-hint" style={{ marginTop: 8 }}>Broker P&L {fmt(+t.pnl || 0, curOf(t))} · converted at ₹{USD_INR}/$.</p>}
+          {isUsd(t) && <p className="nsf-hint" style={{ marginTop: 8 }}>In $, as the prop account reports it. It stays the firm's money until a payout.</p>}
 
           <h3 className="sub-head">Notes</h3>
           <div className="stack" style={{ gap: 12 }}>
             {JOURNAL_QUESTIONS.map(jq => <DraftTextarea key={jq.key} label={jq.label} value={t[jq.key]} onCommit={v => update(t.id, { [jq.key]: v })} rows={2} placeholder={jq.placeholder} />)}
+            <Input label={<>Chart link <span className="opt">· optional</span></>} type="url" className="text" {...chartDraft} placeholder="https://www.tradingview.com/x/…"
+              hint={t.chart && !chart ? "Paste a full https:// link" : "A TradingView snapshot link shows the chart right here"} />
+            {chart && (
+              <a href={chart.href} target="_blank" rel="noopener noreferrer" className="chart-link">
+                {chart.img ? <img src={chart.img} alt={`Chart for ${name}`} loading="lazy" referrerPolicy="no-referrer" /> : <span className="row" style={{ gap: 6 }}><Icon name="link" size={15} />Open chart</span>}
+              </a>
+            )}
           </div>
 
           <div className="between" style={{ marginTop: 20, paddingTop: 16, borderTop: `1px solid ${C.border}` }}>

@@ -1,0 +1,236 @@
+// Accounts, the capital ledger, prop money, trade plans and exact Kite charges (src/lib, no browser).
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { accountsOf, activeAccounts, viewChoices, viewOf, PERSONAL, PROP } from "../../src/lib/accounts.js";
+import { capitalModel, ledgerOf, propMoney, tradeCapital, accountCapital } from "../../src/lib/capital.js";
+import { calcCharges } from "../../src/lib/charges.js";
+import { buildKitePositions } from "../../src/lib/kite.js";
+import { mergeData } from "../../src/lib/merge.js";
+import { amt, fmtAbs } from "../../src/lib/money.js";
+import { autoLinkPlans, cancelPlan, editPlan, istStamp, linkPlan, newPlan, planFits, planMatches, plannedBefore, planVsActual, reopenPlan, symbolKey, unlinkPlan } from "../../src/lib/plans.js";
+import { chartOf, isUsd, netOf, riskPctOf } from "../../src/lib/trades.js";
+import { today, addDays } from "../../src/lib/dates.js";
+
+const near = (a, b, tol = 0.01, msg = "") => assert.ok(Math.abs(a - b) <= tol, `${msg} expected ${b}, got ${a}`);
+const T = (id, o) => ({ id, source: "manual", platform: "Kite", direction: "Long", status: "Closed", qty: "1", multiplier: 1, segment: "COM", market: "MCX Gold Mini", stockName: "Gold Mini", ...o });
+const IST = (stamp) => Date.parse(stamp + ":00+05:30"); // "2026-10-13T10:00" in India → ms
+
+test("accounts: the four built-in ones, old prop sizes carried over, Kite can't be renamed or archived", () => {
+  const s = { propSizes: { FundingPips: 100000, FundedNext: 50000 }, accounts: { Kite: { name: "Zerodha", archived: true }, a_x: { name: "Tradeify", kind: "prop", size: 50000, split: 90, phase: "challenge", order: 10 } } };
+  const list = accountsOf(s);
+  assert.deepEqual(list.map(a => a.id), ["Kite", "Offline", "FundingPips", "FundedNext", "a_x", "Exness"]);
+  const by = Object.fromEntries(list.map(a => [a.id, a]));
+  assert.equal(by.Kite.name, "Kite"); assert.equal(by.Kite.archived, false);
+  assert.equal(by.FundingPips.size, 100000); assert.equal(by.FundingPips.split, 80); assert.equal(by.FundingPips.cur, "$");
+  assert.equal(by.a_x.cur, "$"); assert.equal(by.a_x.split, 90); assert.equal(by.a_x.phase, "challenge");
+  assert.ok(!activeAccounts(s).some(a => a.id === "Exness"), "the old Exness account is archived");
+  assert.equal(accountsOf(s), accountsOf(s), "remembered per settings object");
+});
+
+test("views: Personal is every ₹ trade, Prop is every prop trade, archived accounts only while they have trades", () => {
+  const s = { accounts: { a_p: { name: "Tradeify", kind: "prop" }, a_g: { name: "Groww", kind: "broker" } } };
+  const trades = [T("k", {}), T("o", { platform: "Offline" }), T("g", { platform: "a_g" }), T("f", { platform: "FundingPips" }), T("t", { platform: "a_p", cur: "$" }), T("e", { platform: "Exness" })];
+  const pick = (v) => trades.filter(viewOf(s, v).has).map(t => t.id);
+  assert.deepEqual(pick(PERSONAL), ["k", "o", "g"]);
+  assert.deepEqual(pick(PROP), ["f", "t"]);
+  assert.deepEqual(pick("a_g"), ["g"]);
+  assert.equal(viewOf(s, "nope").id, PERSONAL, "unknown view falls back to Personal");
+  assert.equal(viewOf(s, PROP).cur, "$");
+  const ids = (tr) => viewChoices(s, tr).map(v => v.id);
+  assert.deepEqual(ids([]), ["All", "Kite", "Offline", "a_g", "Prop", "FundingPips", "FundedNext", "a_p"]);
+  assert.ok(ids(trades).includes("Exness"), "archived account with trades still has a chip");
+  assert.ok(isUsd(trades[4]) && !isUsd(trades[2]), "currency follows the account");
+});
+
+test("capital: starting capital + deposits − withdrawals + net P&L, as it stood on each day", () => {
+  const d0 = "2026-01-05", d1 = "2026-02-02", d2 = "2026-03-02";
+  const s = { totalCapital: 1_000_000, ledger: {
+    a: { type: "deposit", date: d1, amount: 200_000, account: "Kite" },
+    b: { type: "withdrawal", date: d2, amount: 50_000, account: "Kite" },
+    c: { type: "payout", date: d1, amount: 40_000, account: "FundingPips" }, // prop money isn't personal capital
+    bad: { type: "deposit", date: "someday", amount: 5 },
+  } };
+  const trades = [
+    T("w", { pnl: 30_000, date: d0, exitDate: d0, exitPrice: "1", entry: "1", segment: "" , market: "x" }),
+    T("l", { pnl: -10_000, date: d1, exitDate: d1, exitPrice: "1", entry: "1", segment: "", market: "x" }),
+    T("p", { platform: "FundingPips", pnl: 999, date: d1, exitDate: d1 }),
+  ];
+  // flat P&L without charges for the arithmetic: use a ₹ trade with no prices (charges 0)
+  const m = capitalModel(trades.map(t => ({ ...t, entry: "", exitPrice: "" })), s);
+  assert.equal(ledgerOf(s).length, 3, "malformed entries are left out");
+  assert.equal(m.on(d0), 1_000_000, "before any P&L");
+  assert.equal(m.on(addDays(d0, 1)), 1_030_000, "the day after a win");
+  assert.equal(m.on(d1), 1_230_000, "a deposit counts from its own day");
+  assert.equal(m.on(addDays(d1, 1)), 1_220_000);
+  assert.equal(m.on(d2), 1_170_000);
+  assert.equal(m.now(), 1_170_000);
+  // Modified Dietz: Feb 2026 (28 days), +2L arriving on the 2nd stays 27 of 28 days
+  near(m.periodBase("2026-02-01", "2026-02-28"), 1_030_000 + 200_000 * 27 / 28, 0.01, "February's base");
+  // all time up to the end of March: from the first day (5 Jan, 86 days), the deposit stays 58 days, the withdrawal 30
+  near(m.periodBase("0000", "2026-03-31"), 1_000_000 + 200_000 * 58 / 86 - 50_000 * 30 / 86, 0.01, "all-time base");
+});
+
+test("risk %: of capital on the trade's day for ₹ trades, of the account size for prop trades", () => {
+  const s = { totalCapital: 1_000_000, accounts: { FundingPips: { size: 100_000 } }, ledger: { a: { type: "deposit", date: "2026-02-01", amount: 1_000_000 } } };
+  const m = capitalModel([], s);
+  const capOf = tradeCapital(s, m);
+  near(riskPctOf(T("a", { entry: "100", stopLoss: "99", qty: "10000", date: "2026-01-10" }), capOf), 1);
+  near(riskPctOf(T("b", { entry: "100", stopLoss: "99", qty: "10000", date: "2026-02-10" }), capOf), 0.5, 0.001, "after the deposit");
+  near(riskPctOf(T("c", { platform: "FundingPips", entry: "2650", stopLoss: "2645", qty: "1", multiplier: 100 }), capOf), 0.5);
+  assert.deepEqual(accountCapital(s, m, "FundingPips"), { cap: 100_000, dayStart: 100_000, cur: "$" });
+  assert.equal(accountCapital(s, m, "Offline").cur, "₹");
+});
+
+test("prop money: payouts and fees in rupees; unpaid profit and your split only on funded accounts", () => {
+  const s = { accounts: { FundingPips: { size: 100_000, split: 80, phase: "funded" }, FundedNext: { size: 50_000, phase: "challenge" } }, ledger: {
+    f1: { type: "fee", date: "2026-03-01", amount: 9_000, account: "FundedNext" },
+    p1: { type: "payout", date: "2026-04-10", amount: 160_000, usd: 2_000, account: "FundingPips" },
+    d1: { type: "deposit", date: "2026-04-10", amount: 5, account: "Kite" },
+  } };
+  const trades = [T("a", { platform: "FundingPips", pnl: 3_000 }), T("b", { platform: "FundingPips", pnl: -500 }), T("c", { platform: "FundedNext", pnl: 1_000 })];
+  const pm = propMoney(s, trades);
+  assert.equal(pm.payouts, 160_000); assert.equal(pm.fees, 9_000); assert.equal(pm.net, 151_000);
+  const fp = pm.accounts.find(a => a.id === "FundingPips"), fn = pm.accounts.find(a => a.id === "FundedNext");
+  assert.equal(fp.pnl, 2_500); assert.equal(fp.withdrawn, 2_000); assert.equal(fp.unpaid, 500); assert.equal(fp.share, 400);
+  assert.equal(fn.unpaid, 0, "a challenge pays nothing out");
+  assert.equal(propMoney(s, trades, { from: "2026-04-01", to: "2026-04-30" }).fees, 0, "dates pick the period");
+  assert.equal(propMoney(s, trades, { ids: ["FundedNext"] }).payouts, 0);
+  assert.equal(netOf(trades[0]), 3_000, "prop P&L stays in dollars, no charges");
+});
+
+test("money: dollars in K and M; amounts in the view's own currency", () => {
+  assert.equal(fmtAbs(1500, "$"), "$1.5K"); assert.equal(fmtAbs(1_250_000, "$"), "$1.25M"); assert.equal(fmtAbs(42.5, "$"), "$42.50");
+  assert.equal(fmtAbs(150000, "₹"), "₹1.50L");
+  const d = { mode: "pct", cur: "$", cap: 100_000 };
+  assert.equal(amt(2_000, d, { signed: true }), "+2.00%");
+  assert.equal(amt(2_000, { mode: "numbers", cur: "$" }, { signed: true }), "+$2.0K");
+  assert.equal(amt(-500, { mode: "R", cur: "$", avgRisk: 250 }), "−2.00R");
+});
+
+test("chart links: https only, and TradingView snapshots show their picture", () => {
+  assert.deepEqual(chartOf("https://www.tradingview.com/x/AbC12345/"), { href: "https://www.tradingview.com/x/AbC12345/", img: "https://s3.tradingview.com/snapshots/a/AbC12345.png" });
+  assert.equal(chartOf("https://example.com/chart.png").img, null);
+  assert.equal(chartOf("javascript:alert(1)"), null);
+  assert.equal(chartOf("http://www.tradingview.com/x/AbC12345/"), null);
+  assert.equal(chartOf("https://x.com/a\" onerror=1"), null);
+});
+
+// ── plans ──
+const plan = (o = {}, at = IST("2026-10-13T10:00")) => newPlan({ platform: "Kite", market: "MCX Gold Mini", stockName: "MCX Gold Mini", multiplier: 10, direction: "Long", entry: "72000", stopLoss: "71800", target: "72800", qty: "2", confidence: 4, ...o }, at);
+const kite = (id, o) => T(id, { source: "kite_import", market: "GOLDM26DECFUT", stockName: "GOLDM26DECFUT", multiplier: 1, qty: "20", entry: "72010", exitPrice: "72500", date: "2026-10-13", exitDate: "2026-10-13", entryTime: "10:20", pnl: 9800, ...o });
+
+test("plans: every change is kept with its time; no change, no new record", () => {
+  const p = plan();
+  assert.equal(p.status, "Planned"); assert.equal(p.history.length, 1); assert.equal(p.confidence, 4); assert.equal(p.date, "2026-10-13");
+  assert.equal(editPlan(p, { entry: "72000" }, IST("2026-10-13T10:05")), p, "same numbers → same plan");
+  const e = editPlan(p, { stopLoss: "71850", confidence: "9" }, IST("2026-10-13T10:05"));
+  assert.equal(e.history.length, 2); assert.equal(e.history[1].stopLoss, "71850"); assert.equal(e.confidence, "", "confidence outside 1–5 is dropped");
+  const c = cancelPlan(e, "Hesitated", IST("2026-10-13T15:00"));
+  assert.equal(c.status, "Cancelled"); assert.equal(c.cancelReason, "Hesitated");
+  const r = reopenPlan(c);
+  assert.equal(r.status, "Planned"); assert.ok(!("cancelReason" in r));
+});
+
+test("plans: matching a plan to Kite's contract names", () => {
+  assert.deepEqual(symbolKey("NIFTY26OCT24000CE"), { root: "NIFTY", strike: 24000, side: "CE" });
+  assert.deepEqual(symbolKey("NIFTY2660923900PE"), { root: "NIFTY", strike: 23900, side: "PE" });
+  assert.deepEqual(symbolKey("GOLDM26DECFUT"), { root: "GOLDM" });
+  const opt = plan({ market: "Nifty 24000 CE", stockName: "Nifty 24000 CE", isOption: true });
+  assert.ok(planMatches(opt, kite("o", { stockName: "NIFTY26OCT24000CE" })));
+  assert.ok(!planMatches(opt, kite("o", { stockName: "NIFTY26OCT24100CE" })), "another strike");
+  assert.ok(!planMatches(opt, kite("o", { stockName: "NIFTY26OCT24000PE" })), "a put");
+  assert.ok(planMatches(plan({ market: "Stock Futures", stockName: "Dixon" }), kite("d", { stockName: "DIXON26OCTFUT" })));
+  assert.ok(planMatches(plan({ market: "Stocks", stockName: "Tata Motors" }), kite("t", { stockName: "TATAMOTORS" })));
+  assert.ok(!planMatches(plan(), kite("s", { direction: "Short" })), "direction must agree");
+  assert.ok(!planMatches(plan(), kite("x", { stockName: "SILVERM26DECFUT" })));
+  assert.ok(planFits(plan({ platform: "Offline" }), T("m", { platform: "Offline" })), "a manual trade on the same instrument");
+});
+
+test("plans: a Kite position links itself to its plan, once, only when it's clear", () => {
+  const p = plan();
+  const k = kite("k1", {});
+  let out = autoLinkPlans([p, k]);
+  const lp = out.find(x => x.id === p.id), lk = out.find(x => x.id === "k1");
+  assert.equal(lp.status, "Filled"); assert.equal(lp.tradeId, "k1"); assert.equal(lp.filledAt, "2026-10-13T10:20");
+  assert.equal(lk.planId, p.id); assert.equal(lk.stopLoss, "71800", "the plan's stop fills an empty one"); assert.equal(lk.target, "72800");
+  assert.equal(autoLinkPlans(out), out, "nothing more to do");
+  assert.deepEqual(autoLinkPlans([p, k]), out, "the same result on any device");
+  // entered before the plan was made → not linked
+  const early = kite("k0", { entryTime: "09:30" });
+  assert.equal(autoLinkPlans([p, early]).find(x => x.id === "k0").planId, undefined);
+  // two plans for one position → left for you to pick
+  const p2 = plan({}, IST("2026-10-13T10:01"));
+  const amb = autoLinkPlans([p, p2, k]);
+  assert.ok(!amb.find(x => x.id === "k1").planId);
+  // unlinked by hand → never linked again automatically
+  const un = unlinkPlan(out, "k1");
+  assert.equal(un.find(x => x.id === p.id).status, "Planned"); assert.equal(un.find(x => x.id === "k1").noPlan, true);
+  assert.equal(autoLinkPlans(un), un);
+  // a partly closed position: the closed part carries the plan
+  const closedPart = kite("kp", {}), openPart = kite("kp_open", { status: "Open", exitPrice: "", exitDate: "" });
+  assert.equal(autoLinkPlans([p, openPart, closedPart]).find(x => x.id === "kp").planId, p.id);
+  // linking by hand keeps a stop the trade already has
+  const own = linkPlan([p, kite("k2", { stopLoss: "71900" })], p.id, "k2").find(x => x.id === "k2");
+  assert.equal(own.stopLoss, "71900");
+});
+
+test("plans: what the trade did against the plan", () => {
+  const p = editPlan(plan(), { target: "72900" }, IST("2026-10-13T11:00")); // after the entry at 10:20
+  const t = { ...kite("k1", { stopLoss: "71700", exitPrice: "72500" }), planId: p.id };
+  const v = planVsActual(p, t);
+  assert.equal(v.before, true);
+  assert.equal(v.plan.target, "72800", "plan numbers as they stood at the entry");
+  assert.equal(v.editsAfterEntry, 1);
+  near(v.slip, 10); near(v.slipMoney, 200, 0.01, "10 points worse on 20 units");
+  assert.equal(v.slMove, "wider");
+  assert.equal(v.exit, "early"); near(v.leftBeforeTarget, 6000, 0.01, "300 points short of target on 20 units");
+  near(v.riskPlanned, 4000); near(v.riskTaken, 4200); near(v.size, 1);
+  assert.equal(planVsActual(p, { ...t, exitPrice: "72810" }).exit, "target");
+  assert.equal(planVsActual(p, { ...t, exitPrice: "71795" }).exit, "stop");
+  const past = planVsActual(p, { ...t, exitPrice: "71500", pnl: -10000 });
+  assert.equal(past.exit, "past stop"); near(past.pastStopCost, 6000);
+  assert.equal(plannedBefore(p, { ...t, entryTime: "09:00" }), false);
+  assert.equal(plannedBefore(p, { ...t, entryTime: "00:00" }), null, "same day, time unknown");
+  assert.equal(istStamp(IST("2026-10-13T10:20")), "2026-10-13T10:20");
+});
+
+// ── exact charges ──
+const fill = (o) => ({ source: "kite", sym: "GOLDM26DECFUT", exchange: "MCX", segment: "COM", date: "2026-10-13", time: "10:00", ts: "2026-10-13T10:00:00", ...o });
+const OC = (total) => ({ total, brokerage: 20, stt: total - 40, exchange: 10, sebi: 0.1, gst: 5.4, stamp: 4.5 });
+test("exact charges: shared over the positions each order built, by quantity", () => {
+  const fills = [
+    fill({ key: "b1", orderId: "B", side: "buy", qty: 20, price: 72000, oc: OC(100) }),
+    fill({ key: "s1", orderId: "S", side: "sell", qty: 10, price: 72500, ts: "2026-10-13T11:00:00", time: "11:00", oc: OC(60) }),
+  ];
+  const [closed, open] = buildKitePositions(fills);
+  assert.equal(closed.status, "Closed"); assert.equal(open.status, "Open");
+  near(closed.exactCharges.total, 50 + 60, 0.001, "half the buy order + the whole sell order");
+  assert.equal(open.exactCharges, undefined, "open positions have no charges yet");
+  const c = calcCharges(closed);
+  assert.equal(c.exact, true); near(c.totalInr, 110);
+  // one fill of an order without exact charges → the whole position is estimated
+  const mixed = buildKitePositions([...fills.slice(0, 1), fill({ key: "s1", orderId: "S", side: "sell", qty: 10, price: 72500, ts: "2026-10-13T11:00:00", oc: OC(60) }), fill({ key: "s2", orderId: "S", side: "sell", qty: 10, price: 72500, ts: "2026-10-13T11:00:01" })]);
+  assert.equal(mixed.length, 1);
+  assert.equal(mixed[0].exactCharges, undefined);
+  assert.ok(!calcCharges(mixed[0]).exact);
+});
+
+// ── sync ──
+test("merge: accounts and ledger entries combine one by one; a deleted entry stays deleted", () => {
+  const base = { trades: [], fills: [], ignored: [], reviews: {}, settings: { ledger: { a: { type: "deposit", date: "2026-01-01", amount: 1 }, b: { type: "fee", date: "2026-01-02", amount: 2, account: "FundingPips" } }, accounts: { FundingPips: { size: 1 } } } };
+  const local = { ...base, settings: { ledger: { a: base.settings.ledger.a, c: { type: "deposit", date: "2026-01-03", amount: 3 } }, accounts: { FundingPips: { size: 1, split: 90 } } } };
+  const remote = { ...base, settings: { ledger: { ...base.settings.ledger, d: { type: "payout", date: "2026-01-04", amount: 4, account: "FundingPips" } }, accounts: { FundingPips: { size: 2 }, a_n: { name: "New", kind: "prop" } } } };
+  const m = mergeData(base, local, remote).settings;
+  assert.deepEqual(Object.keys(m.ledger).sort(), ["a", "c", "d"], "b deleted here, d added there, c added here");
+  assert.deepEqual(m.accounts.FundingPips, { size: 2, split: 90 });
+  assert.equal(m.accounts.a_n.name, "New");
+});
+
+test("plans: a split or flipped Kite position keeps one link, in the plan's direction", () => {
+  const p = { ...plan(), status: "Filled" };
+  const closedPart = { ...kite("kp", {}), planId: p.id }, openPart = { ...kite("kp_open", { status: "Open", exitPrice: "", exitDate: "" }), planId: p.id };
+  const flipped = { ...kite("ks", { direction: "Short", entryTime: "11:00" }), planId: p.id };
+  const out = autoLinkPlans([p, openPart, closedPart, flipped]);
+  assert.deepEqual(out.filter(t => t.planId).map(t => t.id), ["kp"]);
+  assert.equal(autoLinkPlans(out), out, "tidy once, then nothing to do");
+});

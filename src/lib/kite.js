@@ -144,18 +144,25 @@ export const parseKiteCsv = (csvText) => {
 };
 export const parseKiteCsvFills = (csvText) => parseKiteCsv(csvText).fills;
 
+// Exact charges for one order (from Kite's charges API) arrive on its fills as `oc`. A position's share of an order's
+// charges follows the quantity it used from that order.
+const CHARGE_KEYS = ['total', 'brokerage', 'stt', 'exchange', 'sebi', 'gst', 'stamp'];
+const validOc = (oc) => !!oc && typeof oc === 'object' && +oc.total >= 0 && CHARGE_KEYS.every(k => isFinite(+oc[k] || 0));
+
 // Rebuild positions from fills: collapse each order into one leg, then walk legs FIFO per symbol.
 export const buildKitePositions = (fills) => {
   const legsBySym = {};
   const orders = {};
   fills.forEach(f => {
     const k = `${f.sym}|${f.orderId}|${f.side}`;
-    const o = orders[k] = orders[k] || { sym: f.sym, side: f.side, qty: 0, val: 0, date: f.date, time: f.time, ts: f.ts, keys: [], segment: f.segment, exchange: f.exchange, expiry: f.expiry || '' };
+    const o = orders[k] = orders[k] || { sym: f.sym, side: f.side, qty: 0, val: 0, date: f.date, time: f.time, ts: f.ts, keys: [], segment: f.segment, exchange: f.exchange, expiry: f.expiry || '', oc: undefined };
     if (!o.expiry && f.expiry) o.expiry = f.expiry;
     o.qty += f.qty; o.val += f.qty * f.price; o.keys.push(f.key);
+    // every fill of the order must carry the charges, or the order counts as estimated
+    o.oc = o.oc === null ? null : validOc(f.oc) ? (o.oc || f.oc) : null;
     if ((f.ts || '') < (o.ts || '')) { o.ts = f.ts; o.date = f.date; o.time = f.time; }
   });
-  Object.values(orders).forEach(o => { (legsBySym[o.sym] = legsBySym[o.sym] || []).push({ ...o, price: o.val / o.qty }); });
+  Object.values(orders).forEach(o => { (legsBySym[o.sym] = legsBySym[o.sym] || []).push({ ...o, oq: o.qty, price: o.val / o.qty }); });
 
   const positions = [];
   Object.entries(legsBySym).forEach(([sym, legs]) => {
@@ -165,6 +172,19 @@ export const buildKitePositions = (fills) => {
     const expiryOf = () => [...legs].map(l => l.expiry).find(Boolean) || expiryFromSymbol(sym);
     const r2 = n => Math.round(n * 100) / 100;
     const legOut = l => ({ qty: l.qty, price: r2(l.price), date: l.date, time: l.time });
+    // This position's share of its orders' exact charges: entries scaled to the quantity it closed, exits as used
+    const exactOf = (entryLegs, exitLegs, qty) => {
+      const legs = [...entryLegs, ...exitLegs];
+      if (!legs.length || legs.some(l => !l.oc || !(l.oq > 0))) return undefined;
+      const eQty = entryLegs.reduce((s, l) => s + l.qty, 0);
+      const k = eQty > 0 ? qty / eQty : 0;
+      const out = Object.fromEntries(CHARGE_KEYS.map(c => [c, 0]));
+      const add = (l, share) => CHARGE_KEYS.forEach(c => { out[c] += (+l.oc[c] || 0) * share; });
+      entryLegs.forEach(l => add(l, l.qty / l.oq * k));
+      exitLegs.forEach(l => add(l, l.qty / l.oq));
+      CHARGE_KEYS.forEach(c => { out[c] = r2(out[c]); });
+      return out;
+    };
     const make = (id, keys, entryLegs, exitLegs, dir, qty, avgE, avgX, open) => ({
       id, tradeId: keys[0], fillKeys: keys,
       date: entryLegs[0].date, entryTime: entryLegs[0].time,
@@ -176,6 +196,7 @@ export const buildKitePositions = (fills) => {
       pnl: avgX ? r2((dir === 'Long' ? avgX - avgE : avgE - avgX) * (open ? 0 : qty) * lot) : 0,
       isOption: kiteIsOpt(sym), source: 'kite_import', platform: 'Kite', expiry: expiryOf(),
       entryLegs: entryLegs.map(legOut), exitLegs: exitLegs.map(legOut),
+      exactCharges: open ? undefined : exactOf(entryLegs, exitLegs, qty),
     });
     const emit = () => {
       if (!pos || !pos.entry.length) { pos = null; return; }
@@ -215,7 +236,7 @@ export const buildKitePositions = (fills) => {
 
 // Merge rebuilt Kite positions into the trade list. A rebuilt position inherits your review work
 // (stop, grade, mood, notes…) from any old position that shares one of its fills.
-export const KITE_COMPUTED = ['tradeId', 'fillKeys', 'date', 'entryTime', 'exitDate', 'market', 'stockName', 'segment', 'exchange', 'direction', 'entry', 'exitPrice', 'qty', 'openQty', 'multiplier', 'status', 'pnl', 'isOption', 'source', 'platform', 'expiry', 'entryLegs', 'exitLegs'];
+export const KITE_COMPUTED = ['tradeId', 'fillKeys', 'date', 'entryTime', 'exitDate', 'market', 'stockName', 'segment', 'exchange', 'direction', 'entry', 'exitPrice', 'qty', 'openQty', 'multiplier', 'status', 'pnl', 'isOption', 'source', 'platform', 'expiry', 'entryLegs', 'exitLegs', 'exactCharges'];
 const mergeKitePositions = (trades, rebuilt) => {
   const others = trades.filter(t => t.source !== 'kite_import');
   const oldKite = trades.filter(t => t.source === 'kite_import' && t.fillKeys);

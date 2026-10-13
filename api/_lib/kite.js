@@ -69,3 +69,30 @@ export const openPositions = (positions) => (positions?.net || []).filter(p => +
     pnl: p.unrealised != null ? +p.unrealised : +p.pnl, overnight: +p.overnight_quantity * f,
   };
 });
+
+// ── exact charges (Kite's "virtual contract note": POST /charges/orders) ──
+// One entry per order, built from today's fills of it: quantities as Kite reports them, at the order's average price.
+export const chargeOrders = (trades) => {
+  const by = new Map();
+  for (const t of trades || []) {
+    if (!t?.order_id || !(+t.quantity > 0) || !(+t.average_price > 0)) continue;
+    const id = String(t.order_id);
+    const o = by.get(id) || { order_id: id, exchange: t.exchange, tradingsymbol: t.tradingsymbol, transaction_type: String(t.transaction_type || "").toUpperCase(),
+      variety: "regular", product: t.product || "NRML", order_type: "MARKET", quantity: 0, value: 0 };
+    o.quantity += +t.quantity; o.value += +t.quantity * +t.average_price;
+    by.set(id, o);
+  }
+  return [...by.values()].map(({ value, ...o }) => ({ ...o, average_price: Math.round(value / o.quantity * 1e4) / 1e4 }));
+};
+// Kite answers in the same order as asked → { [order_id]: { total, brokerage, stt, exchange, sebi, gst, stamp } }
+export const chargesByOrder = (orders, data) => {
+  const out = {};
+  const n = (v) => Math.round((+v || 0) * 1e4) / 1e4;
+  (Array.isArray(data) ? data : []).forEach((r, i) => {
+    const c = r?.charges, o = orders[i];
+    if (!o || !c || !(+c.total >= 0)) return;
+    out[o.order_id] = { total: n(c.total), brokerage: n(c.brokerage), stt: n(c.transaction_tax), exchange: n(c.exchange_turnover_charge),
+      sebi: n(c.sebi_turnover_charge), gst: n(c.gst?.total), stamp: n(c.stamp_duty) };
+  });
+  return out;
+};

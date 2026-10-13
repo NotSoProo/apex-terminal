@@ -1,10 +1,13 @@
 import { useState, useEffect } from "react";
-import { MARKETS_INR, OPTIONS_MULTIPLIERS, MARKETS_USD, USD_MULTIPLIERS, CONTRACT_MULTIPLIERS, WHOLE_LOT_MARKETS, PLATFORMS, PROP_PLATFORMS, OPTIONS_MCX, OPTIONS_NSE } from "../lib/constants.js";
+import { ConfidenceBadge } from "../components/Plans.jsx";
+import { activeAccounts } from "../lib/accounts.js";
+import { accountCapital } from "../lib/capital.js";
+import { MARKETS_INR, OPTIONS_MULTIPLIERS, MARKETS_USD, USD_MULTIPLIERS, CONTRACT_MULTIPLIERS, WHOLE_LOT_MARKETS, OPTIONS_MCX, OPTIONS_NSE } from "../lib/constants.js";
 import { today, addDays, daysBetween } from "../lib/dates.js";
-import { USD_INR, fmtAbs, px, fmt, amt } from "../lib/money.js";
+import { fmtAbs, px, fmt, amt } from "../lib/money.js";
 import { bsPrice, bsGreeks, bsImpliedVol } from "../lib/options.js";
 import { store } from "../lib/storage.js";
-import { platformOf, fxOf, netInr, capitalFor, isClosed, calcMetrics } from "../lib/trades.js";
+import { platformOf, netOf, isClosed, isOpen, calcMetrics } from "../lib/trades.js";
 import { usePersisted } from "../ui/hooks.js";
 import { Btn, Chip, Segmented, Card, Stat, Alert, Empty, Input, Select, Group } from "../ui/kit.jsx";
 import { C, tone } from "../ui/theme.js";
@@ -171,9 +174,13 @@ function OptionsBS({ isMobile }) {
   );
 }
 
-export function Calculator({ settings, trades, disp, isMobile, recommendedRisk, onLogTrade }) {
+export function Calculator({ settings, trades, disp, capital, isMobile, recommendedRisk, onLogTrade, onLockPlan, openAccounts }) {
   const [calcMode, setCalcMode] = usePersisted("nsf_calc_tab", "size");
-  const [platform, setPlatform] = useState(() => { let p = store.get("nsf_calc_platform", "Kite"); if (p === "AB") p = "Kite"; if (p === "Exness") p = "FundingPips"; return PLATFORMS.includes(p) ? p : "Kite"; });
+  const accounts = activeAccounts(settings);
+  const [platformRaw, setPlatform] = useState(() => { let p = store.get("nsf_calc_platform", "Kite"); if (p === "AB") p = "Kite"; if (p === "Exness") p = "FundingPips"; return p; });
+  const acct = accounts.find(a => a.id === platformRaw) || accounts.find(a => a.id === "Kite") || accounts[0];
+  const platform = acct.id;
+  const propOf = (id) => accounts.find(a => a.id === id)?.cur === "$";
   const [tradeType, setTradeType] = usePersisted("nsf_calc_tradetype", "futures");
   const [mode, setMode] = usePersisted("nsf_calc_mode", "auto");
   const [c, setC] = useState(() => {
@@ -198,13 +205,13 @@ export function Calculator({ settings, trades, disp, isMobile, recommendedRisk, 
   };
   const onMarketChange = (mkt) => {
     let mult;
-    if (tradeType === "options" && !PROP_PLATFORMS.includes(platform)) mult = OPTIONS_MULTIPLIERS[mkt] || 0;
-    else if (PROP_PLATFORMS.includes(platform)) mult = USD_MULTIPLIERS[mkt] ?? 1;
+    if (tradeType === "options" && !propOf(platform)) mult = OPTIONS_MULTIPLIERS[mkt] || 0;
+    else if (propOf(platform)) mult = USD_MULTIPLIERS[mkt] ?? 1;
     else mult = CONTRACT_MULTIPLIERS[mkt] ?? 1;
     up({ market: mkt, multiplier: mult, stockName: "", customMarket: "", optionSubmarket: tradeType === "options" ? mkt : c.optionSubmarket });
   };
   const onPlatformChange = (p) => {
-    const wasUsd = PROP_PLATFORMS.includes(platform), nowUsd = PROP_PLATFORMS.includes(p);
+    const wasUsd = propOf(platform), nowUsd = propOf(p);
     setPlatform(p);
     if (wasUsd === nowUsd) return; // same currency — keep the market
     if (nowUsd) { up({ market: "XAU/USD (Gold)", multiplier: USD_MULTIPLIERS["XAU/USD (Gold)"], stockName: "", customMarket: "" }); setTradeType("futures"); }
@@ -212,15 +219,16 @@ export function Calculator({ settings, trades, disp, isMobile, recommendedRisk, 
   };
 
   // ── Derived ──
-  const isProp = PROP_PLATFORMS.includes(platform);
+  const isProp = acct.cur === "$";
   const isOptions = !isProp && tradeType === "options";
   const isStocksCalc = c.market === "Stocks";
   const isStockFut = c.market === "Stock Futures";
   const isCustom = c.market === "Custom";
-  const capInr = capitalFor(settings, platform);
+  // Capital in the account's own currency: your personal capital now (₹), or the prop account's size ($)
+  const { cap: capAcct, dayStart } = accountCapital(settings, capital, platform);
   const cur = isProp ? "$" : "₹";
   const riskPct = +c.riskPct || 0;
-  const riskBudget = capInr * riskPct / 100 / (isProp ? USD_INR : 1); // in account currency
+  const riskBudget = capAcct * riskPct / 100;
   const mult = isProp ? (isCustom ? (+c.customMult || 1) : (USD_MULTIPLIERS[c.market] || +c.multiplier || 1)) : (+c.multiplier || 0);
   const entry = +c.entry || 0, stop = +c.sl || 0;
   const direction = isOptions ? (c.isWriter ? "Short" : "Long") : c.direction;
@@ -238,7 +246,7 @@ export function Calculator({ settings, trades, disp, isMobile, recommendedRisk, 
   const qty = mode === "auto" ? qtyAuto : (+c.manualLots || 0);
   const ready = qty > 0 && riskPerLot > 0 && !stopWrongSide;
   const actualRisk = qty * riskPerLot;
-  const actualRiskPct = capInr > 0 ? actualRisk * (isProp ? USD_INR : 1) / capInr * 100 : 0;
+  const actualRiskPct = capAcct > 0 ? actualRisk / capAcct * 100 : 0;
   const defRisk = settings.defaultRiskPct ?? 1, maxRisk = settings.maxRiskPct || 2.5;
   const riskColor = actualRiskPct > maxRisk ? C.red : actualRiskPct > defRisk + 0.05 ? C.amber : C.green;
 
@@ -256,25 +264,38 @@ export function Calculator({ settings, trades, disp, isMobile, recommendedRisk, 
   const multLocked = WHOLE_LOT_MARKETS.includes(c.market) && !isStockFut;
 
   // ── Open risk + today (this account) ──
-  const openTrades = trades.filter(t => t.status === "Open" && !t.isPaper && platformOf(t) === platform);
-  const openRiskInr = openTrades.reduce((a, t) => a + calcMetrics(t).riskAmt * fxOf(t), 0);
-  const openRiskPct = capInr > 0 ? openRiskInr / capInr * 100 : 0;
+  const openTrades = trades.filter(t => isOpen(t) && platformOf(t) === platform);
+  const openRisk = openTrades.reduce((a, t) => a + calcMetrics(t).riskAmt, 0);
+  const openRiskPct = capAcct > 0 ? openRisk / capAcct * 100 : 0;
   const newTotalRiskPct = openRiskPct + (ready ? actualRiskPct : 0);
-  const todayNet = trades.filter(t => isClosed(t) && platformOf(t) === platform && t.exitDate === today()).reduce((a, t) => a + netInr(t), 0);
+  const todayNet = trades.filter(t => isClosed(t) && platformOf(t) === platform && t.exitDate === today()).reduce((a, t) => a + netOf(t), 0);
   const dailyLimit = settings.dailyDDLimit || 3;
-  const dailyRoom = capInr * dailyLimit / 100 + Math.min(0, todayNet);
+  const dailyRoom = dayStart * dailyLimit / 100 + Math.min(0, todayNet);
   const sameMarketOpen = openTrades.filter(t => t.market === c.market).length;
-  const cd = { ...disp, cap: capInr };
+  const cd = { ...disp, cur, cap: capAcct };
   const m$ = (n, o) => amt(n, cd, { cur, ...o });
 
-  const logThisTrade = () => {
-    const name = isOptions ? `${c.optionSubmarket.replace(" Options", "")} ${c.strike} ${c.optionSide}`.replace(/\s+/g, " ").trim() : (c.stockName || (isCustom ? c.customMarket : "") || c.market);
-    onLogTrade({
+  // Option names carry the underlying, strike and side ("Nifty 24000 CE", "Reliance 1500 CE"), so a plan can be matched
+  // to the Kite contract later
+  const nameNow = () => {
+    if (!isOptions) return c.stockName || (isCustom ? c.customMarket : "") || c.market;
+    const under = c.optionSubmarket === "Stock Options" ? (c.stockName || "Stock") : c.optionSubmarket.replace(" Options", "");
+    return `${under} ${c.strike} ${c.optionSide}`.replace(/\s+/g, " ").trim();
+  };
+  const tradeFields = () => {
+    const name = nameNow();
+    return {
       platform, instrument: name, market: isOptions ? name : c.market, multiplier: mult,
       direction, entry: c.entry, stopLoss: c.sl,
       target: calcTarget > 0 ? String(Math.round(calcTarget * 100) / 100) : "",
       qty: String(needsWholeLot ? qty : qty.toFixed(2)), isOption: isOptions,
-    });
+    };
+  };
+  const logThisTrade = () => onLogTrade(tradeFields());
+  const lockPlan = () => {
+    const f = tradeFields();
+    onLockPlan({ ...f, stockName: f.instrument, cur, confidence: c.confidence || "" });
+    up({ confidence: "" });
   };
   const lotWord = isStocksCalc ? "shares" : "lots";
   const qtyText = needsWholeLot ? String(qty) : qty.toFixed(2);
@@ -293,14 +314,14 @@ export function Calculator({ settings, trades, disp, isMobile, recommendedRisk, 
               <div style={{ textAlign: "right" }}>
                 <div className="nsf-stat-label">Risk</div>
                 <div className="tnum" style={{ fontSize: 24, fontWeight: 700, color: riskColor }}>{m$(actualRisk)}</div>
-                <div className="tnum" style={{ fontSize: 13, color: riskColor }}>{actualRiskPct.toFixed(2)}% <span className="faint">of {m$(capInr / (isProp ? USD_INR : 1))}</span></div>
+                <div className="tnum" style={{ fontSize: 13, color: riskColor }}>{actualRiskPct.toFixed(2)}% <span className="faint">of {m$(capAcct)}</span></div>
               </div>
             </div>
             {actualRiskPct > maxRisk && <Alert color={C.red} style={{ marginTop: 14 }}><b>Over your {maxRisk}% max.</b> Cut the size before you enter.</Alert>}
           </>
         ) : (
           <Empty icon="calc" title={stopWrongSide ? "Stop is on the wrong side" : qty <= 0 && riskPerLot > 0 ? "Stop too wide for this risk" : "Enter entry and stop"}>
-            {stopWrongSide ? `For a ${direction.toLowerCase()} the stop must be ${isLong ? "below" : "above"} entry.` : qty <= 0 && riskPerLot > 0 ? `One ${lotWord === "shares" ? "share" : "lot"} risks ${m$(riskPerLot)} — more than your ${riskPct}% budget of ${m$(riskBudget)}.` : capInr > 0 ? `Sizing ${riskPct}% of ${m$(capInr / (isProp ? USD_INR : 1))} on ${platform}.` : `Set your ${platform} ${isProp ? "account size" : "capital"} in Settings first.`}
+            {stopWrongSide ? `For a ${direction.toLowerCase()} the stop must be ${isLong ? "below" : "above"} entry.` : qty <= 0 && riskPerLot > 0 ? `One ${lotWord === "shares" ? "share" : "lot"} risks ${m$(riskPerLot)} — more than your ${riskPct}% budget of ${m$(riskBudget)}.` : capAcct > 0 ? `Sizing ${riskPct}% of ${m$(capAcct)} on ${acct.name}${isProp ? "" : " (your capital now)"}.` : <>Set your {isProp ? `${acct.name} account size` : "starting capital"} in <button type="button" className="link-btn" onClick={openAccounts}>Accounts &amp; capital</button> first.</>}
           </Empty>
         )}
       </Card>
@@ -316,7 +337,7 @@ export function Calculator({ settings, trades, disp, isMobile, recommendedRisk, 
 
       <div className="g2-fixed" style={{ gap: 8 }}>
         <div className="inset" style={{ border: `1px solid ${newTotalRiskPct > maxRisk ? C.red + "70" : "transparent"}` }}>
-          <Stat size="sm" label={`Open risk · ${platform}`} value={<>{openRiskPct.toFixed(1)}%{ready && <span style={{ color: C.accent }}> + {actualRiskPct.toFixed(1)}%</span>}</>}
+          <Stat size="sm" label={`Open risk · ${acct.name}`} value={<>{openRiskPct.toFixed(1)}%{ready && <span style={{ color: C.accent }}> + {actualRiskPct.toFixed(1)}%</span>}</>}
             color={newTotalRiskPct > maxRisk ? C.red : newTotalRiskPct > maxRisk * 0.7 ? C.amber : C.text}
             sub={<>{newTotalRiskPct > maxRisk ? `${newTotalRiskPct.toFixed(1)}% total — over ${maxRisk}%` : `${newTotalRiskPct.toFixed(1)}% total`}{sameMarketOpen > 0 ? ` · ${sameMarketOpen} ${c.market.replace("MCX ", "")} already open` : ""}</>} />
         </div>
@@ -325,7 +346,18 @@ export function Calculator({ settings, trades, disp, isMobile, recommendedRisk, 
         </div>
       </div>
 
-      <Btn variant="primary" size="lg" block icon="plus" onClick={logThisTrade} disabled={!ready}>{ready ? `Log this trade · ${qtyText} ${lotWord}` : "Log this trade"}</Btn>
+      {ready && (
+        <Card title="Lock a plan" sub="Before you enter: the plan is saved with its time, so the journal can compare it with what you do.">
+          <Group label="Confidence" hint="How sure you are of this setup. Later the dashboard shows whether your high-confidence trades really do better.">
+            <div className="row" style={{ gap: 6 }}>
+              {[1, 2, 3, 4, 5].map(n => <Chip key={n} className="square" on={+c.confidence === n} onClick={() => up({ confidence: +c.confidence === n ? "" : n })}><span className="tnum">{n}</span></Chip>)}
+              {+c.confidence > 0 && <ConfidenceBadge n={c.confidence} />}
+            </div>
+          </Group>
+          <Btn variant="accent" size="lg" block icon="target" onClick={lockPlan} style={{ marginTop: 14 }}>Lock plan · {qtyText} {lotWord}</Btn>
+        </Card>
+      )}
+      <Btn variant={ready ? "ghost" : "primary"} size="lg" block icon="plus" onClick={logThisTrade} disabled={!ready}>{ready ? `Log as a trade instead · ${qtyText} ${lotWord}` : "Log this trade"}</Btn>
     </div>
   );
 
@@ -341,7 +373,7 @@ export function Calculator({ settings, trades, disp, isMobile, recommendedRisk, 
             <Card title="Setup">
               <div className="stack" style={{ gap: 16 }}>
                 <Group label="Account">
-                  <div className="g4" style={{ gap: 6 }}>{PLATFORMS.map(p => <Chip key={p} className="square" on={platform === p} onClick={() => onPlatformChange(p)}>{p}</Chip>)}</div>
+                  <div className="g4" style={{ gap: 6 }}>{accounts.map(a => <Chip key={a.id} className="square" on={platform === a.id} onClick={() => onPlatformChange(a.id)}>{a.name}</Chip>)}</div>
                 </Group>
                 {!isProp && (
                   <Group label="Instrument type">
@@ -415,7 +447,10 @@ export function Calculator({ settings, trades, disp, isMobile, recommendedRisk, 
                 <div className="tnum" style={{ fontSize: 18, fontWeight: 700, color: C.accent }}>{qtyText} {lotWord}</div>
                 <div className="tnum" style={{ fontSize: 12, color: riskColor }}>risk {m$(actualRisk)} · {actualRiskPct.toFixed(2)}%</div>
               </div>
-              <Btn variant="primary" icon="plus" onClick={logThisTrade}>Log trade</Btn>
+              <div className="row" style={{ gap: 6 }}>
+                <Btn variant="accent" icon="target" onClick={lockPlan}>Lock plan</Btn>
+                <Btn variant="ghost" icon="plus" onClick={logThisTrade} aria-label="Log as a trade">Log</Btn>
+              </div>
             </div>
           )}
         </div>

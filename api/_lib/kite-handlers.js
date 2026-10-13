@@ -1,6 +1,6 @@
 // The three Kite endpoints, with their storage, environment, clock and network passed in so they can be tested.
 // env: { APP_PASSCODE, KITE_API_KEY, KITE_API_SECRET, KITE_USER_ID? }
-import { KITE_API, SESSION_PATH, checksum, loginStateValid, loginUrl, makeLoginState, openPositions, sessionValid, tradesToFills } from "./kite.js";
+import { KITE_API, SESSION_PATH, chargeOrders, chargesByOrder, checksum, loginStateValid, loginUrl, makeLoginState, openPositions, sessionValid, tradesToFills } from "./kite.js";
 import { checkPasscode, json } from "./http.js";
 
 const KITE_TIMEOUT_MS = 10_000; // never let a slow Zerodha API hold a function open
@@ -48,7 +48,7 @@ export async function handleCallback(request, { store, env, now = Date.now, fetc
   }
 }
 
-// GET /api/kite/sync (passcode) → today's fills + open positions. The session is kept in memory between calls on a
+// GET /api/kite/sync (passcode) → today's fills, open positions and exact charges per order. The session is kept in memory between calls on a
 // warm server, so most syncs cost no storage read at all (reads are metered on Vercel's free plan).
 export function makeSyncHandler() {
   let cached = null;
@@ -70,6 +70,19 @@ export function makeSyncHandler() {
       return j.data;
     };
     const pull = (s) => Promise.all([kite(s, "/trades"), kite(s, "/portfolio/positions")]);
+    // Exact charges for today's orders. A bonus: if Zerodha won't give them, the app keeps its own estimate.
+    const exactCharges = async (s, trades) => {
+      const orders = chargeOrders(trades);
+      if (!orders.length) return null;
+      try {
+        const r = await fetchImpl(KITE_API + "/charges/orders", { method: "POST", headers: { "X-Kite-Version": "3", Authorization: `token ${key}:${s.accessToken}`, "content-type": "application/json" },
+          body: JSON.stringify(orders), signal: AbortSignal.timeout(KITE_TIMEOUT_MS) });
+        if (!r.ok) return null;
+        const j = await r.json().catch(() => null);
+        const out = chargesByOrder(orders, j?.data);
+        return Object.keys(out).length ? out : null;
+      } catch { return null; }
+    };
     try {
       let trades, positions;
       try { [trades, positions] = await pull(session); }
@@ -82,7 +95,8 @@ export function makeSyncHandler() {
         session = fresh;
         [trades, positions] = await pull(session);
       }
-      return json({ fills: tradesToFills(trades, positions), positions: openPositions(positions), userId: session.userId, syncedAt: new Date(t).toISOString() });
+      return json({ fills: tradesToFills(trades, positions), positions: openPositions(positions), charges: await exactCharges(session, trades),
+        userId: session.userId, syncedAt: new Date(t).toISOString() });
     } catch (err) {
       if (err.needLogin) { cached = null; return json({ needLogin: true }); }
       return json({ error: String(err.message || err).slice(0, 200) }, 502);

@@ -1,6 +1,9 @@
 """Independent re-calculation of every dashboard number, before and after adding a trade through the UI.
 Python computes the expected values from the raw trades (own charges formula + formatting), the browser shows
-the app's values, and every period × account combination is compared."""
+the app's values, and every period × account combination is compared.
+
+Views: Personal is your own money (every ₹ account); a prop account shows its own P&L in $, never converted.
+Capital moves with your P&L: the weekly ceiling and % returns use the capital at the start of the week / period."""
 import json, sys, datetime as dt
 from decimal import Decimal, ROUND_HALF_UP
 from playwright.sync_api import sync_playwright
@@ -63,9 +66,9 @@ def charges(t):
     sebi = turn * 0.000001
     dp = 15.34 if seg == "EQ_DELIVERY" and sell > 0 else 0
     return br + stt + exch + sebi + (br + exch + sebi) * 0.18 + buy * stamp + dp
-fx = lambda t: 100 if t["platform"] in ("FundingPips", "FundedNext") else 1
-net = lambda t: float(t["pnl"]) * fx(t) - charges(t)
-gross = lambda t: float(t["pnl"]) * fx(t)
+PROP = ("FundingPips", "FundedNext")
+net = lambda t: float(t["pnl"]) - charges(t)   # in the trade's own currency: ₹, or $ for prop accounts
+personal_of = lambda ts: [t for t in ts if t["platform"] not in PROP]
 
 def jsfix(x, d): return str(Decimal(x).quantize(Decimal(1).scaleb(-d), rounding=ROUND_HALF_UP))
 def indian(n):
@@ -79,12 +82,16 @@ def indian(n):
 def cut(x, d):
     f = 10 ** d; import math; return f"{math.floor(x * f + 1e-6) / f:.{d}f}"
 def fmt_abs(a, cur="₹"):
+    if cur == "$":
+        if a >= 1e6: return "$" + cut(a / 1e6, 2) + "M"
+        if a >= 1e3: return "$" + cut(a / 1e3, 1) + "K"
+        return "$" + (f"{a:.2f}".removesuffix(".00") if a < 100 else str(int(Decimal(a).quantize(Decimal(1), rounding=ROUND_HALF_UP))))
     if a >= 1e7: return cur + cut(a / 1e7, 2) + "Cr"
     if a >= 1e5: return cur + cut(a / 1e5, 2) + "L"
     if a >= 1e3: return cur + cut(a / 1e3, 1) + "K"
     return cur + str(int(Decimal(a).quantize(Decimal(1), rounding=ROUND_HALF_UP)))
-def amt(n, signed=False, full=False):
-    s = ("₹" + indian(abs(n))) if full else fmt_abs(abs(n))
+def amt(n, signed=False, full=False, cur="₹"):
+    s = ("₹" + indian(abs(n))) if full else fmt_abs(abs(n), cur)
     return ("−" if n < 0 and abs(n) >= 0.5 else "+" if signed and n >= 0.5 else "") + s
 
 def week_start(d):
@@ -93,19 +100,21 @@ PSTART = {"Today": TODAY.isoformat(), "Week": week_start(TODAY), "Month": TODAY.
           "3M": D(90), "YTD": TODAY.isoformat()[:4] + "-01-01", "All": "0000"}
 
 def expected(trades, period, account):
-    xs = [t for t in trades if t["date"] >= PSTART[period] and (account == "All accounts" or t["platform"] == account)]
+    xs = [t for t in trades if t["date"] >= PSTART[period] and (t["platform"] not in PROP if account == "Personal" else t["platform"] == account)]
+    cur = "$" if account in PROP else "₹"
+    amt_ = lambda n, signed=False: amt(n, signed=signed, cur=cur)
     n = [net(t) for t in xs]
     tot = sum(n); wins = [v for v in n if v > 0]; losses = [v for v in n if v < 0]
     ws, ls = sum(wins), abs(sum(losses))
     pf = (jsfix(ws / ls, 2) if ls > 0 else ("∞" if wins else "—"))
     return {
-        "hero": amt(tot, signed=True, full=False),
+        "hero": amt_(tot, signed=True),
         "Win rate": (jsfix(len(wins) / len(xs) * 100, 0) + "%") if xs else "—",
         "Profit factor": pf,
         "Trades": str(len(xs)),
-        "Expectancy": amt(tot / len(xs), signed=True) if xs else "—",
-        "Average win": amt(ws / len(wins)) if wins else "—",
-        "Average loss": amt(-ls / len(losses)) if losses else "—",
+        "Expectancy": amt_(tot / len(xs), signed=True) if xs else "—",
+        "Average win": amt_(ws / len(wins)) if wins else "—",
+        "Average loss": amt_(-ls / len(losses)) if losses else "—",
     }
 
 def read_dash(pg):
@@ -116,25 +125,25 @@ def read_dash(pg):
     return vals
 
 def sweep(pg, trades, label):
-    for acct in ["All accounts", "Kite", "Offline", "FundingPips"]:
+    for acct in ["Personal", "Kite", "Offline", "FundingPips"]:
         pg.locator('[aria-label="Account filter"]').get_by_role("button", name=acct, exact=True).click()
         for period in ["Today", "Week", "Month", "3M", "YTD", "All"]:
             pg.locator('[aria-label="Period"]').get_by_role("button", name=period, exact=True).click()
             got, exp = read_dash(pg), expected(trades, period, acct)
             for k in exp:
                 check(got[k] == exp[k], f"[{label}] {acct} · {period} · {k}: app {got[k]!r} vs expected {exp[k]!r}")
-    pg.locator('[aria-label="Account filter"]').get_by_role("button", name="All accounts", exact=True).click()
+    pg.locator('[aria-label="Account filter"]').get_by_role("button", name="Personal", exact=True).click()
     pg.locator('[aria-label="Period"]').get_by_role("button", name="Month", exact=True).click()
     pg.wait_for_timeout(900)
 
 def secondary(pg, trades, label):
-    personal = [t for t in trades if t["platform"] in ("Kite", "Offline")]
-    today_net = sum(net(t) for t in trades if t["date"] == TODAY.isoformat())
+    personal = personal_of(trades)
+    today_net = sum(net(t) for t in personal if t["date"] == TODAY.isoformat())
     hdr = pg.inner_text("header")
     check(amt(today_net, signed=True) in hdr, f"[{label}] header Today net {amt(today_net, signed=True)} in {hdr!r}")
-    # weekly ceiling (Kite + Offline, this week)
+    # weekly ceiling (your own money, this week): 2% of the capital on Monday (starting capital + P&L before it)
     wk = sum(net(t) for t in personal if t["date"] >= PSTART["Week"])
-    limit = CAP * 0.02
+    limit = (CAP + sum(net(t) for t in personal if t["date"] < PSTART["Week"])) * 0.02
     card = pg.locator('section[aria-labelledby]').filter(has_text="Weekly loss ceiling").first.inner_text()
     if wk < 0:
         exp = f"{round(max(0, -wk) / limit * 100)}% used"
@@ -147,30 +156,35 @@ def secondary(pg, trades, label):
     cap_now = CAP + sum(net(t) for t in personal)
     check(fmt_abs(cap_now) in side, f"[{label}] sidebar capital {fmt_abs(cap_now)}")
     # calendar cell for today (screen-reader text carries the full amount)
-    day_net = sum(net(t) for t in trades if t["date"] == TODAY.isoformat())
+    day_net = sum(net(t) for t in personal if t["date"] == TODAY.isoformat())
     cal = pg.locator(".cal-day.today .sr-only").inner_text()
     check(amt(day_net, signed=True, full=False) in cal, f"[{label}] calendar today {amt(day_net, signed=True, full=False)} in {cal!r}")
     # week by week: this week
     wbw = pg.locator('section[aria-labelledby]').filter(has_text="Week by week").first.inner_text()
-    wk_all = sum(net(t) for t in trades if t["date"] >= PSTART["Week"])
+    wk_all = sum(net(t) for t in personal if t["date"] >= PSTART["Week"])
     check(amt(wk_all, signed=True) in wbw, f"[{label}] week-by-week this week {amt(wk_all, signed=True)}")
     # max drawdown under the equity curve: deepest fall of cumulative net from an earlier high (the start counts as 0)
     times = {t["id"]: t.get("entryTime") or "" for t in pg.evaluate("window.__nsf.data().trades")}  # order within a day
     added_time = next((v for k, v in times.items() if k.startswith("m_")), "")  # the quick-add trade's id is the app's
     when = lambda t: (t["date"], added_time if t["id"] == "added" else times.get(t["id"], t.get("entryTime", "")))
     eq, peak, dd = 0.0, 0.0, 0.0
-    for t in sorted(trades, key=when):
+    for t in sorted(personal, key=when):
         eq += net(t); peak = max(peak, eq); dd = max(dd, peak - eq)
     line = pg.locator('[data-stat="Max drawdown"]')
     if dd > 0.5:
         check(line.count() == 1 and amt(-dd) in line.inner_text(), f"[{label}] max drawdown {amt(-dd)} in {line.inner_text() if line.count() else None!r}")
     else:
         check(line.count() == 0, f"[{label}] no drawdown line when equity never fell")
-    # trades page total
+    # trades page totals: Personal in ₹; All accounts shows each currency on its own
     pg.locator("nav").get_by_role("button", name="Trades").first.click(); pg.wait_for_timeout(400)
+    pg.locator('[aria-label="Account filter"]').get_by_role("button", name="Personal", exact=True).click(); pg.wait_for_timeout(300)
     txt = pg.inner_text("main")
-    allnet = sum(net(t) for t in trades)
-    check(f"{len(trades)} trades · {amt(allnet, signed=True)}" in txt, f"[{label}] trades page '{len(trades)} trades · {amt(allnet, signed=True)}'")
+    allnet = sum(net(t) for t in personal)
+    check(f"{len(personal)} trades · {amt(allnet, signed=True)}" in txt, f"[{label}] trades page '{len(personal)} trades · {amt(allnet, signed=True)}'")
+    pg.locator('[aria-label="Account filter"]').get_by_role("button", name="All accounts", exact=True).click(); pg.wait_for_timeout(300)
+    props = [t for t in trades if t["platform"] in PROP]
+    both = f"{len(trades)} trades · {amt(allnet, signed=True)} · {amt(sum(net(t) for t in props), signed=True, cur='$')}"
+    check(both in pg.inner_text("main"), f"[{label}] all accounts '{both}'")
     pg.locator("nav").get_by_role("button", name="Dashboard").first.click(); pg.wait_for_timeout(500)
 
 with sync_playwright() as p:
@@ -198,8 +212,9 @@ with sync_playwright() as p:
 
     # % mode: hero shows % of the selected account's capital
     pg.locator("nav.sidebar").get_by_role("button", name="%", exact=True).click(); pg.wait_for_timeout(900)
-    month = sum(net(t) for t in after if t["date"] >= PSTART["Month"])
-    p_ = abs(month) / CAP * 100
+    own = personal_of(after)
+    month = sum(net(t) for t in own if t["date"] >= PSTART["Month"])
+    p_ = abs(month) / (CAP + sum(net(t) for t in own if t["date"] < PSTART["Month"])) * 100  # of the capital on the 1st
     exp = ("−" if month < 0 else "+") + (jsfix(p_, 2) if p_ < 10 else jsfix(p_, 1)) + "%"
     check(pg.inner_text(".hero-value").strip() == exp, f"% mode hero {pg.inner_text('.hero-value')!r} vs {exp!r}")
     pg.locator("nav.sidebar").get_by_role("button", name="Hide", exact=True).click(); pg.wait_for_timeout(300)
