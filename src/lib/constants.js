@@ -16,14 +16,6 @@ export const DEFAULT_SETTINGS = {
 };
 
 export const MARKETS_INR = ["MCX Gold", "MCX Gold Mini", "MCX Silver", "MCX Silver Mini", "MCX Crude Oil", "MCX Natural Gas", "MCX Copper", "MCX Aluminium", "Nifty 50", "BankNifty", "Stock Futures", "Stocks"];
-export const OPTIONS_NSE = ["Nifty Options", "BankNifty Options", "Stock Options"];
-export const OPTIONS_MCX = ["MCX Gold Options", "MCX Silver Options", "MCX Crude Options"];
-export const OPTIONS_MULTIPLIERS = {
-  "Nifty Options": 65, "BankNifty Options": 30, "Stock Options": 0,
-  "MCX Gold Options": 10,   // 100g lot, price per 10g
-  "MCX Silver Options": 5,  // 5kg lot, price per kg
-  "MCX Crude Options": 100, // 100 barrels
-};
 export const MARKETS_USD = ["BTC/USD", "ETH/USD", "XAU/USD (Gold)", "XAG/USD (Silver)", "Oil (WTI/USOIL)", "Natural Gas", "EUR/USD", "GBP/USD", "USD/JPY", "AUD/USD", "NZD/USD", "USD/CHF", "USD/CAD", "GBP/JPY", "EUR/JPY", "EUR/GBP", "Custom"];
 // USD contract sizes: risk = |entry − stop| × contract × lots
 export const USD_MULTIPLIERS = {

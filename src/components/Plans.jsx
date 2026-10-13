@@ -9,6 +9,8 @@ import { C, tone } from "../ui/theme.js";
 const FIELD_NAMES = { entry: "Entry", stopLoss: "Stop", target: "Target", qty: "Qty", confidence: "Confidence" };
 const CONF_COLORS = ["", C.red, C.amber, C.textM, C.green, C.green];
 export const ConfidenceBadge = ({ n }) => +n >= 1 ? <Badge color={CONF_COLORS[+n] || C.textM} title={`Confidence ${n} of 5`}>Conf {n}/5</Badge> : null;
+// An option planned for a futures setup keeps the futures levels it came from
+const UnderLine = ({ p }) => p.under ? <div className="row-meta tnum">Future {p.under.dir === "Short" ? "short" : "long"}: entry {px(p.under.entry)} · SL {px(p.under.sl)} · T {px(p.under.target)}{p.under.speedDays ? ` in ${p.under.speedDays < 1 ? Math.round(p.under.speedDays * 24) + "h" : p.under.speedDays + "d"}` : ""}</div> : null;
 const unitsOf = (p) => (+p.qty || 0) * (+p.multiplier || 1);
 const riskAt = (p) => +p.entry && +p.stopLoss ? Math.abs(+p.entry - +p.stopLoss) * unitsOf(p) : null;
 const rrOf = (p) => +p.entry && +p.stopLoss && +p.target ? Math.abs(+p.target - +p.entry) / Math.abs(+p.entry - +p.stopLoss) : null;
@@ -83,6 +85,7 @@ export function PlansCard({ plans, notTaken, settings, onEdit, onEnter, onCancel
                   <ConfidenceBadge n={p.confidence} />
                 </div>
                 <div className="row-meta tnum">{accountName(settings, p.platform)} · {p.qty || "—"} @ {px(p.entry, usd)}{+p.stopLoss ? ` · SL ${px(p.stopLoss, usd)}` : ""}{+p.target ? ` · T ${px(p.target, usd)}` : ""}{rr ? ` · ${rr.toFixed(1)}R` : ""}</div>
+                <UnderLine p={p} />
                 <div className="row-meta">Locked {fmtStamp(p.plannedAt)}{(p.history || []).length > 1 ? ` · changed ${(p.history.length - 1)}×` : ""}{r != null ? ` · risk ${usd ? "$" : "₹"}${Math.round(r).toLocaleString(usd ? "en-US" : "en-IN")}` : ""}</div>
               </div>
               <div className="row" style={{ gap: 6 }}>
@@ -154,6 +157,7 @@ export function TradePlan({ t, plan, candidates, disp, onLink, onUnlink, onEditP
         {v.exit && <Badge color={EXIT_TEXT[v.exit][1]}>{EXIT_TEXT[v.exit][0]}</Badge>}
         <span className="row-meta">Locked {fmtStamp(plan.plannedAt)}</span>
       </div>
+      {plan.under && <div style={{ margin: "-4px 0 10px" }}><UnderLine p={plan} /></div>}
       <div className="g4" style={{ gap: 8 }}>
         <div className="inset"><Stat size="sm" label="Entry" value={`${px(v.plan.entry, usd)} → ${px(t.entry, usd)}`}
           sub={v.slip == null ? null : Math.abs(v.slipMoney) < 0.5 ? "as planned" : `${v.slip > 0 ? "worse" : "better"} by ${m(Math.abs(v.slipMoney))}`} color={v.slip > 0 ? C.amber : undefined} /></div>
