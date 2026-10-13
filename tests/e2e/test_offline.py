@@ -22,7 +22,8 @@ with sync_playwright() as p:
     pg.reload()
     pg.wait_for_function("navigator.serviceWorker && navigator.serviceWorker.controller !== null", timeout=15000)
     check(True, "service worker installed and controlling the page")
-    check(pg.evaluate("document.fonts.check('16px \"Geist Variable\"')"), "Geist loads from this site")
+    fonts = pg.evaluate("""async () => { const f = await document.fonts.load('16px "Geist Variable"'); return f.map(x => x.status); }""")
+    check(fonts and all(s == "loaded" for s in fonts), f"Geist loads from this site {fonts}")
 
     # Every page and the settings dialog, under the CSP
     for name in ["Trades", "Calculator", "Import", "Dashboard"]:

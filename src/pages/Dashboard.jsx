@@ -128,6 +128,9 @@ function NeedsYou({ items, onAction }) {
   );
 }
 
+// Charts start at 1×1 until their container is measured (the default −1 logs a warning on every first draw)
+const CHART_START = { width: 1, height: 1 };
+
 // An "open" Kite position that can't really be open: its contract has expired, or today's Kite sync doesn't have it.
 const SEGMENT_NAMES = { OPT: "Options", COM: "MCX commodities", EQ_FUT: "Index / stock futures", EQ_DELIVERY: "Equity · delivery", EQ_INTRADAY: "Equity · intraday", CDS: "Currency" };
 const kiteSyncedToday = (kiteLive) => !!kiteLive?.syncedAt && istYmd(kiteLive.syncedAt) === today();
@@ -138,7 +141,7 @@ const staleOf = (t, kiteLive) => {
   return null;
 };
 
-function OpenPositions({ trades, disp, onCloseManual, onSettle, kiteLive, onKiteSync, kiteBusy }) {
+function OpenPositions({ trades, disp, onCloseManual, onEditManual, onSettle, kiteLive, onKiteSync, kiteBusy }) {
   const open = trades.filter(t => t.status === "Open" && !t.isPaper);
   const [closing, setClosing] = useState(null);
   const [exitPx, setExitPx] = useState("");
@@ -178,6 +181,7 @@ function OpenPositions({ trades, disp, onCloseManual, onSettle, kiteLive, onKite
                   <div className="tnum" style={{ fontSize: 14, fontWeight: 650, color: fl == null ? C.textD : tone(fl) }}>{fl == null ? "—" : amt(fl, disp, { signed: true })}</div>
                   <div className="row-meta">{lp ? `LTP ${px(lp.last)} · ${syncedLabel}` : st ? "exit missing" : t.source === "manual" ? "manual" : "from import"}</div>
                 </div>
+                {t.source === "manual" && onEditManual && closing !== t.id && <IconBtn icon="edit" label={`Edit ${nameOf(t)}`} className="sm" onClick={() => onEditManual(t)} />}
                 {canClose && closing !== t.id && <Btn size="sm" variant={st ? "accent" : "ghost"} onClick={() => { setClosing(t.id); setExitPx(""); setExitDt(st?.date || today()); }}>Close</Btn>}
               </div>
               {closing === t.id && (
@@ -217,7 +221,7 @@ function OpenPositions({ trades, disp, onCloseManual, onSettle, kiteLive, onKite
   );
 }
 
-export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, settings, setSettings, disp, account, setAccount, reviews, onCloseManual, onSettle, onNeed, go, onAdd }) {
+export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, settings, setSettings, disp, account, setAccount, reviews, onCloseManual, onEditManual, onSettle, onNeed, go, onAdd }) {
   const [period, setPeriod] = usePersisted("nsf_period", "month");
   const [range, setRange] = usePersisted("nsf_range", { from: monthStart(), to: today() });
   const [tab, setTab] = usePersisted("nsf_dash_tab", "overview");
@@ -429,7 +433,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
         </div>
         <div className="hero-chart" aria-hidden="true">
           {periodCurve.length > 1 && (
-            <ResponsiveContainer width="100%" height="100%">
+            <ResponsiveContainer width="100%" height="100%" initialDimension={CHART_START}>
               <AreaChart data={thinSeries(periodCurve, "v", 240)} margin={{ top: 6, right: 0, bottom: 0, left: 0 }} accessibilityLayer={false}>
                 <defs><linearGradient id="heroFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={totalNet >= 0 ? C.green : C.red} stopOpacity={0.25} /><stop offset="100%" stopColor={totalNet >= 0 ? C.green : C.red} stopOpacity={0} /></linearGradient></defs>
                 <ReferenceLine y={0} stroke={C.borderH} strokeDasharray="3 4" />
@@ -452,7 +456,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
       </div>
 
       <div className={cx("overview-grid", !hasOpen && "no-open")}>
-        {hasOpen && <OpenPositions trades={trades} disp={disp} onCloseManual={onCloseManual} onSettle={onSettle} kiteLive={kiteLive} onKiteSync={onKiteSync} kiteBusy={kiteBusy} />}
+        {hasOpen && <OpenPositions trades={trades} disp={disp} onCloseManual={onCloseManual} onEditManual={onEditManual} onSettle={onSettle} kiteLive={kiteLive} onKiteSync={onKiteSync} kiteBusy={kiteBusy} />}
         <div className="stack side-stack" style={{ gap: 16 }}>
           <NeedsYou items={needs} onAction={onNeed} />
           {hasCeiling && <WeeklyCeiling trades={allTrades} settings={settings} disp={disp} kiteLive={kiteLive} />}
@@ -467,7 +471,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
             aside={equityData.length > 0 && <div className="tnum" style={{ fontSize: 15, fontWeight: 650, color: tone(running) }}>{money(running, { signed: true })}</div>}>
             {equityData.length > 1 ? (
               <div style={{ height: 220, marginLeft: -6 }} role="img" aria-label={`Equity curve from ${fmtDay(equityData[0].date)} to ${fmtDay(equityData[equityData.length - 1].date)}, ending at ${money(running, { signed: true })}`}>
-                <ResponsiveContainer width="100%" height="100%">
+                <ResponsiveContainer width="100%" height="100%" initialDimension={CHART_START}>
                   <AreaChart data={equityChart} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
                     <defs>
                       <linearGradient id="eqFill" x1="0" y1="0" x2="0" y2="1">

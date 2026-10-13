@@ -82,6 +82,20 @@ with sync_playwright() as p:
         # account filter: Offline shows it
         pg.get_by_role("button", name="Offline", exact=True).click(); pg.wait_for_timeout(150)
         check(pg.locator("[data-trade-row]").count() == 1, f"[{tag}] Offline filter shows exactly the Offline trade")
+        # edit it: fix the exit; the review work on it stays
+        row = pg.locator("[data-trade-row]").first
+        row.locator(".grade-group").get_by_role("button", name="Grade A").click(); pg.wait_for_timeout(150)
+        row.locator(".trade-toggle").click(); pg.wait_for_timeout(150)
+        row.get_by_role("button", name="Edit").click(); pg.wait_for_timeout(200)
+        check(pg.get_by_role("dialog", name="Edit trade").count() == 1 and pg.get_by_label("Exit", exact=True).input_value() == "71800", f"[{tag}] edit opens with the saved values")
+        pg.get_by_label("Exit", exact=True).fill("71700")
+        qa = pg.locator(".qa")
+        qa.get_by_role("button", name="Next", exact=True).click(); qa.get_by_role("button", name="Next", exact=True).click()
+        check(pg.get_by_label("P&L (₹)").input_value() == "6000", f"[{tag}] P&L re-worked from the new exit")
+        qa.get_by_role("button", name="Save changes").click(); pg.wait_for_timeout(250)
+        ms = pg.evaluate("window.__nsf.data().trades.filter(t => t.source === 'manual')")
+        check(len(ms) == 1 and ms[0]["id"] == t["id"] and ms[0]["pnl"] == 6000 and ms[0]["exitPrice"] == "71700" and ms[0].get("grade") == "A",
+              f"[{tag}] edit updates the same trade and keeps its grade")
         pg.get_by_role("button", name="All accounts").click()
 
         # ── Dashboard tabs + display modes ──
@@ -123,7 +137,7 @@ with sync_playwright() as p:
         pg.wait_for_timeout(150)
         check(pg.get_by_role("dialog").count() == 1, f"[{tag}] settings dialog opens")
         if not mobile: axe(pg, "settings")
-        pg.get_by_label("Total capital (₹) · Kite + Offline").fill("1500000")
+        pg.get_by_label("Starting capital (₹) · Kite + Offline").fill("1500000")
         pg.get_by_role("button", name="Save settings").click(); pg.wait_for_timeout(150)
         check(pg.evaluate("JSON.parse(localStorage.getItem('nsf_settings')).totalCapital") == 1500000, f"[{tag}] settings saved")
         pg.get_by_role("button", name="Weekly review").first.click(); pg.wait_for_timeout(150)

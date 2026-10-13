@@ -43,7 +43,8 @@ export function SettingsModal({ cloudCtl, settings, onSave, hideMode, setHideMod
       <form onSubmit={(e) => { e.preventDefault(); if (!riskBad) save(); }} className="stack" style={{ gap: 16 }}>
         <h3 className="sub-head" style={{ marginTop: 0 }}>Capital</h3>
         <div className="g2" style={{ gap: 14 }}>
-          <Input label="Total capital (₹) · Kite + Offline" type="number" value={s.totalCapital} onChange={up("totalCapital")} placeholder="e.g. 1200000" hint={+s.totalCapital > 0 ? `= ${fmt(+s.totalCapital)}` : "Used for % returns and risk %"} />
+          <Input label="Starting capital (₹) · Kite + Offline" type="number" value={s.totalCapital} onChange={up("totalCapital")} placeholder="e.g. 1200000"
+            hint={<>{+s.totalCapital > 0 ? `= ${fmt(+s.totalCapital)}. ` : ""}What the accounts held before the trades in NSF². Capital now (this + your net P&L) shows in the sidebar; risk % and the weekly ceiling use this figure.</>} />
           <Input label={<>Weekly loss ceiling (%) <span className="opt">· optional</span></>} type="number" value={s.weeklyCeilingPct} onChange={up("weeklyCeilingPct")} placeholder="e.g. 2" hint={+s.weeklyCeilingPct > 0 && +s.totalCapital > 0 ? `= ${fmt(+s.totalCapital * s.weeklyCeilingPct / 100)} a week` : "Leave empty to hide the card"} />
         </div>
 

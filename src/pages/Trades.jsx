@@ -10,7 +10,7 @@ import { C, GRADE_COLORS, cx, tone } from "../ui/theme.js";
 
 const PAGE_SIZE = 60;
 
-export function Journal({ preset, trades, account, setTrades, reflag, settings, disp, onDelete, onAdd, go }) {
+export function Journal({ preset, trades, account, setTrades, reflag, settings, disp, onDelete, onEdit, onAdd, go }) {
   const [search, setSearch] = useState("");
   const [filterSetup, setFilterSetup] = useState("All");
   const [filterResult, setFilterResult] = useState("All");
@@ -119,7 +119,7 @@ export function Journal({ preset, trades, account, setTrades, reflag, settings, 
               </h2>
               {g.items.map(t => (
                 <TradeRow key={t.id} t={t} open={expanded === t.id} onToggle={toggle}
-                  update={update} updateAndReflag={updateAndReflag} settings={settings} disp={disp} onDelete={remove} />
+                  update={update} updateAndReflag={updateAndReflag} settings={settings} disp={disp} onDelete={remove} onEdit={onEdit} />
               ))}
             </div>
           ))}
@@ -130,7 +130,7 @@ export function Journal({ preset, trades, account, setTrades, reflag, settings, 
   );
 }
 
-const TradeRow = memo(function TradeRow({ t, open, onToggle, update, updateAndReflag, settings, disp, onDelete }) {
+const TradeRow = memo(function TradeRow({ t, open, onToggle, update, updateAndReflag, settings, disp, onDelete, onEdit }) {
   const bodyId = useId();
   const net = netInr(t);
   const flags = activeFlagsOf(t);
@@ -287,7 +287,10 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, update, updateAndRe
 
           <div className="between" style={{ marginTop: 20, paddingTop: 16, borderTop: `1px solid ${C.border}` }}>
             <span className="nsf-hint">{t.source === "kite_import" ? "Imported from Kite. Deleting keeps it out of future imports." : "Added manually."}</span>
-            <Btn size="sm" variant="danger" icon="trash" onClick={() => onDelete(t)}>Delete</Btn>
+            <div className="row" style={{ gap: 8 }}>
+              {t.source === "manual" && onEdit && <Btn size="sm" variant="ghost" icon="edit" onClick={() => onEdit(t)}>Edit</Btn>}
+              <Btn size="sm" variant="danger" icon="trash" onClick={() => onDelete(t)}>Delete</Btn>
+            </div>
           </div>
         </div>
       )}

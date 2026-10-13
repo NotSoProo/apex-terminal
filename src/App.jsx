@@ -405,6 +405,7 @@ export default function App({ big }) {
     if (!auto || added) notify(added ? `Kite synced · ${added} new fill${added !== 1 ? "s" : ""}` : "Kite synced · nothing new");
   };
   useEffect(() => { syncFns.current = { push, pull, kiteSync, kiteLogin, notify }; });
+  const editTrade = useCallback((t) => setQuickAdd({ prefill: null, editing: t }), []);
   const deleteTrade = useCallback((t) => {
     const { trades: prevTrades, ignored: prevIgnored } = latest.current.data;
     if (t.source === "kite_import" && t.fillKeys?.length) setIgnored([...new Set([...prevIgnored, ...t.fillKeys])]); // stays deleted on re-import
@@ -542,7 +543,7 @@ export default function App({ big }) {
 
           <div style={{ marginTop: "auto", paddingTop: 16 }}>
             <div className="side-summary">
-              <div className="nsf-stat-label">Capital · Kite + Offline</div>
+              <div className="nsf-stat-label">Capital now · Kite + Offline</div>
               <div className="tnum" style={{ fontSize: 20, fontWeight: 650, marginTop: 4 }}>{hideMode === "numbers" ? fmt(personalCapital(settings) + shell.allTimePersonal) : "•••"}</div>
               <div className="tnum" style={{ fontSize: 12, marginTop: 2, color: tone(shell.allTimePersonal) }}>{amt(shell.allTimePersonal, disp, { signed: true })} <span className="faint" style={{ fontFamily: "var(--font-ui)" }}>all time, net</span></div>
               <div className="g2-fixed" style={{ marginTop: 12, gap: 8 }}>
@@ -628,8 +629,8 @@ export default function App({ big }) {
             </Alert>
           )}
           {page === "trades" && <AccountBar account={account} setAccount={setAccount} />}
-          {page === "dashboard" && <Dashboard kiteLive={account === "All" || account === "Kite" ? kiteLive : null} onKiteSync={cloud.enabled ? kiteSync : null} kiteBusy={kiteBusy} trades={viewTrades} allTrades={trades} settings={settings} setSettings={setSettings} disp={disp} account={account} setAccount={setAccount} reviews={reviews} onCloseManual={closeManualTrade} onSettle={settleKitePosition} onNeed={onNeed} go={go} onAdd={() => setQuickAdd({ prefill: null })} />}
-          {page === "trades" && <Journal key={journalPreset?.at || "j"} preset={journalPreset} trades={trades} account={account} setTrades={setTrades} reflag={reflag} settings={settings} disp={disp} onDelete={deleteTrade} onAdd={() => setQuickAdd({ prefill: null })} go={go} />}
+          {page === "dashboard" && <Dashboard kiteLive={account === "All" || account === "Kite" ? kiteLive : null} onKiteSync={cloud.enabled ? kiteSync : null} kiteBusy={kiteBusy} trades={viewTrades} allTrades={trades} settings={settings} setSettings={setSettings} disp={disp} account={account} setAccount={setAccount} reviews={reviews} onCloseManual={closeManualTrade} onEditManual={editTrade} onSettle={settleKitePosition} onNeed={onNeed} go={go} onAdd={() => setQuickAdd({ prefill: null })} />}
+          {page === "trades" && <Journal key={journalPreset?.at || "j"} preset={journalPreset} trades={trades} account={account} setTrades={setTrades} reflag={reflag} settings={settings} disp={disp} onDelete={deleteTrade} onEdit={editTrade} onAdd={() => setQuickAdd({ prefill: null })} go={go} />}
           {page === "import" && <Import kite={{ live: kiteLive, busy: kiteBusy, sync: kiteSync, cloudOn: cloud.enabled }} openSettings={() => setModal("settings")} trades={trades} fills={fills} ignored={ignored} onImportFills={applyKiteFills} onReflag={() => { reflag(trades); notify("Behaviour flags re-analysed"); }} onRestore={restoreDeletedKite} onClearKite={clearKite} onClearAll={clearAll} onExport={exportData} backup={backup} notify={notify} />}
           {page === "calculator" && <Calculator settings={settings} trades={trades} disp={disp} isMobile={isMobile} recommendedRisk={shell.recommendedRisk} onLogTrade={(pf) => setQuickAdd({ prefill: pf })} />}
           </div>
@@ -648,10 +649,11 @@ export default function App({ big }) {
         </nav>
       )}
 
-      {quickAdd && <QuickAdd prefill={quickAdd.prefill} isMobile={isMobile} onClose={closeQuickAdd} onSave={(t) => {
-        reflag([t, ...trades]);
+      {quickAdd && <QuickAdd key={quickAdd.editing?.id || "new"} prefill={quickAdd.prefill} editing={quickAdd.editing} isMobile={isMobile} onClose={closeQuickAdd} onSave={(t) => {
+        if (quickAdd.editing) reflag(prev => prev.map(x => x.id === t.id ? t : x));
+        else reflag(prev => [t, ...prev]);
         closeQuickAdd();
-        notify(t.status === "Open" ? `${t.stockName} saved as open` : `${t.stockName} saved`);
+        notify(quickAdd.editing ? `${t.stockName} updated` : t.status === "Open" ? `${t.stockName} saved as open` : `${t.stockName} saved`);
       }} />}
       {modal === "settings" && <SettingsModal cloudCtl={cloudCtl} settings={settings} onSave={(patch, props) => {
         if (!Object.keys(patch).length && !Object.keys(props).length) return;

@@ -24,13 +24,29 @@ const QA_INSTRUMENTS = {
 const QA_STEPS = ["account", "instrument", "direction", "prices", "size", "pnl"];
 const QaTitle = ({ headRef, children }) => <h2 ref={headRef} tabIndex={-1} className="qa-q">{children}</h2>;
 
-export function QuickAdd({ prefill, onSave, onClose, isMobile }) {
+// A saved manual trade, back into the form's fields (to edit it)
+const formOf = (t) => {
+  const usd = PROP_PLATFORMS.includes(t.platform);
+  const preset = QA_INSTRUMENTS[usd ? "USD" : "INR"].find(it => !it.custom && it.market === t.market && it.label === (t.stockName || ""));
+  const mult = +t.multiplier || 1;
+  const auto = t.exitPrice && t.entry && t.qty ? (t.direction === "Long" ? +t.exitPrice - +t.entry : +t.entry - +t.exitPrice) * +t.qty * mult : null;
+  return {
+    platform: t.platform || "Kite", instrument: t.stockName || t.market || "", market: t.market || "", multiplier: String(mult), customPick: !preset,
+    direction: t.direction || "Long", entry: String(t.entry ?? ""), stopLoss: String(t.stopLoss ?? ""), target: String(t.target ?? ""),
+    exitPrice: String(t.exitPrice ?? ""), qty: String(t.qty ?? ""), pnl: String(t.pnl ?? ""),
+    pnlEdited: auto != null && Math.abs(auto - (+t.pnl || 0)) > 0.5, // keep a P&L you typed in (broker figure)
+    entryTime: t.entryTime && t.entryTime !== "00:00" ? t.entryTime : "", date: t.date || today(), exitDate: t.exitDate || today(), isOption: !!t.isOption,
+  };
+};
+
+// editing: a saved manual trade to change (its review — grade, notes, tags — is kept). prefill: fields to start a new one.
+export function QuickAdd({ prefill, editing, onSave, onClose, isMobile }) {
   const [f, setF] = useState(() => ({
     platform: "", instrument: "", market: "", multiplier: "", direction: "",
     entry: "", stopLoss: "", target: "", exitPrice: "", qty: "", pnl: "", pnlEdited: false, entryTime: "",
-    date: today(), exitDate: today(), ...(prefill || {}),
+    date: today(), exitDate: today(), ...(editing ? formOf(editing) : prefill || {}),
   }));
-  const [step, setStep] = useState(prefill ? 3 : 0);
+  const [step, setStep] = useState(prefill || editing ? 3 : 0);
   const headRef = useRef(null);
   const closeRef = useRef(onClose);
   useEffect(() => { closeRef.current = onClose; });
@@ -63,15 +79,17 @@ export function QuickAdd({ prefill, onSave, onClose, isMobile }) {
   const lastStep = isOpen ? 4 : 5; // still-open trades skip the P&L screen
   const save = () => {
     const pnlNum = isOpen ? 0 : (pnlVal === "" ? 0 : +pnlVal);
+    const review = editing ? {} : { setupTag: "", checklist: {}, mistakeTag: null };
     onSave({
-      id: "m_" + Date.now(), source: "manual", platform: f.platform,
+      ...(editing || {}), ...review,
+      id: editing ? editing.id : "m_" + Date.now(), source: "manual", platform: f.platform,
       market: f.market || f.instrument, stockName: f.instrument.trim(), direction: f.direction,
       entry: f.entry, stopLoss: f.stopLoss || "", target: f.target || "", exitPrice: isOpen ? "" : f.exitPrice,
       qty: String(f.qty), multiplier: mult, pnl: pnlNum,
       status: isOpen ? "Open" : "Closed", date: f.date, exitDate: isOpen ? "" : f.exitDate,
       entryTime: f.entryTime || "00:00", // unknown time → no false revenge/tilt flags
       segment: usd ? "" : (f.market || "").startsWith("MCX") ? "COM" : f.market === "Stocks" ? "EQ_DELIVERY" : "FO",
-      isOption: !!f.isOption, setupTag: "", checklist: {}, mistakeTag: null,
+      isOption: !!f.isOption,
     });
   };
   const next = () => { if (!canNext) return; if (step >= lastStep) save(); else setStep(step + 1); };
@@ -81,7 +99,7 @@ export function QuickAdd({ prefill, onSave, onClose, isMobile }) {
   const pills = [f.platform, f.instrument, f.direction].filter(Boolean).join(" · ");
 
   return (
-    <div className="qa" role="dialog" aria-modal="true" aria-label="Add a trade">
+    <div className="qa" role="dialog" aria-modal="true" aria-label={editing ? "Edit trade" : "Add a trade"}>
       <div className="qa-inner" style={{ display: "flex", alignItems: "center", gap: 12, padding: "12px 16px" }}>
         <IconBtn icon="x" label="Close" onClick={onClose} />
         <div style={{ flex: 1 }}><Meter value={((step + 1) / (lastStep + 1)) * 100} label={`Step ${step + 1} of ${lastStep + 1}`} /></div>
@@ -122,8 +140,8 @@ export function QuickAdd({ prefill, onSave, onClose, isMobile }) {
           <QaTitle headRef={headRef}>Long or short?</QaTitle>
           <p className="qa-hint">{f.instrument}</p>
           <div className="g2-fixed" style={{ gap: 10 }}>
-            <button type="button" className="choice" style={{ "--c": C.green, minHeight: 80 }} aria-pressed={f.direction === "Long"} onClick={() => pick({ direction: "Long" }, 3)}>Long</button>
-            <button type="button" className="choice" style={{ "--c": C.red, minHeight: 80 }} aria-pressed={f.direction === "Short"} onClick={() => pick({ direction: "Short" }, 3)}>Short</button>
+            <button type="button" className="choice" style={{ "--c": C.green, minHeight: 80 }} aria-pressed={f.direction === "Long"} onClick={() => pick({ direction: "Long", pnlEdited: false }, 3)}>Long</button>
+            <button type="button" className="choice" style={{ "--c": C.red, minHeight: 80 }} aria-pressed={f.direction === "Short"} onClick={() => pick({ direction: "Short", pnlEdited: false }, 3)}>Short</button>
           </div>
         </>}
 
@@ -132,7 +150,7 @@ export function QuickAdd({ prefill, onSave, onClose, isMobile }) {
           <p className="qa-hint">Leave exit empty if the trade is still open.</p>
           <div className="stack" style={{ gap: 14 }}>
             <div className="g2-fixed" style={{ gap: 10 }}>
-              <Input label="Entry" type="number" value={f.entry} onChange={e => up({ entry: e.target.value })} placeholder="0.00" autoFocus={!prefill} />
+              <Input label="Entry" type="number" value={f.entry} onChange={e => up({ entry: e.target.value, pnlEdited: false })} placeholder="0.00" autoFocus={!prefill && !editing} />
               <Input label="Entry date" type="date" value={f.date} onChange={e => up({ date: e.target.value })} max={today()} />
             </div>
             <div className="g2-fixed" style={{ gap: 10 }}>
@@ -169,7 +187,7 @@ export function QuickAdd({ prefill, onSave, onClose, isMobile }) {
 
       <div className="qa-inner" style={{ display: "flex", gap: 10, padding: "12px 20px 18px" }}>
         <Btn variant="ghost" size="lg" onClick={back} style={{ flex: 1 }}>{step === 0 ? "Cancel" : "Back"}</Btn>
-        <Btn variant="primary" size="lg" type="submit" form="qa-form" disabled={!canNext} style={{ flex: 2 }}>{step >= lastStep ? "Save trade" : "Next"}</Btn>
+        <Btn variant="primary" size="lg" type="submit" form="qa-form" disabled={!canNext} style={{ flex: 2 }}>{step >= lastStep ? (editing ? "Save changes" : "Save trade") : "Next"}</Btn>
       </div>
     </div>
   );
