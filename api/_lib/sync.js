@@ -13,6 +13,7 @@ const sameSecret = (want, got) => {
 };
 const denied = async (delayMs) => { await new Promise(r => setTimeout(r, delayMs)); return json({ error: "Wrong passcode" }, 401); };
 const isState = (d) => d && typeof d === "object" && !Array.isArray(d) && Array.isArray(d.trades);
+const istDay = (ms) => new Date(ms + 5.5 * 3600e3).toISOString().slice(0, 10); // the trading day in India
 
 /**
  * store: { read(path) → string | null, write(path, string) → void }
@@ -20,7 +21,7 @@ const isState = (d) => d && typeof d === "object" && !Array.isArray(d) && Array.
  * PUT  { data, baseVersion, force?, device? } → { version, updatedAt }
  *      409 { error: "conflict", data, version, updatedAt } when the cloud moved on since baseVersion
  */
-export async function handle(request, { store, passcode, denyDelayMs = 600 }) {
+export async function handle(request, { store, passcode, denyDelayMs = 600, now = Date.now }) {
   if (!passcode) return json({ error: "Cloud sync isn't configured (APP_PASSCODE missing)" }, 503);
   if (!sameSecret(passcode, request.headers.get("x-nsf-passcode") || "")) return denied(denyDelayMs);
 
@@ -41,17 +42,19 @@ export async function handle(request, { store, passcode, denyDelayMs = 600 }) {
       let body;
       try { body = JSON.parse(raw); } catch { return json({ error: "Bad JSON" }, 400); }
       if (!isState(body?.data)) return json({ error: "Missing trades" }, 400);
-      if (!body.force) {
-        const cur = await readState();
-        if (cur && cur.version !== (body.baseVersion ?? null)) {
-          return json({ error: "conflict", data: cur.data, version: cur.version, updatedAt: cur.updatedAt }, 409);
-        }
+      const cur = await readState();
+      if (!body.force && cur && cur.version !== (body.baseVersion ?? null)) {
+        return json({ error: "conflict", data: cur.data, version: cur.version, updatedAt: cur.updatedAt }, 409);
       }
+      const t = now();
       const version = randomUUID();
-      const updatedAt = new Date().toISOString();
+      const updatedAt = new Date(t).toISOString();
       const payload = JSON.stringify({ data: body.data, version, updatedAt, device: String(body.device || "").slice(0, 80) });
+      // One backup per day instead of one per upload (Vercel Blob's free plan allows 2,000 writes a month):
+      // the first upload of a new day archives the previous day's final state.
+      const prevDay = cur?.updatedAt ? istDay(Date.parse(cur.updatedAt)) : null;
+      if (prevDay && prevDay !== istDay(t)) await store.write(`nsf/backups/${prevDay}.json`, JSON.stringify(cur));
       await store.write(STATE_PATH, payload);
-      await store.write(`nsf/backups/${updatedAt.slice(0, 10)}.json`, payload); // one rolling snapshot per day
       return json({ version, updatedAt });
     }
     return json({ error: "Method not allowed" }, 405);

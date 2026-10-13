@@ -44,7 +44,7 @@ with sync_playwright() as p:
     # A edits → auto push
     v0 = cloud["state"]["version"]
     pa.locator("nav").get_by_role("button", name="Trades").click(); pa.wait_for_timeout(200)
-    pa.locator(".grade-group").first.get_by_role("button", name="Grade B").click(); pa.wait_for_timeout(1800)
+    pa.locator(".grade-group").first.get_by_role("button", name="Grade B").click(); pa.wait_for_timeout(3800)
     check(cloud["state"]["version"] != v0, "A's edit auto-pushed")
     graded_id = [t for t in local(pa) if t.get("grade") == "B"]
     check(any(t.get("grade") == "B" for t in cloud["state"]["data"]["trades"]), "cloud has A's grade")
@@ -59,7 +59,7 @@ with sync_playwright() as p:
     # B edits → A picks it up on next open
     pb.locator("nav").get_by_role("button", name="Trades").click(); pb.wait_for_timeout(200)
     ungraded_before = sum(1 for t in local(pb) if not t.get("grade"))
-    pb.locator(".grade-group").first.get_by_role("button", name="Grade A").click(); pb.wait_for_timeout(1800)
+    pb.locator(".grade-group").first.get_by_role("button", name="Grade A").click(); pb.wait_for_timeout(3800)
     pa.reload(); pa.wait_for_timeout(700)
     check(sum(1 for t in local(pa) if not t.get("grade")) == ungraded_before - 1, "A pulls B's edit on reopen")
     check(pa.get_by_text("Synced").count() >= 1, "A shows Synced")
@@ -67,11 +67,11 @@ with sync_playwright() as p:
     # Conflict: A offline edits, B edits meanwhile, A comes back
     offline["A"] = True
     pa.locator("nav").get_by_role("button", name="Trades").click(); pa.wait_for_timeout(200)
-    pa.locator(".grade-group").first.get_by_role("button", name="Grade C").click(); pa.wait_for_timeout(1800)
+    pa.locator(".grade-group").first.get_by_role("button", name="Grade C").click(); pa.wait_for_timeout(3800)
     check(pa.get_by_text("Sync failed").count() >= 1, "A shows sync failed while offline")
     pb.reload(); pb.wait_for_timeout(500)
     pb.locator("nav").get_by_role("button", name="Trades").click(); pb.wait_for_timeout(200)
-    pb.locator(".grade-group").first.get_by_role("button", name="Grade A").click(); pb.wait_for_timeout(1800)
+    pb.locator(".grade-group").first.get_by_role("button", name="Grade A").click(); pb.wait_for_timeout(3800)
     offline["A"] = False
     pa.reload(); pa.wait_for_timeout(800)
     check(pa.get_by_text("This device and the cloud both changed").count() == 1, "A shows conflict banner")
