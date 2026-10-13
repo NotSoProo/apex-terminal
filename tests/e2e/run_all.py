@@ -44,6 +44,9 @@ def main():
             if r.returncode != 0:
                 keep = [l for l in out.splitlines() if l.startswith(("FAIL", " -", "Traceback", "  File", "page errors", "playwright")) or "Error" in l]
                 print("\n".join("     " + l for l in keep[-40:]))
+                if os.environ.get("GITHUB_ACTIONS"):  # also as annotations, readable from the PR without the full log
+                    for l in [l for l in keep if l.startswith(("FAIL", "playwright"))][:10]:
+                        print(f"::error title={s}::{l[:300]}")
     finally:
         if server: server.terminate()
     bad = [s for s, ok, _, _ in results if not ok]
