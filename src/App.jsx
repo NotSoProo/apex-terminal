@@ -10,7 +10,7 @@ import { reflagAll } from "./lib/flags.js";
 import { ENGINE_VERSION, rebuildKite, normalizeKiteData } from "./lib/kite.js";
 import { mergeData } from "./lib/merge.js";
 import { fmt, amt, pct } from "./lib/money.js";
-import { store, saveBig, saveSyncBase, SYNC_BASE_KEY } from "./lib/storage.js";
+import { store, saveBig, saveSyncBase, storageMode, SYNC_BASE_KEY } from "./lib/storage.js";
 import { platformOf, netInr, personalCapital, capitalFor, riskInrOf, nameOf, closedDate, isClosed, activeFlagsOf } from "./lib/trades.js";
 import { Calculator } from "./pages/Calculator.jsx";
 import { Dashboard } from "./pages/Dashboard.jsx";
@@ -87,6 +87,9 @@ export default function App({ big }) {
   // Persist. Trades, fills and ignored keys go to IndexedDB together, a moment after edits pause (typing a note
   // doesn't rewrite megabytes per keystroke) and straight away when the app is hidden or closed.
   const [saveFailed, setSaveFailed] = useState(false);
+  // The device's saved data couldn't be read this time (IndexedDB failed and there was no localStorage copy): the app
+  // shows nothing and must not save or sync, or it would replace the real data with an empty journal.
+  const [degraded] = useState(() => storageMode() === "degraded");
   const saveTimer = useRef(null);
   const savedBig = useRef({ trades: init.trades, fills: init.fills, ignored: init.ignored });
   const saveNow = useRef(async () => true);
@@ -157,6 +160,7 @@ export default function App({ big }) {
   // This device and the cloud both changed since they last matched: combine the two (merge.js), show the result here,
   // and make the cloud copy the new common ground. The caller uploads the result. `base: null` = no shared history.
   const mergeIn = (remote, base = syncBase.current?.data || null) => {
+    if (!remote?.version || !Array.isArray(remote.data?.trades)) return null; // never merge with a cloud copy we didn't get
     const cur = latest.current.data;
     const m = mergeData(base, cur, remote.data || {});
     const s = { ...DEFAULT_SETTINGS, ...m.settings };
@@ -174,7 +178,7 @@ export default function App({ big }) {
   };
   const push = async (force = false) => {
     const cur = latest.current;
-    if (!cur?.cloud.enabled) return;
+    if (!cur?.cloud.enabled || degraded) return;
     if (pushing.current) { pushAgain.current = true; return; }
     if (!force && cur.cloud.version && syncCore(cur.data) === lastPushedCore.current) { store.set("nsf_cloud_pending", false); setSync({ state: "ok" }); return; }
     pushing.current = true;
@@ -183,7 +187,9 @@ export default function App({ big }) {
     for (let attempt = 0; attempt < 3; attempt++) {
       res = await cloudCall("PUT", cur.cloud.passcode, { data, baseVersion, force, device: deviceName() });
       if (res.status !== 409 || force) break;
-      data = mergeIn(res); baseVersion = res.version; // another device uploaded first: combine, then try again
+      const merged = mergeIn(res); // another device uploaded first: combine, then try again
+      if (!merged) { res = { status: 0, error: "Couldn't read the cloud's copy" }; break; }
+      data = merged; baseVersion = res.version;
     }
     pushing.current = false;
     noteCloud(res);
@@ -201,7 +207,7 @@ export default function App({ big }) {
   };
   const pull = async ({ auto = false } = {}) => {
     const cur = latest.current;
-    if (!cur?.cloud.enabled || pushing.current) return;
+    if (!cur?.cloud.enabled || pushing.current || degraded) return;
     if (auto && !autoAllowance("pull")) return;
     lastPullAt.current = Date.now();
     setSync({ state: "syncing" });
@@ -216,7 +222,7 @@ export default function App({ big }) {
       else { setCloudVersion(cur.cloud.version, res.etag || cur.cloud.etag); setSync({ state: "ok" }); }
       return;
     }
-    if (pending) { mergeIn(res); syncFns.current.push(); } // both sides changed: combine, then upload the result
+    if (pending) { if (mergeIn(res)) syncFns.current.push(); else setSync({ state: "error", msg: "Couldn't read the cloud's copy" }); } // both changed: combine, then upload
     else applyRemote(res.data, res.version, res.etag);     // only another device changed it
   };
   // Local edit → mark pending and push once editing pauses (longer when the month's cloud writes run high).
@@ -224,8 +230,12 @@ export default function App({ big }) {
   const seenData = useRef(null);
   // When the server says the 30-day write count is high, wait longer between uploads; when it says stop, only upload
   // on "Sync now" (edits stay pending on this device and go up once the count drops).
-  const pushPolicy = useRef({ delay: PUSH_DEBOUNCE_MS, stopped: false });
-  useEffect(() => { pushPolicy.current = { delay: cloudInfo?.usage?.slow ? SYNC_TIMING.pushSlow : PUSH_DEBOUNCE_MS, stopped: !!cloudInfo?.usage?.stopped }; }, [cloudInfo]);
+  // Reads count too: when the server says use is high, automatic checks of the cloud and Kite also space out.
+  const pushPolicy = useRef({ delay: PUSH_DEBOUNCE_MS, stopped: false, slow: false });
+  useEffect(() => {
+    const slow = !!cloudInfo?.usage?.slow;
+    pushPolicy.current = { delay: slow ? SYNC_TIMING.pushSlow : PUSH_DEBOUNCE_MS, stopped: !!cloudInfo?.usage?.stopped, slow };
+  }, [cloudInfo]);
   useLayoutEffect(() => {
     const now = [trades, fills, ignored, settings, reviews];
     const prev = seenData.current;
@@ -257,7 +267,7 @@ export default function App({ big }) {
     };
     const onVis = async () => {
       if (document.visibilityState === "hidden") { if (store.get("nsf_cloud_pending", false) && !pushPolicy.current.stopped) syncFns.current.push(); return; } // leaving: upload what's pending now
-      if (Date.now() - lastPullAt.current >= PULL_MIN_GAP_MS) await syncFns.current.pull({ auto: true });
+      if (Date.now() - lastPullAt.current >= (pushPolicy.current.slow ? SYNC_TIMING.pullSlow : PULL_MIN_GAP_MS)) await syncFns.current.pull({ auto: true });
       autoKite();
     };
     const onOnline = () => syncFns.current.pull({ auto: true });
@@ -266,9 +276,10 @@ export default function App({ big }) {
     return () => { clearTimeout(t); document.removeEventListener("visibilitychange", onVis); window.removeEventListener("online", onOnline); };
   }, []);
   const localCore = () => ({ trades, fills, ignored, settings, reviews, kiteLive });
-  const uploadAll = async (passcode, baseVersion) => {
+  // force: replace whatever the cloud has (only when the person chose "Use this device only")
+  const uploadAll = async (passcode, baseVersion, force = true) => {
     const data = localCore();
-    const up = await cloudCall("PUT", passcode, { data, baseVersion, force: true, device: deviceName() });
+    const up = await cloudCall("PUT", passcode, { data, baseVersion, force, device: deviceName() });
     if (up.status !== 200) return up;
     noteCloud(up);
     lastPushedCore.current = syncCore(data);
@@ -286,7 +297,9 @@ export default function App({ big }) {
       if (res.status !== 200) return { ok: false, error: cloudError(res) };
       noteCloud(res);
       if (!res.data || !res.version) {
-        const up = await uploadAll(passcode, null);
+        // Not forced: if the cloud does hold data after all, the server refuses (409) and the person chooses
+        const up = await uploadAll(passcode, null, false);
+        if (up.status === 409 && up.data) return { ok: true, choice: { passcode, data: up.data, version: up.version, etag: up.etag, updatedAt: up.updatedAt, cloudCount: (up.data.trades || []).length, localCount: trades.length } };
         if (up.status !== 200) return { ok: false, error: cloudError(up) };
         return { ok: true, msg: `Connected. Uploaded ${trades.length} trade${trades.length !== 1 ? "s" : ""} to the cloud.` };
       }
@@ -305,9 +318,11 @@ export default function App({ big }) {
       }
       if (which === "merge") {
         // No shared history yet, so nothing counts as deleted: everything from both copies is kept
+        if (!choice.version || !Array.isArray(choice.data?.trades)) return { ok: false, error: "Couldn't read the cloud's copy" };
         setCloud({ enabled: true, passcode: choice.passcode, version: choice.version, syncedAt: null, etag: choice.etag || null });
         latest.current = { ...latest.current, cloud: { enabled: true, passcode: choice.passcode, version: choice.version, etag: choice.etag || null } };
         const merged = mergeIn(choice, null);
+        if (!merged) return { ok: false, error: "Couldn't read the cloud's copy" };
         setTimeout(() => syncFns.current.push(), 0);
         return { ok: true, msg: `Combined: ${merged.trades.length} trades on every device.` };
       }
@@ -316,6 +331,15 @@ export default function App({ big }) {
       return { ok: true, msg: `Cloud now matches this device (${trades.length} trades).` };
     },
     syncNow: () => pull(),
+    // After APP_PASSCODE changes in Vercel: keep this device connected (and its sync history) with the new passcode
+    updatePasscode: async (passcode) => {
+      const res = await cloudCall("GET", passcode, null, "/api/data", { etag: cloud.etag });
+      if (res.status !== 200) return { ok: false, error: cloudError(res) };
+      setCloud(c => ({ ...c, passcode }));
+      if (latest.current) latest.current = { ...latest.current, cloud: { ...latest.current.cloud, passcode } };
+      setTimeout(() => syncFns.current.pull(), 0);
+      return { ok: true, msg: "Passcode updated on this device." };
+    },
     disconnect: () => { setCloud({ enabled: false, passcode: "", version: null, syncedAt: null, etag: null }); setBase(null, null); lastPushedCore.current = null; setConflict(null); setSync({ state: "off" }); },
     loadBackups: () => cloudCall("GET", cloud.passcode, null, "/api/data?backups"),
     readBackup: (day) => cloudCall("GET", cloud.passcode, null, `/api/data?backup=${encodeURIComponent(day)}`),
@@ -383,9 +407,10 @@ export default function App({ big }) {
   // (every quarter hour while a login is needed) and within a daily allowance
   const kiteSync = async ({ auto = false } = {}) => {
     const cur = latest.current;
+    if (degraded) return;
     if (!cur?.cloud.enabled) { if (!auto) { notify("Turn on cloud sync first — Kite sync uses the same passcode"); setModal("settings"); } return; }
     if (auto) {
-      const gap = kiteNeedsLoginRef.current ? SYNC_TIMING.kiteLogin : SYNC_TIMING.kite;
+      const gap = kiteNeedsLoginRef.current || pushPolicy.current.slow ? SYNC_TIMING.kiteLogin : SYNC_TIMING.kite;
       if (Date.now() - lastAutoKite.current < gap || kiteInFlight.current || !autoAllowance("kite")) return;
       lastAutoKite.current = Date.now();
     }
@@ -605,7 +630,13 @@ export default function App({ big }) {
 
         <main id="main" tabIndex={-1} className={cx("content", page === "import" && "narrow")}>
           <div key={page} className="page-enter">
-          {saveFailed && (
+          {degraded && (
+            <Alert color={C.red} role="alert" style={{ marginBottom: 16 }}>
+              <b>This device couldn't open its saved trades.</b> Nothing has been changed or synced. Reload to try again; if it keeps happening, restart the browser.
+              <div className="row" style={{ gap: 8, marginTop: 10 }}><Btn size="sm" variant="accent" icon="refresh" onClick={() => window.location.reload()}>Reload</Btn></div>
+            </Alert>
+          )}
+          {saveFailed && !degraded && (
             <Alert color={C.red} role="alert" style={{ marginBottom: 16 }}>
               <b>This device couldn't save your latest changes.</b> Its storage is full or blocked{cloud.enabled ? ", but they're still going to your cloud copy" : ""}. Export a backup now to be safe.
               <div className="row" style={{ gap: 8, marginTop: 10 }}><Btn size="sm" variant="accent" icon="download" onClick={() => exportData()}>Export backup</Btn></div>
@@ -651,7 +682,7 @@ export default function App({ big }) {
       )}
 
       {quickAdd && <QuickAdd key={quickAdd.editing?.id || "new"} prefill={quickAdd.prefill} editing={quickAdd.editing} isMobile={isMobile} onClose={closeQuickAdd} onSave={(t) => {
-        if (quickAdd.editing) reflag(prev => prev.map(x => x.id === t.id ? t : x));
+        if (quickAdd.editing) reflag(prev => prev.map(x => x.id === t.id ? { ...x, ...t } : x));
         else reflag(prev => [t, ...prev]);
         closeQuickAdd();
         notify(quickAdd.editing ? `${t.stockName} updated` : t.status === "Open" ? `${t.stockName} saved as open` : `${t.stockName} saved`);

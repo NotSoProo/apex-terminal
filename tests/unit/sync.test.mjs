@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test, beforeEach } from "node:test";
 import { gzipSync, gunzipSync } from "node:zlib";
 import { handle, STATE_PATH, WRITES_SLOW, WRITES_STOP, _resetForTests } from "../../api/_lib/sync.js";
-import { resetPasscodeLimiter, WRONG_PER_MINUTE } from "../../api/_lib/http.js";
+import { resetPasscodeLimiter, WRONG_PER_MINUTE, WRONG_PER_MINUTE_ALL } from "../../api/_lib/http.js";
 import { bytesToText } from "../../api/_lib/codec.js";
 
 const PASS = "a-long-test-passphrase";
@@ -53,9 +53,17 @@ test("passcode: wrong → 401, missing config → 503, and guessing is rate limi
   resetPasscodeLimiter();
   for (let i = 0; i < WRONG_PER_MINUTE; i++) assert.equal((await call("GET", { pass: "guess" + i }))[0], 401);
   assert.equal((await call("GET", { pass: "guess-x" }))[0], 429, "the 21st wrong guess in a minute is refused");
-  assert.equal((await call("GET"))[0], 429, "everything waits out the minute");
+  assert.equal((await call("GET"))[0], 429, "that address waits out the minute");
+  const fromPhone = new Request("http://x/api/data", { headers: { "x-nsf-passcode": PASS, "x-real-ip": "10.0.0.2" } });
+  assert.equal((await handle(fromPhone, opts())).status, 200, "your device on another address isn't locked out");
   clock += 61_000;
   assert.equal((await call("GET"))[0], 200, "a minute later the right passcode works again");
+  // many addresses guessing at once: capped overall
+  resetPasscodeLimiter();
+  for (let i = 0; i < WRONG_PER_MINUTE_ALL; i++) {
+    await handle(new Request("http://x/api/data", { headers: { "x-nsf-passcode": "g" + i, "x-forwarded-for": `10.1.${i >> 8}.${i & 255}, 1.1.1.1` } }), opts());
+  }
+  assert.equal((await handle(fromPhone, opts())).status, 429, "past 200 wrong guesses a minute in total, everyone waits");
 });
 
 test("empty cloud, first upload, then a cheap 'unchanged' check", async () => {
@@ -140,7 +148,30 @@ test("if the store's conditional write misfires, uploads still go through", asyn
   [s, j] = await put({ trades: [2] }, j.version);
   assert.equal(s, 200); assert.deepEqual(stored().data, { trades: [2] });
   [s, j] = await put({ trades: [3] }, j.version);
-  assert.equal(s, 200); assert.equal(misfires, 1, "after one misfire, conditional writes are switched off");
+  assert.equal(s, 200); assert.equal(misfires, 1, "after a misfire, uploads skip the condition for a while");
+  clock += 11 * 60e3;
+  [s, j] = await put({ trades: [4] }, j.version);
+  assert.equal(s, 200); assert.equal(misfires, 2, "and ten minutes later they try conditions again");
+});
+
+test("reads are tallied and recorded with the next write", async () => {
+  let [, j] = await put({ trades: [1] }, null);
+  for (let i = 0; i < 3; i++) await call("GET");
+  [, j] = await put({ trades: [2] }, j.version);
+  assert.equal(j.usage.reads30, 5, "first upload's read + 3 checks + this upload's read");
+  assert.equal(stored().usage["2026-10-13"].r, 5);
+  assert.equal(stored().usage["2026-10-13"].w, 2);
+});
+
+test("a day's backup is listed only if it was actually written", async () => {
+  let [, j] = await put({ trades: ["d13"] }, null);
+  const realWrite = store.write;
+  store.write = async (p, bytes, o) => { if (p.includes("backups/")) throw new Error("blob down"); return realWrite(p, bytes, o); };
+  clock = Date.parse("2026-10-14T05:00:00Z");
+  let s;
+  [s, j] = await put({ trades: ["d14"] }, j.version);
+  assert.equal(s, 200, "the upload itself goes through");
+  assert.deepEqual(stored().backups, [], "no listed day without a file");
 });
 
 test("free-plan meter: one read + one write per upload, one read per check, a backup once a day", async () => {

@@ -77,11 +77,13 @@ export function QuickAdd({ prefill, editing, onSave, onClose, isMobile }) {
     true,
   ][step];
   const lastStep = isOpen ? 4 : 5; // still-open trades skip the P&L screen
+  // Editing sends only what this form controls; the app applies it to the trade as it is now, so a grade or note that
+  // synced in while the form was open isn't reverted.
   const save = () => {
     const pnlNum = isOpen ? 0 : (pnlVal === "" ? 0 : +pnlVal);
     const review = editing ? {} : { setupTag: "", checklist: {}, mistakeTag: null };
     onSave({
-      ...(editing || {}), ...review,
+      ...review,
       id: editing ? editing.id : "m_" + Date.now(), source: "manual", platform: f.platform,
       market: f.market || f.instrument, stockName: f.instrument.trim(), direction: f.direction,
       entry: f.entry, stopLoss: f.stopLoss || "", target: f.target || "", exitPrice: isOpen ? "" : f.exitPrice,

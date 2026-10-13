@@ -21,15 +21,13 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(req.url);
   if (req.method !== "GET" || url.origin !== self.location.origin || url.pathname.startsWith("/api/")) return;
   if (req.mode === "navigate") {
-    // Network first, so a new version shows up as soon as it's deployed; the cached app when offline or very slow
+    // Network first, so a new version shows up as soon as it's deployed; when offline or very slow, the page this
+    // service worker installed with (cached together with its own scripts, so the two always match)
     event.respondWith((async () => {
-      const cache = await caches.open(CACHE);
       try {
-        const res = await Promise.race([fetch(req), new Promise((_, reject) => setTimeout(() => reject(new Error("slow network")), NAV_TIMEOUT_MS))]);
-        if (res.ok && url.pathname === "/") cache.put("/", res.clone());
-        return res;
+        return await Promise.race([fetch(req), new Promise((_, reject) => setTimeout(() => reject(new Error("slow network")), NAV_TIMEOUT_MS))]);
       } catch {
-        return (await cache.match("/")) || Response.error();
+        return (await caches.match("/", { cacheName: CACHE })) || Response.error();
       }
     })());
     return;

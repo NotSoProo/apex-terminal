@@ -105,6 +105,8 @@ test("max drawdown: deepest fall from a high, counting the start as a high of 0"
   const fromStart = maxDrawdown([{ date: "a", pnl: -80 }, { date: "b", pnl: -20 }]);
   assert.deepEqual([fromStart.amount, fromStart.peakDate, fromStart.troughDate, fromStart.recovered], [80, null, "a", false]);
   assert.equal(maxDrawdown([]).amount, 0);
+  const sameDay = maxDrawdown([{ date: "d1", pnl: 100 }, { date: "d1", pnl: -50 }, { date: "d2", pnl: -40 }]);
+  assert.deepEqual([sameDay.amount, sameDay.recovered, sameDay.current], [150, false, 140], "a high and a low on the same day isn't a recovery");
 });
 test("thinning a long series keeps its ends, highs and lows", () => {
   const pts = Array.from({ length: 5000 }, (_, i) => ({ i, v: Math.sin(i / 50) * 100 + (i === 2345 ? 1000 : 0) + (i === 4000 ? -1000 : 0) }));

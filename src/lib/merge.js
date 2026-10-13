@@ -5,7 +5,9 @@
 //
 // Per record and per field: a change made on only one side is kept; when both sides changed the same field of the
 // same record, this device wins. Something deleted on one side and left alone on the other is deleted; deleted on
-// one side but edited on the other is kept, so an edit is never silently lost.
+// one side but edited on the other is kept, so an edit is never silently lost (except on Kite positions, below).
+
+import { KITE_COMPUTED } from "./kite.js";
 
 const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 
@@ -40,7 +42,8 @@ export const mergeFields = (b, first, second) => {
 };
 
 // Lists of records with a stable id (trades by id, fills by key). Keeps local order, then records new from remote.
-export const mergeRecords = (base, local, remote, idOf) => {
+// unchanged(x, b) decides whether a record still matches its base copy (by default: exactly equal).
+export const mergeRecords = (base, local, remote, idOf, unchanged = deepEqual) => {
   const B = base ? new Map(base.map(x => [idOf(x), x])) : null;
   const R = new Map(remote.map(x => [idOf(x), x]));
   const out = [], seen = new Set();
@@ -49,7 +52,7 @@ export const mergeRecords = (base, local, remote, idOf) => {
     if (seen.has(id)) continue;
     seen.add(id);
     const r = R.get(id), b = B?.get(id);
-    if (r === undefined) { if (!B || b === undefined || !deepEqual(l, b)) out.push(l); continue; }
+    if (r === undefined) { if (!B || b === undefined || !unchanged(l, b)) out.push(l); continue; }
     out.push(deepEqual(l, r) ? l : mergeFields(b ?? null, l, r)); // no base for this record → fill gaps
   }
   for (const r of remote) {
@@ -57,10 +60,21 @@ export const mergeRecords = (base, local, remote, idOf) => {
     if (seen.has(id)) continue;
     seen.add(id);
     const b = B?.get(id);
-    if (!B || b === undefined || !deepEqual(r, b)) out.push(r);
+    if (!B || b === undefined || !unchanged(r, b)) out.push(r);
   }
   return out;
 };
+
+// What you changed about a trade, as opposed to what the app works out: behaviour flags for every trade, and for Kite
+// positions everything rebuilt from fills. A difference only there isn't an edit, so it never keeps a trade alive that
+// the other device deleted. (For a Kite position the delete always wins: its fills stay ignored.)
+const DERIVED = new Set(["behaviourFlags"]), KITE_DERIVED = new Set(["behaviourFlags", ...KITE_COMPUTED]);
+const userPart = (t) => {
+  if (!isObj(t)) return t;
+  const skip = t.source === "kite_import" ? KITE_DERIVED : DERIVED;
+  return Object.fromEntries(Object.entries(t).filter(([k]) => !skip.has(k)));
+};
+const tradeUnchanged = (x, b) => deepEqual(userPart(x), userPart(b));
 
 // Sets of strings (ignored fill keys): added on either side stays; removed on either side goes.
 export const mergeSets = (base, local, remote) => {
@@ -103,7 +117,7 @@ export const mergeData = (base, local, remote) => {
     : mergeFields(null, obj(remote.settings), obj(local.settings));
   const lk = local.kiteLive, rk = remote.kiteLive;
   return {
-    trades: mergeRecords(b ? arr(b.trades) : null, arr(local.trades), arr(remote.trades), t => t.id),
+    trades: mergeRecords(b ? arr(b.trades) : null, arr(local.trades), arr(remote.trades), t => t.id, tradeUnchanged),
     fills: mergeRecords(b ? arr(b.fills) : null, arr(local.fills), arr(remote.fills), f => f.key),
     ignored: mergeSets(b ? arr(b.ignored) : null, arr(local.ignored), arr(remote.ignored)),
     settings,

@@ -11,7 +11,7 @@ Live: <https://apex-terminal-chi.vercel.app> · deploys from `main` on Vercel (H
 ```
  Browser (React 19 + Vite SPA, installable, works offline)
    ├─ IndexedDB ........ trades, fills, ignored fills, sync base      (src/lib/storage.js)
-   ├─ localStorage ..... settings, reviews, UI state, cloud config
+   ├─ localStorage ..... settings, reviews, UI state, cloud config, and a mirror of the trade data while it fits
    └─ service worker ... the app itself, for offline opens            (src/sw.js)
         │  fetch with x-nsf-passcode
         ▼
@@ -62,9 +62,11 @@ All dates are India dates (IST), whatever the device's timezone.
 - **Versions:** the cloud copy carries a version id. An upload names the version it was based on; if the cloud moved on,
   the server answers 409 with its copy and the app **merges** (`src/lib/merge.js`): a three-way merge against the
   copy both sides last agreed on (kept in IndexedDB). A change on one side wins; the same field changed on both → this
-  device wins; deleted on one side and untouched on the other → deleted; deleted vs edited → the edit is kept. Kite
-  positions are rebuilt from the combined fills. Writes are conditional (`ifMatch`), so two racing uploads can't
-  silently overwrite each other.
+  device wins; deleted on one side and untouched on the other → deleted; deleted vs edited → the edit is kept (for a
+  Kite position the delete wins, since its fills stay ignored). Values the app computes (behaviour flags, a Kite
+  position's prices and P&L) don't count as edits. Kite positions are rebuilt from the combined fills. Writes are
+  conditional (`ifMatch`), so two racing uploads can't silently overwrite each other. A reply that can't be read is
+  an error — never mistaken for an empty cloud.
 - **Timing:** uploads go 10 s after you stop editing (or straight away when you leave the app); pulls happen on open
   and then at most every 5 minutes; an unchanged cloud answers "unchanged" (etag) without sending data.
 - **Size:** uploads and large replies are gzip (≈10× smaller), so many years of fills stay far inside Vercel's 4.5 MB
@@ -83,12 +85,12 @@ there). The app is built around that:
 | Guard | Where |
 | --- | --- |
 | Upload only when the synced data really changed; 10 s debounce | `src/App.jsx` push, `src/lib/cloud.js` |
-| Server counts its own writes per India day over a rolling 30 days, inside the state (no extra writes). ≥ 1,200 → devices wait 2 min between uploads; ≥ 1,800 → uploads pause (data stays safe on each device) | `api/_lib/sync.js` |
+| Server counts its own writes per India day over a rolling 30 days, inside the state (no extra writes), and roughly counts reads too. ≥ 1,200 writes or ≥ 6,000 reads → devices space out uploads (2 min) and automatic checks (15 min); ≥ 1,800 writes → uploads pause (data stays safe on each device) | `api/_lib/sync.js` |
 | One backup write per day, backup list kept in the state (no `list` calls) | `api/_lib/sync.js` |
-| Pull at most every 5 min on return to the app, ≤ 80 automatic pulls and 80 automatic Kite syncs per device per day | `src/lib/cloud.js` |
+| Pull at most every 5 min on return to the app, ≤ 40 automatic pulls and 40 automatic Kite syncs per device per day | `src/lib/cloud.js` |
 | Kite session cached in the warm function, so most Kite syncs read nothing from Blob | `api/_lib/kite-handlers.js` |
 
-Settings shows the 30-day write count. **Browsing the Blob store in the Vercel dashboard also counts as operations** —
+Settings shows the 30-day counts. **Browsing the Blob store in the Vercel dashboard also counts as operations** —
 avoid doing it often.
 
 ## Kite (Zerodha) daily sync
@@ -107,7 +109,9 @@ logged in) can replace the session. NSF² only ever calls Kite's read endpoints 
 ## Security
 
 - `APP_PASSCODE` protects every API call. Use a **passphrase of 12+ characters** — Settings warns if it is short or
-  all digits. Wrong guesses wait 600 ms each, and 20 wrong guesses in a minute lock an instance for that minute.
+  all digits. Wrong guesses wait 600 ms each; an address gets 20 wrong guesses a minute, and 200 a minute across all
+  addresses close the door for everyone for that minute. To change it: set the new value in Vercel, redeploy, then on
+  each device Settings → Cloud sync shows "Passcode rejected" with a field for the new one (no reconnecting needed).
 - Content Security Policy (`security.config.js`, sent by `vercel.json` and baked into the built page): only this site's
   scripts, styles, fonts and API; no inline scripts; no framing. Plus nosniff, `Referrer-Policy: no-referrer`,
   a restrictive `Permissions-Policy` and COOP. Fonts are bundled, so the app makes no third-party requests.
@@ -128,13 +132,17 @@ logged in) can replace the session. NSF² only ever calls Kite's read endpoints 
 ## Operations
 
 - **Deploy:** merge to `main`; Vercel builds and deploys. CI (lint, build, unit and browser suites) runs on every PR.
-- **Roll back:** Vercel → Deployments → Instant Rollback. Safe for data: the live cloud copy stays plain JSON that older
-  versions read, and every device keeps its own full copy.
+- **Roll back:** Vercel → Deployments → Instant Rollback. The live cloud copy stays plain JSON that older versions read,
+  and each device keeps its trade data mirrored in localStorage (where versions before IndexedDB look) while it fits
+  (about 3M characters — years at a normal pace), so an older version still finds it; when you roll forward, anything
+  it changed is picked up. Past that size the mirror is dropped and rolling back to a pre-IndexedDB version would show
+  an empty journal — export a backup and turn off cloud sync on devices before doing that.
 - **Offline / service worker:** pages load network-first (new deploys show at once) and fall back to the cached app
   after 4 s or when offline. If a service worker ever needed removing, deploy a `sw.js` that calls
   `self.registration.unregister()`.
 - **Recovering data:** Settings → Restore backup (file) or Daily cloud backups; on a crash the recovery screen offers
-  a backup download straight from the device's storage.
+  a backup download straight from the device's storage. If a device can't read its saved data at all, it says so and
+  neither saves nor syncs until a reload works, so it can't overwrite the real data with an empty journal.
 - **Debugging:** `window.__nsf.data()` (live data), `await window.__nsf.flush()` (save now), `await window.__nsf.sync()`
   (upload now). `localStorage.nsf_sync_timing = '{"push":500}'` shortens sync timings (milliseconds) for testing.
 

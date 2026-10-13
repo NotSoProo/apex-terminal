@@ -27,16 +27,28 @@ with sync_playwright() as p:
     ctx = b.new_context(viewport={"width": 1400, "height": 900}, accept_downloads=True)
     pg = ctx.new_page(); pg.on("pageerror", lambda e: errs.append(str(e)))
 
-    # 1. Data saved by the old version (localStorage) moves into IndexedDB once
+    # 1. Data saved by the old version (localStorage) moves into IndexedDB, and stays mirrored for older versions
     pg.goto(BASE); reset(pg)
     seed = [{"id": f"m{i}", "source": "manual", "platform": "Offline", "market": "MCX Gold Mini", "stockName": "Gold Mini", "direction": "Long",
              "entry": "72000", "exitPrice": "72100", "qty": "1", "multiplier": 10, "pnl": 1000, "status": "Closed", "date": "2026-10-01", "exitDate": "2026-10-01", "segment": "COM"} for i in range(3)]
     pg.evaluate("t => localStorage.setItem('nsf_trades', JSON.stringify(t))", seed)
     pg.reload(); pg.wait_for_timeout(800)
     check(len(nsf(pg, "trades")) == 3, "old localStorage trades load")
-    check(pg.evaluate("localStorage.getItem('nsf_trades')") is None, "and move out of localStorage into IndexedDB")
+    in_idb = lambda: pg.evaluate("""() => new Promise(res => { const r = indexedDB.open('nsf'); r.onsuccess = () => { const g = r.result.transaction('kv').objectStore('kv').get('nsf_trades'); g.onsuccess = () => { res((g.result || []).length); r.result.close(); }; }; })""")
+    check(in_idb() == 3, "and move into IndexedDB")
+    check(len(json.loads(pg.evaluate("localStorage.getItem('nsf_trades')") or "[]")) == 3, "with a copy left where older versions look (a rollback still finds them)")
     pg.reload(); pg.wait_for_timeout(800)
-    check(len(nsf(pg, "trades")) == 3, "still there after a reload (read from IndexedDB)")
+    check(len(nsf(pg, "trades")) == 3, "still there after a reload")
+
+    # 1b. Rolled back to an older version and back: what it changed is kept, and an empty copy never wins
+    pg.evaluate("""() => { const t = JSON.parse(localStorage.getItem('nsf_trades')); t[0].grade = 'C'; localStorage.setItem('nsf_trades', JSON.stringify(t)); }""")
+    pg.reload(); pg.wait_for_timeout(800)
+    check(nsf(pg, "trades")[0].get("grade") == "C", "an edit an older version made (rollback) is picked up")
+    check(in_idb() == 3, "and saved into IndexedDB")
+    pg.evaluate("() => { localStorage.setItem('nsf_trades', '[]'); localStorage.setItem('nsf_fills', '[]'); localStorage.setItem('nsf_ignored', '[]'); }")
+    pg.reload(); pg.wait_for_timeout(800)
+    check(len(nsf(pg, "trades")) == 3, "an empty copy from an older version doesn't wipe the journal")
+    check(len(json.loads(pg.evaluate("localStorage.getItem('nsf_trades')") or "[]")) == 3, "and the copy is refilled")
 
     # 2. An edit survives a reload, even one made the instant before closing
     pg.locator("nav").get_by_role("button", name="Trades").click(); pg.wait_for_timeout(300)
@@ -71,6 +83,7 @@ with sync_playwright() as p:
     pg.evaluate("window.__nsf.flush()"); pg.reload(); pg.wait_for_timeout(2500)
     check(len(nsf(pg, "fills")) == n, f"all {n} fills reload from IndexedDB ({len(nsf(pg, 'fills') or [])})")
     check(pg.get_by_text("couldn't save your latest changes").count() == 0, "no save warning")
+    check(pg.evaluate("localStorage.getItem('nsf_fills')") is None, "too big to mirror: the localStorage copy is removed, not left half-written")
 
     # 4. A damaged record shows the recovery screen, with a working backup button
     ctx_b = b.new_context(viewport={"width": 1400, "height": 900}, accept_downloads=True)
@@ -113,6 +126,36 @@ with sync_playwright() as p:
     check("before-clear" in dl3.value.suggested_filename and len(json.load(open(dl3.value.path()))["trades"]) == 3, "a backup of what's cleared downloads first")
     check(len(nsf(pg5, "trades")) == 0, "then everything is cleared")
     pg5.close()
+
+    # 5c. IndexedDB not answering at launch: carry on from the localStorage copy, and hand edits back to IndexedDB later
+    ctx_e = b.new_context(viewport={"width": 1400, "height": 900})
+    pg6 = ctx_e.new_page(); pg6.goto(BASE); reset(pg6)
+    pg6.evaluate("t => localStorage.setItem('nsf_trades', JSON.stringify(t))", seed); pg6.reload(); pg6.wait_for_timeout(800)
+    # IndexedDB "breaks" while the test flag is set (it still holds the older copy underneath)
+    ctx_e.add_init_script("""(() => { if (localStorage.getItem('test_idb_broken') !== '1') return;
+      indexedDB.open = function () { const r = {}; setTimeout(() => { r.error = new Error('broken'); r.onerror && r.onerror(); }, 0); return r; }; })()""")
+    pg6.evaluate("localStorage.setItem('test_idb_broken', '1')"); pg6.reload(); pg6.wait_for_timeout(1000)
+    check(len(nsf(pg6, "trades")) == 3, "IndexedDB down at launch: the localStorage copy loads")
+    pg6.locator("nav").get_by_role("button", name="Trades").click(); pg6.wait_for_timeout(300)
+    pg6.locator(".grade-group").first.get_by_role("button", name="Grade B").click(); pg6.wait_for_timeout(800)
+    pg6.evaluate("localStorage.removeItem('test_idb_broken')"); pg6.reload(); ready(pg6); pg6.wait_for_timeout(500)
+    check(any(t.get("grade") == "B" for t in nsf(pg6, "trades")), "the edit made meanwhile beats IndexedDB's older copy once it's back")
+    pg6.reload(); ready(pg6); pg6.wait_for_timeout(500)
+    check(any(t.get("grade") == "B" for t in nsf(pg6, "trades")), "and has moved into IndexedDB")
+    pg6.close()
+
+    # 5d. IndexedDB failing with no other copy: show nothing, save nothing, sync nothing
+    ctx_f = b.new_context(viewport={"width": 1400, "height": 900})
+    ctx_f.add_init_script("indexedDB.open = function () { const r = {}; setTimeout(() => { r.error = new Error('broken'); r.onerror && r.onerror(); }, 0); return r; };")
+    calls = []
+    ctx_f.route("**/api/**", lambda route, request: (calls.append(request.url), route.fulfill(json={}))[1])
+    pg8 = ctx_f.new_page(); pg8.goto(BASE)
+    pg8.evaluate("localStorage.setItem('nsf_cloud', JSON.stringify({ enabled: true, passcode: 'x', version: 'v1', syncedAt: 1 }))")
+    pg8.reload(); pg8.wait_for_timeout(1200)
+    check(pg8.get_by_text("couldn't open its saved trades").count() == 1, "a clear warning instead of an empty journal")
+    check(calls == [], f"no cloud calls while the data couldn't be read ({calls[:2]})")
+    check(pg8.evaluate("localStorage.getItem('nsf_trades')") is None, "and nothing written over the real data")
+    pg8.close()
 
     # 6. When the device refuses to save, say so
     ctx2 = b.new_context(viewport={"width": 1400, "height": 900})

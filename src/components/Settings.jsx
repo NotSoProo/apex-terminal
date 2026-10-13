@@ -116,10 +116,12 @@ function CloudSection({ ctl, backup }) {
         </div>
         {u && (
           <div className="nsf-hint" style={{ color: u.stopped ? C.red : u.slow ? C.amber : undefined }}>
-            Cloud writes in the last 30 days: <b className="tnum">{u.writes30.toLocaleString("en-IN")}</b> of {u.allowance.toLocaleString("en-IN")} free.
-            {u.stopped ? " Uploads are paused until older days drop out of the 30 days; your data stays safe on each device." : u.slow ? " Uploads are being spaced out to stay inside the free limit." : ""}
+            Free cloud use, last 30 days: <b className="tnum">{u.writes30.toLocaleString("en-IN")}</b> of {u.allowance.toLocaleString("en-IN")} writes
+            {u.reads30 != null && <>, about <b className="tnum">{u.reads30.toLocaleString("en-IN")}</b> of {(u.readAllowance || 10000).toLocaleString("en-IN")} reads</>}.
+            {u.stopped ? " Uploads are paused until older days drop out of the 30 days; your data stays safe on each device." : u.slow ? " Syncing is being spaced out to stay inside the free limits." : ""}
           </div>
         )}
+        {sync.state === "auth" && <UpdatePasscode ctl={ctl} onDone={setResult} />}
         {info?.weakPasscode && (
           <Alert color={C.amber} icon="alert"><b>Your passcode is short.</b> Anyone who guesses it can read your trades. Use a passphrase of 12+ characters: change <code>APP_PASSCODE</code> in Vercel, then reconnect each device with it.</Alert>
         )}
@@ -191,6 +193,25 @@ function CloudBackups({ ctl, backup }) {
           </div>
         </Alert>
       )}
+    </div>
+  );
+}
+
+// When APP_PASSCODE changes in Vercel, a connected device just needs the new one (no disconnect, nothing re-merged)
+function UpdatePasscode({ ctl, onDone }) {
+  const [pass, setPass] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState(null);
+  // On success this form goes away (the passcode works again), so the confirmation is shown by the section around it
+  const run = async () => { setBusy(true); const r = await ctl.updatePasscode(pass); setBusy(false); if (r.ok) onDone(r); else setResult(r); };
+  return (
+    <div className="stack" style={{ gap: 8 }}>
+      <div className="row" style={{ alignItems: "flex-end", flexWrap: "wrap" }}>
+        <Input label="New passcode" type="password" className="text" autoComplete="current-password" value={pass} onChange={e => setPass(e.target.value)} wrapStyle={{ flex: "1 1 200px" }}
+          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); if (pass && !busy) run(); } }} />
+        <Btn variant="accent" disabled={!pass || busy} onClick={run}>{busy ? "Checking…" : "Update passcode"}</Btn>
+      </div>
+      {result && <Alert color={result.ok ? C.green : C.red} role={result.ok ? "status" : "alert"}>{result.msg || result.error}</Alert>}
     </div>
   );
 }

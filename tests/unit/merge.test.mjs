@@ -149,3 +149,17 @@ test("mergeFields keeps keys removed on both sides removed, and removals from on
   assert.deepEqual(mergeFields({ a: 1, b: 2 }, { a: 1 }, { a: 1, b: 2 }), { a: 1 });
   assert.deepEqual(mergeRecords([{ id: 1 }], [{ id: 1 }, { id: 1 }], [{ id: 1 }], x => x.id), [{ id: 1 }], "duplicate ids collapse");
 });
+
+test("flags the app recomputed don't count as edits: a deletion still goes through", () => {
+  const base = D({ trades: [T("a", { behaviourFlags: ["Overtrading (4 trades)"] }), T("b")] });
+  const local = D({ trades: [T("b")] });                                                     // phone deleted a
+  const remote = D({ trades: [T("a", { behaviourFlags: ["Overtrading (5 trades)"] }), T("b"), T("c")] }); // desktop added c; a's flag changed
+  assert.deepEqual(ids(mergeData(base, local, remote)), ["b", "c"]);
+  assert.deepEqual(ids(mergeData(base, remote, local)), ["b", "c"], "same from the other side");
+  const kite = (o) => T("k", { source: "kite_import", fillKeys: ["kite:NFO:1"], ...o });
+  const kb = D({ trades: [kite({ exitPrice: "", status: "Open", pnl: 0 })] });
+  assert.deepEqual(ids(mergeData(kb, D({ trades: [] }), D({ trades: [kite({ exitPrice: "101", status: "Closed", pnl: 10 })] }))), [],
+    "a Kite position rebuilt with new fills elsewhere is still deleted");
+  assert.deepEqual(ids(mergeData(base, local, D({ trades: [T("a", { grade: "C", behaviourFlags: ["x"] }), T("b")] }))), ["a", "b"],
+    "a real edit still beats a delete");
+});

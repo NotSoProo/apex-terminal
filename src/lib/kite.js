@@ -215,7 +215,7 @@ export const buildKitePositions = (fills) => {
 
 // Merge rebuilt Kite positions into the trade list. A rebuilt position inherits your review work
 // (stop, grade, mood, notes…) from any old position that shares one of its fills.
-const KITE_COMPUTED = ['tradeId', 'fillKeys', 'date', 'entryTime', 'exitDate', 'market', 'stockName', 'segment', 'exchange', 'direction', 'entry', 'exitPrice', 'qty', 'openQty', 'multiplier', 'status', 'pnl', 'isOption', 'source', 'platform', 'expiry', 'entryLegs', 'exitLegs'];
+export const KITE_COMPUTED = ['tradeId', 'fillKeys', 'date', 'entryTime', 'exitDate', 'market', 'stockName', 'segment', 'exchange', 'direction', 'entry', 'exitPrice', 'qty', 'openQty', 'multiplier', 'status', 'pnl', 'isOption', 'source', 'platform', 'expiry', 'entryLegs', 'exitLegs'];
 const mergeKitePositions = (trades, rebuilt) => {
   const others = trades.filter(t => t.source !== 'kite_import');
   const oldKite = trades.filter(t => t.source === 'kite_import' && t.fillKeys);

@@ -154,5 +154,36 @@ with sync_playwright() as p:
     pd.wait_for_timeout(1500)
     check(len(trades(pd)) == snap_n, f"backup restored on this device ({len(trades(pd))} of {snap_n})")
     check(len(cloud.state["data"]["trades"]) == snap_n, "and uploaded to the cloud")
+
+    # Connecting must never mistake an unreadable or empty-looking reply for an empty cloud
+    trap = {"mode": "garbage"}
+    def tricky(route, request):
+        if request.method == "GET" and "?" not in request.url and trap["mode"] == "garbage":
+            return route.fulfill(status=200, body="{\"data\": [cut off", headers={"content-type": "application/json"})
+        if request.method == "GET" and "?" not in request.url and trap["mode"] == "claims-empty":
+            return route.fulfill(json={"data": None, "version": None})
+        return cloud.handler()(route, request)
+    ctx_g = b.new_context(viewport={"width": 1366, "height": 860}); ctx_g.route("**/api/data*", tricky)
+    pg_g = ctx_g.new_page(); pg_g.goto(BASE)
+    pg_g.evaluate(f"localStorage.setItem('nsf_trades', JSON.stringify([{json.dumps({**own, 'id': 'g1'})}]));" + fast_sync_js()); pg_g.reload(); pg_g.wait_for_timeout(300)
+    n_cloud, puts0 = len(cloud.state["data"]["trades"]), cloud.puts
+    connect(pg_g, PASS)
+    check(pg_g.get_by_text("Couldn't read the cloud's reply").count() >= 1, "an unreadable reply is an error, not an empty cloud")
+    check(cloud.puts == puts0 and len(cloud.state["data"]["trades"]) == n_cloud, "and nothing was uploaded over the cloud copy")
+    trap["mode"] = "claims-empty"
+    pg_g.get_by_role("button", name="Connect").click(); pg_g.wait_for_timeout(600)
+    check(cloud.puts == puts0 and pg_g.get_by_text("Both have data").count() == 1, "a cloud that only looks empty still gets the 'how to combine' choice")
+    pg_g.close()
+
+    # Passcode changed in Vercel: the device keeps its connection and history, just takes the new passcode
+    pd.evaluate("() => { const c = JSON.parse(localStorage.getItem('nsf_cloud')); c.passcode = 'old-passcode-rotated'; localStorage.setItem('nsf_cloud', JSON.stringify(c)); }")
+    pd.reload(); pd.wait_for_timeout(800)
+    open_settings(pd)
+    check(pd.get_by_text("Passcode rejected").count() >= 1, "an old passcode shows as rejected")
+    pd.get_by_label("New passcode").fill("wrong-again"); pd.get_by_role("button", name="Update passcode").click(); pd.wait_for_timeout(400)
+    check(pd.get_by_text("Wrong passcode").count() >= 1, "a wrong new passcode is refused")
+    pd.get_by_label("New passcode").fill(PASS); pd.get_by_role("button", name="Update passcode").click(); pd.wait_for_timeout(800)
+    check(pd.get_by_text("Passcode updated").count() == 1 and pd.evaluate("JSON.parse(localStorage.getItem('nsf_cloud')).passcode") == PASS, "the right one is saved without reconnecting")
+    check(pd.get_by_text("Synced").count() >= 1, "and syncing resumes")
     b.close()
 finish(errs)

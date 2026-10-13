@@ -15,15 +15,25 @@ const MAX_BYTES = 4_000_000; // stay under Vercel's 4.5 MB request limit (the ap
 export const WRITE_ALLOWANCE = 2000, WRITES_SLOW = 1200, WRITES_STOP = 1800;
 const DAY = 864e5;
 const istDay = (ms) => new Date(ms + 5.5 * 3600e3).toISOString().slice(0, 10); // the trading day in India
+// Reads (10,000 a month on the free plan) are counted too, roughly: this instance tallies them in memory and adds
+// them to the day's count with its next write. Older states stored a plain number of writes per day.
+export const READ_ALLOWANCE = 10000, READS_SLOW = 6000;
 const recentUsage = (usage, t) => {
   const from = istDay(t - 29 * DAY), out = {};
-  for (const [d, n] of Object.entries(usage && typeof usage === "object" ? usage : {})) if (d >= from && +n > 0) out[d] = +n;
+  for (const [d, v] of Object.entries(usage && typeof usage === "object" ? usage : {})) {
+    if (d < from) continue;
+    const w = typeof v === "number" ? v : +v?.w || 0, r = typeof v === "number" ? 0 : +v?.r || 0;
+    if (w > 0 || r > 0) out[d] = { w, r };
+  }
   return out;
 };
 const usageSummary = (usage, t) => {
-  const writes30 = Object.values(recentUsage(usage, t)).reduce((a, b) => a + b, 0);
-  return { writes30, allowance: WRITE_ALLOWANCE, slow: writes30 >= WRITES_SLOW, stopped: writes30 >= WRITES_STOP };
+  const days = Object.values(recentUsage(usage, t));
+  const writes30 = days.reduce((a, d) => a + d.w, 0), reads30 = days.reduce((a, d) => a + d.r, 0) + pendingReads;
+  return { writes30, allowance: WRITE_ALLOWANCE, reads30, readAllowance: READ_ALLOWANCE,
+    slow: writes30 >= WRITES_SLOW || reads30 >= READS_SLOW, stopped: writes30 >= WRITES_STOP };
 };
+let pendingReads = 0;
 
 const isState = (d) => d && typeof d === "object" && !Array.isArray(d) && Array.isArray(d.trades);
 const isDay = (s) => /^\d{4}-\d{2}-\d{2}$/.test(String(s || ""));
@@ -32,9 +42,9 @@ const listBackups = async (store) => {
   catch { return []; }
 };
 
-// If the store ever rejects a conditional write although nothing changed, stop asking for conditional writes in
-// this instance rather than turning every upload into a conflict.
-let conditionalWrites = true;
+// If the store ever rejects a conditional write although nothing changed, write without the condition for the next
+// ten minutes rather than turning every upload into a conflict (or doubling its cost), then try conditions again.
+let conditionalOffUntil = 0;
 
 /**
  * store: { read(path, { ifNoneMatch }) → null | { status: 304, etag } | { status: 200, bytes, etag },
@@ -52,6 +62,7 @@ export async function handle(request, { store, passcode, denyDelayMs = 600, now 
   if (denied) return denied;
 
   const readState = async (ifNoneMatch) => {
+    pendingReads++;
     const r = await store.read(STATE_PATH, ifNoneMatch ? { ifNoneMatch } : {});
     if (!r || r.status === 304) return r;
     try { return { obj: JSON.parse(bytesToText(r.bytes)), etag: r.etag, bytes: r.bytes }; } catch { return null; }
@@ -69,6 +80,7 @@ export async function handle(request, { store, passcode, denyDelayMs = 600, now 
       if (url.searchParams.has("backup")) {
         const day = url.searchParams.get("backup");
         if (!isDay(day)) return json({ error: "Bad date" }, 400);
+        pendingReads++;
         const r = await store.read(`${BACKUP_PREFIX}${day}.json`);
         if (!r || r.status !== 200) return json({ error: "No backup for that day" }, 404);
         const obj = JSON.parse(bytesToText(r.bytes));
@@ -94,35 +106,44 @@ export async function handle(request, { store, passcode, denyDelayMs = 600, now 
       const usage = recentUsage(cur?.obj?.usage, t);
       const summary = usageSummary(usage, t);
       if (summary.stopped) return json({ error: "Cloud sync is paused: this month's free cloud writes are nearly used up", usage: summary }, 429);
-      // One backup per day instead of one per upload: the first upload of a new day archives the previous day's final state
-      const prevDay = cur?.obj?.updatedAt ? istDay(Date.parse(cur.obj.updatedAt)) : null;
-      const backup = !!prevDay && prevDay !== today;
-      usage[today] = (usage[today] || 0) + 1 + (backup ? 1 : 0);
+      const day = usage[today] || { w: 0, r: 0 };
+      const count = (w) => { day.w += w; usage[today] = day; };
       // The list of backup days lives in the state too, so showing it never needs Blob's (metered) list call.
       // Copies made before this list existed are found once, with a single list call.
       let backups = Array.isArray(cur?.obj?.backups) ? cur.obj.backups : null;
-      if (!backups) { backups = cur ? await listBackups(store) : []; if (cur) usage[today] += 1; }
-      if (backup) backups = [...new Set([...backups, prevDay])].sort();
+      if (!backups) { backups = cur ? await listBackups(store) : []; if (cur) count(1); }
+      // One backup per day instead of one per upload: the first upload of a new day archives the previous day's final
+      // state. It's written first and listed only once it's there. Backups are gzip: they pile up, and only this
+      // version reads them.
+      const prevDay = cur?.obj?.updatedAt ? istDay(Date.parse(cur.obj.updatedAt)) : null;
+      if (prevDay && prevDay !== today && !backups.includes(prevDay)) {
+        count(1);
+        try {
+          await store.write(`${BACKUP_PREFIX}${prevDay}.json`, isGzip(cur.bytes) ? cur.bytes : gzipSync(cur.bytes));
+          backups = [...backups, prevDay].sort();
+        } catch { /* the upload still goes through; that day just has no backup */ }
+      }
+      count(1);
+      const readsHere = pendingReads;
+      day.r += readsHere;
       const version = randomUUID();
       const updatedAt = new Date(t).toISOString();
       // The live copy stays plain JSON, so an older deployment (a rollback, or a preview build sharing this store) can
-      // still read it. Daily backups are gzip: they pile up, and only this version reads them.
+      // still read it.
       const bytes = Buffer.from(JSON.stringify({ data: body.data, version, updatedAt, device: String(body.device || "").slice(0, 80), usage, backups }));
 
       let etag;
       try {
-        ({ etag } = await store.write(STATE_PATH, bytes, conditionalWrites && cur?.etag ? { ifMatch: cur.etag } : {}));
+        ({ etag } = await store.write(STATE_PATH, bytes, now() >= conditionalOffUntil && cur?.etag ? { ifMatch: cur.etag } : {}));
       } catch (err) {
         if (!err?.precondition) throw err;
         const fresh = await readState();                 // someone wrote between our read and our write
         if (fresh && fresh.obj.version !== cur?.obj?.version) return conflict(fresh);
-        conditionalWrites = false;                       // nothing actually changed: the store's check misfired
+        conditionalOffUntil = now() + 10 * 60e3;         // nothing actually changed: the store's check misfired
+        console.warn("nsf sync: conditional write misfired; writing without it for 10 minutes");
         ({ etag } = await store.write(STATE_PATH, bytes));
       }
-      if (backup) {
-        try { await store.write(`${BACKUP_PREFIX}${prevDay}.json`, isGzip(cur.bytes) ? cur.bytes : gzipSync(cur.bytes)); }
-        catch { /* the new state is saved; a missed backup isn't fatal */ }
-      }
+      pendingReads -= readsHere; // now recorded in the state
       return json({ version, updatedAt, etag, usage: usageSummary(usage, t) });
     }
     return json({ error: "Method not allowed" }, 405);
@@ -131,4 +152,4 @@ export async function handle(request, { store, passcode, denyDelayMs = 600, now 
   }
 }
 
-export const _resetForTests = () => { conditionalWrites = true; };
+export const _resetForTests = () => { conditionalOffUntil = 0; pendingReads = 0; };

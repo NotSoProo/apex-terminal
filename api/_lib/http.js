@@ -24,20 +24,30 @@ export const samePasscode = (want, got) => String(want).length > 0 && timingSafe
 // A short passcode can be guessed: 6 digits is a million tries. The app suggests a longer one when it sees this.
 export const weakPasscode = (p) => { const s = String(p || ""); return s.length < 12 || /^\d+$/.test(s); };
 
-// Wrong guesses each wait 600 ms, and after 20 wrong guesses in a minute this server instance refuses every
-// passcode for the rest of that minute — a guesser gets ~20 tries a minute instead of thousands.
-export const WRONG_PER_MINUTE = 20;
-const wrong = { n: 0, since: 0 };
-export const resetPasscodeLimiter = () => { wrong.n = 0; wrong.since = 0; };
+// Wrong guesses each wait 600 ms. Each address gets 20 wrong guesses a minute; after that it's refused for the rest of
+// that minute (your own devices on other addresses aren't affected). Across all addresses, 200 wrong guesses a minute
+// close the door for everyone for that minute, which caps what even many machines guessing at once can try.
+export const WRONG_PER_MINUTE = 20, WRONG_PER_MINUTE_ALL = 200;
+const wrongAll = { n: 0, since: 0 };
+const wrongBy = new Map(); // address → { n, since }
+export const resetPasscodeLimiter = () => { wrongAll.n = 0; wrongAll.since = 0; wrongBy.clear(); };
+const addressOf = (request) => (request.headers.get("x-real-ip") || (request.headers.get("x-forwarded-for") || "").split(",")[0] || "unknown").trim();
+const windowOf = (w, t) => { if (t - w.since >= 60_000) { w.n = 0; w.since = t; } return w; };
 
 /** Returns null when the request carries the right passcode, otherwise the response to send. */
 export async function checkPasscode(request, passcode, { denyDelayMs = 600, now = Date.now } = {}) {
   if (!passcode) return json({ error: "Cloud sync isn't configured (APP_PASSCODE missing)" }, 503);
-  const t = now();
-  if (t - wrong.since >= 60_000) { wrong.n = 0; wrong.since = t; }
-  if (wrong.n >= WRONG_PER_MINUTE) return json({ error: "Too many wrong passcodes. Try again in a minute." }, 429, { "retry-after": "60" });
+  const t = now(), ip = addressOf(request);
+  const all = windowOf(wrongAll, t);
+  let mine = wrongBy.get(ip);
+  if (!mine) {
+    if (wrongBy.size > 5000) for (const [k, v] of wrongBy) if (t - v.since >= 60_000) wrongBy.delete(k);
+    wrongBy.set(ip, mine = { n: 0, since: t });
+  }
+  windowOf(mine, t);
+  if (mine.n >= WRONG_PER_MINUTE || all.n >= WRONG_PER_MINUTE_ALL) return json({ error: "Too many wrong passcodes. Try again in a minute." }, 429, { "retry-after": "60" });
   if (samePasscode(passcode, request.headers.get("x-nsf-passcode") || "")) return null;
-  wrong.n++;
+  mine.n++; all.n++;
   if (denyDelayMs) await new Promise(r => setTimeout(r, denyDelayMs));
   return json({ error: "Wrong passcode" }, 401);
 }

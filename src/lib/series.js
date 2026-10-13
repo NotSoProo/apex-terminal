@@ -26,14 +26,15 @@ export const thinSeries = (points, key, max = 400) => {
 // The deepest fall of cumulative P&L from an earlier high (the start counts as a high of 0).
 // equity: [{ date, pnl }] in time order → { amount, peak, peakDate, troughDate, current, recovered }
 export const maxDrawdown = (equity, key = "pnl") => {
-  let peak = 0, peakDate = null, best = { amount: 0, peak: 0, peakDate: null, troughDate: null };
-  for (const p of equity) {
+  let peak = 0, peakDate = null, best = { amount: 0, peak: 0, peakDate: null, troughDate: null, troughAt: -1 };
+  equity.forEach((p, i) => {
     if (p[key] > peak) { peak = p[key]; peakDate = p.date; }
     const dd = peak - p[key];
-    if (dd > best.amount) best = { amount: dd, peak, peakDate, troughDate: p.date };
-  }
+    if (dd > best.amount) best = { amount: dd, peak, peakDate, troughDate: p.date, troughAt: i };
+  });
   const last = equity.length ? equity[equity.length - 1][key] : 0;
   const current = Math.max(0, peak - last);
-  const recovered = best.amount > 0 && equity.some(p => p.date >= best.troughDate && p[key] >= best.peak);
-  return { ...best, current, recovered };
+  // Recovered = some later point got back to that high (by position, not date: a high and a low can share a day)
+  const recovered = best.amount > 0 && equity.some((p, i) => i > best.troughAt && p[key] >= best.peak);
+  return { amount: best.amount, peak: best.peak, peakDate: best.peakDate, troughDate: best.troughDate, current, recovered };
 };

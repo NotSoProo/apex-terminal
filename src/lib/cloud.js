@@ -35,9 +35,15 @@ export const cloudCall = async (method, passcode, body, path = "/api/data", { et
   if (canGunzip) headers["x-nsf-gzip"] = "1";
   try {
     const r = await fetch(path, { method, cache: "no-store", headers, body: payload, signal: timeout(TIMEOUT_MS) });
-    let j = {};
-    try { j = await readJson(r); } catch { /* not JSON (e.g. local preview without the API) */ }
-    return { ...j, status: r.status };
+    let j;
+    try { j = await readJson(r); }
+    catch (err) {
+      // A success or conflict reply that can't be read (cut off by the timeout, corrupt) must never look like an empty
+      // cloud. Other statuses say enough on their own (e.g. 404 when the API isn't deployed).
+      if (r.ok || r.status === 409) return { status: 0, error: err?.name === "TimeoutError" ? "The cloud didn't answer in time" : "Couldn't read the cloud's reply" };
+      return { status: r.status };
+    }
+    return { ...(j && typeof j === "object" ? j : {}), status: r.status };
   } catch (err) {
     return { status: 0, error: err?.name === "TimeoutError" ? "The cloud didn't answer in time" : "No internet connection" };
   }
@@ -50,7 +56,7 @@ export const deviceName = () => /iPhone|iPad|Android|Mobi/i.test(navigator.userA
 // So: upload only when your data really changed, after a pause in editing (or straight away when you leave the app);
 // check the cloud when the app opens and then at most every few minutes; and cap automatic checks per day.
 // The server counts writes over 30 days and asks devices to slow down well before the limit.
-const TIMING = { push: 10_000, pushSlow: 120_000, pull: 5 * 60_000, kite: 5 * 60_000, kiteLogin: 15 * 60_000, autoPerDay: 80 };
+const TIMING = { push: 10_000, pushSlow: 120_000, pull: 5 * 60_000, pullSlow: 15 * 60_000, kite: 5 * 60_000, kiteLogin: 15 * 60_000, autoPerDay: 40 };
 // Debug/testing knob: localStorage nsf_sync_timing = {"push":500,…} (milliseconds) overrides the defaults
 export const SYNC_TIMING = { ...TIMING, ...(store.get("nsf_sync_timing", null) || {}) };
 export const PUSH_DEBOUNCE_MS = SYNC_TIMING.push;
