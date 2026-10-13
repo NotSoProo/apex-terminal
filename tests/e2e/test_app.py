@@ -1,7 +1,7 @@
 """End-to-end checks against the built app (vite preview on :4173)."""
 import os, re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, FIXTURES, axe, check, finish, launch, read_tradebook, round_trips
+from _nsf import BASE, FIXTURES, axe, check, finish, launch, read_tradebook, round_trips, reset
 CSV = os.path.join(FIXTURES, "mcx_tradebook.csv")
 EXPECTED = sorted(round(t["pnl"]) for t in round_trips(read_tradebook(CSV)))
 errors = []
@@ -18,7 +18,7 @@ with sync_playwright() as p:
         pg = ctx.new_page()
         pg.on("pageerror", lambda e: errors.append(str(e)))
         pg.on("console", lambda m: errors.append(m.text) if m.type == "error" and "ERR_TUNNEL" not in m.text and "Failed to load resource" not in m.text else None)
-        pg.goto(BASE); pg.evaluate("localStorage.clear()"); pg.reload(); pg.wait_for_timeout(500)
+        pg.goto(BASE); reset(pg); pg.reload(); pg.wait_for_timeout(500)
         check(pg.get_by_text("Welcome to NSF²").count() == 1, f"[{tag}] empty state shows welcome")
         if not mobile: axe(pg, "empty dashboard")
 
@@ -27,7 +27,7 @@ with sync_playwright() as p:
         pg.set_input_files("input[type=file][accept*=csv]", CSV); pg.wait_for_timeout(300)
         check(pg.get_by_text("new fill").count() > 0, f"[{tag}] CSV parsed, preview shown")
         pg.get_by_role("button", name="Import all").click(); pg.wait_for_timeout(300)
-        trades = pg.evaluate("JSON.parse(localStorage.getItem('nsf_trades'))")
+        trades = pg.evaluate("window.__nsf.data().trades")
         check(len(trades) >= 3, f"[{tag}] imported {len(trades)} positions")
         pnls = sorted(round(t["pnl"]) for t in trades if t["status"] == "Closed")
         print("   pnls", pnls)
@@ -42,12 +42,12 @@ with sync_playwright() as p:
         rows = pg.locator("[data-trade-row]")
         n0 = rows.count(); check(n0 >= 3, f"[{tag}] trades list shows {n0} rows")
         rows.first.get_by_role("button", name="Grade A").click(); pg.wait_for_timeout(150)
-        check(pg.evaluate("JSON.parse(localStorage.getItem('nsf_trades')).some(t => t.grade === 'A')"), f"[{tag}] quick grade saved")
+        check(pg.evaluate("window.__nsf.data().trades.some(t => t.grade === 'A')"), f"[{tag}] quick grade saved")
         rows.first.locator(".trade-toggle").click(); pg.wait_for_timeout(200)
         check(rows.first.locator(".trade-toggle").get_attribute("aria-expanded") == "true", f"[{tag}] row expands with aria-expanded")
         if not mobile: axe(pg, "trades expanded")
         rows.first.get_by_role("button", name="0.5%").click(); pg.wait_for_timeout(150)
-        check(pg.evaluate("JSON.parse(localStorage.getItem('nsf_trades')).some(t => +t.stopLoss > 0)"), f"[{tag}] quick stop saved")
+        check(pg.evaluate("window.__nsf.data().trades.some(t => +t.stopLoss > 0)"), f"[{tag}] quick stop saved")
         name = rows.first.locator(".row-title").inner_text()
         rows.first.get_by_role("button", name="Delete").click(); pg.wait_for_timeout(200)
         check(rows.count() == n0 - 1, f"[{tag}] delete removes row")
@@ -77,11 +77,25 @@ with sync_playwright() as p:
         qa.get_by_role("button", name="Next", exact=True).click()
         check(pg.get_by_label("P&L (₹)").input_value() == "4000", f"[{tag}] auto P&L = 4000")
         qa.get_by_role("button", name="Save trade").click(); pg.wait_for_timeout(250)
-        t = pg.evaluate("JSON.parse(localStorage.getItem('nsf_trades')).find(t => t.source === 'manual')")
+        t = pg.evaluate("window.__nsf.data().trades.find(t => t.source === 'manual')")
         check(t and t["platform"] == "Offline" and t["pnl"] == 4000 and t["entryTime"] == "00:00", f"[{tag}] manual trade saved correctly")
         # account filter: Offline shows it
         pg.get_by_role("button", name="Offline", exact=True).click(); pg.wait_for_timeout(150)
         check(pg.locator("[data-trade-row]").count() == 1, f"[{tag}] Offline filter shows exactly the Offline trade")
+        # edit it: fix the exit; the review work on it stays
+        row = pg.locator("[data-trade-row]").first
+        row.locator(".grade-group").get_by_role("button", name="Grade A").click(); pg.wait_for_timeout(150)
+        row.locator(".trade-toggle").click(); pg.wait_for_timeout(150)
+        row.get_by_role("button", name="Edit").click(); pg.wait_for_timeout(200)
+        check(pg.get_by_role("dialog", name="Edit trade").count() == 1 and pg.get_by_label("Exit", exact=True).input_value() == "71800", f"[{tag}] edit opens with the saved values")
+        pg.get_by_label("Exit", exact=True).fill("71700")
+        qa = pg.locator(".qa")
+        qa.get_by_role("button", name="Next", exact=True).click(); qa.get_by_role("button", name="Next", exact=True).click()
+        check(pg.get_by_label("P&L (₹)").input_value() == "6000", f"[{tag}] P&L re-worked from the new exit")
+        qa.get_by_role("button", name="Save changes").click(); pg.wait_for_timeout(250)
+        ms = pg.evaluate("window.__nsf.data().trades.filter(t => t.source === 'manual')")
+        check(len(ms) == 1 and ms[0]["id"] == t["id"] and ms[0]["pnl"] == 6000 and ms[0]["exitPrice"] == "71700" and ms[0].get("grade") == "A",
+              f"[{tag}] edit updates the same trade and keeps its grade")
         pg.get_by_role("button", name="All accounts").click()
 
         # ── Dashboard tabs + display modes ──
@@ -123,7 +137,7 @@ with sync_playwright() as p:
         pg.wait_for_timeout(150)
         check(pg.get_by_role("dialog").count() == 1, f"[{tag}] settings dialog opens")
         if not mobile: axe(pg, "settings")
-        pg.get_by_label("Total capital (₹) · Kite + Offline").fill("1500000")
+        pg.get_by_label("Starting capital (₹) · Kite + Offline").fill("1500000")
         pg.get_by_role("button", name="Save settings").click(); pg.wait_for_timeout(150)
         check(pg.evaluate("JSON.parse(localStorage.getItem('nsf_settings')).totalCapital") == 1500000, f"[{tag}] settings saved")
         pg.get_by_role("button", name="Weekly review").first.click(); pg.wait_for_timeout(150)

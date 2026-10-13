@@ -1,7 +1,7 @@
 """Review fixes: currency-aware prices, Needs-you limited to the review window, weekly ceiling with open positions."""
 import datetime as dt
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, check, finish, launch
+from _nsf import BASE, check, finish, launch, reset
 
 T = dt.date.today()
 mon = T - dt.timedelta(days=T.weekday())
@@ -27,7 +27,7 @@ with sync_playwright() as p:
     b = launch(p)
     pg = b.new_page(viewport={"width": 1440, "height": 1000}); errs = []
     pg.on("pageerror", lambda e: errs.append(str(e)))
-    pg.goto(BASE); pg.evaluate("localStorage.clear()")
+    pg.goto(BASE); reset(pg)
     pg.evaluate("""([trades]) => {
       localStorage.setItem('nsf_trades', JSON.stringify(trades));
       localStorage.setItem('nsf_settings', JSON.stringify({ totalCapital: 1000000, weeklyCeilingPct: 2 }));

@@ -1,0 +1,36 @@
+import { useRef, useState } from "react";
+import { fmtDay } from "../lib/dates.js";
+import { Alert, Btn } from "../ui/kit.jsx";
+import { C } from "../ui/theme.js";
+
+// Restoring replaces everything, so it takes two steps: pick a file and see what's in it, then confirm.
+// backup = { read(file) → Promise<{ ok, data, trades, exportedAt }>, apply(data), cloudOn }
+export function RestoreBackup({ backup, notify, style }) {
+  const fileRef = useRef(null);
+  const [pending, setPending] = useState(null);
+  const pick = async (file) => {
+    if (!file) return;
+    const r = await backup.read(file);
+    if (!r.ok) { notify("That file isn't an NSF backup"); return; }
+    setPending(r);
+  };
+  return (
+    <>
+      <Btn icon="upload" onClick={() => fileRef.current?.click()} style={style}>Restore backup</Btn>
+      <input ref={fileRef} type="file" accept=".json,application/json" className="sr-only" tabIndex={-1} aria-hidden="true"
+        onChange={(e) => { pick(e.target.files?.[0]); e.target.value = ""; }} />
+      {pending && (
+        <div style={{ flexBasis: "100%" }}>
+          <Alert color={C.amber} role="alert">
+            <b>Replace everything with this backup?</b> It has {pending.trades} trade{pending.trades !== 1 ? "s" : ""}{pending.exportedAt ? `, saved ${fmtDay(pending.exportedAt.slice(0, 10), { day: "numeric", month: "short", year: "numeric" })}` : ""}.
+            {" "}Your current data on this device{backup.cloudOn ? " and in the cloud" : ""} gets replaced. A copy of it downloads first, so you can undo this.
+            <div className="row" style={{ gap: 8, marginTop: 10, flexWrap: "wrap" }}>
+              <Btn size="sm" variant="accent" onClick={() => { backup.apply(pending.data); setPending(null); }}>Replace with backup</Btn>
+              <Btn size="sm" variant="ghost" onClick={() => setPending(null)}>Cancel</Btn>
+            </div>
+          </Alert>
+        </div>
+      )}
+    </>
+  );
+}

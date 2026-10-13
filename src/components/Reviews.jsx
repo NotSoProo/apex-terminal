@@ -1,0 +1,148 @@
+import { useState, useId } from "react";
+import { today, addDays, weekStart, shiftMonth, fmtDay, istDayOfMonth, istWeekday } from "../lib/dates.js";
+import { amt, pct } from "../lib/money.js";
+import { netInr, personalCapital, riskPctOf, rMultipleOf, nameOf, closedDate, isClosed, activeFlagsOf, flagLabel } from "../lib/trades.js";
+
+import { Icon, Btn, Segmented, Stat, Alert, Empty, Textarea, Modal } from "../ui/kit.jsx";
+import { C, tone } from "../ui/theme.js";
+
+const periodStats = (closed, settings) => {
+  const net = closed.reduce((a, t) => a + netInr(t), 0);
+  const wins = closed.filter(t => netInr(t) > 0).length;
+  const rs = closed.map(rMultipleOf).filter(r => r != null);
+  const clean = closed.filter(t => activeFlagsOf(t).length === 0).length;
+  const cap = personalCapital(settings);
+  return {
+    net, n: closed.length,
+    winRate: closed.length ? wins / closed.length * 100 : null,
+    avgR: rs.length ? rs.reduce((a, b) => a + b, 0) / rs.length : null,
+    adherence: closed.length ? clean / closed.length * 100 : null,
+    returnPct: cap > 0 ? net / cap * 100 : null,
+  };
+};
+const ReviewStats = ({ st, disp }) => (
+  <div className="g4" style={{ gap: 8, marginBottom: 16 }}>
+    <div className="inset"><Stat size="sm" label="Net P&L" value={amt(st.net, disp, { signed: true })} color={tone(st.net)} sub={st.returnPct != null && disp.mode !== "hidden" ? `${st.returnPct >= 0 ? "+" : "−"}${Math.abs(st.returnPct).toFixed(2)}% of capital` : null} /></div>
+    <div className="inset"><Stat size="sm" label="Trades · win rate" value={`${st.n} · ${pct(st.winRate)}`} /></div>
+    <div className="inset"><Stat size="sm" label="Avg result" value={st.avgR == null ? "—" : `${st.avgR >= 0 ? "+" : "−"}${Math.abs(st.avgR).toFixed(2)}R`} color={st.avgR == null ? C.textD : tone(st.avgR)} sub={st.avgR == null ? "Add stops to see R" : null} /></div>
+    <div className="inset"><Stat size="sm" label="Adherence" value={pct(st.adherence)} color={st.adherence == null ? C.textD : st.adherence >= 80 ? C.green : C.amber} /></div>
+  </div>
+);
+const ReviewForm = ({ id, questions, initial, onSave }) => {
+  const [form, setForm] = useState(() => Object.fromEntries(questions.map(q => [q.key, initial?.[q.key] || ""])));
+  return (
+    <form id={id} className="stack" style={{ gap: 14 }} onSubmit={(e) => { e.preventDefault(); onSave(form); }}>
+      {questions.map(q => <Textarea key={q.key} label={q.label} value={form[q.key]} onChange={e => setForm({ ...form, [q.key]: e.target.value })} placeholder={q.placeholder} rows={2} />)}
+    </form>
+  );
+};
+const reviewFooter = (formId, onClose, label) => <>
+  <Btn variant="ghost" size="lg" onClick={onClose} style={{ flex: 1 }}>Later</Btn>
+  <Btn variant="primary" size="lg" type="submit" form={formId} style={{ flex: 2 }}>{label}</Btn>
+</>;
+
+export function MonthlyReviewModal({ trades, settings, disp, reviews, onSave, onClose }) {
+  const formId = useId();
+  const thisMonth = today().slice(0, 7);
+  const [month, setMonth] = useState(istDayOfMonth() <= 10 ? shiftMonth(thisMonth, -1) : thisMonth);
+  const monthName = (m) => new Date(+m.slice(0, 4), +m.slice(5) - 1, 1).toLocaleDateString("en-GB", { month: "long", year: "numeric" });
+  const closed = trades.filter(t => isClosed(t) && closedDate(t).startsWith(month));
+  const st = periodStats(closed, settings);
+  const mistakeCounts = {};
+  closed.forEach(t => { if (t.mistakeTag) mistakeCounts[t.mistakeTag] = (mistakeCounts[t.mistakeTag] || 0) + 1; });
+  const topMistake = Object.entries(mistakeCounts).sort((a, b) => b[1] - a[1])[0];
+  const QUESTIONS = [
+    { key: "commonMistake", label: "Most common mistake this month", placeholder: topMistake ? `Tagged most: "${topMistake[0]}" (${topMistake[1]}×)` : "What kept showing up?" },
+    { key: "ruleBroke", label: "One rule I broke", placeholder: "Be specific — which trade, which rule" },
+    { key: "ruleFollowed", label: "One rule I followed well", placeholder: "What discipline showed up consistently?" },
+    { key: "improvement", label: "One thing to improve next month", placeholder: "One concrete change, not a list" },
+    { key: "notes", label: "Anything else", placeholder: "Anything worth capturing" },
+  ];
+  return (
+    <Modal title={monthName(month)} eyebrow={reviews[month] ? "Monthly review · saved" : "Monthly review"} onClose={onClose} width={620} footer={reviewFooter(formId, onClose, "Save monthly review")}>
+      <Segmented label="Month" options={[[shiftMonth(thisMonth, -1), "Last month"], [thisMonth, "This month"]]} value={month} onChange={setMonth} className="inline" />
+      <div style={{ height: 16 }} />
+      <ReviewStats st={st} disp={disp} />
+      <ReviewForm key={month} id={formId} questions={QUESTIONS} initial={reviews[month]} onSave={(form) => { onSave(month, form); onClose(); }} />
+    </Modal>
+  );
+}
+
+export function WeeklyReviewModal({ trades, settings, disp, reviews, onSave, onClose, onOpenTrades }) {
+  const formId = useId();
+  const thisWeek = weekStart();
+  const [ws, setWs] = useState(istWeekday() === 1 ? addDays(thisWeek, -7) : thisWeek);
+  const we = addDays(ws, 6);
+  const key = "week_" + ws;
+  const closed = trades.filter(t => isClosed(t) && closedDate(t) >= ws && closedDate(t) <= we);
+  const st = periodStats(closed, settings);
+
+  const flagCounts = {};
+  closed.forEach(t => activeFlagsOf(t).forEach(f => { const b = flagLabel(f); flagCounts[b] = (flagCounts[b] || 0) + 1; }));
+  const defRisk = settings.defaultRiskPct ?? 1;
+  const overRisk = closed.filter(t => { const r = riskPctOf(t, settings); return r != null && r > defRisk + 0.05 && t.grade !== "A"; }).length;
+  if (overRisk > 0) flagCounts["Over default risk (not an A setup)"] = overRisk;
+  const topFlags = Object.entries(flagCounts).sort((a, b) => b[1] - a[1]).slice(0, 4);
+
+  const sorted = [...closed].sort((a, b) => netInr(b) - netInr(a));
+  const bestT = sorted[0], worstT = sorted.length > 1 ? sorted[sorted.length - 1] : null;
+  const tName = (t) => t ? `${nameOf(t)} ${amt(netInr(t), disp, { signed: true })}` : "—";
+
+  const progress = [
+    ["Graded", closed.filter(t => t.grade).length],
+    ["Stops set (unlocks R)", closed.filter(t => +t.stopLoss > 0).length],
+    ["Setup tagged", closed.filter(t => t.setupTag).length],
+    ["Mood tagged", closed.filter(t => t.mood).length],
+    ["Review questions answered", closed.filter(t => t.takeAgain).length],
+  ];
+  const allDone = progress.slice(0, 2).every(([, n]) => n >= closed.length);
+  const QUESTIONS = [
+    { key: "best", label: "Best trade — why did it work?", placeholder: bestT ? `e.g. ${tName(bestT)}` : "What went right?" },
+    { key: "worst", label: "Worst trade — what went wrong?", placeholder: worstT ? `e.g. ${tName(worstT)}` : "What hurt the most?" },
+    { key: "mistake", label: "Biggest repeated mistake", placeholder: topFlags[0] ? `Detected: "${topFlags[0][0]}" ${topFlags[0][1]}×` : "What pattern showed up?" },
+    { key: "enforce", label: "One rule to enforce next week", placeholder: "One concrete change, not a list" },
+    { key: "notes", label: "Anything else", placeholder: "Other observations" },
+  ];
+  return (
+    <Modal title={`${fmtDay(ws)} – ${fmtDay(we)}`} eyebrow={reviews[key] ? "Weekly review · saved" : "Weekly review"} onClose={onClose} width={640} footer={reviewFooter(formId, onClose, "Save weekly review")}>
+      <Segmented label="Week" options={[[addDays(thisWeek, -7), "Last week"], [thisWeek, "This week"]]} value={ws} onChange={setWs} className="inline" />
+      <div style={{ height: 16 }} />
+      {closed.length === 0 ? (
+        <Empty icon="calendar" title="No closed trades this week">Import your Kite tradebook or add trades, then come back to review.</Empty>
+      ) : (
+        <>
+          <ReviewStats st={st} disp={disp} />
+          <div className="inset" style={{ marginBottom: 16, padding: "14px 16px" }}>
+            <div className="between" style={{ marginBottom: 6 }}>
+              <div className="nsf-card-title">Review progress</div>
+              {!allDone && <Btn size="sm" variant="accent" onClick={onOpenTrades}>Open trades</Btn>}
+            </div>
+            {progress.map(([label, done]) => {
+              const ok = done >= closed.length;
+              return (
+                <div key={label} className="between" style={{ padding: "6px 0", fontSize: 13 }}>
+                  <span className="row" style={{ gap: 8 }}><span style={{ color: ok ? C.green : C.textD, display: "flex" }}><Icon name={ok ? "check" : "clock"} size={15} /></span>{label}</span>
+                  <span className="tnum" style={{ color: ok ? C.green : C.textM }}>{done}/{closed.length}</span>
+                </div>
+              );
+            })}
+            <div className="between" style={{ padding: "8px 0 0", marginTop: 4, borderTop: `1px solid ${C.border}`, fontSize: 13 }}>
+              <span className="muted">Missed setups logged (all time)</span><span className="tnum muted">{+settings.missedSetups || 0}</span>
+            </div>
+          </div>
+          <div className="g2-fixed" style={{ gap: 8, marginBottom: 16 }}>
+            <div className="inset" style={{ borderLeft: `3px solid ${C.green}` }}><div className="nsf-stat-label">Best trade</div><div className="tnum" style={{ fontSize: 14, fontWeight: 600, marginTop: 4 }}>{tName(bestT)}</div></div>
+            <div className="inset" style={{ borderLeft: `3px solid ${C.red}` }}><div className="nsf-stat-label">Worst trade</div><div className="tnum" style={{ fontSize: 14, fontWeight: 600, marginTop: 4 }}>{tName(worstT)}</div></div>
+          </div>
+          {topFlags.length > 0 && (
+            <Alert style={{ marginBottom: 18 }}>
+              <div style={{ fontWeight: 650, color: C.amber, marginBottom: 4 }}>Patterns this week</div>
+              {topFlags.map(([f, n]) => <div key={f} className="between" style={{ padding: "2px 0" }}><span>{f}</span><span className="tnum" style={{ color: C.amber, fontWeight: 700 }}>{n}×</span></div>)}
+            </Alert>
+          )}
+        </>
+      )}
+      <ReviewForm key={ws} id={formId} questions={QUESTIONS} initial={reviews[key]} onSave={(form) => { onSave(key, form); onClose(); }} />
+    </Modal>
+  );
+}

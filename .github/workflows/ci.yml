@@ -1,7 +1,7 @@
 name: CI
 
 # Every pull request and every push to main: lint, build, unit tests, then the browser suites
-# (687 checks: money math, charges, Kite import/sync, cloud sync, accessibility).
+# (money maths, charges, Kite import and sync, cloud sync and merging, storage, offline, accessibility).
 on:
   pull_request:
   push:

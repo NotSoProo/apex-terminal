@@ -1,0 +1,721 @@
+import { useState, useEffect, useRef } from "react";
+import { AreaChart, Area, ResponsiveContainer, XAxis, YAxis, Tooltip, CartesianGrid, ReferenceLine } from "recharts";
+import { AccountBar } from "../components/AccountBar.jsx";
+import { CHARGE_PARTS, segOf } from "../lib/charges.js";
+import { CONTRACT_MULTIPLIERS, PROP_PLATFORMS } from "../lib/constants.js";
+import { cmp, pad2, today, addDays, weekStart, monthStart, shiftMonth, fmtDay, fmtClock, istDayOfMonth, istYmd } from "../lib/dates.js";
+import { fmtAbs, px, amt, axisAmt, pct } from "../lib/money.js";
+import { PERIODS, fyRange, periodRange, periodName } from "../lib/periods.js";
+import { maxDrawdown, thinSeries } from "../lib/series.js";
+import { isUsd, platformOf, fxOf, chargesOf, chargesInr, grossInr, netInr, personalCapital, capitalFor, rMultipleOf, nameOf, closedDate, isClosed, activeFlagsOf, flagLabel } from "../lib/trades.js";
+import { underlyingOf } from "../lib/kite.js";
+
+import { useIsMobile, usePersisted } from "../ui/hooks.js";
+import { Icon, Btn, IconBtn, Chip, Segmented, Badge, Card, Stat, Meter, Empty, Input } from "../ui/kit.jsx";
+import { C, F_MONO, cx, tone } from "../ui/theme.js";
+
+function WeeklyCeiling({ trades, settings, disp, kiteLive }) {
+  const pctLimit = +settings.weeklyCeilingPct || 0;
+  const cap = personalCapital(settings);
+  if (pctLimit <= 0 || cap <= 0) return null;
+  const ws = weekStart();
+  const week = trades.filter(t => isClosed(t) && !PROP_PLATFORMS.includes(platformOf(t)) && closedDate(t) >= ws);
+  const pnl = week.reduce((s, t) => s + netInr(t), 0);
+  const limit = cap * pctLimit / 100;
+  const used = Math.max(0, -pnl);
+  const usedPct = limit > 0 ? used / limit : 0;
+  const room = limit + pnl; // how much more you can lose this week before the ceiling
+  const col = usedPct >= 1 ? C.red : usedPct >= 0.7 ? C.amber : C.green;
+  const d = { ...disp, cap };
+  // Open Kite positions at today's last sync: the week as it would stand if they were closed now.
+  // Shown beside the realised figures, never mixed into them.
+  const live = kiteSyncedToday(kiteLive) ? (kiteLive.positions || []) : [];
+  const floating = live.reduce((s, p) => s + (+p.pnl || 0), 0);
+  const ifClosed = pnl + floating, roomIf = limit + ifClosed;
+  const usedIf = limit > 0 ? Math.max(0, -ifClosed) / limit : 0;
+  const colIf = usedIf >= 1 ? C.red : usedIf >= 0.7 ? C.amber : C.green;
+  const showLive = live.length > 0 && Math.abs(floating) >= 1;
+  const worst = Math.max(usedPct, showLive ? usedIf : 0);
+  const liveLine = showLive && (
+    <div className="ceiling-live" role="note">
+      <span>Open positions <span className="tnum" style={{ color: tone(floating) }}>{amt(floating, d, { signed: true })}</span> at {fmtClock(kiteLive.syncedAt)}</span>
+      <span>If closed now: <span className="tnum" style={{ color: colIf, fontWeight: 650 }}>{usedIf >= 1 ? `ceiling hit, over by ${amt(-roomIf, d)}` : `${Math.round(usedIf * 100)}% used · ${amt(roomIf, d)} room`}</span></span>
+    </div>
+  );
+  return (
+    <Card title="Weekly loss ceiling" sub="Kite + Offline · resets every Monday" toneColor={worst >= 0.7 ? (worst >= 1 ? C.red : C.amber) : undefined}
+      aside={<Badge color={C.textM}>{pctLimit}% · {amt(limit, d)}</Badge>}>
+      {pnl >= 0 ? (
+        <div className="g2-fixed">
+          <Stat label="Banked this week" value={amt(pnl, d, { signed: true })} color={C.green} />
+          <Stat label="Room before the ceiling" value={amt(room, d)} />
+        </div>
+      ) : (
+        <>
+          <div className="between" style={{ alignItems: "baseline", marginBottom: 10 }}>
+            <div className="tnum" style={{ fontSize: 24, fontWeight: 700, color: col }}>{Math.round(usedPct * 100)}% used</div>
+            <div style={{ fontSize: 13, color: usedPct >= 1 ? C.red : C.textM, textAlign: "right" }}>{usedPct >= 1 ? <>Ceiling hit · over by <span className="tnum">{amt(-room, d)}</span></> : <><span className="tnum">{amt(room, d)}</span> left</>}</div>
+          </div>
+          <Meter value={usedPct * 100} color={col} label="Weekly loss ceiling used" />
+          <div className="nsf-hint" style={{ marginTop: 8 }}>Lost <span className="tnum">{amt(used, d)}</span> of <span className="tnum">{amt(limit, d)}</span> since Monday.{usedPct >= 1 ? " Stop for the week." : ""}</div>
+        </>
+      )}
+      {liveLine}
+    </Card>
+  );
+}
+
+// Read-only snapshot. Floating P&L never enters your stats until the trade closes.
+// Counts up/down to a new value (skipped when the person prefers reduced motion)
+function AnimatedNumber({ value, format }) {
+  const [shown, setShown] = useState(value);
+  const fromRef = useRef(value);
+  useEffect(() => {
+    const from = fromRef.current, to = value;
+    const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const dur = reduce || !isFinite(from) || !isFinite(to) || from === to ? 0 : 650;
+    let raf, start;
+    const step = (ts) => {
+      if (start == null) start = ts;
+      const k = dur ? Math.min(1, (ts - start) / dur) : 1;
+      const v = k >= 1 ? to : from + (to - from) * (1 - Math.pow(1 - k, 3));
+      fromRef.current = v;
+      setShown(v);
+      if (k < 1) raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [value]);
+  return <span>{format(shown)}</span>;
+}
+
+// "Needs you": the few things worth doing next, each one tap away
+// Review nudges cover the current review window (this week + last week). An imported history full of ungraded
+// trades is a backlog for the Trades page, not something that needs you today.
+const reviewWindowStart = () => addDays(weekStart(), -7);
+const needsYouItems = ({ trades, kiteLive, reviews }) => {
+  const closed = trades.filter(isClosed);
+  const since = reviewWindowStart();
+  const recent = closed.filter(t => closedDate(t) >= since);
+  const items = [];
+  const stale = trades.filter(t => staleOf(t, kiteLive)).length;
+  if (stale) items.push({ kind: "close", text: `${stale} position${stale !== 1 ? "s" : ""} need${stale === 1 ? "s" : ""} an exit`, action: "Fix", tone: C.amber });
+  const ungraded = recent.filter(t => !t.grade).length;
+  if (ungraded) items.push({ kind: "grade", since, text: `Grade ${ungraded} recent trade${ungraded !== 1 ? "s" : ""}`, action: "Review" });
+  const noStop = recent.filter(t => !(+t.stopLoss > 0)).length;
+  if (noStop) items.push({ kind: "stops", since, text: `${noStop} recent trade${noStop !== 1 ? "s have" : " has"} no stop`, action: "Add" });
+  const lastWeek = addDays(weekStart(), -7);
+  if (reviews && !reviews["week_" + lastWeek] && !reviews["week_" + weekStart()] && closed.some(t => closedDate(t) >= lastWeek && closedDate(t) < weekStart())) items.push({ kind: "weekly", text: "Last week's review", action: "Start" });
+  const lastMonth = shiftMonth(today().slice(0, 7), -1);
+  if (reviews && istDayOfMonth() <= 10 && !reviews[lastMonth] && closed.some(t => closedDate(t).startsWith(lastMonth))) items.push({ kind: "monthly", text: `${new Date(+lastMonth.slice(0, 4), +lastMonth.slice(5) - 1, 1).toLocaleDateString("en-GB", { month: "long" })} review`, action: "Start" });
+  return items;
+};
+function NeedsYou({ items, onAction }) {
+  return (
+    <Card title="Needs you" sub={items.length ? null : "All caught up."}>
+      {items.length > 0 && (
+        <div>
+          {items.map(it => (
+            <button key={it.kind} type="button" className="need-row" onClick={() => onAction(it)}>
+              <span className="row" style={{ gap: 10, minWidth: 0 }}><span className="need-dot" style={{ background: it.tone || C.accent }} aria-hidden="true" /><span>{it.text}</span></span>
+              <span className="need-action">{it.action}<Icon name="chevR" size={15} /></span>
+            </button>
+          ))}
+        </div>
+      )}
+      {!items.length && <div className="row" style={{ color: C.green, fontSize: 14 }}><Icon name="check" /> Nothing to review right now.</div>}
+    </Card>
+  );
+}
+
+// Charts start at 1×1 until their container is measured (the default −1 logs a warning on every first draw)
+const CHART_START = { width: 1, height: 1 };
+
+// An "open" Kite position that can't really be open: its contract has expired, or today's Kite sync doesn't have it.
+const SEGMENT_NAMES = { OPT: "Options", COM: "MCX commodities", EQ_FUT: "Index / stock futures", EQ_DELIVERY: "Equity · delivery", EQ_INTRADAY: "Equity · intraday", CDS: "Currency" };
+const kiteSyncedToday = (kiteLive) => !!kiteLive?.syncedAt && istYmd(kiteLive.syncedAt) === today();
+const staleOf = (t, kiteLive) => {
+  if (t.status !== "Open" || t.source !== "kite_import") return null;
+  if (t.expiry && t.expiry < today()) return { kind: "expired", label: `Expired ${fmtDay(t.expiry)}`, date: t.expiry };
+  if (kiteSyncedToday(kiteLive) && !(kiteLive.positions || []).some(p => p.sym === t.stockName)) return { kind: "gone", label: "Closed in Kite", date: today() };
+  return null;
+};
+
+function OpenPositions({ trades, disp, onCloseManual, onEditManual, onSettle, kiteLive, onKiteSync, kiteBusy }) {
+  const open = trades.filter(t => t.status === "Open" && !t.isPaper);
+  const [closing, setClosing] = useState(null);
+  const [exitPx, setExitPx] = useState("");
+  const [exitDt, setExitDt] = useState(today());
+  const [showAll, setShowAll] = useState(false);
+  const live = kiteLive?.positions || [];
+  const liveBySym = new Map(live.map(p => [p.sym, p]));
+  const matched = new Set(open.filter(t => platformOf(t) === "Kite" && liveBySym.has(t.stockName)).map(t => t.stockName));
+  const extra = live.filter(p => !matched.has(p.sym));
+  const count = open.length + extra.length;
+  if (count === 0) return null;
+  const syncedLabel = kiteLive?.syncedAt ? `Kite ${fmtClock(kiteLive.syncedAt)}` : null;
+  const stale = open.filter(t => staleOf(t, kiteLive));
+  // The ones that need you (expired or already closed in Kite) first; a long list shows its first few
+  const ordered = stale.length ? [...stale, ...open.filter(t => !staleOf(t, kiteLive))] : open;
+  const LIMIT = 8;
+  const shown = showAll ? ordered : ordered.slice(0, LIMIT);
+  return (
+    <Card title={`Open positions · ${count}`} sub={stale.length ? `${stale.length} can't still be open — close ${stale.length === 1 ? "it" : "them"} to count the P&L.` : "Floating P&L isn't counted in your stats until the trade closes."}
+      toneColor={stale.length ? C.amber : undefined}
+      aside={onKiteSync && <Btn size="sm" variant="ghost" icon="refresh" onClick={onKiteSync} disabled={kiteBusy}>{kiteBusy ? "Syncing…" : "Sync Kite"}</Btn>}>
+      <div id="open-positions">
+        {shown.map(t => {
+          const qtyOpen = t.openQty || +t.qty || 0;
+          const lp = platformOf(t) === "Kite" ? liveBySym.get(t.stockName) : null;
+          const fl = lp ? lp.pnl : t.floatingPnl != null ? t.floatingPnl * fxOf(t) : null;
+          const st = staleOf(t, kiteLive);
+          const canClose = t.source === "manual" || !!st;
+          return (
+            <div key={t.id} className="list-row" style={{ flexWrap: "wrap" }}>
+              <div style={{ minWidth: 0, flex: "1 1 180px" }}>
+                <div className="row" style={{ gap: 6, flexWrap: "wrap" }}><span className="row-title">{nameOf(t)}</span><Badge color={t.direction === "Long" ? C.green : C.red}>{t.direction}</Badge>{st && <Badge color={C.amber}>{st.label}</Badge>}</div>
+                <div className="row-meta tnum">{platformOf(t)} · {qtyOpen} @ {px(t.entry, isUsd(t))} · since {fmtDay(t.date)}{+t.stopLoss > 0 ? ` · SL ${px(t.stopLoss, isUsd(t))}` : ""}</div>
+              </div>
+              <div className="row" style={{ gap: 10 }}>
+                <div style={{ textAlign: "right" }}>
+                  <div className="tnum" style={{ fontSize: 14, fontWeight: 650, color: fl == null ? C.textD : tone(fl) }}>{fl == null ? "—" : amt(fl, disp, { signed: true })}</div>
+                  <div className="row-meta">{lp ? `LTP ${px(lp.last)} · ${syncedLabel}` : st ? "exit missing" : t.source === "manual" ? "manual" : "from import"}</div>
+                </div>
+                {t.source === "manual" && onEditManual && closing !== t.id && <IconBtn icon="edit" label={`Edit ${nameOf(t)}`} className="sm" onClick={() => onEditManual(t)} />}
+                {canClose && closing !== t.id && <Btn size="sm" variant={st ? "accent" : "ghost"} onClick={() => { setClosing(t.id); setExitPx(""); setExitDt(st?.date || today()); }}>Close</Btn>}
+              </div>
+              {closing === t.id && (
+                <form className="stack" style={{ flexBasis: "100%", gap: 8, marginTop: 4 }}
+                  onSubmit={(e) => { e.preventDefault(); if (!exitPx) return; if (st) onSettle(t, exitPx, exitDt); else onCloseManual(t, exitPx, exitDt); setClosing(null); }}>
+                  {st && <p className="nsf-hint">{st.kind === "expired" ? "Enter the final settlement price from your contract note or Console P&L. " : "If you closed it with a normal trade, uploading the tradebook CSV up to today fixes it exactly. Otherwise enter your exit here. "}This adds the missing exit.</p>}
+                  <div className="row" style={{ flexWrap: "wrap", alignItems: "flex-end", gap: 8 }}>
+                    <Input label={st?.kind === "expired" ? "Settlement price" : "Exit price"} type="number" value={exitPx} onChange={e => setExitPx(e.target.value)} placeholder="0.00" wrapStyle={{ flex: "1 1 120px" }} autoFocus />
+                    <Input label="Exit date" type="date" value={exitDt} onChange={e => setExitDt(e.target.value)} wrapStyle={{ flex: "1 1 140px" }} />
+                    <div className="row" style={{ gap: 6 }}>
+                      <Btn type="submit" variant="primary" disabled={!exitPx}>Close trade</Btn>
+                      <Btn variant="quiet" onClick={() => setClosing(null)}>Cancel</Btn>
+                    </div>
+                  </div>
+                </form>
+              )}
+            </div>
+          );
+        })}
+        {ordered.length > shown.length && (
+          <div style={{ textAlign: "center", paddingTop: 10 }}><Btn size="sm" variant="ghost" onClick={() => setShowAll(true)}>Show all {ordered.length}</Btn></div>
+        )}
+        {extra.map(p => (
+          <div key={"k-" + p.sym} className="list-row">
+            <div style={{ minWidth: 0 }}>
+              <div className="row" style={{ gap: 8 }}><span className="row-title">{p.sym}</span><Badge color={p.qty > 0 ? C.green : C.red}>{p.qty > 0 ? "Long" : "Short"}</Badge></div>
+              <div className="row-meta tnum">Kite · {Math.abs(p.qty)} @ {px(p.avg)} · {p.product} · not in your trade history yet</div>
+            </div>
+            <div style={{ textAlign: "right" }}>
+              <div className="tnum" style={{ fontSize: 14, fontWeight: 650, color: tone(p.pnl) }}>{amt(p.pnl, disp, { signed: true })}</div>
+              <div className="row-meta">LTP {px(p.last)} · {syncedLabel}</div>
+            </div>
+          </div>
+        ))}
+      </div>
+    </Card>
+  );
+}
+
+export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, settings, setSettings, disp, account, setAccount, reviews, onCloseManual, onEditManual, onSettle, onNeed, go, onAdd }) {
+  const [period, setPeriod] = usePersisted("nsf_period", "month");
+  const [range, setRange] = usePersisted("nsf_range", { from: monthStart(), to: today() });
+  const [tab, setTab] = usePersisted("nsf_dash_tab", "overview");
+  const [breakdownTab, setBreakdownTab] = useState("instrument");
+  const [calMonth, setCalMonth] = useState(today().slice(0, 7));
+  const isMobile = useIsMobile();
+
+  if (allTrades.length === 0) {
+    return (
+      <Card>
+        <Empty icon="zap" title="Welcome to NSF²" action={<>
+          <Btn variant="primary" icon="upload" onClick={() => go("import")}>Import Kite tradebook</Btn>
+          <Btn icon="plus" onClick={onAdd}>Add a trade</Btn>
+        </>}>Bring in your trades and this page turns into your weekly mirror: P&L, discipline, fear cost and what each setup really earns.</Empty>
+      </Card>
+    );
+  }
+
+  const closedTrades = trades.filter(isClosed);
+  const [rFrom, rTo] = periodRange(period, range);
+  const filtered = closedTrades.filter(t => { const d = closedDate(t); return d >= rFrom && d <= rTo; });
+  const net = (t) => netInr(t);
+
+  // ── KPIs ──
+  const totalNet = filtered.reduce((s, t) => s + net(t), 0);
+  const totalGross = filtered.reduce((s, t) => s + grossInr(t), 0);
+  const totalCharges = filtered.reduce((s, t) => s + chargesInr(t), 0);
+  const chargeParts = Object.fromEntries(CHARGE_PARTS.map(([k]) => [k, 0]));
+  filtered.forEach(t => { const c = chargesOf(t); if (c) CHARGE_PARTS.forEach(([k]) => { chargeParts[k] += c[k] || 0; }); });
+  const wins = filtered.filter(t => net(t) > 0);
+  const losses = filtered.filter(t => net(t) < 0);
+  const winSum = wins.reduce((s, t) => s + net(t), 0);
+  const lossSum = Math.abs(losses.reduce((s, t) => s + net(t), 0));
+  const winRate = filtered.length ? wins.length / filtered.length * 100 : null;
+  const avgWin = wins.length ? winSum / wins.length : null;
+  const avgLoss = losses.length ? lossSum / losses.length : null;
+  const profitFactor = lossSum > 0 ? winSum / lossSum : wins.length ? Infinity : null;
+  const expectancy = filtered.length ? totalNet / filtered.length : null;
+
+  // ── Discipline ──
+  const cleanTrades = filtered.filter(t => activeFlagsOf(t).length === 0);
+  const flaggedTrades = filtered.filter(t => activeFlagsOf(t).length > 0);
+  const adherence = filtered.length ? cleanTrades.length / filtered.length * 100 : null;
+  const cleanPnl = cleanTrades.reduce((s, t) => s + net(t), 0);
+  const flaggedPnl = flaggedTrades.reduce((s, t) => s + net(t), 0);
+  const cleanWR = cleanTrades.length ? cleanTrades.filter(t => net(t) > 0).length / cleanTrades.length * 100 : 0;
+  const flaggedWR = flaggedTrades.length ? flaggedTrades.filter(t => net(t) > 0).length / flaggedTrades.length * 100 : 0;
+  let discStreak = 0;
+  for (const t of [...closedTrades].sort((a, b) => cmp(closedDate(b), closedDate(a)))) { if (activeFlagsOf(t).length === 0) discStreak++; else break; }
+
+  // ── Fear cost + mood ──
+  let leftOnTable = 0, earlyCount = 0, stopLeak = 0, stopCount = 0, tiltLoss = 0, tiltCount = 0;
+  const moodAgg = {};
+  filtered.forEach(t => {
+    const entry = +t.entry, sl = +t.stopLoss, exit_ = +t.exitPrice, qty = +t.qty;
+    const mult = +t.multiplier || CONTRACT_MULTIPLIERS[t.market] || 1;
+    const isLong = t.direction === "Long";
+    const flags = activeFlagsOf(t);
+    if (flags.some(f => f.startsWith("Closed early")) && entry && exit_ && t.target) {
+      const captured = isLong ? exit_ - entry : entry - exit_;
+      const potential = isLong ? +t.target - entry : entry - +t.target;
+      if (potential > captured && captured > 0) { leftOnTable += (potential - captured) * qty * mult * fxOf(t); earlyCount++; }
+    }
+    if (flags.includes("SL not followed") && entry && sl && exit_) {
+      const plannedLoss = Math.abs(entry - sl) * qty * mult * fxOf(t);
+      const actualLoss = Math.max(0, -net(t));
+      if (actualLoss > plannedLoss) { stopLeak += actualLoss - plannedLoss; stopCount++; }
+    }
+    const isTilt = t.reentryVerdict === "tilt" || (flags.some(f => f.startsWith("Tilt re-entry")) && t.reentryVerdict !== "genuine");
+    if (isTilt && net(t) < 0) { tiltLoss += -net(t); tiltCount++; }
+    if (t.mood) {
+      const m = moodAgg[t.mood] = moodAgg[t.mood] || { rSum: 0, rCount: 0, pnl: 0, n: 0 };
+      const r = rMultipleOf(t);
+      if (r != null) { m.rSum += r; m.rCount++; }
+      m.pnl += net(t); m.n++;
+    }
+  });
+  const missedCount = +settings.missedSetups || 0;
+  const totalFear = leftOnTable + stopLeak + tiltLoss;
+
+  // ── Streaks ──
+  const chrono = [...closedTrades].sort((a, b) => cmp(closedDate(a), closedDate(b)) || cmp(a.entryTime || "", b.entryTime || ""));
+  let maxWin = 0, maxLoss = 0, w = 0, l = 0;
+  chrono.forEach(t => { if (net(t) > 0) { w++; l = 0; maxWin = Math.max(maxWin, w); } else { l++; w = 0; maxLoss = Math.max(maxLoss, l); } });
+  const curStreak = w > 0 ? w : -l;
+
+  // ── Equity (all time, this account) ──
+  const equityData = [];
+  for (const t of chrono) equityData.push({ date: closedDate(t), pnl: (equityData.length ? equityData[equityData.length - 1].pnl : 0) + net(t) });
+  const running = equityData.length ? equityData[equityData.length - 1].pnl : 0;
+  const drawdown = maxDrawdown(equityData);
+  const equityChart = thinSeries(equityData, "pnl", 400); // years of trades draw as fast as a month
+  // A handful of evenly spaced dates for the axis, so the chart doesn't measure a label for every point
+  const tickCount = isMobile ? 4 : 7;
+  const eqTicks = equityChart.length > 1 ? [...new Set(Array.from({ length: tickCount }, (_, i) => equityChart[Math.round(i * (equityChart.length - 1) / (tickCount - 1))].date))] : [];
+
+  // ── Calendar (all closed trades — the month arrows pick the month) ──
+  const calData = {};
+  closedTrades.forEach(t => { const d = closedDate(t); if (d) calData[d] = (calData[d] || 0) + net(t); });
+  const [calY, calM] = calMonth.split("-").map(Number);
+  const daysInMonth = new Date(calY, calM, 0).getDate();
+  const lead = (new Date(calY, calM - 1, 1).getDay() + 6) % 7; // Monday-first
+  const monthTotal = Object.entries(calData).filter(([d]) => d.startsWith(calMonth)).reduce((s, [, v]) => s + v, 0);
+  const monthDays = Object.keys(calData).filter(d => d.startsWith(calMonth));
+
+  // ── Weeks ──
+  const ws0 = weekStart();
+  const weeks = Array.from({ length: 6 }, (_, i) => {
+    const ws = addDays(ws0, -7 * i), we = addDays(ws, 7);
+    const wt = closedTrades.filter(t => closedDate(t) >= ws && closedDate(t) < we);
+    return { label: i === 0 ? "This week" : i === 1 ? "Last week" : fmtDay(ws), pnl: wt.reduce((a, t) => a + net(t), 0), n: wt.length };
+  }).reverse();
+  const maxWeek = Math.max(1, ...weeks.map(x => Math.abs(x.pnl)));
+
+  // ── Breakdown ──
+  const keyFns = {
+    instrument: t => underlyingOf(nameOf(t)), // DIXON across every month's contract, not one row per contract
+    setup: t => t.setupTag || "No setup",
+    segment: t => isUsd(t) ? "Prop (USD)" : SEGMENT_NAMES[segOf(t)] || "Other",
+    account: t => platformOf(t),
+  };
+  const bd = {};
+  filtered.forEach(t => { const k = keyFns[breakdownTab](t); const b = bd[k] = bd[k] || { n: 0, w: 0, pnl: 0 }; b.n++; if (net(t) > 0) b.w++; b.pnl += net(t); });
+  const bdRows = Object.entries(bd).sort((a, b) => b[1].pnl - a[1].pnl);
+  const bdMax = Math.max(1, ...bdRows.map(([, d]) => Math.abs(d.pnl)));
+
+  const bySetup = {};
+  filtered.forEach(t => {
+    const k = t.setupTag || "No setup";
+    const b = bySetup[k] = bySetup[k] || { n: 0, w: 0, pnl: 0, rSum: 0, rCount: 0 };
+    b.n++; if (net(t) > 0) b.w++; b.pnl += net(t);
+    const r = rMultipleOf(t); if (r != null) { b.rSum += r; b.rCount++; }
+  });
+  const setupRows = Object.entries(bySetup).sort((a, b) => b[1].pnl - a[1].pnl);
+
+  // ── R distribution ──
+  const buckets = [["≤ −2R", -Infinity, -2, C.red], ["−2 to −1R", -2, -1, C.red], ["−1 to 0R", -1, 0, C.red], ["0 to 1R", 0, 1, C.green], ["1 to 2R", 1, 2, C.green], ["2 to 3R", 2, 3, C.green], ["≥ 3R", 3, Infinity, C.green]].map(([label, min, max, color]) => ({ label, min, max, color, n: 0 }));
+  let rCounted = 0;
+  filtered.forEach(t => { const r = rMultipleOf(t); if (r == null) return; rCounted++; (buckets.find(b => r > b.min && r <= b.max) || buckets[0]).n++; });
+  const maxBucket = Math.max(1, ...buckets.map(b => b.n));
+
+  // ── Monthly consistency ──
+  const byMonth = {};
+  closedTrades.forEach(t => { const m = closedDate(t).slice(0, 7); if (m) byMonth[m] = (byMonth[m] || 0) + net(t); });
+  const months = Object.entries(byMonth).sort((a, b) => cmp(a[0], b[0]));
+  const profitableMonths = months.filter(([, p]) => p > 0).length;
+
+  const flagCounts = {};
+  filtered.forEach(t => activeFlagsOf(t).forEach(f => { const k = flagLabel(f); flagCounts[k] = (flagCounts[k] || 0) + 1; }));
+  const flagEntries = Object.entries(flagCounts).sort((a, b) => b[1] - a[1]);
+
+  const pName = periodName(period, range);
+  const money = (n, o) => amt(n, disp, o);
+  const ceiling = account === "All" || !PROP_PLATFORMS.includes(account);
+  const hasOpen = trades.some(t => t.status === "Open" && !t.isPaper) || !!kiteLive?.positions?.length;
+  const hasCeiling = ceiling && +settings.weeklyCeilingPct > 0 && personalCapital(settings) > 0;
+
+  // Running net P&L inside the selected period, for the hero sparkline
+  const periodCurve = [];
+  [...filtered].sort((a, b) => cmp(closedDate(a), closedDate(b)) || cmp(a.entryTime || "", b.entryTime || ""))
+    .forEach(t => periodCurve.push({ v: (periodCurve.length ? periodCurve[periodCurve.length - 1].v : 0) + net(t) }));
+  if (periodCurve.length) periodCurve.unshift({ v: 0 });
+  const capBase = account !== "All" && PROP_PLATFORMS.includes(account) ? capitalFor(settings, account) : personalCapital(settings);
+  const retPct = capBase > 0 && filtered.length ? totalNet / capBase * 100 : null;
+  const tiles = [
+    { label: "Win rate", value: winRate, fmtV: v => pct(v), color: winRate == null ? C.textD : winRate >= 55 ? C.green : winRate >= 40 ? C.amber : C.red, sub: filtered.length ? `${wins.length}W · ${losses.length}L` : "—" },
+    { label: "Profit factor", value: profitFactor === Infinity ? null : profitFactor, fmtV: v => profitFactor === Infinity ? "∞" : v == null ? "—" : v.toFixed(2), color: profitFactor == null ? C.textD : profitFactor >= 1.5 ? C.green : profitFactor >= 1 ? C.amber : C.red, sub: "Wins ÷ losses" },
+    { label: "Trades", value: filtered.length, fmtV: v => String(Math.round(v)), sub: `${cleanTrades.length} clean` },
+    { label: "Expectancy", value: expectancy, fmtV: v => v == null ? "—" : money(v, { signed: true }), color: expectancy == null ? C.textD : tone(expectancy), sub: "Net per trade" },
+    { label: "Average win", value: avgWin, fmtV: v => v == null ? "—" : money(v), color: avgWin == null ? C.textD : C.green, sub: wins.length ? `${wins.length} trade${wins.length !== 1 ? "s" : ""}` : "—" },
+    { label: "Average loss", value: avgLoss == null ? null : -avgLoss, fmtV: v => v == null ? "—" : money(v), color: avgLoss == null ? C.textD : C.red, sub: losses.length ? `${losses.length} trade${losses.length !== 1 ? "s" : ""}` : "—" },
+  ];
+  const needs = needsYouItems({ trades, kiteLive, reviews, account });
+
+  return (
+    <div className="stack" style={{ gap: 16 }}>
+      <div className="toolbar">
+        <AccountBar account={account} setAccount={setAccount} />
+        <Segmented label="Period" options={PERIODS} value={period} onChange={setPeriod} className="seg-auto" />
+      </div>
+      {period === "custom" && (() => {
+        const fy = fyRange(0), lfy = fyRange(1);
+        const quick = [["This FY", fy], ["Last FY", lfy], ["Last 30 days", { from: addDays(today(), -30), to: today() }]];
+        return (
+          <div className="range-bar" role="group" aria-label="Custom date range">
+            <Input type="date" label="From" value={range.from} max={range.to || undefined} onChange={e => setRange(r => ({ ...r, from: e.target.value }))} wrapClass="range-field" />
+            <Input type="date" label="To" value={range.to} min={range.from || undefined} onChange={e => setRange(r => ({ ...r, to: e.target.value }))} wrapClass="range-field" />
+            <div className="range-quick">
+              {quick.map(([l, v]) => <Chip key={l} on={range.from === v.from && range.to === v.to} onClick={() => setRange(v)}>{l}</Chip>)}
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Hero: the one number that matters, with its curve */}
+      <section className="nsf-card hero" aria-label={`Net P&L ${pName}`}>
+        <div className="hero-main">
+          <div className="nsf-stat-label">Net P&amp;L after charges &amp; taxes · {pName}{account !== "All" ? ` · ${account}` : ""}</div>
+          <div className="hero-value tnum" style={{ color: filtered.length ? tone(totalNet) : C.textD }}>
+            <AnimatedNumber value={totalNet} format={v => money(v, { signed: true })} />
+          </div>
+          <div className="hero-sub">
+            {filtered.length ? <>
+              <span>Gross <span className="tnum">{money(totalGross, { signed: true })}</span></span>
+              <span>Charges &amp; taxes <span className="tnum">{money(-totalCharges)}</span></span>
+              {retPct != null && disp.mode !== "hidden" && <span className="tnum" style={{ color: tone(retPct) }}>{retPct >= 0 ? "+" : "−"}{Math.abs(retPct).toFixed(2)}% of capital</span>}
+            </> : <span>No closed trades {pName}</span>}
+          </div>
+        </div>
+        <div className="hero-chart" aria-hidden="true">
+          {periodCurve.length > 1 && (
+            <ResponsiveContainer width="100%" height="100%" initialDimension={CHART_START}>
+              <AreaChart data={thinSeries(periodCurve, "v", 240)} margin={{ top: 6, right: 0, bottom: 0, left: 0 }} accessibilityLayer={false}>
+                <defs><linearGradient id="heroFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={totalNet >= 0 ? C.green : C.red} stopOpacity={0.25} /><stop offset="100%" stopColor={totalNet >= 0 ? C.green : C.red} stopOpacity={0} /></linearGradient></defs>
+                <ReferenceLine y={0} stroke={C.borderH} strokeDasharray="3 4" />
+                <Area type="monotone" dataKey="v" stroke={totalNet >= 0 ? C.green : C.red} strokeWidth={2} fill="url(#heroFill)" dot={false} isAnimationActive={false} />
+              </AreaChart>
+            </ResponsiveContainer>
+          )}
+        </div>
+      </section>
+
+      {/* Six equal tiles */}
+      <div className="tiles" role="list" aria-label="Key numbers">
+        {tiles.map(t => (
+          <div key={t.label} className="tile" role="listitem" data-stat={t.label}>
+            <div className="nsf-stat-label">{t.label}</div>
+            <div className="tile-value tnum" style={t.color ? { color: t.color } : undefined}>{t.value == null ? t.fmtV(null) : <AnimatedNumber value={t.value} format={t.fmtV} />}</div>
+            <div className="nsf-stat-sub">{t.sub}</div>
+          </div>
+        ))}
+      </div>
+
+      <div className={cx("overview-grid", !hasOpen && "no-open")}>
+        {hasOpen && <OpenPositions trades={trades} disp={disp} onCloseManual={onCloseManual} onEditManual={onEditManual} onSettle={onSettle} kiteLive={kiteLive} onKiteSync={onKiteSync} kiteBusy={kiteBusy} />}
+        <div className="stack side-stack" style={{ gap: 16 }}>
+          <NeedsYou items={needs} onAction={onNeed} />
+          {hasCeiling && <WeeklyCeiling trades={allTrades} settings={settings} disp={disp} kiteLive={kiteLive} />}
+        </div>
+      </div>
+
+      <Segmented label="Dashboard section" options={[["overview", "Overview"], ["discipline", "Discipline"], ["breakdown", "Breakdown"]]} value={tab} onChange={setTab} />
+
+      {tab === "overview" && (
+        <div className="g2">
+          <Card className="span-all" title="Equity curve" sub={`Cumulative net P&L · all time${account !== "All" ? ` · ${account}` : ""}`}
+            aside={equityData.length > 0 && <div className="tnum" style={{ fontSize: 15, fontWeight: 650, color: tone(running) }}>{money(running, { signed: true })}</div>}>
+            {equityData.length > 1 ? (
+              <div style={{ height: 220, marginLeft: -6 }} role="img" aria-label={`Equity curve from ${fmtDay(equityData[0].date)} to ${fmtDay(equityData[equityData.length - 1].date)}, ending at ${money(running, { signed: true })}`}>
+                <ResponsiveContainer width="100%" height="100%" initialDimension={CHART_START}>
+                  <AreaChart data={equityChart} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
+                    <defs>
+                      <linearGradient id="eqFill" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor={running >= 0 ? C.green : C.red} stopOpacity={0.28} />
+                        <stop offset="100%" stopColor={running >= 0 ? C.green : C.red} stopOpacity={0} />
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid strokeDasharray="2 6" stroke={C.border} vertical={false} />
+                    <XAxis dataKey="date" ticks={eqTicks} interval={0} tick={{ fontSize: 11, fill: C.textD }} tickLine={false} axisLine={false} tickFormatter={d => fmtDay(d)} />
+                    <YAxis tick={{ fontSize: 11, fill: C.textD, fontFamily: F_MONO }} tickLine={false} axisLine={false} width={disp.mode === "hidden" ? 8 : 58} tickFormatter={v => disp.mode === "hidden" ? "" : axisAmt(v, disp)} />
+                    <ReferenceLine y={0} stroke={C.borderH} strokeDasharray="4 4" />
+                    <Tooltip cursor={{ stroke: C.borderH }} contentStyle={{ background: C.surface3, border: `1px solid ${C.borderH}`, borderRadius: 10, fontSize: 12, color: C.text }} labelStyle={{ color: C.textM, marginBottom: 2 }}
+                      labelFormatter={d => fmtDay(d, { weekday: "short", day: "numeric", month: "short", year: "numeric" })} formatter={(v) => [amt(v, disp, { signed: true }), "Cumulative net"]} />
+                    <Area type="monotone" dataKey="pnl" stroke={running >= 0 ? C.green : C.red} strokeWidth={2} fill="url(#eqFill)" dot={false} activeDot={{ r: 4, strokeWidth: 0 }} isAnimationActive={equityChart.length < 200} />
+                  </AreaChart>
+                </ResponsiveContainer>
+              </div>
+            ) : <p className="nsf-hint">The curve appears after your second closed trade.</p>}
+            {drawdown.amount > 0 && (() => {
+              const base = capBase > 0 ? capBase + drawdown.peak : 0; // equity at the high, when capital is set
+              const span = `${drawdown.peakDate ? fmtDay(drawdown.peakDate, { day: "numeric", month: "short", year: "2-digit" }) : "the start"} → ${fmtDay(drawdown.troughDate, { day: "numeric", month: "short", year: "2-digit" })}`;
+              return (
+                <div className="dd-line" data-stat="Max drawdown">
+                  <span>Max drawdown <b className="tnum" style={{ color: C.red }}>{money(-drawdown.amount)}</b>{base > 0 && disp.mode !== "hidden" ? <span className="tnum faint"> ({(drawdown.amount / base * 100).toFixed(1)}% from the high)</span> : null}</span>
+                  <span className="faint">{span} · {drawdown.recovered ? "recovered" : drawdown.current > 0 ? <>now <span className="tnum">{money(drawdown.current)}</span> below the high</> : "at a new high"}</span>
+                </div>
+              );
+            })()}
+          </Card>
+
+          <Card title="Calendar" sub={monthDays.length ? <>{monthDays.length} trading day{monthDays.length !== 1 ? "s" : ""} · <span className="tnum" style={{ color: tone(monthTotal) }}>{money(monthTotal, { signed: true })}</span></> : "No closed trades this month"}
+            aside={<div className="row" style={{ gap: 2 }}>
+              <IconBtn icon="chevL" label="Previous month" className="sm" onClick={() => setCalMonth(shiftMonth(calMonth, -1))} />
+              <span style={{ fontSize: 13, fontWeight: 600, minWidth: 92, textAlign: "center" }} aria-live="polite">{new Date(calY, calM - 1, 1).toLocaleDateString("en-GB", { month: "short", year: "numeric" })}</span>
+              <IconBtn icon="chevR" label="Next month" className="sm" onClick={() => setCalMonth(shiftMonth(calMonth, 1))} disabled={calMonth >= today().slice(0, 7)} />
+            </div>}>
+            <div className="cal" role="list" aria-label={`Daily net P&L, ${new Date(calY, calM - 1, 1).toLocaleDateString("en-GB", { month: "long", year: "numeric" })}`}>
+              {["M", "T", "W", "T", "F", "S", "S"].map((d, i) => <div key={i} className="cal-dow" aria-hidden="true">{d}</div>)}
+              {Array.from({ length: lead }).map((_, i) => <div key={"e" + i} aria-hidden="true" />)}
+              {Array.from({ length: daysInMonth }).map((_, i) => {
+                const day = i + 1;
+                const ds = `${calMonth}-${pad2(day)}`;
+                const p = calData[ds];
+                const has = p !== undefined;
+                const label = `${fmtDay(ds, { weekday: "long", day: "numeric", month: "long" })}: ${has ? money(p, { signed: true }) : "no trades"}`;
+                return (
+                  <div key={day} role="listitem" title={label} className={cx("cal-day", ds === today() && "today", has && (p >= 0 ? "win" : "loss"))}>
+                    <span className="sr-only">{label}</span>
+                    <span className="d" aria-hidden="true">{day}</span>
+                    {has && disp.mode !== "hidden" && <span className="p" aria-hidden="true">{disp.mode === "numbers" ? (p < 0 ? "−" : "+") + fmtAbs(Math.abs(p), "").replace(/\.\d+(?=[KL])/, "") : amt(p, disp, { signed: true }).replace(/(\.\d)\d/, "$1")}</span>}
+                  </div>
+                );
+              })}
+            </div>
+          </Card>
+
+          <div className="stack" style={{ gap: 16 }}>
+            <Card title="Week by week" sub="Net P&L, last six weeks">
+              <div className="stack" style={{ gap: 10 }}>
+                {weeks.map(x => (
+                  <div key={x.label} className="row" style={{ gap: 10 }}>
+                    <span style={{ fontSize: 12, color: C.textM, width: 72, flexShrink: 0 }}>{x.label}</span>
+                    <div className="hbar" aria-hidden="true"><span style={{ width: `${Math.abs(x.pnl) / maxWeek * 100}%`, background: x.pnl >= 0 ? C.green : C.red }} /></div>
+                    <span className="tnum" style={{ fontSize: 13, fontWeight: 650, color: x.n ? tone(x.pnl) : C.textD, width: 78, textAlign: "right", flexShrink: 0 }}>{x.n ? money(x.pnl, { signed: true }) : "—"}</span>
+                  </div>
+                ))}
+              </div>
+            </Card>
+            <Card title="Streaks" sub="All time, this account">
+              <div className="g3-fixed">
+                <Stat size="sm" label="Current" value={chrono.length ? (curStreak > 0 ? `${curStreak}W` : `${-curStreak}L`) : "—"} color={curStreak > 0 ? C.green : curStreak < 0 ? C.red : C.textD} />
+                <Stat size="sm" label="Best run" value={`${maxWin}W`} color={C.green} />
+                <Stat size="sm" label="Worst run" value={`${maxLoss}L`} color={C.red} />
+              </div>
+            </Card>
+          </div>
+        </div>
+      )}
+
+      {tab !== "overview" && filtered.length === 0 && (
+        <Card><Empty icon="calendar" title={`No closed trades ${pName}`} action={period !== "all" && <Btn onClick={() => setPeriod("all")}>Show all time</Btn>}>Pick a longer period above to see your {tab}.</Empty></Card>
+      )}
+
+      {tab === "discipline" && filtered.length > 0 && (
+        <div className="g2" style={{ alignItems: "start" }}>
+          <Card title="Adherence" sub={`Trades with no active behaviour flags · ${pName}`}>
+            <div className="g2-fixed" style={{ marginBottom: 14 }}>
+              <Stat size="lg" label="Clean trades" value={pct(adherence)} color={adherence >= 80 ? C.green : adherence >= 60 ? C.amber : C.red} sub={`${cleanTrades.length} of ${filtered.length}`} />
+              <Stat size="lg" label="Clean streak" value={discStreak} color={discStreak >= 5 ? C.green : C.text} sub="in a row, all time" />
+            </div>
+            <Meter value={adherence} color={adherence >= 80 ? C.green : adherence >= 60 ? C.amber : C.red} label="Adherence" />
+            {flaggedTrades.length > 0 && (
+              <>
+                <div className="g2-fixed" style={{ gap: 8, marginTop: 16 }}>
+                  <div className="inset" style={{ borderLeft: `3px solid ${C.green}` }}><Stat size="sm" label={`Clean · ${cleanTrades.length}`} value={money(cleanPnl, { signed: true })} color={tone(cleanPnl)} sub={`${cleanWR.toFixed(0)}% win rate`} /></div>
+                  <div className="inset" style={{ borderLeft: `3px solid ${C.red}` }}><Stat size="sm" label={`Flagged · ${flaggedTrades.length}`} value={money(flaggedPnl, { signed: true })} color={tone(flaggedPnl)} sub={`${flaggedWR.toFixed(0)}% win rate`} /></div>
+                </div>
+                <p className="nsf-hint" style={{ marginTop: 10 }}>{flaggedPnl < cleanPnl ? "Flagged trades are dragging results down — discipline pays." : "Flagged trades held up this period. Small samples can be luck; watch the trend."}</p>
+              </>
+            )}
+          </Card>
+
+          <Card title="Fear cost" sub="What your three fear patterns cost you" toneColor={totalFear > 0 ? C.red : undefined}
+            aside={totalFear > 0 && <div className="tnum" style={{ fontSize: 17, fontWeight: 700, color: C.red }}>{money(-totalFear)}</div>}>
+            <div>
+              {tiltLoss > 0 && <div className="list-row"><div><div style={{ fontSize: 14 }}>Tilt re-entries after a stop</div><div className="row-meta">{tiltCount} re-entr{tiltCount !== 1 ? "ies" : "y"} that lost</div></div><span className="tnum" style={{ fontWeight: 650, color: C.red }}>{money(-tiltLoss)}</span></div>}
+              {leftOnTable > 0 && <div className="list-row"><div><div style={{ fontSize: 14 }}>Cutting winners early</div><div className="row-meta">{earlyCount} trade{earlyCount !== 1 ? "s" : ""} closed short of target</div></div><span className="tnum" style={{ fontWeight: 650, color: C.amber }}>{money(-leftOnTable)}</span></div>}
+              {stopLeak > 0 && <div className="list-row"><div><div style={{ fontSize: 14 }}>Ignoring stops</div><div className="row-meta">{stopCount} trade{stopCount !== 1 ? "s" : ""} lost beyond the planned stop</div></div><span className="tnum" style={{ fontWeight: 650, color: C.red }}>{money(-stopLeak)}</span></div>}
+              <div className="list-row">
+                <div><div style={{ fontSize: 14 }}>Setups missed from hesitation</div><div className="row-meta">Tap + each time you skip a valid setup</div></div>
+                <div className="row" style={{ gap: 4 }}>
+                  <IconBtn icon="chevD" label="Remove one missed setup" className="sm outlined" onClick={() => setSettings({ ...settings, missedSetups: Math.max(0, missedCount - 1) })} disabled={missedCount === 0} />
+                  <span className="tnum" style={{ minWidth: 28, textAlign: "center", fontWeight: 700 }} aria-live="polite" aria-label={`${missedCount} missed setups`}>{missedCount}</span>
+                  <IconBtn icon="plus" label="Log a missed setup" className="sm outlined" onClick={() => setSettings({ ...settings, missedSetups: missedCount + 1 })} />
+                </div>
+              </div>
+            </div>
+            {totalFear === 0 && <p className="nsf-hint" style={{ marginTop: 10 }}>No fear leaks detected {pName}. They show up once stops and targets are recorded.</p>}
+          </Card>
+
+          <Card title="Behaviour flags" sub={flagEntries.length ? `${flaggedTrades.length} trade${flaggedTrades.length !== 1 ? "s" : ""} flagged ${pName}` : `Nothing flagged ${pName}`}
+            aside={flagEntries.length > 0 && <Btn size="sm" variant="ghost" onClick={() => go("trades")}>Review</Btn>}>
+            {flagEntries.length ? (
+              <div className="row" style={{ flexWrap: "wrap" }}>
+                {flagEntries.map(([f, n]) => <Badge key={f} color={C.red}><span className="tnum">{n}×</span> {f}</Badge>)}
+              </div>
+            ) : <div className="row" style={{ color: C.green, fontSize: 14 }}><Icon name="shield" /> Clean period.</div>}
+          </Card>
+
+          <Card title="How you felt → what you made" sub="Tag a mood on each trade to see which state makes money">
+            {Object.keys(moodAgg).length ? (
+              <div>
+                {Object.entries(moodAgg).sort((a, b) => b[1].pnl - a[1].pnl).map(([mood, m]) => {
+                  const avgR = m.rCount ? m.rSum / m.rCount : null;
+                  return (
+                    <div key={mood} className="list-row">
+                      <div><div style={{ fontSize: 14, fontWeight: 600 }}>{mood}</div><div className="row-meta">{m.n} trade{m.n !== 1 ? "s" : ""}{avgR != null ? ` · avg ${avgR >= 0 ? "+" : "−"}${Math.abs(avgR).toFixed(2)}R` : ""}</div></div>
+                      <span className="tnum" style={{ fontWeight: 650, color: tone(m.pnl) }}>{money(m.pnl, { signed: true })}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : <p className="nsf-hint">No moods tagged yet. Open a trade in Trades and tap how you felt.</p>}
+          </Card>
+
+          <Card className="span-all" title="R-multiple distribution" sub={rCounted ? `${rCounted} of ${filtered.length} trades have a stop recorded` : "Add stops to your trades to see results in R"}>
+            {rCounted > 0 && (
+              <div className="stack" style={{ gap: 8 }}>
+                {buckets.map(b => (
+                  <div key={b.label} className="row" style={{ gap: 10 }}>
+                    <span className="tnum" style={{ fontSize: 12, color: C.textM, width: 78, textAlign: "right", flexShrink: 0 }}>{b.label}</span>
+                    <div className="hbar" aria-hidden="true"><span style={{ width: `${b.n / maxBucket * 100}%`, background: b.color, opacity: b.min < -1 || b.max > 2 ? 1 : 0.7 }} /></div>
+                    <span className="tnum" style={{ fontSize: 13, width: 28, textAlign: "right" }}>{b.n}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
+        </div>
+      )}
+
+      {tab === "breakdown" && filtered.length > 0 && (
+        <div className="g2" style={{ alignItems: "start" }}>
+          <Card className="span-all" title="Setup performance" sub={`Net P&L by setup · ${pName}`}>
+            <div className="g3" style={{ gap: 8 }}>
+              {setupRows.map(([name, d]) => {
+                const avgR = d.rCount ? d.rSum / d.rCount : null;
+                return (
+                  <div key={name} className="inset" style={{ borderLeft: `3px solid ${d.pnl >= 0 ? C.green : C.red}` }}>
+                    <div className="between"><span style={{ fontWeight: 650 }}>{name}</span><span className="tnum" style={{ fontWeight: 700, color: tone(d.pnl) }}>{money(d.pnl, { signed: true })}</span></div>
+                    <div className="row-meta tnum" style={{ marginTop: 6, display: "flex", gap: 12, flexWrap: "wrap" }}>
+                      <span>{d.n} trade{d.n !== 1 ? "s" : ""}</span>
+                      <span style={{ color: d.w / d.n >= 0.5 ? C.green : C.amber }}>{Math.round(d.w / d.n * 100)}% win</span>
+                      {avgR != null && <span style={{ color: tone(avgR) }}>{avgR >= 0 ? "+" : "−"}{Math.abs(avgR).toFixed(2)}R avg</span>}
+                      <span>{money(d.pnl / d.n, { signed: true })}/trade</span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </Card>
+
+          <Card title="Breakdown" sub={pName.charAt(0).toUpperCase() + pName.slice(1)}>
+            <Segmented label="Group by" options={[["instrument", "Instrument"], ["setup", "Setup"], ["segment", "Segment"], ["account", "Account"]]} value={breakdownTab} onChange={setBreakdownTab} />
+            <div style={{ marginTop: 12 }}>
+              {bdRows.slice(0, 10).map(([name, d]) => (
+                <div key={name} className="list-row" style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) auto", rowGap: 6 }}>
+                  <div style={{ minWidth: 0 }}><div className="row-title">{name}</div><div className="row-meta">{d.n} trade{d.n !== 1 ? "s" : ""} · {Math.round(d.w / d.n * 100)}% win</div></div>
+                  <span className="tnum" style={{ fontWeight: 650, color: tone(d.pnl) }}>{money(d.pnl, { signed: true })}</span>
+                  <div className="hbar span-all" style={{ height: 4 }} aria-hidden="true"><span style={{ width: `${Math.abs(d.pnl) / bdMax * 100}%`, background: d.pnl >= 0 ? C.green : C.red }} /></div>
+                </div>
+              ))}
+            </div>
+          </Card>
+
+          <div className="stack" style={{ gap: 16 }}>
+            {filtered.length >= 2 && (() => {
+              const ranked = [...filtered].sort((a, b) => net(b) - net(a));
+              const n = Math.min(3, Math.floor(ranked.length / 2) || 1);
+              return (
+                <Card title="Best and worst" sub={pName.charAt(0).toUpperCase() + pName.slice(1)}>
+                  {[["Best", ranked.slice(0, n)], ["Worst", ranked.slice(-n).reverse()]].map(([label, list]) => (
+                    <div key={label} style={{ marginBottom: label === "Best" ? 14 : 0 }}>
+                      <div className="nsf-stat-label" style={{ marginBottom: 4 }}>{label}</div>
+                      {list.map(t => (
+                        <div key={t.id} className="list-row">
+                          <div style={{ minWidth: 0 }}><div className="row-title">{nameOf(t)}</div><div className="row-meta">{fmtDay(closedDate(t))}{t.grade ? ` · Grade ${t.grade}` : ""}</div></div>
+                          <span className="tnum" style={{ fontWeight: 650, color: tone(net(t)) }}>{money(net(t), { signed: true })}</span>
+                        </div>
+                      ))}
+                    </div>
+                  ))}
+                </Card>
+              );
+            })()}
+            <Card title="Charges & taxes" sub={`Zerodha rate card · ${pName}`}>
+              <div className="g3-fixed">
+                <Stat size="sm" label="Gross" value={money(totalGross, { signed: true })} color={tone(totalGross)} />
+                <Stat size="sm" label="Charges & taxes" value={money(totalCharges)} color={C.amber} />
+                <Stat size="sm" label="Net" value={money(totalNet, { signed: true })} color={tone(totalNet)} />
+              </div>
+              <dl className="charge-list">
+                {CHARGE_PARTS.filter(([k]) => k !== "dp" || chargeParts.dp > 0).map(([k, label]) => (
+                  <div key={k} className="between"><dt>{label}</dt><dd className="tnum">{money(chargeParts[k])}</dd></div>
+                ))}
+              </dl>
+              <p className="nsf-hint" style={{ marginTop: 8 }}>{totalGross > 0 ? `${pct(totalCharges / totalGross * 100, 1)} of gross. ` : ""}Estimated from your fills; your Kite P&L statement is the final word.</p>
+            </Card>
+            {months.length >= 2 && (
+              <Card title="Monthly consistency" sub={`${profitableMonths} of ${months.length} months profitable · all time`}>
+                <div className="between">
+                  <div className="tnum" style={{ fontSize: 32, fontWeight: 700, color: profitableMonths / months.length >= 0.7 ? C.green : profitableMonths / months.length >= 0.5 ? C.amber : C.red }}>{Math.round(profitableMonths / months.length * 100)}%</div>
+                  <div className="row" style={{ gap: 4, alignItems: "flex-end" }} role="list" aria-label="Last six months">
+                    {months.slice(-6).map(([m, p]) => {
+                      const label = `${new Date(+m.slice(0, 4), +m.slice(5) - 1).toLocaleDateString("en-GB", { month: "short" })}: ${money(p, { signed: true })}`;
+                      return <div key={m} role="listitem" aria-label={label} title={label} style={{ width: 10, height: 34, borderRadius: 4, background: p >= 0 ? C.green : C.red, opacity: 0.85 }} />;
+                    })}
+                  </div>
+                </div>
+              </Card>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

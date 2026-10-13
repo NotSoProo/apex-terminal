@@ -4,7 +4,7 @@ the app's values, and every period × account combination is compared."""
 import json, sys, datetime as dt
 from decimal import Decimal, ROUND_HALF_UP
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, launch
+from _nsf import BASE, launch, reset
 TODAY = dt.date.today()
 D = lambda k: (TODAY - dt.timedelta(days=k)).isoformat()
 CAP = 1_000_000
@@ -58,10 +58,11 @@ def charges(t):
         rb, rs = fo_rates(bd), fo_rates(sd)
         br = 20 * len(orders); stt = sell * rs["os"]; exch = buy * rb["oe"] + sell * rs["oe"]; stamp = 0.00003
     elif seg == "COM": br = sum(min(v * 0.0003, 20) for v in orders); stt = sell * 0.0001; exch = turn * 0.000021; stamp = 0.00002
-    elif seg == "EQ_DELIVERY": br = 0; stt = turn * 0.001; exch = turn * 0.0000297; stamp = 0.00015
-    else: br = sum(min(v * 0.0003, 20) for v in orders); stt = sell * 0.00025; exch = turn * 0.0000297; stamp = 0.00003
+    elif seg == "EQ_DELIVERY": br = 0; stt = turn * 0.001; exch = turn * 0.0000307; stamp = 0.00015
+    else: br = sum(min(v * 0.0003, 20) for v in orders); stt = sell * 0.00025; exch = turn * 0.0000307; stamp = 0.00003
     sebi = turn * 0.000001
-    return br + stt + exch + sebi + (br + exch + sebi) * 0.18 + buy * stamp
+    dp = 15.34 if seg == "EQ_DELIVERY" and sell > 0 else 0
+    return br + stt + exch + sebi + (br + exch + sebi) * 0.18 + buy * stamp + dp
 fx = lambda t: 100 if t["platform"] in ("FundingPips", "FundedNext") else 1
 net = lambda t: float(t["pnl"]) * fx(t) - charges(t)
 gross = lambda t: float(t["pnl"]) * fx(t)
@@ -153,6 +154,18 @@ def secondary(pg, trades, label):
     wbw = pg.locator('section[aria-labelledby]').filter(has_text="Week by week").first.inner_text()
     wk_all = sum(net(t) for t in trades if t["date"] >= PSTART["Week"])
     check(amt(wk_all, signed=True) in wbw, f"[{label}] week-by-week this week {amt(wk_all, signed=True)}")
+    # max drawdown under the equity curve: deepest fall of cumulative net from an earlier high (the start counts as 0)
+    times = {t["id"]: t.get("entryTime") or "" for t in pg.evaluate("window.__nsf.data().trades")}  # order within a day
+    added_time = next((v for k, v in times.items() if k.startswith("m_")), "")  # the quick-add trade's id is the app's
+    when = lambda t: (t["date"], added_time if t["id"] == "added" else times.get(t["id"], t.get("entryTime", "")))
+    eq, peak, dd = 0.0, 0.0, 0.0
+    for t in sorted(trades, key=when):
+        eq += net(t); peak = max(peak, eq); dd = max(dd, peak - eq)
+    line = pg.locator('[data-stat="Max drawdown"]')
+    if dd > 0.5:
+        check(line.count() == 1 and amt(-dd) in line.inner_text(), f"[{label}] max drawdown {amt(-dd)} in {line.inner_text() if line.count() else None!r}")
+    else:
+        check(line.count() == 0, f"[{label}] no drawdown line when equity never fell")
     # trades page total
     pg.locator("nav").get_by_role("button", name="Trades").first.click(); pg.wait_for_timeout(400)
     txt = pg.inner_text("main")
@@ -164,7 +177,7 @@ with sync_playwright() as p:
     b = launch(p)
     pg = b.new_page(viewport={"width": 1440, "height": 1000})
     errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
-    pg.goto(BASE); pg.evaluate("localStorage.clear()")
+    pg.goto(BASE); reset(pg)
     pg.evaluate(f"localStorage.setItem('nsf_trades', {json.dumps(json.dumps(SEED))}); localStorage.setItem('nsf_settings', {json.dumps(json.dumps({'totalCapital': CAP, 'inrCapital': CAP, 'weeklyCeilingPct': 2, 'propSizes': {'FundingPips': 100000, 'FundedNext': 50000}}))})")
     pg.reload(); pg.wait_for_timeout(600)
     sweep(pg, SEED, "before"); secondary(pg, SEED, "before")
@@ -178,7 +191,7 @@ with sync_playwright() as p:
     pg.get_by_label("Lots / quantity").fill("2"); qa.get_by_role("button", name="Next", exact=True).click()
     check(pg.get_by_label("P&L (₹)").input_value() == "6000", "quick-add computed P&L 6000")
     qa.get_by_role("button", name="Save trade").click(); pg.wait_for_timeout(500)
-    stored = [t for t in pg.evaluate("JSON.parse(localStorage.getItem('nsf_trades'))") if t["source"] == "manual" and t["id"].startswith("m_")]
+    stored = [t for t in pg.evaluate("window.__nsf.data().trades") if t["source"] == "manual" and t["id"].startswith("m_")]
     check(len(stored) == 1, "added trade stored")
     after = SEED + [{**ADDED, "id": "added", "exitPrice": str(ADDED["exitPrice"]), "entry": str(ADDED["entry"]), "qty": str(ADDED["qty"]), "platform": "Offline"}]
     sweep(pg, after, "after add"); secondary(pg, after, "after add")

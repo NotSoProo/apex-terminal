@@ -2,18 +2,25 @@
 
 | Command | What it checks |
 | --- | --- |
-| `npm run test:unit` | Cloud-sync and Kite API helpers (`api/_lib`) |
-| `npm run build && npm run test:e2e` | Nine browser suites against the built app (starts `vite preview` itself) |
+| `npm run test:unit` | Logic without a browser: charges, CSV parsing, positions, flags, dates, money, drawdown (`lib`), sync merge (`merge`), the cloud endpoint against an etag-aware in-memory Blob (`sync`), the Kite endpoints against a fake Zerodha (`kite-handlers`, `kite`), CSP and headers (`security`) |
+| `npm run build && npm run test:e2e` | Eleven browser suites against the built app (starts `vite preview` itself) |
 | `npm test` | Lint, build, unit and browser suites — what CI runs on every PR |
 
 The browser suites need Python 3 with `pip install playwright` and `python -m playwright install chromium`
 (or set `NSF_CHROME` to an existing Chromium). Run a single suite with `python3 tests/e2e/run_all.py test_charges`.
 
-- **test_calc** recomputes every dashboard number in Python (its own charges and formatting code) for every period × account, before and after adding and deleting a trade.
+- **test_calc** recomputes every dashboard number in Python (its own charges and formatting code) for every period × account, before and after adding and deleting a trade, plus max drawdown.
 - **test_charges** imports a tradebook and checks gross, charges & taxes (each part), net and the custom date range against a calculation done straight from the CSV rows. `NSF_TRADEBOOK=/path/to/your-tradebook.csv` runs the same checks on a real Kite export, locally.
 - **test_engine**, **test_dedupe**: partial closes, expiry, settlement, "closed in Kite", re-uploads, and the CSV-vs-API (NSE vs NFO) dedupe migration.
-- **test_kite**, **test_kite_auto**, **test_sync**: Kite daily sync and two-device cloud sync against mocked APIs.
-- **test_app**, **test_review**: import → review → quick add → calculator → modals on desktop and phone, axe accessibility, Needs-you, currency-aware prices, the weekly ceiling with open positions.
+- **test_sync**: two to four devices against a mocked `/api/data` — automatic merging (different trades, same trade different fields, deletions), connect choices, "unchanged" pulls, compressed uploads and replies, cloud backup restore.
+- **test_kite**, **test_kite_auto**: Kite daily sync, the signed login flow, background sync and its throttle.
+- **test_storage**: IndexedDB move-over, years of fills beyond localStorage, edits made right before closing, recovery screen, two-step restore, backups before clearing, refused saves.
+- **test_offline**: service worker, the app opening with no network, no CSP violations, no third-party requests.
+- **test_app**, **test_review**: import → review → quick add (and edit) → calculator → modals on desktop and phone, axe accessibility, Needs-you, currency-aware prices, the weekly ceiling with open positions.
+
+Suites run with service workers blocked (so route mocks stay in charge) except `test_offline`. Uploads in tests use
+`nsf_sync_timing` (see `FAST_SYNC` in `_nsf.py`) so they don't wait for the real 10 s pause. In `wait_for_function`,
+pass a function (`"() => …"`): plain expressions need `eval`, which the app's CSP refuses.
 
 Fixtures in `tests/fixtures` are synthetic (`make_fixtures.py` regenerates them byte-for-byte).
-**This repo is public: never commit a real tradebook, passcode or API key.** Mocks use a dummy passcode.
+**Never commit a real tradebook, passcode or API key**, even though the repo is private. Mocks use a dummy passcode.

@@ -19,7 +19,11 @@ export default defineConfig([
     },
   },
   {
-    files: ['api/**/*.js'],
+    files: ['api/**/*.js', 'vite.config.js', 'security.config.js'],
     languageOptions: { globals: globals.node },
+  },
+  {
+    files: ['src/sw.js'],
+    languageOptions: { globals: globals.serviceworker },
   },
 ])
