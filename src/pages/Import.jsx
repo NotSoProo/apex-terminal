@@ -18,6 +18,7 @@ export function Import({ kite, openSettings, trades, fills, ignored, onImportFil
   const legacyCount = trades.filter(t => t.source === "kite_import" && !t.fillKeys).length;
   const kiteTrades = trades.filter(t => t.source === "kite_import").length;
   const manualTrades = trades.filter(t => t.source === "manual").length;
+  const tradeCount = trades.filter(t => t.source !== "plan").length; // plans aren't trades
   const latest = kiteFills.map(f => f.date).sort().pop();
   const hiddenPositions = ignored.length ? buildKitePositions(kiteFills.filter(f => ignored.includes(f.key))).length : 0;
 
@@ -112,7 +113,7 @@ export function Import({ kite, openSettings, trades, fills, ignored, onImportFil
 
       <Card title="Your data" sub="Stored in this browser on this device.">
         <div className="g3-fixed" style={{ marginBottom: 16 }}>
-          <div className="inset"><Stat size="sm" label="Trades" value={trades.length} /></div>
+          <div className="inset"><Stat size="sm" label="Trades" value={tradeCount} /></div>
           <div className="inset"><Stat size="sm" label="From Kite" value={kiteTrades} color={C.accent} /></div>
           <div className="inset"><Stat size="sm" label="Added by hand" value={manualTrades} /></div>
         </div>
@@ -136,7 +137,7 @@ export function Import({ kite, openSettings, trades, fills, ignored, onImportFil
             {confirming === "kite" ? `Tap again to delete ${kiteTrades} Kite trades` : "Clear Kite imports"}
           </Btn>
           <Btn variant="danger" disabled={!trades.length} onClick={() => { if (confirming === "all") { onClearAll(); setConfirming(null); setStatus({ tone: "ok", text: "All trades cleared." }); } else armConfirm("all"); }}>
-            {confirming === "all" ? `Tap again to delete all ${trades.length} trades` : "Clear everything"}
+            {confirming === "all" ? `Tap again to delete all ${tradeCount} trades and your plans` : "Clear everything"}
           </Btn>
         </div>
         <p className="nsf-hint" style={{ marginTop: 10 }}>Can't be undone. Export a backup first. Settings and reviews are kept.</p>

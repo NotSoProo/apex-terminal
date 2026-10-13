@@ -525,3 +525,18 @@ kbd { font-family: var(--font-mono); font-size: 11px; padding: 1px 6px; border-r
 /* Max drawdown under the equity curve */
 .dd-line { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); font-size: 13px; color: var(--text-2); }
 .dd-line b { font-weight: 650; }
+
+/* Text that acts as a link inside a sentence */
+.link-btn { background: none; border: 0; padding: 0; color: var(--accent); text-decoration: underline; font: inherit; cursor: pointer; }
+.link-btn:focus-visible { outline: none; box-shadow: var(--focus); border-radius: 3px; }
+
+/* A plan's history: every change with its time */
+.plan-history { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 13px; color: var(--text-2); }
+.plan-history li { display: flex; flex-wrap: wrap; gap: 4px 10px; padding: 4px 0; border-bottom: 1px dashed var(--border); }
+.plan-history li:last-child { border-bottom: 0; }
+.plan-history li.after { color: var(--amber); }
+
+/* Chart attached to a trade */
+.chart-link { display: block; border-radius: var(--radius-sm); overflow: hidden; border: 1px solid var(--border); color: var(--accent); padding: 0; }
+.chart-link img { display: block; width: 100%; height: auto; max-height: 420px; object-fit: contain; background: var(--surface-2); }
+.chart-link > span { padding: 10px 12px; }

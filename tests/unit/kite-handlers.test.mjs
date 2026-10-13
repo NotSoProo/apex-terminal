@@ -16,13 +16,23 @@ const mkStore = () => {
 };
 const res = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
 // Fake Zerodha: one valid access token at a time
-let validToken = "tok-1", loginUser = "AB1234";
+let validToken = "tok-1", loginUser = "AB1234", chargesMode = "ok", chargesAsked = null;
 const fakeKite = async (url, init = {}) => {
   kiteCalls.push(url);
+  if (url.endsWith("/charges/orders")) {
+    chargesAsked = JSON.parse(init.body);
+    if (chargesMode === "down") return res(500, { message: "Something broke" });
+    if (chargesMode === "denied") return res(403, { error_type: "PermissionException", message: "Not enabled for this app" });
+    return res(200, { status: "success", data: chargesAsked.map(o => ({ tradingsymbol: o.tradingsymbol, quantity: o.quantity, price: o.average_price,
+      charges: { transaction_tax: 30, transaction_tax_type: "stt", exchange_turnover_charge: 12.34, sebi_turnover_charge: 0.6, brokerage: 20, stamp_duty: 9, gst: { igst: 5.95, cgst: 0, sgst: 0, total: 5.95 }, total: 77.89 } })) });
+  }
   if (url.endsWith("/session/token")) return res(200, { data: { access_token: validToken, user_id: loginUser } });
   const auth = (init.headers || {}).Authorization || "";
   if (!auth.endsWith(":" + validToken)) return res(403, { error_type: "TokenException", message: "Incorrect api_key or access_token." });
-  if (url.endsWith("/trades")) return res(200, { data: [{ trade_id: "1", order_id: "o1", exchange: "NFO", tradingsymbol: "INFY26OCTFUT", transaction_type: "BUY", quantity: 400, average_price: 1500, fill_timestamp: "2026-10-13 09:20:00" }] });
+  if (url.endsWith("/trades")) return res(200, { data: [
+    { trade_id: "1", order_id: "o1", exchange: "NFO", tradingsymbol: "INFY26OCTFUT", product: "NRML", transaction_type: "BUY", quantity: 300, average_price: 1500, fill_timestamp: "2026-10-13 09:20:00" },
+    { trade_id: "2", order_id: "o1", exchange: "NFO", tradingsymbol: "INFY26OCTFUT", product: "NRML", transaction_type: "BUY", quantity: 100, average_price: 1504, fill_timestamp: "2026-10-13 09:20:01" },
+  ] });
   if (url.endsWith("/portfolio/positions")) return res(200, { data: { day: [], net: [] } });
   return res(404, {});
 };
@@ -31,7 +41,7 @@ const withPass = { "x-nsf-passcode": env.APP_PASSCODE };
 const ctx = (o = {}) => ({ store, env, now: () => NOW, fetchImpl: fakeKite, denyDelayMs: 0, ...o });
 const hashOf = (r) => decodeURIComponent(r.headers.get("location"));
 
-beforeEach(() => { store = mkStore(); kiteCalls = []; validToken = "tok-1"; loginUser = "AB1234"; resetPasscodeLimiter(); });
+beforeEach(() => { store = mkStore(); kiteCalls = []; validToken = "tok-1"; loginUser = "AB1234"; chargesMode = "ok"; chargesAsked = null; resetPasscodeLimiter(); });
 
 test("start: needs the passcode and returns a login URL carrying a signed state", async () => {
   assert.equal((await handleStart(get("/api/kite/start"), ctx())).status, 401);
@@ -104,10 +114,10 @@ test("sync: today's session is remembered between calls (no storage read)", asyn
   const sync = makeSyncHandler();
   store.mem.set(SESSION_PATH, JSON.stringify({ accessToken: "tok-1", userId: "AB1234", loginAt: NOW - 3600e3 }));
   let j = await (await sync(get("/api/kite/sync", withPass), ctx())).json();
-  assert.equal(j.fills.length, 1); assert.equal(j.fills[0].key, "kite:NFO:1");
+  assert.equal(j.fills.length, 2); assert.equal(j.fills[0].key, "kite:NFO:1");
   assert.equal(store.ops.reads, 1);
   j = await (await sync(get("/api/kite/sync", withPass), ctx())).json();
-  assert.equal(j.fills.length, 1);
+  assert.equal(j.fills.length, 2);
   assert.equal(store.ops.reads, 1, "second sync read nothing from storage");
 });
 
@@ -119,9 +129,27 @@ test("sync: a newer login elsewhere is picked up; a dead token asks for a login"
   validToken = "tok-2";
   store.mem.set(SESSION_PATH, JSON.stringify({ accessToken: "tok-2", userId: "AB1234", loginAt: NOW - 60e3 }));
   let j = await (await sync(get("/api/kite/sync", withPass), ctx())).json();
-  assert.equal(j.fills.length, 1, "retried with the newer token");
+  assert.equal(j.fills.length, 2, "retried with the newer token");
   // Token revoked and nothing newer stored
   validToken = "tok-3";
   j = await (await sync(get("/api/kite/sync", withPass), ctx())).json();
   assert.deepEqual(j, { needLogin: true });
+});
+
+test("sync: exact charges per order from Kite's charges API (one entry per order, at its average price)", async () => {
+  const sync = makeSyncHandler();
+  store.mem.set(SESSION_PATH, JSON.stringify({ accessToken: "tok-1", userId: "AB1234", loginAt: NOW - 3600e3 }));
+  const j = await (await sync(get("/api/kite/sync", withPass), ctx())).json();
+  assert.deepEqual(chargesAsked, [{ order_id: "o1", exchange: "NFO", tradingsymbol: "INFY26OCTFUT", transaction_type: "BUY", variety: "regular", product: "NRML", order_type: "MARKET", quantity: 400, average_price: 1501 }]);
+  assert.deepEqual(j.charges, { o1: { total: 77.89, brokerage: 20, stt: 30, exchange: 12.34, sebi: 0.6, gst: 5.95, stamp: 9 } });
+});
+
+test("sync: when Zerodha won't price the orders, the fills still come and no login is asked for", async () => {
+  const sync = makeSyncHandler();
+  store.mem.set(SESSION_PATH, JSON.stringify({ accessToken: "tok-1", userId: "AB1234", loginAt: NOW - 3600e3 }));
+  for (const mode of ["down", "denied"]) {
+    chargesMode = mode;
+    const j = await (await sync(get("/api/kite/sync", withPass), ctx())).json();
+    assert.equal(j.fills.length, 2, mode); assert.equal(j.charges, null, mode); assert.ok(!j.needLogin, mode);
+  }
 });

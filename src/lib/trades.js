@@ -1,9 +1,11 @@
 import { calcCharges } from "./charges.js";
-import { CONTRACT_MULTIPLIERS, PLATFORMS, PROP_PLATFORMS, USD_PLATFORMS } from "./constants.js";
+import { CONTRACT_MULTIPLIERS, USD_PLATFORMS } from "./constants.js";
 import { USD_INR } from "./money.js";
 
-export const isUsd = (t) => USD_PLATFORMS.includes(t.platform);
-export const platformOf = (t) => PLATFORMS.includes(t.platform) || isUsd(t) ? t.platform : "Kite"; // legacy "AB" → Kite
+// A trade is in $ when its account is: prop firms (and the old Exness account). Trades on accounts you add later
+// carry their currency (cur: "$") since the account list lives in settings.
+export const isUsd = (t) => t.cur === "$" || (!t.cur && USD_PLATFORMS.includes(t.platform));
+export const platformOf = (t) => !t.platform || t.platform === "AB" ? "Kite" : t.platform; // legacy "AB" → Kite
 export const fxOf = (t) => isUsd(t) ? USD_INR : 1;
 export const curOf = (t) => isUsd(t) ? "$" : "₹";
 
@@ -19,26 +21,39 @@ const remember = (t, key, fn) => {
 };
 export const chargesOf = (t) => remember(t, "c", () => isUsd(t) ? null : calcCharges(t)); // itemised Indian charges (null for USD)
 export const chargesInr = (t) => remember(t, "ch", () => chargesOf(t)?.totalInr || 0);
-export const grossInr = (t) => remember(t, "g", () => (calcMetrics(t).pnl || 0) * fxOf(t));
-export const netInr = (t) => remember(t, "n", () => grossInr(t) - chargesInr(t));
-export const personalCapital = (s) => +s.totalCapital || +s.inrCapital || 0;
-const propCapitalInr = (s, p) => (+((s.propSizes || {})[p]) || 0) * USD_INR;
-export const capitalFor = (s, acct) => PROP_PLATFORMS.includes(acct) ? propCapitalInr(s, acct) : personalCapital(s);
-export const riskInrOf = (t) => {
+// In the trade's own currency: ₹ for broker accounts, $ for prop accounts (whose P&L is the firm's, never converted)
+export const grossOf = (t) => remember(t, "go", () => +calcMetrics(t).pnl || 0);
+export const netOf = (t) => remember(t, "no", () => grossOf(t) - (isUsd(t) ? 0 : chargesInr(t)));
+// Converted to ₹ at the fixed rate: only where a sign or a ratio is needed across accounts (behaviour flags)
+export const grossInr = (t) => grossOf(t) * fxOf(t);
+export const netInr = (t) => netOf(t) * fxOf(t);
+export const personalCapital = (s) => +s.totalCapital || +s.inrCapital || 0; // starting capital, before the ledger
+// Money at risk at the stop, in the trade's own currency
+export const riskOf = (t) => {
   const entry = +t.entry, sl = +t.stopLoss, qty = +t.qty;
   const mult = +t.multiplier || CONTRACT_MULTIPLIERS[t.market] || 1;
   if (!entry || !sl || !qty) return null;
-  return Math.abs(entry - sl) * qty * mult * fxOf(t);
+  return Math.abs(entry - sl) * qty * mult;
 };
-export const riskPctOf = (t, s) => { const r = riskInrOf(t); const cap = capitalFor(s, platformOf(t)); return r != null && cap > 0 ? r / cap * 100 : null; };
+export const riskInrOf = (t) => { const r = riskOf(t); return r == null ? null : r * fxOf(t); };
+/** Risk as % of the capital behind the trade. capOf(t) gives that capital in the trade's currency (capital.js). */
+export const riskPctOf = (t, capOf) => { const r = riskOf(t); const cap = capOf ? capOf(t) : 0; return r != null && cap > 0 ? r / cap * 100 : null; };
 export const rMultipleOf = (t) => {
   const sd = Math.abs(+t.entry - +(t.stopLoss || 0));
   if (!(+t.stopLoss > 0) || !(sd > 0) || !t.exitPrice) return null;
   return (t.direction === "Short" ? +t.entry - +t.exitPrice : +t.exitPrice - +t.entry) / sd;
 };
 export const nameOf = (t) => t.stockName || t.market || "Trade";
+// A chart link on a trade: https only. TradingView snapshot pages (tradingview.com/x/ID) also give the picture itself.
+export const chartOf = (url) => {
+  const u = String(url || "").trim();
+  if (!/^https:\/\/[^\s"'<>]+$/i.test(u)) return null;
+  const tv = /^https:\/\/(?:www\.|in\.)?tradingview\.com\/x\/([A-Za-z0-9]{6,12})\/?$/i.exec(u);
+  return { href: u, img: tv ? `https://s3.tradingview.com/snapshots/${tv[1][0].toLowerCase()}/${tv[1]}.png` : null };
+};
 export const closedDate = (t) => t.exitDate || t.date || "";
 export const isClosed = (t) => t.status === "Closed" && !t.isPaper;
+export const isOpen = (t) => t.status === "Open" && !t.isPaper;
 
 // Scaling discipline flags from a trade's own entry/exit ladders
 export const scalingFlagsOf = (t) => {

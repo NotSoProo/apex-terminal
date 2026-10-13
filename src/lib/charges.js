@@ -29,7 +29,18 @@ export const segOf = (t) => {
   return "EQ_INTRADAY";
 };
 
+// Exact charges from Zerodha (Kite's charges API, fetched with each daily sync and shared out over the positions each
+// order built) win over the estimate below. Only positions whose every order came with them have them.
+export const exactChargesOf = (t) => {
+  const x = t.exactCharges;
+  if (!x || typeof x !== "object" || !(+x.total >= 0)) return null;
+  const n = (v) => +v || 0;
+  return { seg: segOf(t), brokerage: n(x.brokerage), stt: n(x.stt), exchange: n(x.exchange), sebi: n(x.sebi), gst: n(x.gst), stamp: n(x.stamp), dp: 0, totalInr: n(x.total), exact: true };
+};
+
 export const calcCharges = (t) => {
+  const exact = exactChargesOf(t);
+  if (exact) return exact;
   const qty = +t.qty || 0;
   const entry = +t.entry || 0;
   const exit_ = +t.exitPrice || 0;
