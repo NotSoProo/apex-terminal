@@ -83,8 +83,16 @@ export const newAccountId = () => "a_" + Date.now().toString(36) + Math.random()
  * asked for: Personal (every ₹ trade, your own money) or one ₹ account; Prop (every prop-firm trade, in $) or one $
  * account. An id from the other world falls back to that world's overview.
  */
+export const firmOfAccount = (a) => a.firm || "Other";
+export const FIRM_VIEW = "firm:";
 export const viewOf = (settings, id, world = "personal") => {
   const all = accountsOf(settings);
+  // A firm: every account with it (each challenge phase is its own account)
+  if (world === "prop" && typeof id === "string" && id.startsWith(FIRM_VIEW)) {
+    const firm = id.slice(FIRM_VIEW.length), accts = all.filter(x => x.kind === "prop" && firmOfAccount(x) === firm);
+    const ids = new Set(accts.map(x => x.id));
+    if (accts.length) return { id, label: firm === "Other" ? "Other firms" : firm, cur: "$", kind: "prop", firm, accounts: accts, world, has: (t) => ids.has(platformOf(t)) && isUsd(t) };
+  }
   const a = id && id !== PERSONAL && id !== PROP ? all.find(x => x.id === id) : null;
   if (a && worldOfAccount(a) === world) return { id: a.id, label: a.name, cur: a.cur, kind: a.kind, accounts: [a], world, has: (t) => platformOf(t) === a.id };
   if (world === "prop") {
@@ -99,13 +107,23 @@ export const viewOf = (settings, id, world = "personal") => {
 
 /** The chips for a world: its overview, then its accounts. An archived broker account keeps its chip while it has
  *  trades (the old Exness history); archived prop accounts (passed phases, failed challenges) only show while being
- *  looked at, and the Challenges card reaches them. */
+ *  looked at, and the Challenges card reaches them. Prop accounts are grouped by firm, and a firm gets a chip of its
+ *  own, ahead of its accounts, once it has more than one (set up or traded). */
 export const viewChoices = (settings, world = "personal", current = null, trades = []) => {
   const used = new Set(trades.map(platformOf));
-  const shown = accountsOf(settings).filter(a => worldOfAccount(a) === world && (!a.archived || a.id === current || (a.kind !== "prop" && used.has(a.id))));
+  const all = accountsOf(settings);
+  const shown = all.filter(a => worldOfAccount(a) === world && (!a.archived || a.id === current || (a.kind !== "prop" && used.has(a.id))));
   if (world === "prop") {
     const props = shown.filter(a => a.kind === "prop"), other = shown.filter(a => a.kind !== "prop");
-    return [...(props.length >= 2 || !props.length ? [{ id: PROP, label: "All prop" }] : []), ...props.map(a => ({ id: a.id, label: a.name })), ...other.map(a => ({ id: a.id, label: a.name }))];
+    // accounts that make a firm "more than one": set up (a size) or traded; passed or failed phases only if traded
+    const counted = all.filter(a => a.kind === "prop" && (used.has(a.id) || (!a.archived && a.size > 0)));
+    const firms = [...new Set([...props, ...counted].sort((a, b) => a.order - b.order).map(firmOfAccount))];
+    const chips = firms.flatMap(f => {
+      const mine = props.filter(a => firmOfAccount(a) === f);
+      const many = counted.filter(a => firmOfAccount(a) === f).length >= 2;
+      return [...(many ? [{ id: FIRM_VIEW + f, label: f === "Other" ? "Other firms" : f }] : []), ...mine.map(a => ({ id: a.id, label: a.name }))];
+    });
+    return [...(props.length >= 2 || !props.length ? [{ id: PROP, label: "All prop" }] : []), ...chips, ...other.map(a => ({ id: a.id, label: a.name }))];
   }
   return [{ id: PERSONAL, label: "All" }, ...shown.map(a => ({ id: a.id, label: a.name }))];
 };

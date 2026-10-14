@@ -3,7 +3,7 @@ import { AreaChart, Area, ResponsiveContainer, XAxis, YAxis, Tooltip, CartesianG
 import { AccountBar } from "../components/AccountBar.jsx";
 import { Cockpit, CockpitMini, RunsCard } from "../components/Cockpit.jsx";
 import { PlanningCard, PlansCard } from "../components/Plans.jsx";
-import { accountName, accountsOf, worldOfTrade } from "../lib/accounts.js";
+import { accountName, accountsOf, firmOfAccount, PROP, worldOfTrade } from "../lib/accounts.js";
 import { ledgerOf, propMoney } from "../lib/capital.js";
 import { CHARGE_PARTS, segOf } from "../lib/charges.js";
 import { CONTRACT_MULTIPLIERS } from "../lib/constants.js";
@@ -284,7 +284,9 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
 
   const openPlans = allTrades.filter(t => isPlan(t) && t.status === "Planned" && view.has(t));
   const propWorld = view.world === "prop";
-  const liveProps = view.id === "Prop" ? propStates : [];
+  // All prop, or a firm: the cockpits of its live accounts
+  const overview = view.kind === "prop" && (view.id === PROP || !!view.firm);
+  const liveProps = overview ? propStates.filter(x => view.accounts.some(a => a.id === x.acct.id)) : [];
   if (propWorld && !trades.length && !openPlans.length && !propStates.some(x => x.st)) {
     return (
       <div className="stack" style={{ gap: 16 }}>
@@ -473,7 +475,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
   // A to-do list for the world you're in
   const needs = needsYouItems({ trades: allTrades.filter(t => !isPlan(t) && worldOfTrade(t) === view.world), kiteLive: propWorld ? null : kiteLive, reviews: propWorld ? null : reviews,
     propStates: propWorld ? propStates : [], ledger: propWorld ? ledgerOf(settings) : [] });
-  const single = propWorld && view.kind === "prop" && view.accounts.length === 1 ? propStates.find(x => x.acct.id === view.id) || null : null;
+  const single = propWorld && view.kind === "prop" && view.accounts.length === 1 ? propStates.find(x => x.acct.id === view.accounts[0].id) || null : null;
 
   return (
     <div className="stack" style={{ gap: 16 }}>
@@ -497,7 +499,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
 
       {single && <Cockpit acct={single.acct} st={single.st} disp={disp} actions={propActions} />}
       {propWorld && !single && view.kind === "prop" && view.accounts.length === 1 && (() => { const a = view.accounts[0]; return a.archived ? <p className="nsf-hint">{a.name} is {a.status === "failed" ? "a failed" : a.status === "passed" ? "a passed" : "an archived"} account. Its trades and history stay here.</p> : null; })()}
-      {propWorld && view.id === "Prop" && liveProps.length > 0 && (
+      {propWorld && overview && !single && liveProps.length > 0 && (
         <section aria-label="Prop accounts" className="cockpit-grid">
           {liveProps.map(x => <CockpitMini key={x.acct.id} acct={x.acct} st={x.st} disp={disp} onOpen={setAccount} />)}
         </section>
@@ -543,7 +545,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
       </div>
 
       {(() => {
-        const runs = propWorld && view.id === "Prop";
+        const runs = propWorld && overview;
         const left = hasOpen || openPlans.length > 0 || notTaken.length > 0 || (!!pm && (!propWorld || pm.any)) || runs;
         return (
           <div className={cx("overview-grid", !left && "no-open")}>
@@ -552,7 +554,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
                 {hasOpen && <OpenPositions trades={trades} settings={settings} disp={d} onCloseManual={onCloseManual} onEditManual={onEditManual} onSettle={onSettle} kiteLive={kiteLive} onKiteSync={onKiteSync} kiteBusy={kiteBusy} />}
                 <PlansCard plans={openPlans} notTaken={notTaken} settings={settings} onEdit={plans.edit} onEnter={plans.enter} onCancel={plans.cancel} onReopen={plans.reopen} onRemove={plans.remove} />
                 {pm && (!propWorld || pm.any) && <MoneyCard pm={pm} view={view} totalNet={totalNet} pName={pName} disp={disp} openAccounts={openAccounts} />}
-                {runs && <RunsCard accounts={accountsOf(settings)} ledger={ledgerOf(settings)} disp={disp} onView={setAccount} openAccounts={openAccounts} />}
+                {runs && <RunsCard accounts={accountsOf(settings).filter(a => !view.firm || firmOfAccount(a) === view.firm)} ledger={ledgerOf(settings)} disp={disp} onView={setAccount} openAccounts={openAccounts} />}
               </div>
             )}
             <div className="stack side-stack" style={{ gap: 16 }}>

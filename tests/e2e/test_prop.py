@@ -15,6 +15,7 @@ def card(pg, title): return pg.locator("section.nsf-card").filter(has=pg.get_by_
 def trades(pg): return [t for t in nsf(pg, "trades") if t.get("source") != "plan"]
 def accounts(pg): return nsf(pg, "settings").get("accounts", {})
 def money(s): return float(re.sub(r"[^\d.]", "", s))
+def side(pg): return pg.inner_text("nav.sidebar [data-prop=side]")
 
 with sync_playwright() as p:
     b = launch(p)
@@ -88,6 +89,9 @@ with sync_playwright() as p:
     ck = pg.locator("#cockpit-FundingPips")
     c = ck.inner_text()
     check("Phase 1 · Student" in c and "#9900123" in c, "cockpit names the program, phase and login")
+    sd = side(pg)
+    check("FundingPips 100K · all time" in sd and "+$6.7K" in sd and "Phase 1 · 59% of target" in sd, f"sidebar: this account's P&L (every trade; the target counts the $2K payout out) and where it stands ({sd[:160]!r})")
+    check("Today · FundingPips 100K" in pg.inner_text(".topbar"), "the header's today follows the chip")
     tgt = ck.locator('[data-row="target"]').inner_text()
     check("Target · 8%" in tgt and "59%" in tgt and "$3.2K to go" in tgt, f"target progress: 4,722.51 of 8,000 ({tgt!r})")
     mx = ck.locator('[data-row="max"]').inner_text()
@@ -162,6 +166,18 @@ with sync_playwright() as p:
     chip(pg, "All prop")
     runs = card(pg, "Challenges").inner_text()
     check("FundingPips 2-Step" in runs and "Phase 1 ✓" in runs and "Phase 2" in runs, f"the challenge with both phases ({runs[:120]!r})")
+    sd = side(pg)
+    check("Prop P&L · all time" in sd and "+$6.5K" in sd and "FundingPips" in sd and "Reached you +₹1.60L" in sd, f"sidebar on All prop: P&L, by firm ({sd[:200]!r})")
+    # ── A firm with two accounts gets its own view: both phases together ──
+    chips = pg.locator('[aria-label="Account filter"]')
+    check(chips.get_by_role("button", name="FundingPips", exact=True).count() == 1, "a FundingPips chip once it has two accounts")
+    pg.locator(".side-row").filter(has_text=re.compile("^FundingPips")).first.click(); pg.wait_for_timeout(400)
+    check(chips.locator('[aria-pressed="true"]').inner_text() == "FundingPips", "the sidebar's firm line opens the firm")
+    sd = side(pg)
+    check("FundingPips · all time" in sd and "+$6.5K" in sd and "Passed" in sd and "P2 · 0% to target" in sd, f"the firm: its P&L, a line per phase ({sd[:240]!r})")
+    check(pg.locator(".cockpit-mini").count() == 1 and card(pg, "Challenges").count() == 1, "the firm's live account and its challenge")
+    pg.locator(".side-row").filter(has_text="FundingPips 100K P2").click(); pg.wait_for_timeout(400)
+    check(chips.locator('[aria-pressed="true"]').inner_text().startswith("FundingPips 100K P2"), "an account line opens the account")
 
     # ── Stays where you left it; Personal untouched ──
     pg.reload(); ready(pg); pg.wait_for_timeout(500)

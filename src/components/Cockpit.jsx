@@ -1,8 +1,11 @@
+import { firmOfAccount, FIRM_VIEW, PROP } from "../lib/accounts.js";
+import { propMoney } from "../lib/capital.js";
 import { fmtDay } from "../lib/dates.js";
 import { amt, fmt } from "../lib/money.js";
 import { nextPhase, phaseName, PHASE_LABEL, programOf, runsOf, srvOffset } from "../lib/prop.js";
 import { Alert, Badge, Btn, Card, Meter } from "../ui/kit.jsx";
-import { C, tone } from "../ui/theme.js";
+import { platformOf } from "../lib/trades.js";
+import { C, cx, tone } from "../ui/theme.js";
 
 // Where a prop account stands against its firm's rules (lib/prop.js accountState). Closed trades only.
 
@@ -179,5 +182,68 @@ export function RunsCard({ accounts, ledger, disp, onView, openAccounts }) {
       ))}
       {!r.fees && <p className="nsf-hint" style={{ marginTop: 10 }}>Add each challenge's fee in <button type="button" className="link-btn" onClick={() => openAccounts()}>Accounts &amp; capital</button> to see what prop trading really costs and pays.</p>}
     </Card>
+  );
+}
+
+// The Prop world's sidebar card, for whatever the dashboard is showing (all prop, a firm or one account): its P&L, a
+// line per firm and account that opens it, what actually reached you, and how clean the trading was.
+export function PropSide({ settings, trades, view, propStates, disp, onView, adherence, streak }) {
+  const used = new Set(trades.map(platformOf));
+  const mine = view.accounts.filter(a => a.kind === "prop");
+  const pm = propMoney(settings, trades, { ids: mine.map(a => a.id) });
+  const byId = new Map(pm.accounts.map(a => [a.id, a]));
+  const pnlOf = (list) => list.reduce((s, a) => s + (byId.get(a.id)?.pnl || 0), 0);
+  const sizeOf = (list) => list.filter(a => !a.archived).reduce((s, a) => s + (a.size || 0), 0) || list.reduce((s, a) => s + (a.size || 0), 0);
+  const d$ = { ...disp, cur: "$" };
+  const m = (n, list) => amt(n, d$, { cur: "$", signed: true, cap: sizeOf(list) || undefined });
+  const stOf = (id) => propStates.find(x => x.acct.id === id)?.st || null;
+  // Where an account stands: "Phase 1 · 59% of target"; short for the rows: "100K · P1 · 59% to target"
+  const SHORT = { "Phase 1": "P1", "Phase 2": "P2" };
+  const meta = (a, short) => {
+    const st = stOf(a.id), s = statusOf(a, st), label = short ? SHORT[s.label] || s.label : s.label;
+    const k = short && a.size >= 1000 ? `${Math.round(a.size / 1000)}K · ` : "";
+    if (a.status === "active" && a.phase !== "funded" && st?.tgtAmt) return `${k}${label} · ${Math.max(0, Math.round(st.progress * 100))}% ${short ? "to" : "of"} target`;
+    const unpaid = byId.get(a.id)?.unpaid || 0;
+    if (a.status === "active" && a.phase === "funded" && unpaid > 0) return `${k}${label} · ${amt(unpaid, d$, { cur: "$" })} unpaid`;
+    return k + label;
+  };
+  const listed = mine.filter(a => used.has(a.id) || (!a.archived && a.size > 0)); // set up or traded
+  const one = mine.length === 1 ? mine[0] : null;
+  const total = pnlOf(mine);
+  const row = (key, id, name, sub, value, list, child) => (
+    <button key={key} type="button" className={cx("side-row", child && "child", id === view.id && "on")} onClick={() => onView(id)} aria-label={`${name}: ${value === null ? "no trades" : amt(value, d$, { cur: "$", signed: true })}. Open it.`}>
+      <span style={{ minWidth: 0 }}><span className="side-row-name">{name}</span>{sub && <span className="side-row-sub">{sub}</span>}</span>
+      <span className="tnum" style={{ color: value ? tone(value) : C.textD, fontWeight: 650, whiteSpace: "nowrap" }}>{value === null ? "—" : m(value, list)}</span>
+    </button>
+  );
+  let rows = null;
+  if (!one) {
+    const firms = [...new Set(listed.map(firmOfAccount))];
+    rows = view.firm ? listed.map(a => row(a.id, a.id, a.name, meta(a, true), used.has(a.id) ? byId.get(a.id)?.pnl || 0 : null, [a], false))
+      : firms.flatMap(f => {
+        const accts = listed.filter(a => firmOfAccount(a) === f);
+        if (accts.length === 1) return [row(f, accts[0].id, f === "Other" ? accts[0].name : f, meta(accts[0], true), used.has(accts[0].id) ? pnlOf(accts) : null, accts, false)];
+        return [row(f, FIRM_VIEW + f, f === "Other" ? "Other firms" : f, null, pnlOf(accts), accts, false), ...accts.map(a => row(a.id, a.id, a.name, meta(a, true), used.has(a.id) ? byId.get(a.id)?.pnl || 0 : null, [a], true))];
+      });
+  }
+  const st = one ? stOf(one.id) : null;
+  const rs = { ...disp, cur: "₹" };
+  return (
+    <div data-prop="side">
+      <div className="nsf-stat-label" title="Closed trades, after commission and swap">{view.id === PROP ? "Prop P&L" : view.label} · all time</div>
+      <div className="tnum" style={{ fontSize: 22, fontWeight: 700, marginTop: 4, color: total ? tone(total) : C.text }}>{m(total, mine)}</div>
+      {one && <div className="nsf-hint" style={{ marginTop: 2 }}>{meta(one)}{st && st.todayCount ? <> · today <span className="tnum" style={{ color: tone(st.todayPnl) }}>{amt(st.todayPnl, d$, { cur: "$", signed: true, cap: one.size })}</span></> : ""}</div>}
+      {rows && rows.length > 0 && <div className="side-rows" role="group" aria-label="P&L by firm and account">{rows}</div>}
+      {(pm.payouts > 0 || pm.fees > 0) && (
+        <div className="nsf-hint" style={{ marginTop: 10 }}>
+          Reached you <b className="tnum" style={{ color: tone(pm.net) }}>{amt(pm.net, rs, { cur: "₹", signed: true })}</b>
+          <span style={{ display: "block" }}>{amt(pm.payouts, rs, { cur: "₹" })} paid out · {amt(pm.fees, rs, { cur: "₹" })} in fees</span>
+        </div>
+      )}
+      <div className="g2-fixed" style={{ marginTop: 12, gap: 8 }}>
+        <div><div className="nsf-stat-label">Adherence</div><div className="tnum" style={{ fontSize: 16, fontWeight: 650, marginTop: 4, color: adherence == null ? C.textD : adherence >= 80 ? C.green : adherence >= 60 ? C.amber : C.red }}>{adherence == null ? "—" : `${Math.round(adherence)}%`}</div></div>
+        <div><div className="nsf-stat-label">Clean streak</div><div className="tnum" style={{ fontSize: 16, fontWeight: 650, marginTop: 4, color: streak >= 5 ? C.green : C.text }}>{streak}</div></div>
+      </div>
+    </div>
   );
 }

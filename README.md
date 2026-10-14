@@ -89,6 +89,15 @@ account. Days are the firm's: MT5 servers run on UTC+2, +3 during US daylight sa
 2:30 / 3:30 AM IST. FundingPips' daily limit is a % of the day's starting balance; FundedNext's a % of the account size.
 Everything is from closed trades (the firms also count open ones).
 
+**Views and the sidebar (Prop).** Chips: All prop, then accounts grouped by firm; a firm with more than one account
+(set up or traded: a passed phase and the next one, say) gets its own chip, showing its phases together with their
+cockpits and its challenges. The sidebar follows the chip: All prop shows prop P&L (all time, after commission and
+swap) with a line per firm and account, each opening its view; a firm or an account shows its own P&L and where it
+stands (phase, % of target, unpaid profit when funded). Below that, what reached you in ₹ (payouts less fees) once
+there is any. Adherence (closed trades with no behaviour flag) and the clean streak count what the chip shows, never
+the other world; the header's Today and Last results follow the chip too. Prop's Accounts & capital shows prop money
+(payouts less fees); your personal capital lives only in the Personal world.
+
 **MT5 import.** MT5 desktop → History → Report → Open XML or HTML. `mt5.js` reads both (the .xlsx with the browser's
 own DecompressionStream; MT5 writes its XML as UTF-16), takes the stop and target each order was placed with, and
 builds trades flat to flat per instrument and direction: orders sent together are one entry, adds while open are
