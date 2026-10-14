@@ -112,6 +112,16 @@ with sync_playwright() as p:
     dlg.locator(".list-row").filter(has=pg.locator(".row-title").filter(has_text=re.compile("^FundingPips 100K$"))).get_by_role("button", name="Edit").click()
     dlg.get_by_label("Your daily stop (%)").fill("1.5"); dlg.get_by_role("button", name="Save account").click(); pg.wait_for_timeout(200)
     check(accounts(pg)["FundingPips"].get("myDaily") == 1.5, "own daily stop saved")
+    # a decimal typed last, then the keyboard's Go key (or Save tapped while the box is still active)
+    dlg.locator(".list-row").filter(has=pg.locator(".row-title").filter(has_text=re.compile("^FundingPips 100K$"))).get_by_role("button", name="Edit").click()
+    dlg.get_by_label("Your risk per trade (%)").fill("1"); dlg.get_by_label("Commission per lot ($)").fill("3.5")
+    dlg.get_by_label("Commission per lot ($)").press("Enter"); pg.wait_for_timeout(200)
+    a = accounts(pg)["FundingPips"]
+    check(a.get("commission") == 3.5 and a.get("risk") == 1 and dlg.locator('form[aria-label="Edit account"]').count() == 0, f"decimals save with the Go key ({a.get('commission')})")
+    dlg.locator(".list-row").filter(has=pg.locator(".row-title").filter(has_text=re.compile("^FundingPips 100K$"))).get_by_role("button", name="Edit").click()
+    dlg.get_by_label("Commission per lot ($)").fill(""); dlg.get_by_label("Your risk per trade (%)").fill("")
+    dlg.get_by_label("Your risk per trade (%)").locator("xpath=ancestor::form").evaluate("f => f.requestSubmit()"); pg.wait_for_timeout(200)
+    check(accounts(pg)["FundingPips"].get("commission") == "" and accounts(pg)["FundingPips"].get("risk") == "", "emptied back to the program's numbers")
     dlg.get_by_role("button", name="Done").click(); pg.wait_for_timeout(300)
     check("$1.5K left" in pg.locator('#cockpit-FundingPips [data-row="today"]').inner_text(), "cockpit uses your stop")
 

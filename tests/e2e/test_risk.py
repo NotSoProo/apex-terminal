@@ -33,13 +33,13 @@ with sync_playwright() as p:
     pg.locator("nav").get_by_role("button", name="Settings").click(); pg.wait_for_timeout(200)
     dlg = pg.get_by_role("dialog", name="Settings")
     check("₹12.00L" not in dlg.inner_text(), "capital hidden in Settings too")
+    dlg.get_by_label("Max risk (%)").fill("2.5")
     dlg.get_by_label("Risk per trade (%)").fill("2.5"); pg.wait_for_timeout(100)
     check("= ₹30.0K of your capital now" in dlg.inner_text(), "the setting shows what 2.5% is in rupees")
     check("Each add risks 2.5% more (₹30.0K)" in dlg.inner_text(), "adds default to the same 2.5%")
-    dlg.get_by_label("Max risk (%)").fill("2.5")
-    dlg.get_by_role("button", name="Save settings").click(); pg.wait_for_timeout(300)
+    dlg.get_by_label("Risk per trade (%)").press("Enter"); pg.wait_for_timeout(300)   # the keyboard's Go key, with a decimal typed last
     s = nsf(pg, "settings")
-    check(s["defaultRiskPct"] == 2.5, "2.5% saved")
+    check(s["defaultRiskPct"] == 2.5, "2.5% saved with the keyboard's Go key")
     sd = side()
     check("₹30.0K" in sd and "of your capital" not in sd and "Adding to a winner: +₹30.0K (2.5%)" in sd, f"sidebar: ₹30K a trade, +₹30K on an add, no % line ({sd[:200]!r})")
 

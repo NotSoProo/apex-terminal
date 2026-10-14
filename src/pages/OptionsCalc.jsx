@@ -188,7 +188,7 @@ export function OptionsCalc({ settings, setSettings, capital, disp, isMobile, on
               <label className="nsf-label" htmlFor="opt-strike">Strike</label>
               <div className="row" style={{ gap: 6 }}>
                 <IconBtn icon="chevL" label="Lower strike" className="outlined" onClick={() => nudgeStrike(-1)} />
-                <input id="opt-strike" type="number" inputMode="decimal" className="nsf-input" value={o.strike} onChange={set("strike")} placeholder={inst.step ? `steps of ${inst.step}` : "e.g. 8500"} style={{ flex: 1 }} />
+                <input id="opt-strike" type="number" step="any" inputMode="decimal" className="nsf-input" value={o.strike} onChange={set("strike")} placeholder={inst.step ? `steps of ${inst.step}` : "e.g. 8500"} style={{ flex: 1 }} />
                 <IconBtn icon="chevR" label="Higher strike" className="outlined" onClick={() => nudgeStrike(1)} />
               </div>
             </div>
