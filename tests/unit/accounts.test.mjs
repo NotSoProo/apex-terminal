@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { accountsOf, activeAccounts, viewChoices, viewOf, PERSONAL, PROP } from "../../src/lib/accounts.js";
 import { capitalModel, ledgerOf, propMoney, tradeCapital, accountCapital } from "../../src/lib/capital.js";
 import { calcCharges } from "../../src/lib/charges.js";
-import { buildKitePositions } from "../../src/lib/kite.js";
+import { buildKitePositions, carryFills, rebuildKite } from "../../src/lib/kite.js";
 import { mergeData } from "../../src/lib/merge.js";
 import { amt, fmtAbs } from "../../src/lib/money.js";
 import { autoLinkPlans, cancelPlan, editPlan, istStamp, linkPlan, newPlan, planFits, planMatches, plannedBefore, planVsActual, reopenPlan, symbolKey, unlinkPlan } from "../../src/lib/plans.js";
@@ -270,4 +270,31 @@ test("risk limits: your % per trade plus your add % for each add; prop accounts 
   assert.equal(lim(T("b2", { entryLegs: legs(2) })), lim(T("b3", { entryLegs: legs(2) })), "same case, same object (rows don't redraw)");
   assert.equal(lim(T("p", { platform: "FundingPips", cur: "$", entryLegs: legs(3) })).def, 0.5, "prop: the account's own risk, adds ignored");
   assert.equal(riskLimits({ defaultRiskPct: 2.5 })(T("q", { platform: "FundedNext", cur: "$" })).def, 1, "your personal 2.5% never reaches a prop account");
+});
+
+test("a position carried in from before your history: a sale closes the long instead of opening a short", () => {
+  const sell = { key: "kite:MCX:5001", source: "kite", sym: "GOLDM26NOVFUT", side: "sell", qty: 50, price: 146447, date: "2026-10-14", time: "18:05", ts: "2026-10-14T18:05:10", orderId: "O5", exchange: "MCX", segment: "COM" };
+  const carried = carryFills([{ sym: "GOLDM26NOVFUT", exchange: "MCX", segment: "COM", side: "buy", qty: 50, price: 146000, from: "traded" }], "2026-10-14");
+  assert.equal(carried[0].key, "carry:MCX:GOLDM26NOVFUT:2026-10-14"); assert.equal(carried[0].source, "kite_carry");
+  // the sale alone: a short nobody took
+  const alone = rebuildKite([], [sell], [], {}).filter(t => t.source === "kite_import");
+  assert.equal(alone[0].direction, "Short"); assert.equal(alone[0].status, "Open");
+  // with what Kite said was carried in: a closed long at Kite's price for it
+  const fixed = rebuildKite([], [sell, ...carried], [], {}).filter(t => t.source === "kite_import");
+  assert.equal(fixed.length, 1);
+  const g = fixed[0];
+  assert.equal(g.direction, "Long"); assert.equal(g.status, "Closed"); assert.equal(+g.entry, 146000); assert.equal(+g.exitPrice, 146447);
+  assert.equal(g.pnl, 22350); assert.equal(g.carriedIn, true); assert.equal(g.entryTime, ""); assert.equal(g.entryLegs[0].carried, true);
+  // the tradebook brings the real buy: the stand-in entry goes, grades stay
+  const graded = rebuildKite([], [sell, ...carried], [], {}).map(t => t.source === "kite_import" ? { ...t, grade: "A" } : t);
+  const buy = { ...sell, key: "kite:MCX:4001", side: "buy", price: 145900, date: "2026-10-10", time: "11:00", ts: "2026-10-10T11:00:00", orderId: "O4" };
+  const real = rebuildKite(graded, [buy, sell, ...carried], [], {}).filter(t => t.source === "kite_import");
+  assert.equal(real.length, 1); assert.equal(+real[0].entry, 145900); assert.equal(real[0].carriedIn, undefined); assert.equal(real[0].grade, "A"); assert.equal(real[0].date, "2026-10-10");
+  // still open across several syncs: one stand-in entry, not one per day
+  const open = carryFills([{ sym: "CRUDEOIL26NOVFUT", exchange: "MCX", side: "buy", qty: 1000, price: 8709 }], "2026-10-13")
+    .concat(carryFills([{ sym: "CRUDEOIL26NOVFUT", exchange: "MCX", side: "buy", qty: 1000, price: 8709 }], "2026-10-14"));
+  const held = rebuildKite([], open, [], {}).filter(t => t.source === "kite_import");
+  assert.equal(held.length, 1); assert.equal(held[0].status, "Open"); assert.equal(held[0].direction, "Long"); assert.equal(+held[0].qty, 1000); assert.equal(held[0].date, "2026-10-13");
+  // a deleted one stays out
+  assert.equal(rebuildKite([], [sell, ...carried], [carried[0].key, sell.key], {}).filter(t => t.source === "kite_import").length, 0);
 });

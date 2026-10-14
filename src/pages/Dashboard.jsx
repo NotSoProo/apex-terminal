@@ -189,7 +189,7 @@ function OpenPositions({ trades, settings, disp, onCloseManual, onEditManual, on
             <div key={t.id} className="list-row" style={{ flexWrap: "wrap" }}>
               <div style={{ minWidth: 0, flex: "1 1 180px" }}>
                 <div className="row" style={{ gap: 6, flexWrap: "wrap" }}><span className="row-title">{nameOf(t)}</span><Badge color={t.direction === "Long" ? C.green : C.red}>{t.direction}</Badge>{st && <Badge color={C.amber}>{st.label}</Badge>}</div>
-                <div className="row-meta tnum">{accountName(settings, platformOf(t))} · {qtyOpen} @ {px(t.entry, isUsd(t))} · since {fmtDay(t.date)}{+t.stopLoss > 0 ? ` · SL ${px(t.stopLoss, isUsd(t))}` : ""}</div>
+                <div className="row-meta tnum">{accountName(settings, platformOf(t))} · {qtyOpen} @ {px(t.entry, isUsd(t))} · {t.carriedIn ? `held before ${fmtDay(t.date)}` : `since ${fmtDay(t.date)}`}{+t.stopLoss > 0 ? ` · SL ${px(t.stopLoss, isUsd(t))}` : ""}</div>
               </div>
               <div className="row" style={{ gap: 10 }}>
                 <div style={{ textAlign: "right" }}>

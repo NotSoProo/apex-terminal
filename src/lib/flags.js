@@ -17,7 +17,8 @@ export const detectBehaviourFlags = (newTrades, existingTrades, settings = {}) =
   // whole history for every trade (with years of trades that scan was millions of steps on each re-flag).
   const byClose = new Map(), byEntry = new Map();
   const add = (map, k, t) => { const a = map.get(k); if (a) a.push(t); else map.set(k, [t]); };
-  for (const t of all) { add(byClose, closedDate(t), t); add(byEntry, t.date, t); }
+  // a position carried in from before your history has no real entry day: it isn't one of that day's trades
+  for (const t of all) { add(byClose, closedDate(t), t); if (!t.carriedIn) add(byEntry, t.date, t); }
 
   const getNet = t => netInr(t);
   const maxPerDay = +settings.maxTradesDay > 0 ? +settings.maxTradesDay : 3;
@@ -46,7 +47,7 @@ export const detectBehaviourFlags = (newTrades, existingTrades, settings = {}) =
 
     // 2. OVERTRADING — strictly above the user's max trades/day (default 3).
     const dayCount = (byEntry.get(tradeDate) || []).length;
-    if (dayCount > maxPerDay) flags.push(`Overtrading (${dayCount} trades)`);
+    if (dayCount > maxPerDay && !trade.carriedIn) flags.push(`Overtrading (${dayCount} trades)`);
 
     // 3. ADDING TO LOSER — same symbol re-entered after a loss on it was booked earlier the same day.
     const sym0 = trade.stockName || trade.market;

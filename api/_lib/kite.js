@@ -70,6 +70,23 @@ export const openPositions = (positions) => (positions?.net || []).filter(p => +
   };
 });
 
+// Positions carried into today from an earlier day (overnight_quantity ≠ 0), whether still open or closed today: what
+// was held at the open and at what price. The app needs them when the fill that opened the position never reached it
+// (Kite's /trades only has today's): without them, selling a long bought before your synced history reads as a new
+// short. The price of the carried part is its traded price (buy_value is at traded prices; Kite keeps the
+// mark-to-market value separately as buy_m2m_value): buy value less today's buys, over the quantity carried. If
+// Kite's numbers don't allow that, the position's average (while all of it is the carried part) or yesterday's close.
+export const carriedPositions = (positions) => (positions?.net || []).filter(p => p && p.tradingsymbol && +p.overnight_quantity !== 0).map(p => {
+  const f = unitFactor(p), on = +p.overnight_quantity, long = on > 0;
+  const q = long ? +p.buy_quantity - (+p.day_buy_quantity || 0) : +p.sell_quantity - (+p.day_sell_quantity || 0);
+  const v = long ? +p.buy_value - (+p.day_buy_value || 0) : +p.sell_value - (+p.day_sell_value || 0);
+  let price = q > 0 && v > 0 ? v / (q * f) : null, from = "traded";
+  if (!(price > 0)) { price = +p.quantity === on && +p.average_price > 0 ? +p.average_price : +p.close_price; from = +p.quantity === on && +p.average_price > 0 ? "average" : "close"; }
+  const exchange = String(p.exchange || "").toUpperCase();
+  return { sym: p.tradingsymbol, exchange, segment: segmentOf(exchange), product: p.product, side: long ? "buy" : "sell", qty: Math.abs(on) * f,
+    price: Math.round(price * 1e4) / 1e4, from };
+}).filter(c => c.qty > 0 && c.price > 0);
+
 // ── exact charges (Kite's "virtual contract note": POST /charges/orders) ──
 // One entry per order, built from today's fills of it: quantities as Kite reports them, at the order's average price.
 export const chargeOrders = (trades) => {

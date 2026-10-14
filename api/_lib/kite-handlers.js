@@ -1,6 +1,6 @@
 // The three Kite endpoints, with their storage, environment, clock and network passed in so they can be tested.
 // env: { APP_PASSCODE, KITE_API_KEY, KITE_API_SECRET, KITE_USER_ID? }
-import { KITE_API, SESSION_PATH, chargeOrders, chargesByOrder, checksum, loginStateValid, loginUrl, makeLoginState, openPositions, sessionValid, tradesToFills } from "./kite.js";
+import { KITE_API, SESSION_PATH, chargeOrders, chargesByOrder, checksum, loginStateValid, loginUrl, carriedPositions, makeLoginState, openPositions, sessionValid, tradesToFills } from "./kite.js";
 import { checkPasscode, json } from "./http.js";
 
 const KITE_TIMEOUT_MS = 10_000; // never let a slow Zerodha API hold a function open
@@ -95,7 +95,7 @@ export function makeSyncHandler() {
         session = fresh;
         [trades, positions] = await pull(session);
       }
-      return json({ fills: tradesToFills(trades, positions), positions: openPositions(positions), charges: await exactCharges(session, trades),
+      return json({ fills: tradesToFills(trades, positions), positions: openPositions(positions), carried: carriedPositions(positions), charges: await exactCharges(session, trades),
         userId: session.userId, syncedAt: new Date(t).toISOString() });
     } catch (err) {
       if (err.needLogin) { cached = null; return json({ needLogin: true }); }

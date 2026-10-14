@@ -10,6 +10,7 @@ cloud = _CloudView()
 kite = {"logged_in": False, "calls": 0}
 TODAY = dt.date.today().isoformat()
 CRUDE, GOLD, SILVER = future_contract("CRUDEOIL", 1), future_contract("GOLDM", 2), future_contract("SILVERM", 1)
+NATGAS = future_contract("NATURALGAS", 1)
 
 data_handler = cloud_box.handler()
 
@@ -26,7 +27,12 @@ def kite_handler(route, request):
     kite["calls"] += 1
     if request.headers.get("x-nsf-passcode") != PASS: return route.fulfill(status=401, json={"error": "Wrong passcode"})
     if not kite["logged_in"]: return route.fulfill(json={"needLogin": True})
-    return route.fulfill(json={"fills": FILLS, "positions": POSITIONS, "syncedAt": dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00", "Z")})
+    body = {"fills": FILLS, "positions": POSITIONS, "syncedAt": dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00", "Z")}
+    if kite.get("carry"):  # a long bought before the app's history, sold today; and what Kite says was carried in
+        body["fills"] = FILLS + [{"key": "kite:MCX:9010", "source": "kite", "sym": NATGAS, "side": "sell", "qty": 1250, "price": 250, "date": TODAY, "time": "18:05", "ts": f"{TODAY}T18:05:00", "orderId": "o10", "exchange": "MCX", "segment": "COM"}]
+        body["carried"] = [{"sym": NATGAS, "exchange": "MCX", "segment": "COM", "product": "NRML", "side": "buy", "qty": 1250, "price": 240, "from": "traded"},
+                           {"sym": SILVER, "exchange": "MCX", "segment": "COM", "product": "NRML", "side": "sell", "qty": 5, "price": 88000, "from": "traded"}]
+    return route.fulfill(json=body)
 def start_handler(route, request):
     kite["starts"] = kite.get("starts", 0) + 1
     if request.headers.get("x-nsf-passcode") != PASS: return route.fulfill(status=401, json={"error": "Wrong passcode"})
@@ -69,5 +75,17 @@ with sync_playwright() as p:
     # second sync dedupes
     pg.get_by_role("button", name="Sync Kite").click(); pg.wait_for_timeout(600)
     check(pg.get_by_text("nothing new").count() >= 1, "second sync finds nothing new")
+    # ── Positions carried in from before the app's history ──
+    kite["carry"] = True
+    pg.get_by_role("button", name="Sync Kite").click(); pg.wait_for_timeout(700)
+    trades = [t for t in pg.evaluate("window.__nsf.data().trades") if t.get("source") == "kite_import"]
+    ng = [t for t in trades if t["stockName"] == NATGAS]
+    check(len(ng) == 1 and ng[0]["direction"] == "Long" and ng[0]["status"] == "Closed" and round(ng[0]["pnl"]) == 12500 and ng[0].get("carriedIn"),
+          f"a long bought before the history and sold today: a closed long, not an open short ({ng and {k: ng[0][k] for k in ('direction', 'status', 'pnl')}})")
+    sv = [t for t in trades if t["stockName"] == SILVER]
+    check(len(sv) == 1 and sv[0]["direction"] == "Short" and sv[0]["status"] == "Open" and float(sv[0]["entry"]) == 88000, "the carried short still open becomes a trade at Kite's price")
+    main = pg.inner_text("main")
+    check("Closed in Kite" not in main and "not in your trade history yet" not in main and "held before" in main, "nothing to close by hand; the carried position is labelled")
+    check(pg.get_by_text(SILVER).count() >= 1 and pg.locator(".need-row").filter(has_text="import").count() == 0, "no import warning for a carried position Kite priced")
     b.close()
 finish(errs)
