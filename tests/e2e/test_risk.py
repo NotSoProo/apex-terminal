@@ -41,12 +41,14 @@ with sync_playwright() as p:
     s = nsf(pg, "settings")
     check(s["defaultRiskPct"] == 2.5, "2.5% saved")
     sd = side()
-    check("₹30.0K" in sd and "2.5% of your capital" in sd and "Adding to a winner: +₹30.0K (2.5%)" in sd, f"sidebar: ₹30K a trade, +₹30K on an add ({sd[:200]!r})")
+    check("₹30.0K" in sd and "of your capital" not in sd and "Adding to a winner: +₹30.0K (2.5%)" in sd, f"sidebar: ₹30K a trade, +₹30K on an add, no % line ({sd[:200]!r})")
 
     # ── Capital: hidden, a tap shows it, another hides it; Hide mode keeps it hidden ──
     check("₹12.00L" not in sd and "••••••" in sd, "capital hidden")
     pg.locator("nav.sidebar").get_by_role("button", name="Show capital").click(); pg.wait_for_timeout(150)
     check("₹12.00L" in side(), "a tap shows the capital")
+    size = pg.locator("nav.sidebar .cap-value").evaluate("e => parseFloat(getComputedStyle(e).fontSize)")
+    check(size >= 22, f"shown, the capital is the big number ({size}px)")
     pg.locator("nav.sidebar").get_by_role("button", name=re.compile("Tap to hide")).click(); pg.wait_for_timeout(150)
     check("₹12.00L" not in side(), "another tap hides it")
     pg.locator("nav.sidebar").get_by_role("button", name="Hide", exact=True).click(); pg.wait_for_timeout(200)

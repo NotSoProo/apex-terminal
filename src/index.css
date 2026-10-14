@@ -596,6 +596,12 @@ kbd { font-family: var(--font-mono); font-size: 11px; padding: 1px 6px; border-r
 .cap-toggle:disabled { cursor: default; }
 .cap-toggle.compact { width: auto; margin: 0; padding: 4px 8px; flex-wrap: nowrap; gap: 6px; }
 .cap-toggle.compact > svg { margin-left: 0; }
+/* shown: the capital itself is the big number */
+.cap-toggle.open:not(.compact) { display: grid; grid-template-columns: 1fr auto; row-gap: 2px; padding: 10px 12px; }
+.cap-toggle.open:not(.compact) > svg { margin-left: 0; justify-self: end; }
+.cap-toggle.open .cap-value { grid-column: 1 / -1; font-size: 24px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.15; }
+.cap-toggle.open .cap-all { grid-column: 1 / -1; font-size: 12px; }
+.cap-toggle.compact.open .cap-value { font-size: 16px; font-weight: 700; }
 .risk-strip { flex: 1 1 100%; display: flex; align-items: center; gap: 12px; font-size: 13px; padding-top: 8px; margin-top: 2px; border-top: 1px solid var(--border); white-space: nowrap; min-width: 0; overflow: hidden; }
 .risk-strip > span { min-width: 0; }
 .risk-strip > .cap-toggle { margin-left: auto; }
