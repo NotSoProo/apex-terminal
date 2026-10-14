@@ -6,18 +6,21 @@ import { fmt } from "../lib/money.js";
 import { Icon, Btn, Segmented, Alert, Input, Group, Modal } from "../ui/kit.jsx";
 import { C, syncColor } from "../ui/theme.js";
 import { RestoreBackup } from "./RestoreBackup.jsx";
+import { CapitalToggle } from "./RiskBar.jsx";
 
-export function SettingsModal({ cloudCtl, settings, capitalNow, weekCapital, onSave, hideMode, setHideMode, onClose, onExport, backup, notify, openAccounts }) {
+export function SettingsModal({ cloudCtl, settings, capitalNow, weekCapital, onSave, hideMode, setHideMode, onClose, onExport, backup, notify, openAccounts, capShown, setCapShown }) {
   const str = (v) => v == null || v === 0 ? "" : String(v);
   const [init] = useState(() => ({
     weeklyCeilingPct: str(settings.weeklyCeilingPct),
-    defaultRiskPct: String(settings.defaultRiskPct ?? 1), maxRiskPct: String(settings.maxRiskPct ?? 2.5),
+    defaultRiskPct: String(settings.defaultRiskPct ?? 1), maxRiskPct: String(settings.maxRiskPct ?? 2.5), addRiskPct: str(settings.addRiskPct),
     stopPresets: (settings.stopPresets || [0.25, 0.5, 1]).join(", "),
   }));
   const [s, setS] = useState(init);
   const up = (k) => (e) => setS({ ...s, [k]: e.target.value });
   const presets = s.stopPresets.split(",").map(x => parseFloat(x.trim())).filter(x => !isNaN(x) && x > 0).slice(0, 4);
   const riskBad = +s.defaultRiskPct > +s.maxRiskPct;
+  const per = +s.defaultRiskPct > 0 ? +s.defaultRiskPct : 1;
+  const add = s.addRiskPct === "" ? per : +s.addRiskPct || 0;
   // Only send the fields you changed, so a cloud update that landed while this was open isn't overwritten
   const save = () => {
     const ch = (k) => s[k] !== init[k];
@@ -25,6 +28,7 @@ export function SettingsModal({ cloudCtl, settings, capitalNow, weekCapital, onS
     if (ch("weeklyCeilingPct")) patch.weeklyCeilingPct = +s.weeklyCeilingPct || 0;
     if (ch("defaultRiskPct")) patch.defaultRiskPct = +s.defaultRiskPct || 1;
     if (ch("maxRiskPct")) patch.maxRiskPct = +s.maxRiskPct || 2.5;
+    if (ch("addRiskPct")) patch.addRiskPct = s.addRiskPct === "" ? "" : Math.max(0, +s.addRiskPct || 0);
     if (ch("stopPresets")) patch.stopPresets = presets.length ? presets : [0.25, 0.5, 1];
     onSave(patch);
     onClose();
@@ -37,9 +41,9 @@ export function SettingsModal({ cloudCtl, settings, capitalNow, weekCapital, onS
       <form onSubmit={(e) => { e.preventDefault(); if (!riskBad) save(); }} className="stack" style={{ gap: 16 }}>
         <h3 className="sub-head" style={{ marginTop: 0 }}>Capital</h3>
         <div className="inset between" style={{ flexWrap: "wrap", gap: 10 }}>
-          <div>
+          <div style={{ minWidth: 0 }}>
             <div className="nsf-stat-label">Capital now · your money</div>
-            <div className="tnum" style={{ fontSize: 18, fontWeight: 650, marginTop: 2 }}>{fmt(capitalNow)}</div>
+            <CapitalToggle capital={capitalNow} shown={capShown} setShown={setCapShown} hidden={hideMode === "hidden"} compact />
           </div>
           <Btn variant="ghost" icon="layers" onClick={() => { if (riskBad) onClose(); else save(); openAccounts(); }}>Accounts &amp; capital</Btn>
         </div>
@@ -49,8 +53,12 @@ export function SettingsModal({ cloudCtl, settings, capitalNow, weekCapital, onS
 
         <h3 className="sub-head">Risk per trade</h3>
         <div className="g2-fixed" style={{ gap: 14 }}>
-          <Input label="Default risk (%)" type="number" value={s.defaultRiskPct} onChange={up("defaultRiskPct")} placeholder="1" aria-invalid={riskBad} />
-          <Input label="Max risk (%)" type="number" value={s.maxRiskPct} onChange={up("maxRiskPct")} placeholder="2.5" aria-invalid={riskBad} />
+          <Input label="Risk per trade (%)" type="number" value={s.defaultRiskPct} onChange={up("defaultRiskPct")} placeholder="1" aria-invalid={riskBad}
+            hint={hideMode === "hidden" ? "Of your capital now" : `= ${fmt(capitalNow * per / 100)} of your capital now`} />
+          <Input label={<>Adding to a winner (%) <span className="opt">· optional</span></>} type="number" value={s.addRiskPct} onChange={up("addRiskPct")} placeholder={String(per)}
+            hint={add > 0 ? `Each add risks ${+add.toFixed(2)}% more${hideMode === "hidden" ? "" : ` (${fmt(capitalNow * add / 100)})`}` : "0 = you don't add"} />
+          <Input label="Max risk (%)" type="number" value={s.maxRiskPct} onChange={up("maxRiskPct")} placeholder="2.5" aria-invalid={riskBad}
+            hint="A single entry over this is flagged red. Each add allows its own share on top." />
         </div>
         {riskBad && <Alert color={C.red} role="alert">Default risk can't be higher than max risk.</Alert>}
         <Input label="Quick-stop presets (% from entry)" value={s.stopPresets} onChange={up("stopPresets")} placeholder="0.25, 0.5, 1" hint={`One-tap stop buttons when reviewing a trade. Up to 4 · now: ${presets.length ? presets.map(p => p + "%").join(" · ") : "default"}`} />

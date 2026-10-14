@@ -1,0 +1,91 @@
+"""Personal risk per trade: always in sight (sidebar on desktop, a strip under the header on phone), capital hidden
+until tapped, 2.5% per trade plus 2.5% per add, trades with adds allowed their share, and prop accounts untouched."""
+import datetime as dt, json, re
+from playwright.sync_api import sync_playwright
+from _nsf import BASE, check, finish, launch, nsf, ready, reset
+
+T = dt.date.today()
+d = (T - dt.timedelta(days=1)).isoformat()
+def tr(i, **k):
+    base = dict(id=f"t{i}", date=d, exitDate=d, status="Closed", platform="Kite", market="Stock Futures", stockName=f"SYM{i}", direction="Long",
+                entry="1000", exitPrice="1001", qty="1000", multiplier=1, pnl=0, segment="FO", source="manual", setupTag="", checklist={}, grade="")
+    base.update(k); return base
+SEED = [
+    tr(1, stockName="SINGLE", stopLoss="964"),                                     # 36,000 = 3% of 12L, one entry → over 2.5%
+    tr(2, stockName="ADDED", stopLoss="946", entryLegs=[{"qty": 500, "price": 990, "date": d, "time": "10:00"}, {"qty": 500, "price": 1010, "date": d, "time": "11:00"}]),
+    # 54,000 = 4.5% with one add → within 2.5% + 2.5%
+]
+SETTINGS = {"totalCapital": 1200000, "inrCapital": 1200000, "accounts": {"FundingPips": {"size": 100000}}}
+
+side = lambda: pg.inner_text("nav.sidebar")
+
+with sync_playwright() as p:
+    b = launch(p)
+    pg = b.new_page(viewport={"width": 1440, "height": 1000}); errs = []
+    pg.on("pageerror", lambda e: errs.append(str(e)))
+    # no trades yet, so the capital is exactly the ₹12L starting capital
+    pg.goto(BASE); reset(pg)
+    pg.evaluate(f"localStorage.setItem('nsf_settings', {json.dumps(json.dumps(SETTINGS))})")
+    pg.reload(); ready(pg); pg.wait_for_timeout(500)
+
+    # ── Set 2.5% per trade in Settings ──
+    check("₹12.0K" in side() and "1%" in side(), "risk per trade in sight: 1% of ₹12L by default")
+    pg.locator("nav").get_by_role("button", name="Settings").click(); pg.wait_for_timeout(200)
+    dlg = pg.get_by_role("dialog", name="Settings")
+    check("₹12.00L" not in dlg.inner_text(), "capital hidden in Settings too")
+    dlg.get_by_label("Risk per trade (%)").fill("2.5"); pg.wait_for_timeout(100)
+    check("= ₹30.0K of your capital now" in dlg.inner_text(), "the setting shows what 2.5% is in rupees")
+    check("Each add risks 2.5% more (₹30.0K)" in dlg.inner_text(), "adds default to the same 2.5%")
+    dlg.get_by_label("Max risk (%)").fill("2.5")
+    dlg.get_by_role("button", name="Save settings").click(); pg.wait_for_timeout(300)
+    s = nsf(pg, "settings")
+    check(s["defaultRiskPct"] == 2.5, "2.5% saved")
+    sd = side()
+    check("₹30.0K" in sd and "2.5% of your capital" in sd and "Adding to a winner: +₹30.0K (2.5%)" in sd, f"sidebar: ₹30K a trade, +₹30K on an add ({sd[:200]!r})")
+
+    # ── Capital: hidden, a tap shows it, another hides it; Hide mode keeps it hidden ──
+    check("₹12.00L" not in sd and "••••••" in sd, "capital hidden")
+    pg.locator("nav.sidebar").get_by_role("button", name="Show capital").click(); pg.wait_for_timeout(150)
+    check("₹12.00L" in side(), "a tap shows the capital")
+    pg.locator("nav.sidebar").get_by_role("button", name=re.compile("Tap to hide")).click(); pg.wait_for_timeout(150)
+    check("₹12.00L" not in side(), "another tap hides it")
+    pg.locator("nav.sidebar").get_by_role("button", name="Hide", exact=True).click(); pg.wait_for_timeout(200)
+    check("₹30.0K" not in side() and "2.5%" in side(), "Hide mode hides the rupees, keeps the %")
+    check(pg.locator("nav.sidebar").get_by_role("button", name="Capital hidden (Hide mode)").is_disabled(), "and the capital can't be shown")
+    pg.locator("nav.sidebar").get_by_role("button", name="₹", exact=True).click(); pg.wait_for_timeout(200)
+
+    # ── Journal: a trade with an add is allowed 2.5% + 2.5% (risk is of the capital the day before: ₹12L) ──
+    pg.evaluate(f"window.__nsf.flush()"); pg.wait_for_timeout(200)
+    pg.evaluate(f"(async () => {{ indexedDB.deleteDatabase('nsf'); localStorage.setItem('nsf_trades', {json.dumps(json.dumps(SEED))}); }})()"); pg.wait_for_timeout(300)
+    pg.reload(); ready(pg); pg.wait_for_timeout(500)
+    pg.locator("nav").get_by_role("button", name=re.compile("^Trades")).first.click(); pg.wait_for_timeout(400)
+    single = pg.locator("[data-trade-row]").filter(has_text="SINGLE").inner_text()
+    added = pg.locator("[data-trade-row]").filter(has_text="ADDED").inner_text()
+    check("3.0% risk" in single, "one entry at 3%: over the 2.5% risk per trade")
+    check("% risk" not in added, "4.5% with one add: within 2.5% + 2.5%")
+
+    # ── Prop untouched: its accounts keep their own 1% ──
+    pg.locator('[aria-label="World"]').get_by_role("button", name="Prop", exact=True).click(); pg.wait_for_timeout(300)
+    check("Risk per trade" not in side(), "no personal risk card in the Prop world")
+    pg.locator("nav").get_by_role("button", name="Calculator").first.click(); pg.wait_for_timeout(300)
+    check(pg.get_by_text("Risk per trade · $1.0K").count() == 1, "prop calculator still 1% of the account, not your 2.5%")
+
+    # ── Phone: a strip under the header ──
+    m = b.new_page(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+    m.on("pageerror", lambda e: errs.append(str(e)))
+    m.goto(BASE); reset(m)
+    m.evaluate(f"localStorage.setItem('nsf_settings', {json.dumps(json.dumps({**SETTINGS, 'defaultRiskPct': 2.5}))})")
+    m.reload(); ready(m); m.wait_for_timeout(400)
+    m.locator("header").get_by_role("button", name="Personal", exact=True).click(); m.wait_for_timeout(300)
+    strip = m.locator('[data-risk="strip"]')
+    check(strip.count() == 1 and "₹30.0K" in strip.inner_text() and "2.5%" in strip.inner_text() and "+₹30.0K" in strip.inner_text(), f"phone strip: risk and add ({strip.inner_text()!r})")
+    check("₹12.00L" not in strip.inner_text(), "phone: capital hidden")
+    strip.get_by_role("button", name="Show capital").click(); m.wait_for_timeout(150)
+    check("₹12.00L" in strip.inner_text(), "phone: a tap shows it")
+    check(m.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1"), "phone: no sideways scroll with the capital shown")
+    box = strip.get_by_role("button", name=re.compile("Tap to hide")).bounding_box()
+    check(box and box["x"] + box["width"] <= 390, f"phone: the capital button fits on screen ({box})")
+    m.locator("header").get_by_role("button", name="Prop", exact=True).click(); m.wait_for_timeout(300)
+    check(m.locator('[data-risk="strip"]').count() == 0, "phone: no strip in the Prop world")
+    b.close()
+finish(errs)

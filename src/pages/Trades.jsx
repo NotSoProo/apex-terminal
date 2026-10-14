@@ -1,7 +1,7 @@
 import { memo, useCallback, useMemo, useState, useId } from "react";
 import { TradePlan } from "../components/Plans.jsx";
 import { accountName, accountsOf } from "../lib/accounts.js";
-import { tradeCapital } from "../lib/capital.js";
+import { riskLimits, tradeCapital } from "../lib/capital.js";
 import { isPlan, openPlans as openPlansOf, planFits } from "../lib/plans.js";
 import { MOODS, REVIEW_FIELDS, JOURNAL_QUESTIONS, MISTAKE_TAGS, SETUP_TAGS } from "../lib/constants.js";
 import { cmp, today, fmtDay, daysBetween } from "../lib/dates.js";
@@ -44,13 +44,13 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
 
   const closedTrades = trades.filter(t => isClosed(t) && view.has(t));
   const openCount = trades.filter(t => isOpen(t) && view.has(t)).length;
-  const defRisk = settings.defaultRiskPct ?? 1;
+  const limitsOf = useMemo(() => riskLimits(settings), [settings]);
   // Risk % against the capital behind each trade at the time (capital.js), worked out once per change
   const riskPct = useMemo(() => {
     const capOf = tradeCapital(settings, capital);
     return new Map(trades.filter(isClosed).map(t => [t.id, riskPctOf(t, capOf)]));
   }, [trades, settings, capital]);
-  const overDefault = (t) => { const r = riskPct.get(t.id); return r != null && r > defRisk + 0.05; };
+  const overDefault = (t) => { const r = riskPct.get(t.id); return r != null && r > limitsOf(t).def + 0.05; };
   const plansById = useMemo(() => new Map(trades.filter(isPlan).map(p => [p.id, p])), [trades]);
   // Each row in its own currency: ₹ rows as the view shows them, prop rows as % of their own account's size
   const usdDisps = useMemo(() => new Map(accountsOf(settings).filter(a => a.cur === "$").map(a => [a.id, { ...udisp, cap: a.size || 0 }])), [udisp, settings]);
@@ -149,7 +149,7 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
               {g.items.map(t => (
                 <TradeRow key={t.id} t={t} open={expanded === t.id} onToggle={toggle} riskPct={riskPct.get(t.id) ?? null}
                   plan={t.planId ? plansById.get(t.planId) || null : null} candidates={expanded === t.id && !t.planId ? waiting.filter(p => planFits(p, t)) : NONE}
-                  update={update} updateAndReflag={updateAndReflag} settings={settings} disp={dispOf(t)} onDelete={remove} onEdit={onEdit} plans={plans} />
+                  update={update} updateAndReflag={updateAndReflag} settings={settings} limits={limitsOf(t)} disp={dispOf(t)} onDelete={remove} onEdit={onEdit} plans={plans} />
               ))}
             </div>
           ))}
@@ -160,14 +160,15 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
   );
 }
 
-const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, plan, candidates, update, updateAndReflag, settings, disp, onDelete, onEdit, plans }) {
+const NO_LIMITS = { def: 1, max: 2.5 };
+const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, plan, candidates, update, updateAndReflag, settings, limits = NO_LIMITS, disp, onDelete, onEdit, plans }) {
   const bodyId = useId();
   const net = netOf(t);
   const cur = curOf(t);
   const money = (n, o) => amt(n, disp, { cur, ...o });
   const flags = activeFlagsOf(t);
   const r = rMultipleOf(t);
-  const defRisk = settings.defaultRiskPct ?? 1, maxRisk = settings.maxRiskPct ?? 2.5;
+  const defRisk = +limits.def.toFixed(2), maxRisk = +limits.max.toFixed(2);
   const overMax = riskPct != null && riskPct > maxRisk;
   const overDef = riskPct != null && riskPct > defRisk + 0.05;
   const scaled = (t.entryLegs || []).length > 1 || (t.exitLegs || []).length > 1;
@@ -265,7 +266,7 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, plan, cand
                 )}
                 {overDef && (
                   <Alert color={overMax ? C.red : C.amber}>
-                    <b>{overMax ? `Risked ${riskPct.toFixed(1)}% — over your ${maxRisk}% max.` : `Risked ${riskPct.toFixed(1)}% — over your ${defRisk}% default.`}</b>{" "}
+                    <b>{overMax ? `Risked ${riskPct.toFixed(1)}% — over your ${maxRisk}% max${limits.adds ? ` with ${limits.adds} add${limits.adds > 1 ? "s" : ""}` : ""}.` : `Risked ${riskPct.toFixed(1)}% — over your ${defRisk}% ${limits.adds ? `(risk per trade + ${limits.adds} add${limits.adds > 1 ? "s" : ""})` : "risk per trade"}.`}</b>{" "}
                     {t.grade === "A" ? "Graded A, so it counts as a premium setup." : "Was this an A+ setup worth the extra size? If yes, grade it A. If not, it's a discipline leak."}
                   </Alert>
                 )}

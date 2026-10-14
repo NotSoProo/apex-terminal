@@ -560,9 +560,9 @@ kbd { font-family: var(--font-mono); font-size: 11px; padding: 1px 6px; border-r
 .opt-details summary:focus-visible { outline: none; box-shadow: var(--focus); border-radius: 4px; }
 
 /* ═══════════ Two worlds: Personal and Prop ═══════════
-   Prop gets its own accent (violet, 8:1 on the surfaces), so it's always obvious whose money a screen is about. */
-.shell.prop { --accent: #b49cff; --accent-ink: #160d2b; }
-.shell.prop .tab-add { box-shadow: 0 6px 18px rgba(180, 156, 255, .25); }
+   Gold is your money, silver the firms' (12:1 on the surfaces), so it's always obvious whose money a screen is about. */
+.shell.prop { --accent: #c9cdd6; --accent-ink: #15161a; }
+.shell.prop .tab-add { box-shadow: 0 6px 18px rgba(201, 205, 214, .18); }
 .world-switch { margin: 0 0 14px; }
 .world-switch > button { flex: 1 1 0; }
 .topbar .world-switch { margin: 0; min-width: 0; }
@@ -588,3 +588,16 @@ kbd { font-family: var(--font-mono); font-size: 11px; padding: 1px 6px; border-r
 .import-table td, .import-table th { padding: 7px 6px; border-top: 1px solid var(--border); text-align: left; }
 .import-table th { font-weight: 600; color: var(--text-3); font-size: 12px; border-top: 0; }
 .import-table td.num, .import-table th.num { text-align: right; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+
+/* Personal: risk per trade always in sight, capital behind a tap */
+.cap-toggle { display: flex; align-items: center; gap: 8px; width: 100%; margin-top: 10px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; font-size: 13px; text-align: left; flex-wrap: wrap; }
+.cap-toggle > svg { margin-left: auto; color: var(--text-3); }
+.cap-toggle:hover:not(:disabled) { border-color: var(--border-strong); }
+.cap-toggle:disabled { cursor: default; }
+.cap-toggle.compact { width: auto; margin: 0; padding: 4px 8px; flex-wrap: nowrap; gap: 6px; }
+.cap-toggle.compact > svg { margin-left: 0; }
+.risk-strip { flex: 1 1 100%; display: flex; align-items: center; gap: 12px; font-size: 13px; padding-top: 8px; margin-top: 2px; border-top: 1px solid var(--border); white-space: nowrap; min-width: 0; overflow: hidden; }
+.risk-strip > span { min-width: 0; }
+.risk-strip > .cap-toggle { margin-left: auto; }
+@media (max-width: 899px) { .topbar.has-strip { flex-wrap: wrap; row-gap: 8px; } }
+@media (max-width: 359px) { .risk-strip .hide-xs { display: none; } }

@@ -76,6 +76,12 @@ levels (`under`) and links to the Kite fill by symbol (`CRUDEOIL 8500 CE` ↔ `C
 the firm's money: their P&L stays in $ (never converted), risk % is of the account size, and only payouts less fees (₹,
 from the ledger) count as yours — the *Your money* card adds them to your trading.
 
+**Risk per trade (Personal).** Always in sight — the sidebar on a computer, a strip under the header on a phone: your
+risk % (Settings) of the capital you have now, halved or quartered in drawdown mode, and what an add risks on top
+(`addRiskPct`, the same % unless set). The capital itself stays hidden until tapped, and in Hide mode it can't be shown.
+A trade's allowed risk grows by the add % for each add (2.5% + 2.5% with one add); prop accounts keep their own risk.
+Prop screens use silver where Personal uses gold.
+
 **Prop accounts.** One account per MT5 login; each phase of a challenge gets its own, linked by `run`, so the
 Challenges card can show what each challenge cost and paid. The rules come from the program (FundingPips 2-Step,
 1-Step, 2-Step Pro, Zero; FundedNext Stellar 2-Step, 1-Step, Lite, Instant; or custom) and can be overridden per

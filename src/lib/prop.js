@@ -131,7 +131,8 @@ export const rulesOf = (acct) => {
 };
 /** Your own daily stop, as % of the account size: half the firm's limit unless you set one */
 export const myStopPct = (acct) => num(acct?.myDaily) ?? (rulesOf(acct).daily ? rulesOf(acct).daily / 2 : null);
-export const riskPctOf = (acct, settings) => num(acct?.risk) ?? (+settings?.propRiskPct > 0 ? +settings.propRiskPct : +settings?.defaultRiskPct > 0 ? +settings.defaultRiskPct : 1);
+// Prop risk is the account's own (1% unless set): your personal risk per trade never leaks into the prop accounts
+export const riskPctOf = (acct, settings) => num(acct?.risk) ?? (+settings?.propRiskPct > 0 ? +settings.propRiskPct : 1);
 
 // ── Where an account stands ──
 const sameWeek = (a, b) => { // two "YYYY-MM-DD" days in the same Monday-to-Sunday week
