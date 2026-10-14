@@ -216,3 +216,50 @@ test("pasted from the dashboard: same trades as the report, upgraded in place wh
   assert.equal(dm.positions[0].openT, "2026-10-13 16:09:00"); assert.equal(dm.positions[0].sl, 2490); assert.equal(dm.positions[0].profit, 1000);
   assert.equal(parsePaste("nothing to see here", { utcOf: IST }).positions.length, 0);
 });
+
+test("FundedNext's dashboard: the table by day, trade details with times and IDs, then the report", async () => {
+  const { parsePaste, buildPasted } = await import("../../src/lib/paste.js");
+  const IST = (y, mo, d, h, mi) => Date.UTC(y, mo - 1, d, h, mi) - 5.5 * 3600e3;
+  const tbl = parsePaste(readFileSync(new URL("fn_paste.txt", FX), "utf8"), { utcOf: IST });
+  assert.equal(tbl.format, "fn-table"); assert.equal(tbl.firm, "FundedNext"); assert.equal(tbl.rows, 9);
+  const day = buildPasted(tbl, { account: "fn" });
+  assert.equal(day.length, 9, "no times: every row its own trade");
+  near(day.reduce((s, t) => s + netOf(t), 0), 6722.51, 0.01, "the same net result");
+  assert.ok(day.every(t => t.entryTime === "" && t.exitTime === "" && t.srvClose === "" && t.quick === 0), "day only: no times, no quick trades");
+  const cad = day.find(t => t.stockName === "USDCAD");
+  assert.equal(cad.swap, -12.5, "swap: whatever net has beyond gross and commission");
+  assert.equal(day.find(t => t.stockName === "XAUUSD" && t.direction === "Short").exitPrice, 2535, "partial close: the real average exit");
+  const late = day.find(t => t.stockName === "XAUUSD" && t.direction === "Long" && t.pnl < 0);
+  assert.equal(firmCloseDay(late), "2026-09-10", "the table's day is the firm's day");
+  // trade details: to the second on the firm's clock, with the trade ID
+  const det = parsePaste(readFileSync(new URL("fn_details.txt", FX), "utf8"), { utcOf: IST });
+  assert.equal(det.format, "fn-details"); assert.equal(det.positions.length, 2);
+  const withTimes = buildPasted(det, { account: "fn" });
+  const g = withTimes.find(t => t.stockName === "XAUUSD");
+  assert.equal(g.srvOpen, "2026-09-02 10:00:00"); assert.equal(g.entryTime, "12:30"); assert.deepEqual(g.tickets, ["1001"]);
+  const local = buildPasted(parsePaste(readFileSync(new URL("fn_details.txt", FX), "utf8"), { utcOf: IST, clock: "local" }), { account: "fn" });
+  assert.equal(local.find(t => t.stockName === "XAUUSD").entryTime, "10:00", "or read as this device's time");
+  // table, then details: the details fill in the same trades
+  const first = mergeMt5([], day, { account: "fn" });
+  const graded = first.trades.map(t => t.stockName === "NZDUSD" && t.entry === 0.6 ? { ...t, grade: "A" } : t);
+  const second = mergeMt5(graded, withTimes, { account: "fn" });
+  assert.equal(second.updated, 2); assert.equal(second.added, 0); assert.equal(second.trades.length, 9);
+  const nz = second.trades.find(t => t.stockName === "NZDUSD" && t.entry === 0.6);
+  assert.equal(nz.grade, "A"); assert.equal(nz.entryTime, "11:30"); assert.deepEqual(nz.tickets, ["1004"]);
+  // then the report: 9 pasted become its 7 (adds folded by trade ID and by entry price), review work kept
+  const reported = buildTrades(await load("mt5_report.xlsx"), { account: "fn" });
+  const third = mergeMt5(second.trades, reported, { account: "fn" });
+  assert.equal(third.added, 0); assert.equal(third.matched, 7); assert.equal(third.trades.length, 7);
+  assert.ok(third.trades.every(t => t.source === "mt5_import"));
+  const nz2 = third.trades.find(t => t.stockName === "NZDUSD");
+  assert.equal(nz2.grade, "A"); assert.equal(nz2.qty, 10);
+  near(third.trades.reduce((s, t) => s + netOf(t), 0), 6722.51, 0.01, "nothing doubled");
+  // pasting either again after the report: all known
+  assert.equal(mergeMt5(third.trades, day, { account: "fn" }).known, 9);
+  assert.equal(mergeMt5(third.trades, withTimes, { account: "fn" }).known, 2);
+  // the trade IDs find the report's trade even when the clock was read wrong
+  const wrong = mergeMt5([], local, { account: "fn" });
+  const fixed = mergeMt5(wrong.trades, reported, { account: "fn" });
+  assert.equal(fixed.matched, 2); assert.equal(fixed.trades.length, 7);
+  assert.equal(fixed.trades.find(t => t.stockName === "XAUUSD" && t.pnl === 2000).entryTime, "12:30");
+});

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { usePersisted } from "../ui/hooks.js";
 import { accountsOf, BUILT_IN } from "../lib/accounts.js";
 import { fmtDay } from "../lib/dates.js";
 import { amt, fmt, px } from "../lib/money.js";
@@ -23,7 +24,7 @@ function TradeTable({ built, m }) {
                 <td className="tnum" style={{ whiteSpace: "nowrap" }}>{fmtDay(t.exitDate)} {t.exitTime}</td>
                 <td><span style={{ fontWeight: 600 }}>{t.stockName}</span> <Badge color={t.direction === "Long" ? C.green : C.red}>{t.direction}</Badge> <span className="faint tnum">{px(t.entry, true)} → {px(t.exitPrice, true)}{t.positions.length > 1 ? ` · ${t.positions.length} positions` : ""}</span></td>
                 <td className="num">{t.qty}</td>
-                <td className="num" style={{ color: tone(net), fontWeight: 650 }}>{m(net, { signed: true })}</td>
+                <td className="num" style={{ color: tone(net), fontWeight: 650, whiteSpace: "nowrap" }}>{m(net, { signed: true })}</td>
               </tr>
             );
           })}
@@ -166,8 +167,17 @@ function PasteImport({ settings, trades, ignored, onImport, currentAccount, noti
   const [status, setStatus] = useState(null);
   const live = accountsOf(settings).filter(a => a.kind === "prop" && !a.archived);
   const [account, setAccount] = useState(() => (live.find(a => a.id === currentAccount) || live.find(a => a.login) || live[0])?.id || "");
+  const [clock, setClock] = usePersisted("nsf_paste_clock", "server"); // FundedNext's trade details: the firm's clock or this device's
   const acct = live.find(a => a.id === account) || null;
-  const parsed = text.trim() ? parsePaste(text, { tz: acct?.tz || "ny" }) : null;
+  const parsed = text.trim() ? parsePaste(text, { tz: acct?.tz || "ny", clock }) : null;
+  const fnTable = parsed?.format === "fn-table", fnDetails = parsed?.format === "fn-details";
+  // Pasted from another firm's dashboard than the account picked: go to that firm's account when there's just one
+  const paste = (v) => {
+    setText(v); setStatus(null);
+    const firm = v.trim() && !text.trim() ? parsePaste(v, { tz: acct?.tz || "ny", clock }).firm : null;
+    const theirs = firm && acct?.firm !== firm ? live.filter(a => a.firm === firm) : [];
+    if (theirs.length === 1) setAccount(theirs[0].id);
+  };
   const built = parsed && acct ? buildPasted(parsed, { account: acct.id, tz: acct.tz || "ny" }) : [];
   const res = built.length ? mergeMt5(trades, built, { account: acct.id, ignored }) : null;
   const net = built.reduce((s, t) => s + t.pnl + t.commission + t.swap, 0);
@@ -179,23 +189,27 @@ function PasteImport({ settings, trades, ignored, onImport, currentAccount, noti
     setText("");
   };
   return (
-    <Card title="Paste from your firm's dashboard" sub="From your phone: copy the trade history table on the firm's website and paste it here. Exact numbers, no file needed.">
+    <Card title="Paste from your firm's dashboard" sub="From your phone: copy the trade history on the firm's website (FundingPips or FundedNext), or one trade's details, and paste it here. Exact numbers, no file needed.">
       <div className="stack" style={{ gap: 12 }}>
         {live.length > 1 && <Select label="Account" value={account} onChange={e => setAccount(e.target.value)} options={live.map(a => ({ value: a.id, label: `${a.name}${a.login ? ` · #${a.login}` : ""}` }))} />}
         {!live.length && <Alert color={C.amber}>Add a prop account first (Accounts &amp; capital), or import its MT5 report once.</Alert>}
-        <Textarea label="Trade history" rows={5} value={text} onChange={e => { setText(e.target.value); setStatus(null); }} placeholder={"Symbol  Type  Open Date  Open  Closed Date  Closed  TP  SL  Lots  Commission  Profit\nEURUSD  Sell  9/2/2026, 14:05  1.10250  …"}
+        <Textarea label="Trade history" rows={5} value={text} onChange={e => paste(e.target.value)} placeholder={"Symbol  Type  Open Date  Open  Closed Date  Closed  TP  SL  Lots  Commission  Profit\nEURUSD  Sell  9/2/2026, 14:05  1.10250  …"}
           hint="Select the rows (the header too, if you can), copy, paste. Pasting the same trades again never doubles them." />
-        {parsed && !built.length && <Alert color={C.red} role="alert">No trades found in what you pasted. Copy the rows of the trade history table, each with its symbol, buy/sell, open and close times and prices, lots and profit.</Alert>}
+        {parsed && !built.length && <Alert color={C.red} role="alert">No trades found in what you pasted. Copy the rows of the trade history table (each with its symbol, buy/sell, prices, lots and profit), or everything on a trade's details.</Alert>}
+        {parsed && built.length > 0 && <p className="nsf-hint" style={{ margin: 0 }}>Read as {fnDetails ? `FundedNext's trade details (${built.length} trade${built.length !== 1 ? "s" : ""})` : fnTable ? "FundedNext's trade history" : "a trade history table"}{acct ? `, into ${acct.name}` : ""}.</p>}
+        {fnDetails && built.length > 0 && <div className="nsf-field"><div className="nsf-label">The times on the page are</div><Segmented label="The times on the page are" options={[["server", "The firm's clock"], ["local", "India time"]]} value={clock} onChange={setClock} /></div>}
         {res && <>
           <div className="g4" style={{ gap: 8 }}>
-            <div className="inset"><div className="nsf-stat-label">Trades</div><div className="tnum" style={{ fontSize: 18, fontWeight: 650 }}>{built.length}</div><div className="nsf-stat-sub">from {parsed.rows} rows</div></div>
+            <div className="inset"><div className="nsf-stat-label">Trades</div><div className="tnum" style={{ fontSize: 18, fontWeight: 650 }}>{built.length}</div><div className="nsf-stat-sub">from {parsed.rows} row{parsed.rows !== 1 ? "s" : ""}</div></div>
             <div className="inset"><div className="nsf-stat-label">New</div><div className="tnum" style={{ fontSize: 18, fontWeight: 650, color: "var(--accent)" }}>{res.added}</div><div className="nsf-stat-sub">{res.matched ? `${res.matched} match yours` : "\u00a0"}</div></div>
-            <div className="inset"><div className="nsf-stat-label">Already in</div><div className="tnum" style={{ fontSize: 18, fontWeight: 650 }}>{res.unchanged + res.known + res.updated}</div><div className="nsf-stat-sub">{res.known ? `${res.known} from the report` : "\u00a0"}</div></div>
+            <div className="inset"><div className="nsf-stat-label">Already in</div><div className="tnum" style={{ fontSize: 18, fontWeight: 650 }}>{res.unchanged + res.known + res.updated}</div><div className="nsf-stat-sub">{res.known ? `${res.known} from the report` : res.updated ? `${res.updated} updated` : "\u00a0"}</div></div>
             <div className="inset"><div className="nsf-stat-label">Net result</div><div className="tnum" style={{ fontSize: 18, fontWeight: 650, color: tone(net) }}>{m(net, { signed: true })}</div><div className="nsf-stat-sub">after commission</div></div>
           </div>
           {res.skipped > 0 && <p className="nsf-hint">{res.skipped} trade{res.skipped !== 1 ? "s" : ""} you deleted stay deleted.</p>}
           <TradeTable built={built} m={m} />
-          <p className="nsf-hint">The table shows each stop where it ended, not where you placed it, so R can read high on trailed trades. The next MT5 report swaps in your original stops and exact fills, in place. Times are this device's.</p>
+          <p className="nsf-hint">{fnTable ? "FundedNext's table has no times or stops, so these go on their day only. For a trade's times, paste its details (the eye icon): they fill in the same trade. The next MT5 report brings everything, in place."
+            : fnDetails ? "The times below are India time. If they aren't when you traded, switch the clock above. No stops on this page: the next MT5 report brings them, and finds the trade by its ID."
+            : "The table shows each stop where it ended, not where you placed it, so R can read high on trailed trades. The next MT5 report swaps in your original stops and exact fills, in place. Times are this device's."}</p>
           <Btn variant="primary" icon="check" onClick={doImport} disabled={!acct || (!res.added && !res.updated && !res.matched)} style={{ alignSelf: "flex-start" }}>
             {res.added + res.updated + res.matched ? `Save ${res.added + res.updated + res.matched} trade${res.added + res.updated + res.matched !== 1 ? "s" : ""} to ${acct?.name}` : "Nothing new"}
           </Btn>

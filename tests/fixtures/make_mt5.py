@@ -1,7 +1,9 @@
 """Writes tests/fixtures/mt5_report.xlsx and mt5_report.html: a made-up MT5 "Trade History Report" laid out the way
-MT5 desktop saves it (Report → Open XML / HTML), and mt5_paste.txt: the same positions as a prop firm's dashboard
-shows them (copied as text: India time, profit after commission, stops where they ended, a partial close showing only
-its last price). Invented account and numbers; nobody's real history.
+MT5 desktop saves it (Report → Open XML / HTML), and the same positions as prop firms' dashboards show them, copied as
+text: mt5_paste.txt (FundingPips' table: India time, profit after commission, stops where they ended, a partial close
+showing only its last price), fn_paste.txt (FundedNext's table: by day, no times or stops) and fn_details.txt
+(FundedNext's trade details for two positions: the firm's clock, trade ID). Invented account and numbers; nobody's
+real history.
 
     python3 tests/fixtures/make_mt5.py
 
@@ -129,8 +131,37 @@ def write_paste(path):
                                                "-" if tp is None else f"{tp}", "-" if sl is None else f"{sl}", vol, money(comm), money(profit + comm + swap)])]
     with open(path, "w") as f: f.write("\n".join(lines) + "\n")
 
+def write_fn_paste(path):
+    """FundedNext's trade history table: days newest first (the server's close date), then per position gross P&L,
+    % of the 100K, symbol, side, lots, open, close (the last part's for a partial close), commission, net P&L"""
+    money = lambda v: ("-" if v < 0 else "") + f"${abs(v):,.2f}"
+    lines = ["Overview", "Gross PnL", "Symbol", "Lots", "Open Price", "Close Price", "Commission", "Net PnL"]
+    days = {}
+    for p in POSITIONS: days.setdefault(p[8][:10].replace(".", "-"), []).append(p)
+    for day in sorted(days, reverse=True):
+        lines += [day, f"\u2022 Total Trades : {len(days[day])}"]
+        for t, pid, sym, side, vol, price, sl, tp, ct, cp, comm, swap, profit in sorted(days[day], key=lambda p: p[8], reverse=True):
+            lines += [money(profit), f"{profit / 1000:+.2f}%", sym, side.capitalize(), vol, f"{price:,.5f}", f"{({1007: 2530.00}).get(pid, cp):,.5f}", money(comm), money(profit + comm + swap)]
+    with open(path, "w") as f: f.write("\n".join(lines) + "\n")
+
+def write_fn_details(path, ids=(1001, 1004)):
+    """FundedNext's trade details (the eye icon) for a few positions, pasted one after another: times on the firm's clock"""
+    from datetime import datetime
+    when = lambda t: (lambda d: f"{d:%b} {d.day}, {d:%y} ( {d:%H:%M:%S} )")(datetime.strptime(t, "%Y.%m.%d %H:%M:%S"))
+    money = lambda v: ("-" if v < 0 else "") + f"${abs(v):.2f}"
+    lines = []
+    for p in POSITIONS:
+        t, pid, sym, side, vol, price, sl, tp, ct, cp, comm, swap, profit = p
+        if pid not in ids: continue
+        lines += ["Trade Details", "Snapshot", "Symbol", sym, side.capitalize(), "Lots", vol, "Open Price", f"{price:,.5f}", "Close Price", f"{cp:,.5f}",
+                  "Open Time", when(t), "Close Time", when(ct), "PnL Summary", "Profit", ":", money(profit), f"{profit / 1000:+.2f}%", "Commission", ":", money(comm),
+                  "Swap", ":", f"{swap:g}", "Net PnL", money(profit + comm + swap), "Trade Details", "Trade ID", ":", str(pid), "Trade Duration", ":", "0:00:00"]
+    with open(path, "w") as f: f.write("\n".join(lines) + "\n")
+
 if __name__ == "__main__":
     write_paste(os.path.join(HERE, "mt5_paste.txt"))
+    write_fn_paste(os.path.join(HERE, "fn_paste.txt"))
+    write_fn_details(os.path.join(HERE, "fn_details.txt"))
     write_xlsx(os.path.join(HERE, "mt5_report.xlsx"))
     write_html(os.path.join(HERE, "mt5_report.html"))
     print("net", round(NET, 2), "balance", BALANCE)

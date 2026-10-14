@@ -1,0 +1,70 @@
+Trade Details
+Snapshot
+Symbol
+XAUUSD
+Buy
+Lots
+1
+Open Price
+2,500.00000
+Close Price
+2,520.00000
+Open Time
+Sep 2, 26 ( 10:00:00 )
+Close Time
+Sep 2, 26 ( 12:00:00 )
+PnL Summary
+Profit
+:
+$2000.00
++2.00%
+Commission
+:
+-$5.00
+Swap
+:
+0
+Net PnL
+$1995.00
+Trade Details
+Trade ID
+:
+1001
+Trade Duration
+:
+0:00:00
+Trade Details
+Snapshot
+Symbol
+NZDUSD
+Buy
+Lots
+5
+Open Price
+0.60000
+Close Price
+0.60200
+Open Time
+Sep 4, 26 ( 09:00:00 )
+Close Time
+Sep 4, 26 ( 11:00:00 )
+PnL Summary
+Profit
+:
+$1000.00
++1.00%
+Commission
+:
+-$25.00
+Swap
+:
+0
+Net PnL
+$975.00
+Trade Details
+Trade ID
+:
+1004
+Trade Duration
+:
+0:00:00

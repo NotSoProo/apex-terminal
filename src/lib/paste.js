@@ -1,11 +1,17 @@
-// Trades copied from a prop firm's web dashboard (its trade history table) and pasted as text — the phone route, when
-// the MT5 desktop report isn't at hand. The table gives, per position: symbol, buy/sell, open and close time (in the
-// time zone of the device you looked at it on), open and close price, TP, SL, lots, commission and profit (after
-// commission). It doesn't give position numbers, seconds, the stop you first placed (only where it ended up), partial
-// closes, deposits or payouts, so the next MT5 report upgrades pasted trades in place (mt5.js mergeMt5).
+// Trades copied from a prop firm's web dashboard and pasted as text — the phone route, when the MT5 desktop report isn't
+// at hand. Three layouts are read:
+//  · FundingPips' trade history table: per position symbol, buy/sell, open and close time (in the time zone of the
+//    device you looked at it on), prices, TP, SL, lots, commission and profit (after commission)
+//  · FundedNext's trade history table: grouped by day, per position gross P&L, symbol, buy/sell, lots, prices,
+//    commission and net P&L. No times: those trades are logged on their day only.
+//  · FundedNext's trade details (the eye icon), one or several pasted together: open and close time to the second on
+//    the firm's clock (or this device's: opts.clock), gross profit, commission, swap and the trade ID. Pasted after the
+//    table, a trade's details fill in its times.
+// None gives the stop you first placed, partial closes or payouts, so the next MT5 report upgrades pasted trades in
+// place (mt5.js mergeMt5); FundedNext's trade ID lets the report find its trade whatever the clock.
 //
-// Columns are found from the table's header when it's pasted along; without it the order FundingPips' dashboard uses
-// is assumed. Rows are positions, grouped into trades exactly as the report's are (mt5.js buildTrades).
+// FundingPips' columns are found from the table's header when it's pasted along; without it their order is assumed.
+// Rows are positions, grouped into trades exactly as the report's are (mt5.js buildTrades).
 import { buildTrades } from "./mt5.js";
 import { canonSymbol, pointValue, srvOfUtc, symbolInfo } from "./prop.js";
 
@@ -23,6 +29,14 @@ const SYM = /^[A-Za-z][A-Za-z0-9.+_#-]{2,15}$/;
 const FIELD = { tp: "tp", "t/p": "tp", takeprofit: "tp", sl: "sl", "s/l": "sl", stoploss: "sl", lots: "lots", lot: "lots", volume: "lots", size: "lots",
   commission: "comm", commissions: "comm", fee: "comm", fees: "comm", swap: "swap", profit: "profit", "p&l": "profit", pnl: "profit", net: "profit", result: "profit" };
 const DEFAULT_TAIL = ["tp", "sl", "lots", "comm", "profit"];
+// A position closed in parts shows only its last close price; the profit gives the true average exit (instruments whose
+// $ per point doesn't depend on the price: dollar-quoted pairs, metals, oil, indices)
+const avgExit = (r, gross) => {
+  const sym = canonSymbol(r.sym), info = symbolInfo(sym), pv = info && !(info.kind === "fx" && !sym.endsWith("USD")) ? pointValue(sym, r.closeP) : null;
+  if (!pv || !(r.lots > 0)) return r.closeP;
+  const avg = Math.round((r.openP + (r.side === "buy" ? 1 : -1) * gross / (r.lots * pv)) * 1e5) / 1e5;
+  return Math.abs(avg - r.closeP) > 1e-9 && Math.abs(avg - r.closeP) <= r.closeP * 0.002 ? avg : r.closeP;
+};
 const hash = (s) => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0; return h.toString(36); };
 
 /**
@@ -30,8 +44,10 @@ const hash = (s) => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h <
  * opts.utcOf(y, mo, d, h, mi) turns the table's local time into ms (default: this device's time zone).
  * opts.tz is the firm's server clock (prop.js SERVER_TZ).
  */
-export const parsePaste = (text, { tz = "ny", utcOf = (y, mo, d, h, mi) => new Date(y, mo - 1, d, h, mi).getTime() } = {}) => {
+export const parsePaste = (text, { tz = "ny", clock = "server", utcOf = (y, mo, d, h, mi) => new Date(y, mo - 1, d, h, mi).getTime() } = {}) => {
   const tokens = String(text || "").split(/[\t\r\n]+/).map(s => s.trim()).filter(s => s && !/^share( trade)?$/i.test(s));
+  const fn = fundedNext(tokens, { tz, clock, utcOf });
+  if (fn) return fn;
   // the header, if pasted: which fields follow the close price, in what order
   const labels = tokens.map(t => t.toLowerCase().replace(/[\s.]/g, ""));
   const closeAt = labels.findIndex((l, i) => (l === "closed" || l === "close" || l === "closeprice" || l === "closedprice") && labels.slice(0, i).some(x => x.startsWith("open")));
@@ -68,14 +84,7 @@ export const parsePaste = (text, { tz = "ny", utcOf = (y, mo, d, h, mi) => new D
   const positions = raw.map(r => {
     const openMs = ms(r.open), closeMs = ms(r.close);
     const gross = Math.round((r.profit - r.comm - r.swap) * 100) / 100;
-    // A position closed in parts shows only its last close price; the profit gives the true average exit (instruments
-    // whose $ per point doesn't depend on the price: dollar-quoted pairs, metals, oil, indices)
-    const sym = canonSymbol(r.sym), info = symbolInfo(sym), pv = info && !(info.kind === "fx" && !sym.endsWith("USD")) ? pointValue(sym, r.closeP) : null;
-    let closeP = r.closeP;
-    if (pv && r.lots > 0) {
-      const avg = Math.round((r.openP + (r.side === "buy" ? 1 : -1) * gross / (r.lots * pv)) * 1e5) / 1e5;
-      if (Math.abs(avg - r.closeP) > 1e-9 && Math.abs(avg - r.closeP) <= r.closeP * 0.002) closeP = avg;
-    }
+    const sym = canonSymbol(r.sym), closeP = avgExit(r, gross);
     const base = `${canonSymbol(r.sym)}|${r.side}|${openMs}|${r.lots}|${r.openP}`;
     const n = (seen.get(base) || 0) + 1; seen.set(base, n);
     return {
@@ -85,11 +94,89 @@ export const parsePaste = (text, { tz = "ny", utcOf = (y, mo, d, h, mi) => new D
       comm: r.comm, fee: 0, swap: r.swap, profit: gross,
     };
   }).filter(p => p.openT && p.closeT && p.closeT >= p.openT);
-  return { positions, rows: raw.length, dmy };
+  return { positions, rows: raw.length, dmy, format: "fp-table", firm: raw.length ? "FundingPips" : null };
+};
+
+// ── FundedNext ──
+const DAY = /^(\d{4})-(\d{2})-(\d{2})$/;
+const PCT = /^[+\-\u2212]?\s*[\d.]+\s*%$/;
+const isNum = (s) => num(s) != null;
+// "Oct 9, 26 ( 16:21:02 )"
+const FNT = /^([A-Za-z]{3})[a-z]*\.?\s+(\d{1,2}),?\s+(\d{2}|\d{4})\s*\(?\s*(\d{1,2}):(\d{2})(?::(\d{2}))?\s*\)?$/;
+const MONTHS = "janfebmaraprmayjunjulaugsepoctnovdec";
+const pad = (n) => String(n).padStart(2, "0");
+// What a position is known by across FundedNext's table and its details (neither has the time in common)
+const fnKey = (sym, side, lots, openP, closeP) => `${canonSymbol(sym)}|${side}|${lots}|${openP}|${closeP}`;
+const r2 = (n) => Math.round(n * 100) / 100;
+
+const fundedNext = (tokens, { tz, clock, utcOf }) => {
+  const low = tokens.map(t => t.toLowerCase());
+  const details = low.includes("open time") && low.includes("close time");
+  const seen = new Map();
+  const keyOf = (base) => { const n = (seen.get(base) || 0) + 1; seen.set(base, n); return n > 1 ? `${base}#${n}` : base; };
+  const pos = (r, openT, closeT, extra) => ({
+    id: keyOf(fnKey(r.sym, r.side, r.lots, r.openP, r.closeP)), raw: r.sym, sym: canonSymbol(r.sym), side: r.side, vol: r.lots,
+    openT, openP: r.openP, sl: null, tp: null, closeT, closeP: avgExit(r, r.gross), comm: r.comm, fee: 0, swap: r.swap, profit: r.gross, ...extra,
+  });
+  if (details) {
+    // one block per trade, from its "Symbol" label to the next
+    const starts = low.map((t, i) => t === "symbol" && SYM.test(tokens[i + 1] || "") && SIDE.test(tokens[i + 2] || "") ? i : -1).filter(i => i >= 0);
+    if (!starts.length) return null;
+    const when = (s) => {
+      const m = FNT.exec(s || "");
+      const mo = m ? MONTHS.indexOf(m[1].toLowerCase()) / 3 + 1 : 0;
+      if (!m || mo < 1) return null;
+      const y = m[3].length === 2 ? 2000 + +m[3] : +m[3];
+      if (clock === "local") return srvOfUtc(utcOf(y, mo, +m[2], +m[4], +m[5]) + (+m[6] || 0) * 1000, tz);
+      return `${y}-${pad(mo)}-${pad(+m[2])} ${pad(+m[4])}:${m[5]}:${pad(+m[6] || 0)}`;
+    };
+    const positions = starts.map((at, k) => {
+      const end = starts[k + 1] ?? tokens.length;
+      const val = (label) => { const i = low.indexOf(label, at); if (i < 0 || i >= end) return null; let j = i + 1; while (tokens[j] === ":") j++; return j < end ? tokens[j] : null; };
+      const r = { sym: tokens[at + 1], side: /buy|long/i.test(tokens[at + 2]) ? "buy" : "sell", lots: num(val("lots")), openP: num(val("open price")), closeP: num(val("close price")),
+        gross: num(val("profit")), comm: num(val("commission")) || 0, swap: num(val("swap")) || 0 };
+      const net = num(val("net pnl"));
+      if (r.gross == null && net != null) r.gross = r2(net - r.comm - r.swap);
+      const openT = when(val("open time")), closeT = when(val("close time")), ticket = (val("trade id") || "").replace(/\D/g, "");
+      if (!(r.lots > 0) || r.openP == null || r.closeP == null || r.gross == null || !openT || !closeT || closeT < openT) return null;
+      return pos(r, openT, closeT, ticket ? { ticket } : {});
+    }).filter(Boolean);
+    return { positions, rows: starts.length, format: "fn-details", firm: "FundedNext" };
+  }
+  // The trade history table: a day, then rows of gross, %, symbol, side, lots, open, close, commission, net
+  let day = null;
+  const positions = [];
+  let rows = 0;
+  for (let i = 0; i < tokens.length; i++) {
+    const d = DAY.exec(tokens[i]);
+    if (d) { day = tokens[i]; continue; }
+    if (!day || !SYM.test(tokens[i]) || !SIDE.test(tokens[i + 1] || "") || ![2, 3, 4, 5, 6].every(k => isNum(tokens[i + k]))) continue;
+    const g = PCT.test(tokens[i - 1] || "") ? tokens[i - 2] : tokens[i - 1];
+    const r = { sym: tokens[i], side: /buy|long/i.test(tokens[i + 1]) ? "buy" : "sell", lots: num(tokens[i + 2]), openP: num(tokens[i + 3]), closeP: num(tokens[i + 4]),
+      comm: num(tokens[i + 5]) || 0, gross: num(g) };
+    const net = num(tokens[i + 6]);
+    if (!(r.lots > 0) || r.gross == null) continue;
+    r.swap = r2(net - r.gross - r.comm); // not a column: whatever the net has beyond gross and commission
+    rows++;
+    // no times: noon on the firm's clock places it on its day; buildPasted marks it day-only
+    positions.push(pos(r, `${day} 12:00:00`, `${day} 12:00:00`, { day }));
+    i += 6;
+  }
+  return rows ? { positions, rows, format: "fn-table", firm: "FundedNext" } : null;
 };
 
 /** Pasted positions → trades for one account, grouped the way the MT5 report's are */
 export const buildPasted = (parsed, { account, tz = "ny" }) => {
   const report = { login: "paste", positions: parsed.positions, orders: new Map(), deals: [] };
-  return buildTrades(report, { account, tz }).map(t => ({ ...t, id: `paste_${account}_${hash(t.positions.join("+"))}`, source: "paste", login: "" }));
+  const byId = new Map(parsed.positions.map(p => [p.id, p]));
+  return buildTrades(report, { account, tz }).map(t => {
+    const ps = t.positions.map(id => byId.get(id) || {});
+    const tickets = ps.map(p => p.ticket).filter(Boolean);
+    const out = { ...t, id: `paste_${account}_${hash(t.positions.join("+"))}`, source: "paste", login: "", ...(tickets.length ? { tickets } : {}) };
+    const day = ps.every(p => p.day) ? ps[0].day : null;
+    if (!day) return out;
+    // only the day is known: no times, so no firm-clock stamps and no quick trades
+    const undated = (l) => ({ ...l, date: day, time: "" });
+    return { ...out, date: day, exitDate: day, entryTime: "", exitTime: "", srvOpen: "", srvClose: "", quick: 0, entryLegs: out.entryLegs.map(undated), exitLegs: out.exitLegs.map(undated) };
+  });
 };

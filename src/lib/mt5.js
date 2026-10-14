@@ -269,10 +269,13 @@ export const reportCheck = (report) => {
 // What an import sets on a trade. Everything else (grade, notes, setup, mood, plan link, a stop you corrected) is
 // your review work and survives every re-import.
 const IMPORTED = ["source", "platform", "cur", "login", "positions", "mt5Symbol", "stockName", "market", "direction", "entry", "exitPrice", "qty",
-  "multiplier", "pnl", "commission", "swap", "status", "date", "entryTime", "exitDate", "exitTime", "srvOpen", "srvClose", "entryLegs", "exitLegs", "quick", "exitVia", "imp"];
+  "multiplier", "pnl", "commission", "swap", "status", "date", "entryTime", "exitDate", "exitTime", "srvOpen", "srvClose", "entryLegs", "exitLegs", "quick", "exitVia", "imp", "tickets"];
 const pick = (o, keys) => Object.fromEntries(keys.filter(k => o[k] !== undefined).map(k => [k, o[k]]));
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 export const ignoreKey = (login, posId) => `mt5:${login}:${posId}`;
+// A day-only trade (FundedNext's table files it under one day) belongs to a trade open from a day before it opened to
+// a day after it closed
+const spans = (t, day) => { const d = Date.parse(day); return d >= Date.parse(t.date) - 864e5 && d <= Date.parse(t.exitDate || t.date) + 864e5; };
 const minutes = (t) => { const [h, m] = String(t || "").split(":").map(Number); return isFinite(h) && isFinite(m) ? h * 60 + m : null; };
 
 export const pasteIgnoreKey = (account, key) => `paste:${account}:${key}`;
@@ -287,7 +290,9 @@ const IMPORTS = new Set(["mt5_import", "paste"]);
  *  · a trade you added by hand on the same account (same instrument, direction and day, entered within 10 minutes,
  *    or about the same size when you left the time out) gets the exact numbers and becomes the imported trade; so does
  *    a pasted trade when the MT5 report brings it (with the stop you placed, not the trailed one the table shows)
- *  · a pasted trade the report already brought in is left alone (known)
+ *    A pasted trade carrying FundedNext's trade IDs goes to the report trade with those positions, whatever the clock.
+ *  · a pasted trade the report already brought in is left alone (known): by trade ID, else the same entry time and
+ *    size, else (only its day known) an entry at its price while the trade was open
  *  · trades you deleted stay deleted (their positions are in `ignored`)
  */
 export const mergeMt5 = (trades, built, { account, ignored = [] }) => {
@@ -306,6 +311,15 @@ export const mergeMt5 = (trades, built, { account, ignored = [] }) => {
   const reported = pasted ? trades.filter(t => t.source === "mt5_import" && t.platform === account) : [];
   const near = (t, b, mins) => canonSymbol(t.stockName || t.market) === b.stockName && t.direction === b.direction && t.date === b.date
     && minutes(t.entryTime) != null && Math.abs(minutes(t.entryTime) - minutes(b.entryTime)) <= mins;
+  const ticketed = (t, ids) => (t.tickets || []).some(k => ids.includes(String(k)));
+  const sameSize = (t, b) => Math.abs((+t.qty || 0) - b.qty) <= b.qty * 0.01;
+  const sameKind = (t, b) => canonSymbol(t.stockName || t.market) === b.stockName && t.direction === b.direction;
+  // Only the day known (FundedNext's table): one of the trade's entries at exactly this price, within a day
+  const p5 = (x) => Math.round(+x * 1e5);
+  const entryAt = (t, price) => [t.entry, ...(t.entryLegs || []).map(l => l.price)].some(x => p5(x) === p5(price));
+  const dayOnly = (t) => t.source === "paste" && !t.entryTime;
+  const isKnown = (t, b) => (b.tickets?.length && (t.positions || []).some(p => b.tickets.includes(String(p))))
+    || (b.entryTime ? sameSize(t, b) && near(t, b, 1) : sameKind(t, b) && spans(t, b.date) && entryAt(t, b.entry) && b.qty <= (+t.qty || 0) * 1.01);
   for (const b of fresh) {
     const olds = [...new Set(b.positions.map(p => byPos.get(posKey({ ...b, platform: account }, p))).filter(Boolean))];
     if (olds.length) {
@@ -319,8 +333,14 @@ export const mergeMt5 = (trades, built, { account, ignored = [] }) => {
       olds.forEach(o => used.add(o.id));
       continue;
     }
-    if (pasted && reported.some(t => near(t, b, 1) && Math.abs((+t.qty || 0) - b.qty) <= b.qty * 0.01)) { known++; continue; }
-    const cands = manual.filter(t => !used.has(t.id) && canonSymbol(t.stockName || t.market) === b.stockName && t.direction === b.direction && t.date === b.date)
+    if (pasted && reported.some(t => isKnown(t, b))) { known++; continue; }
+    // The report's trade may be several pasted ones: by FundedNext's trade IDs, or day-only rows entered at its prices
+    const byTicket = pasted ? [] : manual.filter(t => !used.has(t.id) && ticketed(t, b.positions.map(String)));
+    let room = b.qty * 1.01 - byTicket.reduce((s, t) => s + (+t.qty || 0), 0);
+    const byDay = pasted ? [] : manual.filter(t => !used.has(t.id) && !byTicket.includes(t) && dayOnly(t) && sameKind(t, b) && spans(b, t.date) && entryAt(b, t.entry))
+      .filter(t => (room -= +t.qty || 0) >= 0); // no more than the report's trade holds
+    const group = [...byTicket, ...byDay].map(t => ({ t, gap: 0, ok: true }));
+    const cands = group.length ? group : manual.filter(t => !used.has(t.id) && !dayOnly(t) && canonSymbol(t.stockName || t.market) === b.stockName && t.direction === b.direction && t.date === b.date)
       .map(t => {
         const mt = minutes(t.entryTime && t.entryTime !== "00:00" ? t.entryTime : null), bt = minutes(b.entryTime);
         const gap = mt != null && bt != null ? Math.abs(mt - bt) : null;
@@ -337,6 +357,7 @@ export const mergeMt5 = (trades, built, { account, ignored = [] }) => {
         target: +t.target > 0 && !untouched("target", "tp") ? t.target : b.target, imp: b.imp };
       if (!t.exitType && b.autoExit) next.exitType = b.autoExit;
       replace.set(t.id, next);
+      group.slice(1).forEach(({ t: o }) => { used.add(o.id); replace.set(o.id, null); }); // pasted apart, one trade in the report
       matched++;
       continue;
     }

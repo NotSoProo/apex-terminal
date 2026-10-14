@@ -1,10 +1,14 @@
-"""Pasting the firm's dashboard table (tests/fixtures/mt5_paste.txt, made up by make_mt5.py) into Prop → Import, on a
-device in India: the preview, saving, the MT5 report upgrading the pasted trades in place, and pasting again."""
+"""Pasting the firm's dashboard into Prop → Import, on a device in India (fixtures made up by make_mt5.py):
+FundingPips' table (mt5_paste.txt): the preview, saving, the MT5 report upgrading the pasted trades in place, pasting again.
+FundedNext's table (fn_paste.txt, days only) and trade details (fn_details.txt): the account picked by the firm, the
+details filling in the table's trades, the clock switch."""
 import os, re
 from playwright.sync_api import sync_playwright
 from _nsf import BASE, FIXTURES, axe, check, finish, launch, nsf, ready, reset
 
 PASTE = open(os.path.join(FIXTURES, "mt5_paste.txt")).read()
+FN_TABLE = open(os.path.join(FIXTURES, "fn_paste.txt")).read()
+FN_DETAILS = open(os.path.join(FIXTURES, "fn_details.txt")).read()
 REPORT = os.path.join(FIXTURES, "mt5_report.xlsx")
 def card(pg, title): return pg.locator("section.nsf-card").filter(has=pg.get_by_role("heading", name=title, exact=True)).first
 def trades(pg): return [t for t in nsf(pg, "trades") if t.get("source") != "plan"]
@@ -63,6 +67,52 @@ with sync_playwright() as p:
             c.get_by_label("Trade history").fill(PASTE); pg.wait_for_timeout(300)
             txt = c.inner_text()
             check("7 from the report" in txt and c.get_by_role("button", name="Nothing new").is_disabled(), "pasting again: all already in from the report")
+        ctx.close()
+        if errs: finish(errs)
+
+    # ── FundedNext: the table (days only), then two trades' details ──
+    for label, vp, mob in [("desktop", {"width": 1440, "height": 1000}, False), ("phone", {"width": 390, "height": 844}, True)]:
+        ctx = b.new_context(viewport=vp, is_mobile=mob, has_touch=mob, timezone_id="Asia/Kolkata")
+        pg = ctx.new_page(); errs = []
+        pg.on("pageerror", lambda e: errs.append(str(e)))
+        pg.goto(BASE); reset(pg)
+        pg.evaluate("""localStorage.setItem('nsf_settings', JSON.stringify({ accounts: {
+                         FundingPips: { name: 'FP 100K', size: 100000, program: 'fp-2step', phase: 'p1', start: '2026-09-01' },
+                         FundedNext: { name: 'FN 100K', size: 100000, program: 'fn-2step', phase: 'p1', start: '2026-09-01' } } }));
+                       localStorage.setItem('nsf_world', JSON.stringify('prop')); localStorage.setItem('nsf_views', JSON.stringify({ personal: 'All', prop: 'FundingPips' }))""")
+        pg.reload(); ready(pg); pg.wait_for_timeout(400)
+        if mob: pg.locator("nav.tabbar").get_by_role("button", name="Import").click()
+        else: pg.locator("nav").get_by_role("button", name="Import").first.click()
+        pg.wait_for_timeout(300)
+        c = card(pg, "Paste from your firm's dashboard")
+        c.get_by_label("Trade history").fill(FN_TABLE); pg.wait_for_timeout(300)
+        txt = c.inner_text()
+        check("Read as FundedNext's trade history, into FN 100K" in txt, f"[{label}] FundedNext's table read, and it goes to the FundedNext account")
+        check(c.get_by_label("Account", exact=True).input_value() == "FundedNext", f"[{label}] account switched from FP 100K")
+        check(re.search(r"Trades\s*9", txt) and "+$6.7K" in txt and "no times or stops" in txt, f"[{label}] 9 trades on their days, net +$6.7K")
+        if mob: check(pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1"), "phone: no sideways scroll with FundedNext's table")
+        c.get_by_role("button", name=re.compile("^Save 9 trades to FN 100K")).click(); pg.wait_for_timeout(500)
+        ts = trades(pg)
+        check(len(ts) == 9 and all(t["platform"] == "FundedNext" and t["entryTime"] == "" for t in ts), f"[{label}] 9 day-only trades on FN 100K")
+        # the details of two of them
+        c.get_by_label("Trade history").fill(FN_DETAILS); pg.wait_for_timeout(300)
+        txt = c.inner_text()
+        check("Read as FundedNext's trade details (2 trades)" in txt and "The times on the page are" in txt, f"[{label}] details read, with the clock switch")
+        tbl = lambda: c.locator("table").inner_text()
+        check("14:30" in tbl() and "12:00" not in tbl(), f"[{label}] the gold trade closed 12:00 on the firm's clock = 14:30 India time")
+        c.get_by_role("button", name="India time").click(); pg.wait_for_timeout(200)
+        check("12:00" in tbl() and "14:30" not in tbl(), f"[{label}] the switch reads the page's times as India time")
+        c.get_by_role("button", name="The firm's clock").click(); pg.wait_for_timeout(200)
+        check(re.search(r"Already in\s*2", c.inner_text()) and "2 updated" in c.inner_text(), f"[{label}] both fill in trades from the table")
+        c.get_by_role("button", name=re.compile("^Save 2 trades")).click(); pg.wait_for_timeout(500)
+        ts = trades(pg)
+        g = next((t for t in ts if t["stockName"] == "XAUUSD" and t["pnl"] == 2000), None)
+        check(len(ts) == 9 and g and g["entryTime"] == "12:30" and g.get("tickets") == ["1001"], f"[{label}] still 9 trades; the gold trade got its times and ID")
+        if not mob:
+            pg.locator("nav").get_by_role("button", name=re.compile("^Trades")).first.click(); pg.wait_for_timeout(300)
+            row = pg.locator("[data-trade-row]").filter(has_text="GBPUSD").first
+            row.locator(".trade-toggle").click(); pg.wait_for_timeout(200)
+            check("its day only" in pg.locator(".trade.open").inner_text(), "a table-only trade says it has its day only")
         ctx.close()
         if errs: finish(errs)
     b.close()
