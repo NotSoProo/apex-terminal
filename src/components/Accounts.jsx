@@ -60,7 +60,7 @@ function CapitalSection({ settings, capital, ledger, onChange, notify }) {
           Starting {fmt(saved)} · money in/out <span style={{ color: tone(flows) }}>{flows >= 0 ? "+" : ""}{fmt(flows)}</span> · net P&amp;L <span style={{ color: tone(pnl) }}>{pnl >= 0 ? "+" : ""}{fmt(pnl)}</span>
         </div>
       </div>
-      <form className="row" style={{ alignItems: "flex-end", flexWrap: "wrap" }} onSubmit={save}>
+      <form className="row" style={{ alignItems: "flex-end", flexWrap: "wrap" }} onSubmit={save} noValidate>
         <Input label="Starting capital (₹)" type="number" value={start} onChange={e => setStart(e.target.value)} placeholder="e.g. 1200000" wrapStyle={{ flex: "1 1 220px" }}
           hint={`What your ₹ accounts held before your first trade here${+start > 0 ? ` (${fmt(+start)})` : ""}. Later deposits and withdrawals go below.`} />
         <Btn type="submit" variant="accent" disabled={(+start || 0) === saved}>Save</Btn>
@@ -116,7 +116,7 @@ function LedgerSection({ accounts, ledger, setEntry, notify, world, focus }) {
           ))}
         </div>
       ) : <p className="nsf-hint">Nothing yet. Add deposits and withdrawals on your ₹ accounts, and prop payouts and fees, as they happen.</p>}
-      <form className="inset stack" style={{ gap: 12 }} onSubmit={add} aria-label="Add money in or out">
+      <form className="inset stack" style={{ gap: 12 }} onSubmit={add} aria-label="Add money in or out" noValidate>
         <div className="g2" style={{ gap: 12 }}>
           <Select label="Type" value={f.type} onChange={e => up({ type: e.target.value })} options={LEDGER_TYPES.map(([v, l]) => ({ value: v, label: l }))} />
           <Select label="Account" value={acct} onChange={e => up({ account: e.target.value })} disabled={!choices.length}
@@ -145,7 +145,7 @@ function RupeesFor({ e, setEntry, notify }) {
     notify(`Payout of ${fmt(+v)} saved`);
   };
   return (
-    <form className="row" style={{ gap: 6 }} onSubmit={save}>
+    <form className="row" style={{ gap: 6 }} onSubmit={save} noValidate>
       <Input aria-label={`Rupees received for the $${e.usd} payout`} type="number" value={v} onChange={ev => setV(ev.target.value)} placeholder="₹ received" className="compact" style={{ width: 120 }} />
       <Btn size="sm" type="submit" variant="accent" disabled={!(+v > 0)}>Save</Btn>
     </form>
@@ -223,6 +223,7 @@ function AccountsSection({ accounts, used, ledger, settings, trades, setAccount,
     </section>
   );
 }
+const RULE_LABEL = { target: "Profit target", daily: "Firm's daily loss limit", max: "Firm's max loss", minDays: "Minimum trading days", payoutDays: "Payout every" };
 const BUILT_IN_IDS = { Kite: 1, Offline: 1, FundingPips: 1, FundedNext: 1, Exness: 1 };
 
 function AccountForm({ initial, lockKind, nameTaken, onSave, onCancel }) {
@@ -238,11 +239,16 @@ function AccountForm({ initial, lockKind, nameTaken, onSave, onCancel }) {
     if (!name) return setErr("Give the account a name.");
     if (nameTaken(name)) return setErr("Another account already has that name.");
     if (v.kind === "prop" && !(+v.split > 0 && +v.split <= 100)) return setErr("The profit split is a % between 1 and 100.");
+    if (v.kind === "prop" && v.size !== "" && !(+v.size >= 0)) return setErr("The account size is a number of dollars, e.g. 100000.");
+    if (v.kind === "prop" && v.start > today()) return setErr("The start date can't be after today.");
+    const bad = v.kind === "prop" && [["Your risk per trade", v.risk], ["Your daily stop", v.myDaily], ["Commission per lot", v.commission], ...Object.entries(v.rules || {}).map(([k, x]) => [RULE_LABEL[k], x])]
+      .find(([, x]) => x !== "" && x != null && !(+x >= 0));
+    if (bad) return setErr(`${bad[0]}: enter a number, or leave it empty.`);
     onSave({ ...v, name });
   };
   const firmOpts = [...FIRMS, ...(v.firm && !FIRMS.includes(v.firm) ? [v.firm] : []), ""].map(f => ({ value: f, label: f || "Another firm" }));
   return (
-    <form className="inset stack" style={{ gap: 12, flexBasis: "100%", marginTop: 8 }} onSubmit={submit} aria-label={lockKind ? "Edit account" : "New account"}>
+    <form className="inset stack" style={{ gap: 12, flexBasis: "100%", marginTop: 8 }} onSubmit={submit} aria-label={lockKind ? "Edit account" : "New account"} noValidate>
       {!lockKind && (
         <Segmented label="Account type" options={[["prop", "Prop firm ($)"], ["broker", "Broker (₹)"]]} value={v.kind} onChange={(k) => up({ kind: k })} />
       )}

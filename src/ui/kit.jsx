@@ -115,10 +115,12 @@ const FieldWrap = ({ id, label, hint, children, className, style }) => (
     {hint && <div className="nsf-hint" id={id + "-hint"}>{hint}</div>}
   </div>
 );
+// Number boxes take decimals (step "any"): with the browser's default step of 1, a 0.5 or 2.5 typed last left the form
+// invalid and Save, or the keyboard's Go key, silently did nothing.
 export const Input = ({ label, hint, className, wrapClass, wrapStyle, value, type = "text", ...rest }) => {
   const id = useId();
   const el = (
-    <input id={id} type={type} inputMode={type === "number" ? "decimal" : undefined} className={cx("nsf-input", type === "text" && "text", className)}
+    <input id={id} type={type} inputMode={type === "number" ? "decimal" : undefined} step={type === "number" ? "any" : undefined} className={cx("nsf-input", type === "text" && "text", className)}
       value={value ?? ""} aria-describedby={hint ? id + "-hint" : undefined} {...rest} />
   );
   return label ? <FieldWrap id={id} label={label} hint={hint} className={wrapClass} style={wrapStyle}>{el}</FieldWrap> : el;
