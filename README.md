@@ -102,6 +102,14 @@ commission) gives the gross and, for partial closes, the true average exit. The 
 shows where the stop ended), position numbers and payouts, so the next MT5 report upgrades pasted trades in place,
 keeping your review work; pasting trades the report already brought in adds nothing.
 
+FundedNext's dashboard is read too, and the account switches to the FundedNext one when there's just one. Its trade
+history table is grouped by day with no times or stops, so those trades go on their day only (no firm-clock stamps,
+never counted as quick trades). A trade's details (the eye icon, one or several pasted together) give the open and close
+time to the second and the trade ID: the times are read on the firm's clock, with a switch for India time, and the
+details fill in the same trade pasted from the table. When the MT5 report comes, it finds pasted trades by the trade ID
+(whatever the clock), and day-only rows by an entry at their price while the trade was open, folding adds pasted as
+separate rows into the one trade.
+
 ## Cloud sync
 
 - **Turning it on:** Settings → Cloud sync → passcode (the `APP_PASSCODE` set in Vercel). A device that already has data
