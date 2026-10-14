@@ -120,7 +120,7 @@ export function Import({ world, settings, onImportMt5, disp, kite, openSettings,
       <Card title="Your data" sub="Stored in this browser on this device.">
         <div className="g3-fixed" style={{ marginBottom: 16 }}>
           <div className="inset"><Stat size="sm" label="Trades" value={tradeCount} /></div>
-          <div className="inset"><Stat size="sm" label={world === "prop" ? "From MT5" : "From Kite"} value={world === "prop" ? mt5Trades : kiteTrades} color={C.accent} /></div>
+          <div className="inset"><Stat size="sm" label={world === "prop" ? "From MT5" : "From Kite"} value={world === "prop" ? mt5Trades : kiteTrades} color="var(--accent)" /></div>
           <div className="inset"><Stat size="sm" label="Added by hand" value={manualTrades} /></div>
         </div>
         <div className="row btn-row" style={{ flexWrap: "wrap" }}>

@@ -3,6 +3,7 @@ import { AccountBar } from "./components/AccountBar.jsx";
 import { AccountsModal } from "./components/Accounts.jsx";
 import { PlanEditor } from "./components/Plans.jsx";
 import { QuickAdd } from "./components/QuickAdd.jsx";
+import { RiskStrip, RiskSummary } from "./components/RiskBar.jsx";
 import { MonthlyReviewModal, WeeklyReviewModal } from "./components/Reviews.jsx";
 import { SettingsModal } from "./components/Settings.jsx";
 import { autoAllowance, cloudCall, cloudError, coreOf, deviceName, PUSH_DEBOUNCE_MS, PULL_MIN_GAP_MS, sameCore, startKiteLogin, syncCore, SYNC_LABELS, SYNC_TIMING } from "./lib/cloud.js";
@@ -83,6 +84,7 @@ export default function App({ big }) {
   const [trades, setTrades] = useState(init.trades);
   const [reviews, setReviews] = useState(init.reviews);
   const [hideMode, setHideMode] = useState(init.hideMode);
+  const [capShown, setCapShown] = useState(false); // your capital stays hidden until you tap it (this session only)
   // Two worlds: Personal (your own money, ₹) and Prop (the firms' money, $). Each remembers the account you were
   // looking at; the dashboard, the journal, the calculator and the import screen all follow the world you're in.
   const [worldRaw, setWorld] = usePersisted("nsf_world", "personal");
@@ -625,6 +627,15 @@ export default function App({ big }) {
       openCount: trades.filter(isOpen).length,
     };
   }, [trades, personalTrades, settings, capital, world]);
+  // Personal: what one trade may risk right now — your risk % of the capital you have, halved or quartered in
+  // drawdown mode; adding to a winner risks the add % on top
+  const risk = useMemo(() => {
+    const base = +settings.defaultRiskPct > 0 ? +settings.defaultRiskPct : 1;
+    const scale = shell.recommendedRisk / base;
+    const add = (+settings.addRiskPct >= 0 && settings.addRiskPct !== "" && settings.addRiskPct != null ? +settings.addRiskPct : base) * scale;
+    const cap = shell.capitalNow;
+    return { base, pct: shell.recommendedRisk, add, amount: cap * shell.recommendedRisk / 100, addAmount: cap * add / 100, drawdown: scale < 1 };
+  }, [settings.defaultRiskPct, settings.addRiskPct, shell.recommendedRisk, shell.capitalNow]);
   // The prop accounts together, on each firm's clock
   const propShell = useMemo(() => {
     const live = propStates.filter(x => x.st);
@@ -725,11 +736,7 @@ export default function App({ big }) {
                 <div className="nsf-stat-label">Prop balance · {propShell.n} live account{propShell.n !== 1 ? "s" : ""}</div>
                 <div className="tnum" style={{ fontSize: 20, fontWeight: 650, marginTop: 4 }}>{hideMode === "numbers" ? fmt(propShell.balance, "$") : "•••"}</div>
                 <div className="faint" style={{ fontSize: 12, marginTop: 2 }}>The firms' money · yours once paid out</div>
-              </> : <>
-                <div className="nsf-stat-label">Capital now · your money</div>
-                <div className="tnum" style={{ fontSize: 20, fontWeight: 650, marginTop: 4 }}>{hideMode === "numbers" ? fmt(shell.capitalNow) : "•••"}</div>
-                <div className="tnum" style={{ fontSize: 12, marginTop: 2, color: tone(shell.allTimePersonal) }}>{amt(shell.allTimePersonal, pdisp, { signed: true })} <span className="faint" style={{ fontFamily: "var(--font-ui)" }}>all time, net</span></div>
-              </>}
+              </> : <RiskSummary risk={risk} capital={shell.capitalNow} allTime={shell.allTimePersonal} shown={capShown} setShown={setCapShown} hideMode={hideMode} />}
               <div className="g2-fixed" style={{ marginTop: 12, gap: 8 }}>
                 <Stat size="sm" label="Adherence" value={shell.adherence == null ? "—" : pct(shell.adherence)} color={shell.adherence == null ? C.textD : shell.adherence >= 80 ? C.green : shell.adherence >= 60 ? C.amber : C.red} />
                 <Stat size="sm" label="Clean streak" value={shell.streak} color={shell.streak >= 5 ? C.green : C.text} />
@@ -751,7 +758,7 @@ export default function App({ big }) {
       )}
 
       <div className="main">
-        <header className="topbar">
+        <header className={cx("topbar", isMobile && world === "personal" && "has-strip")}>
           {isMobile ? (
             <div className="row" style={{ gap: 10, minWidth: 0 }}>
               <Logo size={28} />
@@ -772,7 +779,9 @@ export default function App({ big }) {
               <IconBtn icon="review" label="Weekly review" onClick={() => setModal("weekly")} />
               <IconBtn icon="sliders" label="Settings" onClick={() => setModal("settings")} />
             </div>
-          ) : (
+          ) : null}
+          {isMobile && world === "personal" && <RiskStrip risk={risk} capital={shell.capitalNow} shown={capShown} setShown={setCapShown} hideMode={hideMode} />}
+          {isMobile ? null : (
             <div className="row" style={{ gap: 28 }}>
               {shell.resultRun && (
                 <div className="header-kpi">
@@ -856,7 +865,7 @@ export default function App({ big }) {
         closeQuickAdd();
         notify(quickAdd.editing ? `${t.stockName} updated` : t.status === "Open" ? `${t.stockName} saved as open` : `${t.stockName} saved`);
       }} />}
-      {modal === "settings" && <SettingsModal cloudCtl={cloudCtl} settings={settings} capitalNow={capital.now()} weekCapital={capital.on(weekStart())} onSave={(patch) => {
+      {modal === "settings" && <SettingsModal capShown={capShown} setCapShown={setCapShown} cloudCtl={cloudCtl} settings={settings} capitalNow={capital.now()} weekCapital={capital.on(weekStart())} onSave={(patch) => {
         if (!Object.keys(patch).length) return;
         setSettings(prev => ({ ...prev, ...patch }));
         notify("Settings saved");

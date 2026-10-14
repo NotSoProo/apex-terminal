@@ -4,7 +4,7 @@ the app's values, and every period × account combination is compared.
 
 Views: Personal is your own money (every ₹ account); a prop account shows its own P&L in $, never converted.
 Capital moves with your P&L: the weekly ceiling and % returns use the capital at the start of the week / period."""
-import json, sys, datetime as dt
+import re, json, sys, datetime as dt
 from decimal import Decimal, ROUND_HALF_UP
 from playwright.sync_api import sync_playwright
 from _nsf import BASE, launch, reset
@@ -156,10 +156,18 @@ def secondary(pg, trades, label):
         check(amt(limit + wk) in card, f"[{label}] ceiling room {amt(limit + wk)} in card")
     else:
         check(amt(wk, signed=True) in card, f"[{label}] ceiling banked {amt(wk, signed=True)}")
-    # sidebar capital
+    # sidebar: risk per trade always in sight (1% of the capital now, halved or quartered in drawdown mode);
+    # the capital itself hidden until tapped
     side = pg.inner_text("nav.sidebar")
     cap_now = CAP + sum(net(t) for t in personal)
-    check(fmt_abs(cap_now) in side, f"[{label}] sidebar capital {fmt_abs(cap_now)}")
+    m_net = sum(net(t) for t in personal if t["date"] >= PSTART["Month"])
+    m_pct = m_net / (CAP + sum(net(t) for t in personal if t["date"] < PSTART["Month"])) * 100
+    rpct = 1 if m_pct > -4 else 0.5 if m_pct > -7 else 0.25
+    check(fmt_abs(cap_now * rpct / 100) in side, f"[{label}] risk per trade {fmt_abs(cap_now * rpct / 100)} ({rpct}% of capital) in the sidebar")
+    check(fmt_abs(cap_now) not in side and "••••••" in side, f"[{label}] capital hidden until tapped")
+    pg.locator("nav.sidebar").get_by_role("button", name="Show capital").click(); pg.wait_for_timeout(150)
+    check(fmt_abs(cap_now) in pg.inner_text("nav.sidebar"), f"[{label}] sidebar capital {fmt_abs(cap_now)} after a tap")
+    pg.locator("nav.sidebar").get_by_role("button", name=re.compile("Tap to hide")).click(); pg.wait_for_timeout(150)
     # calendar cell for today (screen-reader text carries the full amount)
     day_net = sum(net(t) for t in personal if t["date"] == TODAY.isoformat())
     cal = pg.locator(".cal-day.today .sr-only").inner_text()

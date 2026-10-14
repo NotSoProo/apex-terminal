@@ -11,6 +11,7 @@
 // The ledger lives in settings.ledger as { [id]: { date, type, account, amount, usd?, note? } } so each entry merges
 // on its own between devices.
 import { accountsOf } from "./accounts.js";
+import { riskPctOf as propRiskPct } from "./prop.js";
 import { addDays, cmp, daysBetween, today } from "./dates.js";
 import { closedDate, isClosed, isUsd, netOf, personalCapital, platformOf } from "./trades.js";
 
@@ -89,6 +90,27 @@ export const tradeCapital = (settings, model) => (t) => {
   if (!isUsd(t)) return model.on(t.date || today());
   const a = accountsOf(settings).find(x => x.id === platformOf(t));
   return a?.kind === "prop" ? a.size : +settings.usdCapital || 0;
+};
+
+/**
+ * The risk a trade was allowed, in % of the capital behind it: { def, max }. Personal: your risk per trade, plus your
+ * add % for each time you added to it (2.5% and another 2.5% on an add = 5%). Prop: the account's own risk, and 2.5%.
+ */
+export const riskLimits = (settings) => {
+  const per = +settings?.defaultRiskPct > 0 ? +settings.defaultRiskPct : 1;
+  const add = settings?.addRiskPct === "" || settings?.addRiskPct == null ? per : Math.max(0, +settings.addRiskPct || 0);
+  const max = +settings?.maxRiskPct > 0 ? +settings.maxRiskPct : 2.5;
+  const accts = new Map(accountsOf(settings).map(a => [a.id, a]));
+  const seen = new Map(); // the same limits object for the same case, so journal rows that didn't change don't redraw
+  return (t) => {
+    const usd = isUsd(t), adds = usd ? 0 : Math.max(0, (t.entryLegs || []).length - 1);
+    const key = usd ? "$" + platformOf(t) : "₹" + adds;
+    let v = seen.get(key);
+    if (!v) seen.set(key, v = usd
+      ? { def: propRiskPct(accts.get(platformOf(t)), settings), max: +settings?.propMaxRiskPct > 0 ? +settings.propMaxRiskPct : 2.5, adds: 0 }
+      : { def: per + add * adds, max: max + add * adds, adds });
+    return v;
+  };
 };
 
 /** Capital to size a new trade on, in the account's currency: personal capital now, or the prop account's size. */

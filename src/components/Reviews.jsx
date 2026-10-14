@@ -1,6 +1,6 @@
 import { useState, useId } from "react";
 import { today, addDays, weekStart, shiftMonth, fmtDay, istDayOfMonth, istWeekday } from "../lib/dates.js";
-import { tradeCapital } from "../lib/capital.js";
+import { riskLimits, tradeCapital } from "../lib/capital.js";
 import { amt, fmt, pct } from "../lib/money.js";
 import { curOf, isUsd, netInr, netOf, riskPctOf, rMultipleOf, nameOf, closedDate, isClosed, activeFlagsOf, flagLabel } from "../lib/trades.js";
 
@@ -84,9 +84,9 @@ export function WeeklyReviewModal({ trades, settings, disp, capital, reviews, on
 
   const flagCounts = {};
   closed.forEach(t => activeFlagsOf(t).forEach(f => { const b = flagLabel(f); flagCounts[b] = (flagCounts[b] || 0) + 1; }));
-  const defRisk = settings.defaultRiskPct ?? 1;
+  const limitsOf = riskLimits(settings);
   const capOf = tradeCapital(settings, capital);
-  const overRisk = closed.filter(t => { const r = riskPctOf(t, capOf); return r != null && r > defRisk + 0.05 && t.grade !== "A"; }).length;
+  const overRisk = closed.filter(t => { const r = riskPctOf(t, capOf); return r != null && r > limitsOf(t).def + 0.05 && t.grade !== "A"; }).length;
   if (overRisk > 0) flagCounts["Over default risk (not an A setup)"] = overRisk;
   const topFlags = Object.entries(flagCounts).sort((a, b) => b[1] - a[1]).slice(0, 4);
 

@@ -239,3 +239,16 @@ test("plans: a split or flipped Kite position keeps one link, in the plan's dire
   assert.deepEqual(out.filter(t => t.planId).map(t => t.id), ["kp"]);
   assert.equal(autoLinkPlans(out), out, "tidy once, then nothing to do");
 });
+
+test("risk limits: your % per trade plus your add % for each add; prop accounts keep their own", async () => {
+  const { riskLimits } = await import("../../src/lib/capital.js");
+  const s = { defaultRiskPct: 2.5, maxRiskPct: 3, accounts: { FundingPips: { size: 100000, risk: 0.5 } } };
+  const lim = riskLimits(s);
+  assert.deepEqual(lim(T("a", {})), { def: 2.5, max: 3, adds: 0 });
+  const legs = (n) => Array.from({ length: n }, () => ({ qty: 1, price: 1 }));
+  assert.deepEqual(lim(T("b", { entryLegs: legs(2) })), { def: 5, max: 5.5, adds: 1 }, "one add: another 2.5%");
+  assert.equal(riskLimits({ ...s, addRiskPct: 1 })(T("c", { entryLegs: legs(3) })).def, 4.5, "two adds at 1% each");
+  assert.equal(lim(T("b2", { entryLegs: legs(2) })), lim(T("b3", { entryLegs: legs(2) })), "same case, same object (rows don't redraw)");
+  assert.equal(lim(T("p", { platform: "FundingPips", cur: "$", entryLegs: legs(3) })).def, 0.5, "prop: the account's own risk, adds ignored");
+  assert.equal(riskLimits({ defaultRiskPct: 2.5 })(T("q", { platform: "FundedNext", cur: "$" })).def, 1, "your personal 2.5% never reaches a prop account");
+});

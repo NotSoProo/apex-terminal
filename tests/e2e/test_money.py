@@ -53,6 +53,8 @@ with sync_playwright() as p:
 
     # ── Capital: starting capital + money in/out + P&L ──
     side = lambda: pg.inner_text("nav.sidebar")
+    check("₹10.15L" not in side() and "₹10.1K" in side(), "risk per trade in sight (1% of ₹10.15L), capital hidden")
+    pg.locator("nav.sidebar").get_by_role("button", name="Show capital").click(); pg.wait_for_timeout(150)
     check("₹10.15L" in side(), "capital now = 10L + 20K − 5K (prop P&L isn't yours)")
     nav(pg, "Accounts & capital")
     dlg = pg.get_by_role("dialog", name="Accounts & capital")
