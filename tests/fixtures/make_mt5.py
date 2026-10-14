@@ -1,5 +1,7 @@
 """Writes tests/fixtures/mt5_report.xlsx and mt5_report.html: a made-up MT5 "Trade History Report" laid out the way
-MT5 desktop saves it (Report → Open XML / HTML). Invented account and numbers; nobody's real history.
+MT5 desktop saves it (Report → Open XML / HTML), and mt5_paste.txt: the same positions as a prop firm's dashboard
+shows them (copied as text: India time, profit after commission, stops where they ended, a partial close showing only
+its last price). Invented account and numbers; nobody's real history.
 
     python3 tests/fixtures/make_mt5.py
 
@@ -113,7 +115,22 @@ def write_html(path):
     lines.append("</table></body></html>")
     with open(path, "wb") as f: f.write("\n".join(lines).encode("utf-16"))  # MT5 saves its HTML as UTF-16 with a BOM
 
+def write_paste(path):
+    """The dashboard's trade history table, newest first, as copying it from the browser gives it"""
+    from datetime import datetime, timedelta
+    ist = lambda t: (datetime.strptime(t, "%Y.%m.%d %H:%M:%S") + timedelta(hours=2, minutes=30))  # server UTC+3 → IST
+    fmt = lambda d: f"{d.month}/{d.day}/{d.year}, {d:%H:%M}"
+    money = lambda v: ("-" if v < 0 else "") + f"${abs(v):,.2f}"
+    last_close = {1007: 2530.00}  # closed in two parts: the table shows the last one
+    lines = ["Share\tSymbol\tType\tOpen Date\tOpen\tClosed Date\tClosed\tTP\tSL\tLots\tCommission\tProfit"]
+    for p in sorted(POSITIONS, key=lambda p: p[8], reverse=True):
+        t, pid, sym, side, vol, price, sl, tp, ct, cp, comm, swap, profit = p
+        lines += ["Share trade\t", sym, "\t".join([side.capitalize(), fmt(ist(t)), f"{price}", fmt(ist(ct)), f"{last_close.get(pid, cp)}",
+                                               "-" if tp is None else f"{tp}", "-" if sl is None else f"{sl}", vol, money(comm), money(profit + comm + swap)])]
+    with open(path, "w") as f: f.write("\n".join(lines) + "\n")
+
 if __name__ == "__main__":
+    write_paste(os.path.join(HERE, "mt5_paste.txt"))
     write_xlsx(os.path.join(HERE, "mt5_report.xlsx"))
     write_html(os.path.join(HERE, "mt5_report.html"))
     print("net", round(NET, 2), "balance", BALANCE)

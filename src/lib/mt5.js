@@ -275,26 +275,39 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 export const ignoreKey = (login, posId) => `mt5:${login}:${posId}`;
 const minutes = (t) => { const [h, m] = String(t || "").split(":").map(Number); return isFinite(h) && isFinite(m) ? h * 60 + m : null; };
 
+export const pasteIgnoreKey = (account, key) => `paste:${account}:${key}`;
+// Where an imported trade's positions are known from: the report (login + position id) or a pasted table (account + row key)
+const posKey = (t, p) => t.source === "paste" ? `paste|${t.platform}|${p}` : `${t.login}:${p}`;
+const IMPORTS = new Set(["mt5_import", "paste"]);
+
 /**
- * Fold freshly built trades (buildTrades) into the journal. Returns { trades, added, updated, matched, unchanged, skipped }.
+ * Fold freshly built trades (buildTrades, or pasted rows from paste.js) into the journal.
+ * Returns { trades, added, updated, matched, unchanged, skipped, known }.
  *  · a trade already imported (any of its positions) is updated in place, keeping your review work
  *  · a trade you added by hand on the same account (same instrument, direction and day, entered within 10 minutes,
- *    or about the same size when you left the time out) gets the exact numbers and becomes the imported trade
+ *    or about the same size when you left the time out) gets the exact numbers and becomes the imported trade; so does
+ *    a pasted trade when the MT5 report brings it (with the stop you placed, not the trailed one the table shows)
+ *  · a pasted trade the report already brought in is left alone (known)
  *  · trades you deleted stay deleted (their positions are in `ignored`)
  */
 export const mergeMt5 = (trades, built, { account, ignored = [] }) => {
   const skip = new Set(ignored);
-  const fresh = built.filter(b => !b.positions.every(p => skip.has(ignoreKey(b.login, p))));
+  const pasted = built[0]?.source === "paste";
+  const ign = (b, p) => pasted ? pasteIgnoreKey(account, p) : ignoreKey(b.login, p);
+  const fresh = built.filter(b => !b.positions.every(p => skip.has(ign(b, p))));
   const skipped = built.length - fresh.length;
   const byPos = new Map();
-  for (const t of trades) if (t.source === "mt5_import" && t.login) for (const p of t.positions || []) byPos.set(`${t.login}:${p}`, t);
+  for (const t of trades) if (IMPORTS.has(t.source) && (t.login || t.source === "paste")) for (const p of t.positions || []) byPos.set(posKey(t, p), t);
   const used = new Set();
   const replace = new Map(); // old id → new record (null: folded into another)
   const additions = [];
-  let added = 0, updated = 0, matched = 0, unchanged = 0;
-  const manual = trades.filter(t => t.source === "manual" && t.platform === account && !t.isPaper);
+  let added = 0, updated = 0, matched = 0, unchanged = 0, known = 0;
+  const manual = trades.filter(t => (t.source === "manual" || (!pasted && t.source === "paste")) && t.platform === account && !t.isPaper);
+  const reported = pasted ? trades.filter(t => t.source === "mt5_import" && t.platform === account) : [];
+  const near = (t, b, mins) => canonSymbol(t.stockName || t.market) === b.stockName && t.direction === b.direction && t.date === b.date
+    && minutes(t.entryTime) != null && Math.abs(minutes(t.entryTime) - minutes(b.entryTime)) <= mins;
   for (const b of fresh) {
-    const olds = [...new Set(b.positions.map(p => byPos.get(`${b.login}:${p}`)).filter(Boolean))];
+    const olds = [...new Set(b.positions.map(p => byPos.get(posKey({ ...b, platform: account }, p))).filter(Boolean))];
     if (olds.length) {
       const old = olds[0];
       const userSl = old.stopLoss !== (old.imp?.sl ?? old.stopLoss) ? old.stopLoss : b.stopLoss;
@@ -306,6 +319,7 @@ export const mergeMt5 = (trades, built, { account, ignored = [] }) => {
       olds.forEach(o => used.add(o.id));
       continue;
     }
+    if (pasted && reported.some(t => near(t, b, 1) && Math.abs((+t.qty || 0) - b.qty) <= b.qty * 0.01)) { known++; continue; }
     const cands = manual.filter(t => !used.has(t.id) && canonSymbol(t.stockName || t.market) === b.stockName && t.direction === b.direction && t.date === b.date)
       .map(t => {
         const mt = minutes(t.entryTime && t.entryTime !== "00:00" ? t.entryTime : null), bt = minutes(b.entryTime);
@@ -316,7 +330,11 @@ export const mergeMt5 = (trades, built, { account, ignored = [] }) => {
     if (cands.length) {
       const t = cands[0].t;
       used.add(t.id);
-      const next = { ...t, ...pick(b, IMPORTED), id: t.id, stopLoss: +t.stopLoss > 0 ? t.stopLoss : b.stopLoss, target: +t.target > 0 ? t.target : b.target, imp: b.imp };
+      // your own numbers win over the import; a pasted stop is the trailed one, so the report's replaces it
+      const untouched = (f, k) => t.source === "paste" && t[f] === (t.imp?.[k] ?? t[f]);
+      const next = { ...t, ...pick(b, IMPORTED), id: t.id,
+        stopLoss: +t.stopLoss > 0 && !untouched("stopLoss", "sl") ? t.stopLoss : b.stopLoss,
+        target: +t.target > 0 && !untouched("target", "tp") ? t.target : b.target, imp: b.imp };
       if (!t.exitType && b.autoExit) next.exitType = b.autoExit;
       replace.set(t.id, next);
       matched++;
@@ -332,7 +350,7 @@ export const mergeMt5 = (trades, built, { account, ignored = [] }) => {
     const r = replace.get(t.id);
     if (r) out.push(r);
   }
-  return { trades: additions.length || replace.size ? [...additions, ...out] : trades, added, updated, matched, unchanged, skipped };
+  return { trades: additions.length || replace.size ? [...additions, ...out] : trades, added, updated, matched, unchanged, skipped, known };
 };
 
 /** Money taken out of the account (payouts), as ledger entries keyed by the deal, so re-imports never repeat them.

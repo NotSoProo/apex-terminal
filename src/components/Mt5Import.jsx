@@ -3,15 +3,39 @@ import { accountsOf, BUILT_IN } from "../lib/accounts.js";
 import { fmtDay } from "../lib/dates.js";
 import { amt, fmt, px } from "../lib/money.js";
 import { buildTrades, mergeMt5, parseReport, readReportFile, reportCheck } from "../lib/mt5.js";
+import { buildPasted, parsePaste } from "../lib/paste.js";
 import { defaultProgram, firmOf, PHASE_LABEL, PROGRAMS, programsFor } from "../lib/prop.js";
-import { Alert, Badge, Btn, Card, Icon, Input, Segmented, Select } from "../ui/kit.jsx";
+import { Alert, Badge, Btn, Card, Icon, Input, Segmented, Select, Textarea } from "../ui/kit.jsx";
 import { C, cx, tone } from "../ui/theme.js";
 
 const NEW = "__new";
+// The trades an import would bring in, newest first
+function TradeTable({ built, m }) {
+  return (
+    <div style={{ maxHeight: 340, overflow: "auto" }}>
+      <table className="import-table">
+        <thead><tr><th>Closed</th><th>Trade</th><th className="num">Lots</th><th className="num">Net</th></tr></thead>
+        <tbody>
+          {[...built].reverse().slice(0, 200).map(t => {
+            const net = t.pnl + t.commission + t.swap;
+            return (
+              <tr key={t.id}>
+                <td className="tnum" style={{ whiteSpace: "nowrap" }}>{fmtDay(t.exitDate)} {t.exitTime}</td>
+                <td><span style={{ fontWeight: 600 }}>{t.stockName}</span> <Badge color={t.direction === "Long" ? C.green : C.red}>{t.direction}</Badge> <span className="faint tnum">{px(t.entry, true)} → {px(t.exitPrice, true)}{t.positions.length > 1 ? ` · ${t.positions.length} positions` : ""}</span></td>
+                <td className="num">{t.qty}</td>
+                <td className="num" style={{ color: tone(net), fontWeight: 650 }}>{m(net, { signed: true })}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
 const kOf = (size) => size >= 1000 ? `${Math.round(size / 1000)}K` : "";
 
 // MT5 history → trades on the right prop account. Read the file, show exactly what will change, then import.
-export function Mt5Import({ settings, trades, ignored, onImport, notify, disp }) {
+export function Mt5Import({ settings, trades, ignored, onImport, onImportPaste, currentAccount, notify, disp }) {
   const [drag, setDrag] = useState(false);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState(null); // { tone, text }
@@ -126,28 +150,58 @@ export function Mt5Import({ settings, trades, ignored, onImport, notify, disp })
             {rep.report.withdrawals.length > 0 && <Alert color={C.blue} icon="info">{rep.report.withdrawals.length} payout{rep.report.withdrawals.length !== 1 ? "s" : ""} found ({rep.report.withdrawals.map(w => fmt(-w.amount, "$")).join(", ")}). They go to Accounts &amp; capital, where you add the ₹ that reached you.</Alert>}
             {rep.report.openCount > 0 && <Alert color={C.blue} icon="info">{rep.report.openCount} position{rep.report.openCount !== 1 ? "s are" : " is"} still open. {rep.report.openCount !== 1 ? "They come" : "It comes"} in with the next report, once closed.</Alert>}
             {preview.res.skipped > 0 && <p className="nsf-hint">{preview.res.skipped} trade{preview.res.skipped !== 1 ? "s" : ""} you deleted stay deleted.</p>}
-            <div style={{ maxHeight: 340, overflow: "auto" }}>
-              <table className="import-table">
-                <thead><tr><th>Closed</th><th>Trade</th><th className="num">Lots</th><th className="num">Net</th></tr></thead>
-                <tbody>
-                  {[...preview.built].reverse().slice(0, 200).map(t => {
-                    const net = t.pnl + t.commission + t.swap;
-                    return (
-                      <tr key={t.id}>
-                        <td className="tnum" style={{ whiteSpace: "nowrap" }}>{fmtDay(t.exitDate)} {t.exitTime}</td>
-                        <td><span style={{ fontWeight: 600 }}>{t.stockName}</span> <Badge color={t.direction === "Long" ? C.green : C.red}>{t.direction}</Badge> <span className="faint tnum">{px(t.entry, true)} → {px(t.exitPrice, true)}{t.positions.length > 1 ? ` · ${t.positions.length} positions` : ""}</span></td>
-                        <td className="num">{t.qty}</td>
-                        <td className="num" style={{ color: tone(net), fontWeight: 650 }}>{m(net, { signed: true })}</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+            <TradeTable built={preview.built} m={m} />
             <p className="nsf-hint">Times are shown in India time (the report uses the broker's server clock). Orders sent together count as one trade, and so does adding to a position while it's open.</p>
           </div>
         </Card>
       )}
+      <PasteImport settings={settings} trades={trades} ignored={ignored} onImport={onImportPaste} currentAccount={currentAccount} notify={notify} m={m} />
     </>
+  );
+}
+
+// The phone route: the trade history table from the firm's website, copied and pasted
+function PasteImport({ settings, trades, ignored, onImport, currentAccount, notify, m }) {
+  const [text, setText] = useState("");
+  const [status, setStatus] = useState(null);
+  const live = accountsOf(settings).filter(a => a.kind === "prop" && !a.archived);
+  const [account, setAccount] = useState(() => (live.find(a => a.id === currentAccount) || live.find(a => a.login) || live[0])?.id || "");
+  const acct = live.find(a => a.id === account) || null;
+  const parsed = text.trim() ? parsePaste(text, { tz: acct?.tz || "ny" }) : null;
+  const built = parsed && acct ? buildPasted(parsed, { account: acct.id, tz: acct.tz || "ny" }) : [];
+  const res = built.length ? mergeMt5(trades, built, { account: acct.id, ignored }) : null;
+  const net = built.reduce((s, t) => s + t.pnl + t.commission + t.swap, 0);
+  const doImport = () => {
+    const r = onImport({ account: acct.id, built });
+    const parts = [r.added && `${r.added} new`, r.updated && `${r.updated} updated`, r.matched && `${r.matched} matched to trades you added`, r.known && `${r.known} already in from the MT5 report`, r.unchanged && `${r.unchanged} already in`].filter(Boolean);
+    setStatus({ ok: true, text: `Pasted into ${acct.name}: ${parts.join(", ") || "nothing new"}.` });
+    notify(`${r.added + r.updated + r.matched} pasted trade${r.added + r.updated + r.matched !== 1 ? "s" : ""} saved`);
+    setText("");
+  };
+  return (
+    <Card title="Paste from your firm's dashboard" sub="From your phone: copy the trade history table on the firm's website and paste it here. Exact numbers, no file needed.">
+      <div className="stack" style={{ gap: 12 }}>
+        {live.length > 1 && <Select label="Account" value={account} onChange={e => setAccount(e.target.value)} options={live.map(a => ({ value: a.id, label: `${a.name}${a.login ? ` · #${a.login}` : ""}` }))} />}
+        {!live.length && <Alert color={C.amber}>Add a prop account first (Accounts &amp; capital), or import its MT5 report once.</Alert>}
+        <Textarea label="Trade history" rows={5} value={text} onChange={e => { setText(e.target.value); setStatus(null); }} placeholder={"Symbol  Type  Open Date  Open  Closed Date  Closed  TP  SL  Lots  Commission  Profit\nEURUSD  Sell  9/2/2026, 14:05  1.10250  …"}
+          hint="Select the rows (the header too, if you can), copy, paste. Pasting the same trades again never doubles them." />
+        {parsed && !built.length && <Alert color={C.red} role="alert">No trades found in what you pasted. Copy the rows of the trade history table, each with its symbol, buy/sell, open and close times and prices, lots and profit.</Alert>}
+        {res && <>
+          <div className="g4" style={{ gap: 8 }}>
+            <div className="inset"><div className="nsf-stat-label">Trades</div><div className="tnum" style={{ fontSize: 18, fontWeight: 650 }}>{built.length}</div><div className="nsf-stat-sub">from {parsed.rows} rows</div></div>
+            <div className="inset"><div className="nsf-stat-label">New</div><div className="tnum" style={{ fontSize: 18, fontWeight: 650, color: "var(--accent)" }}>{res.added}</div><div className="nsf-stat-sub">{res.matched ? `${res.matched} match yours` : "\u00a0"}</div></div>
+            <div className="inset"><div className="nsf-stat-label">Already in</div><div className="tnum" style={{ fontSize: 18, fontWeight: 650 }}>{res.unchanged + res.known + res.updated}</div><div className="nsf-stat-sub">{res.known ? `${res.known} from the report` : "\u00a0"}</div></div>
+            <div className="inset"><div className="nsf-stat-label">Net result</div><div className="tnum" style={{ fontSize: 18, fontWeight: 650, color: tone(net) }}>{m(net, { signed: true })}</div><div className="nsf-stat-sub">after commission</div></div>
+          </div>
+          {res.skipped > 0 && <p className="nsf-hint">{res.skipped} trade{res.skipped !== 1 ? "s" : ""} you deleted stay deleted.</p>}
+          <TradeTable built={built} m={m} />
+          <p className="nsf-hint">The table shows each stop where it ended, not where you placed it, so R can read high on trailed trades. The next MT5 report swaps in your original stops and exact fills, in place. Times are this device's.</p>
+          <Btn variant="primary" icon="check" onClick={doImport} disabled={!acct || (!res.added && !res.updated && !res.matched)} style={{ alignSelf: "flex-start" }}>
+            {res.added + res.updated + res.matched ? `Save ${res.added + res.updated + res.matched} trade${res.added + res.updated + res.matched !== 1 ? "s" : ""} to ${acct?.name}` : "Nothing new"}
+          </Btn>
+        </>}
+        {status && <Alert color={C.green} icon="check" role="status">{status.text}</Alert>}
+      </div>
+    </Card>
   );
 }

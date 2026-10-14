@@ -7,7 +7,7 @@ import { C, cx, tone } from "../ui/theme.js";
 import { Mt5Import } from "../components/Mt5Import.jsx";
 import { RestoreBackup } from "../components/RestoreBackup.jsx";
 
-export function Import({ world, settings, onImportMt5, disp, kite, openSettings, trades, fills, ignored, onImportFills, onReflag, onRestore, onClearKite, onClearAll, onExport, backup, notify }) {
+export function Import({ world, settings, onImportMt5, onImportPaste, currentAccount, disp, kite, openSettings, trades, fills, ignored, onImportFills, onReflag, onRestore, onClearKite, onClearAll, onExport, backup, notify }) {
   const [status, setStatus] = useState(null); // { tone: "ok"|"warn"|"err", text }
   const [pending, setPending] = useState(null); // { fills, newCount, preview, fileName }
   const [drag, setDrag] = useState(false);
@@ -58,7 +58,7 @@ export function Import({ world, settings, onImportMt5, disp, kite, openSettings,
 
   return (
     <div className="stack" style={{ gap: 16 }}>
-      {world === "prop" && <Mt5Import settings={settings} trades={trades} ignored={ignored} onImport={onImportMt5} notify={notify} disp={disp} />}
+      {world === "prop" && <Mt5Import settings={settings} trades={trades} ignored={ignored} onImport={onImportMt5} onImportPaste={onImportPaste} currentAccount={currentAccount} notify={notify} disp={disp} />}
       {world !== "prop" && <>
       <Card title="Kite daily sync" sub="Pulls today's trades and your open positions straight from Zerodha."
         aside={kite.live?.syncedAt ? <Badge color={C.green}>{fmtDay(new Date(kite.live.syncedAt).toISOString().slice(0, 10))} · {fmtClock(kite.live.syncedAt)}</Badge> : <Badge>Not synced yet</Badge>}>

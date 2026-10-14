@@ -176,3 +176,43 @@ test("MT5 trades link themselves to plans on their account", async () => {
   assert.equal(t.planId, plan.id);
   assert.equal(linked.find(x => x.id === plan.id).status, "Filled");
 });
+
+test("pasted from the dashboard: same trades as the report, upgraded in place when the report comes", async () => {
+  const { parsePaste, buildPasted } = await import("../../src/lib/paste.js");
+  const IST = (y, mo, d, h, mi) => Date.UTC(y, mo - 1, d, h, mi) - 5.5 * 3600e3;
+  const text = readFileSync(new URL("mt5_paste.txt", FX), "utf8");
+  const p = parsePaste(text, { utcOf: IST });
+  assert.equal(p.rows, 9); assert.equal(p.dmy, false);
+  const pasted = buildPasted(p, { account: "acc" });
+  const r = await load("mt5_report.xlsx");
+  const reported = buildTrades(r, { account: "acc" });
+  assert.equal(pasted.length, reported.length, "grouped the same way: 7 trades");
+  near(pasted.reduce((s, t) => s + netOf(t), 0), 6722.51, 0.01, "the same net result");
+  for (const [a, b] of pasted.map((t, i) => [t, reported[i]])) {
+    assert.equal(a.date + a.entryTime + a.stockName + a.direction + a.qty, b.date + b.entryTime + b.stockName + b.direction + b.qty);
+    assert.equal(a.srvClose.slice(0, 13), b.srvClose.slice(0, 13), "on the firm's clock");
+    assert.ok(a.source === "paste" && a.id.startsWith("paste_acc_"));
+  }
+  const xs = pasted.find(t => t.stockName === "XAUUSD" && t.direction === "Short");
+  assert.equal(xs.exitPrice, 2535, "a partial close shows its last price; the profit gives the real average");
+  // paste, then the report: the pasted trades take the report's numbers (and the stop you placed), nothing doubles
+  const first = mergeMt5([], pasted, { account: "acc" });
+  assert.equal(first.added, 7);
+  const graded = first.trades.map(t => t.stockName === "NZDUSD" ? { ...t, grade: "A" } : t);
+  const second = mergeMt5(graded, reported, { account: "acc" });
+  assert.equal(second.matched, 7); assert.equal(second.added, 0); assert.equal(second.trades.length, 7);
+  const nz = second.trades.find(t => t.stockName === "NZDUSD");
+  assert.equal(nz.source, "mt5_import"); assert.equal(nz.grade, "A"); assert.equal(nz.stopLoss, 0.599, "the placed stop replaces the table's");
+  // pasting again after the report: all known
+  const third = mergeMt5(second.trades, pasted, { account: "acc" });
+  assert.equal(third.known, 7); assert.equal(third.added, 0); assert.equal(third.trades, second.trades);
+  // pasting the same table twice before any report: nothing doubles; deleted ones stay out
+  assert.equal(mergeMt5(first.trades, pasted, { account: "acc" }).unchanged, 7);
+  const del = pasted[0].positions.map(k => `paste:acc:${k}`);
+  assert.equal(mergeMt5([], pasted, { account: "acc", ignored: del }).skipped, 1);
+  // day-first tables, AM/PM times, other column orders
+  const dm = parsePaste("Symbol\tType\tOpen Date\tOpen\tClosed Date\tClosed\tLots\tSL\tTP\tProfit\tCommission\nXAUUSD\nBuy\t13/10/2026, 06:39 PM\t2500\t13/10/2026, 06:49 PM\t2510\t1\t2490\t2530\t$995.00\t-$5.00", { utcOf: IST });
+  assert.equal(dm.dmy, true); assert.equal(dm.positions.length, 1);
+  assert.equal(dm.positions[0].openT, "2026-10-13 16:09:00"); assert.equal(dm.positions[0].sl, 2490); assert.equal(dm.positions[0].profit, 1000);
+  assert.equal(parsePaste("nothing to see here", { utcOf: IST }).positions.length, 0);
+});
