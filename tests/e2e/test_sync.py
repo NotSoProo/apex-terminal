@@ -109,6 +109,7 @@ with sync_playwright() as p:
     pb.reload(); pb.wait_for_timeout(700)
     pb.locator("nav").get_by_role("button", name="Trades").click(); pb.wait_for_timeout(200)
     n_before = len(trades(pb))
+    pb.locator('[aria-label="World"]').get_by_role("button", name="Prop", exact=True).click(); pb.wait_for_timeout(300)  # a prop trade: the Prop world
     row = pb.locator("[data-trade-row]").filter(has_text="XAUUSD").first
     row.locator(".trade-toggle").click(); pb.wait_for_timeout(200)
     pb.locator(".trade.open").get_by_role("button", name="Delete").click(); settle(pb)

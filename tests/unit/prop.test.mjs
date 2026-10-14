@@ -1,0 +1,178 @@
+// Prop accounts: the MT5 report reader (src/lib/mt5.js) and the rules engine (src/lib/prop.js), on a made-up report
+// (tests/fixtures/make_mt5.py writes it). No browser.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { accountsOf, viewChoices, viewOf } from "../../src/lib/accounts.js";
+import { ledgerOf } from "../../src/lib/capital.js";
+import { buildTrades, mergeMt5, parseReport, payoutsFrom, readHtml, readReportFile, reportCheck } from "../../src/lib/mt5.js";
+import { accountState, canonSymbol, firmCloseDay, pointValue, rulesOf, runsOf, srvOffset, srvToday, utcOfSrv } from "../../src/lib/prop.js";
+import { autoLinkPlans, newPlan } from "../../src/lib/plans.js";
+import { netOf } from "../../src/lib/trades.js";
+
+const FX = new URL("../fixtures/", import.meta.url);
+const load = async (name) => parseReport(await readReportFile({ name, bytes: new Uint8Array(readFileSync(new URL(name, FX))) }));
+const near = (a, b, tol = 0.01, msg = "") => assert.ok(Math.abs(a - b) <= tol, `${msg} expected ${b}, got ${a}`);
+const byId = (list) => Object.fromEntries(list.map(t => [t.positions.join("+"), t]));
+
+test("server clock: UTC+3 in US summer, +2 in winter; reset at 2:30 / 3:30 AM IST", () => {
+  assert.equal(srvOffset("ny", Date.parse("2026-09-15T12:00:00Z")), 3);
+  assert.equal(srvOffset("ny", Date.parse("2026-12-15T12:00:00Z")), 2);
+  assert.equal(srvOffset("ny", Date.parse("2026-11-01T05:59:00Z")), 3, "still daylight saving until 2 AM EDT on 1 Nov");
+  assert.equal(srvOffset("ny", Date.parse("2026-11-01T06:00:00Z")), 2);
+  assert.equal(srvOffset("3", Date.parse("2026-12-15T12:00:00Z")), 3);
+  assert.equal(utcOfSrv("2026.09.11 10:12:47"), Date.parse("2026-09-11T07:12:47Z"));
+  // 00:00 server (21:00 UTC) is 02:30 IST: a loss at 01:30 IST still belongs to the previous firm day
+  assert.equal(srvToday("ny", Date.parse("2026-09-10T20:00:00Z")), "2026-09-10");
+  assert.equal(srvToday("ny", Date.parse("2026-09-10T21:00:00Z")), "2026-09-11");
+  assert.equal(firmCloseDay({ exitDate: "2026-09-11", exitTime: "01:30" }), "2026-09-10");
+  assert.equal(firmCloseDay({ exitDate: "2026-09-11", exitTime: "03:00" }), "2026-09-11");
+  assert.equal(firmCloseDay({ exitDate: "2026-09-11" }), "2026-09-11", "no time: the date you gave");
+});
+
+test("instruments: broker suffixes, $ per point", () => {
+  assert.equal(canonSymbol("EURUSD.r"), "EURUSD"); assert.equal(canonSymbol("EURUSDm"), "EURUSD"); assert.equal(canonSymbol("XAUUSD+"), "XAUUSD");
+  assert.equal(pointValue("XAUUSD"), 100); assert.equal(pointValue("EURUSD"), 100000); assert.equal(pointValue("USOIL"), 1000);
+  near(pointValue("USDCAD", 1.25), 80000, 1e-6); assert.equal(pointValue("EURJPY", 160), null, "profit in yen: unknown rate");
+});
+
+test("reads the .xlsx and the .html report the same way, and it adds up", async () => {
+  for (const f of ["mt5_report.xlsx", "mt5_report.html"]) {
+    const r = await load(f);
+    assert.equal(r.login, "9900123", f); assert.equal(r.company, "FundingPips Corp"); assert.equal(r.server, "FundingPips-SIM1"); assert.ok(r.demo);
+    assert.equal(r.positions.length, 9); assert.equal(r.orders.size, 20); assert.equal(r.deposit.amount, 100000);
+    assert.deepEqual(r.withdrawals.map(w => w.amount), [-2000]);
+    assert.deepEqual(reportCheck(r), { net: 6722.51, expected: 104722.51, balance: 104722.51, matches: true });
+  }
+  assert.throws(() => parseReport(readHtml("<table><tr><td>Something else</td></tr></table>")), /MT5 trade history report/);
+});
+
+test("positions become trades the way you traded them", async () => {
+  const r = await load("mt5_report.xlsx");
+  const tr = buildTrades(r, { account: "acc" });
+  assert.equal(tr.length, 7);
+  const t = byId(tr);
+  // orders sent together: one trade, one entry, the stop as placed
+  const eu = t["1003+1002"] || t["1002+1003"];
+  assert.equal(eu.qty, 15); assert.equal(eu.entryLegs.length, 1); assert.equal(eu.stopLoss, 1.101); assert.equal(eu.exitType, undefined);
+  assert.equal(eu.autoExit, "Stop"); near(netOf(eu), -1575);
+  // added while open: two entries, the stop from the first order (the position's own stop had moved)
+  const nz = t["1004+1005"];
+  assert.deepEqual(nz.entryLegs.map(l => [l.qty, l.price]), [[5, 0.6], [5, 0.6005]]); assert.equal(nz.stopLoss, 0.599); assert.equal(nz.target, 0.604);
+  // USDCAD: profit in CAD at the close price → $ per point per lot = 100000 / 1.3527
+  const uc = t["1006"];
+  near(uc.multiplier, 100000 / 1.3527, 0.1); near(uc.swap, -12.5); near(netOf(uc), 1933.51);
+  assert.equal(uc.date, "2026-09-07"); assert.equal(uc.exitDate, "2026-09-08");
+  // closed in two parts, the last at the target
+  const xs = t["1007"];
+  assert.deepEqual(xs.exitLegs.map(l => [l.qty, l.price]), [[1, 2540], [1, 2530]]); assert.equal(xs.autoExit, "Target"); assert.equal(xs.exitPrice, 2535);
+  // 22:30 server time = 01:00 IST the next day; the firm still counts it on the 10th
+  const late = t["1008"];
+  assert.equal(late.date, "2026-09-11"); assert.equal(late.entryTime, "01:00"); assert.equal(late.srvClose.slice(0, 10), "2026-09-10");
+  assert.equal(firmCloseDay(late), "2026-09-10");
+  // stable ids: the same report always gives the same trades
+  assert.deepEqual(buildTrades(r, { account: "acc" }).map(x => x.id), tr.map(x => x.id));
+  assert.ok(tr.every(x => x.id.startsWith("mt5_9900123_") && x.cur === "$" && x.platform === "acc"));
+});
+
+test("re-imports update in place, keep your review, and pick up trades you added by hand", async () => {
+  const r = await load("mt5_report.xlsx");
+  const built = buildTrades(r, { account: "acc" });
+  const manual = { id: "m_1", source: "manual", platform: "acc", cur: "$", stockName: "XAUUSD", market: "XAUUSD", direction: "Long", entry: "2501", exitPrice: "2519",
+    qty: "1", date: "2026-09-02", entryTime: "12:33", status: "Closed", pnl: 1800, grade: "A", whyEntered: "Break and retest" };
+  const first = mergeMt5([manual], built, { account: "acc" });
+  assert.equal(first.added, 6); assert.equal(first.matched, 1); assert.equal(first.trades.length, 7);
+  const m = first.trades.find(x => x.id === "m_1");
+  assert.equal(m.source, "mt5_import"); assert.equal(m.entry, 2500); assert.equal(m.pnl, 2000); assert.equal(m.grade, "A"); assert.equal(m.whyEntered, "Break and retest");
+  // your stop edit and grade survive a re-import; nothing doubles
+  const edited = first.trades.map(x => x.positions?.includes("1006") ? { ...x, stopLoss: 1.348, grade: "B" } : x);
+  const again = mergeMt5(edited, built, { account: "acc" });
+  assert.equal(again.added, 0); assert.equal(again.updated, 0); assert.equal(again.unchanged, 7);
+  const uc = again.trades.find(x => x.positions?.includes("1006"));
+  assert.equal(uc.stopLoss, 1.348); assert.equal(uc.grade, "B");
+  // deleted trades stay deleted
+  const gone = mergeMt5([], built, { account: "acc", ignored: ["mt5:9900123:1001"] });
+  assert.equal(gone.added, 6); assert.equal(gone.skipped, 1);
+  // payouts become ledger entries once, waiting for the rupees
+  const p = payoutsFrom(r, "acc", {});
+  assert.deepEqual(Object.values(p), [{ type: "payout", account: "acc", date: "2026-09-15", amount: 0, usd: 2000, note: "Withdrawal" }]);
+  assert.deepEqual(payoutsFrom(r, "acc", { ledger: p }), {});
+  assert.equal(ledgerOf({ ledger: p }).length, 1, "kept although the ₹ amount isn't in yet");
+});
+
+test("the cockpit: room today and to the max line, in losses at your size", async () => {
+  const r = await load("mt5_report.xlsx");
+  const trades = buildTrades(r, { account: "acc" });
+  const acct = accountsOf({ accounts: { acc: { name: "FP 100K", kind: "prop", firm: "FundingPips", program: "fp-2step", phase: "p1", size: 100000, start: "2026-09-01", risk: 1 } } }).find(a => a.id === "acc");
+  const st = accountState(acct, trades, [], {}, Date.parse("2026-09-10T20:30:00Z")); // 23:30 server on the 10th
+  near(st.balance, 106722.51);
+  near(st.progress, 6722.51 / 8000, 1e-6, "8% target");
+  assert.equal(st.today, "2026-09-10"); near(st.todayPnl, -505);
+  // FundingPips: 5% of the day's starting balance
+  near(st.dailyAmt, 0.05 * 107043.51, 0.01, "the balance when the 10th began"); near(st.roomToday, st.dailyAmt - 505);
+  assert.equal(st.lossesToday, Math.floor(st.roomToday / 1000));
+  near(st.myAmt, 2500, 1e-9, "your stop: half the firm's 5%"); near(st.myRoom, 1995);
+  near(st.maxFloor, 90000); near(st.roomMax, 16722.51); assert.equal(st.lossesMax, 16);
+  assert.ok(st.tradingDays >= 3); assert.equal(st.daysLeft, 0); assert.equal(st.ready, false);
+  assert.ok(!st.breached);
+  // a smaller account breaks its limits on the same trades
+  const tight = accountState({ ...acct, size: 20000 }, trades, [], {}, Date.parse("2026-09-10T20:30:00Z"));
+  assert.ok(tight.dailyBreach, "−$1,575 on the 3rd is over 5% of $20K");
+  // FundedNext: % of the account size, so a day's profit widens the room
+  const fn = accountState({ ...acct, firm: "FundedNext", program: "fn-2step" }, trades, [], {}, Date.parse("2026-09-10T20:30:00Z"));
+  near(fn.dailyAmt, 5000); near(fn.roomToday, 4495);
+});
+
+test("funded accounts: payouts, next payout, weekends and consistency", async () => {
+  const r = await load("mt5_report.xlsx");
+  const trades = buildTrades(r, { account: "acc" });
+  const acct = accountsOf({ accounts: { acc: { name: "FP Funded", kind: "prop", firm: "FundingPips", program: "fp-2step", phase: "funded", size: 100000, start: "2026-09-01", split: 80 } } }).find(a => a.id === "acc");
+  const ledger = ledgerOf({ ledger: payoutsFrom(r, "acc", {}) });
+  const st = accountState(acct, trades, ledger, {}, Date.parse("2026-09-16T10:00:00Z"));
+  near(st.balance, 104722.51, 0.01, "the payout left the account");
+  near(st.unpaid, 4722.51); near(st.share, 4722.51 * 0.8);
+  assert.equal(st.lastPayout, "2026-09-15"); assert.equal(st.nextPayout, "2026-09-29");
+  assert.equal(st.weekendHolds.length, 1, "GBPUSD Friday → Monday");
+  assert.equal(st.tgtAmt, null);
+  assert.equal(rulesOf(acct).consistency, 35);
+});
+
+test("challenges: runs, pass rate and what they cost", () => {
+  const accounts = accountsOf({ accounts: {
+    a: { name: "FP P1", kind: "prop", firm: "FundingPips", program: "fp-2step", phase: "p1", status: "passed", size: 100000, start: "2026-08-01" },
+    b: { name: "FP P2", kind: "prop", firm: "FundingPips", program: "fp-2step", phase: "p2", status: "passed", run: "a", size: 100000, start: "2026-08-20" },
+    c: { name: "FP Funded", kind: "prop", firm: "FundingPips", program: "fp-2step", phase: "funded", run: "a", size: 100000, start: "2026-09-05" },
+    d: { name: "FN P1", kind: "prop", firm: "FundedNext", program: "fn-lite", phase: "p1", status: "failed", size: 50000, start: "2026-07-01" },
+  } });
+  const ledger = ledgerOf({ ledger: {
+    l1: { type: "fee", account: "a", date: "2026-08-01", amount: 45000 }, l2: { type: "fee", account: "d", date: "2026-07-01", amount: 25000 },
+    l3: { type: "payout", account: "c", date: "2026-09-30", amount: 160000, usd: 2000 },
+  } });
+  const r = runsOf(accounts, ledger);
+  const fp = r.runs.find(x => x.id === "a");
+  assert.equal(fp.accounts.length, 3); assert.equal(fp.status, "funded"); assert.equal(fp.net, 115000);
+  assert.equal(r.runs.find(x => x.id === "d").status, "failed");
+  assert.equal(r.passRate, 50); assert.equal(r.costPerFunded, 70000);
+});
+
+test("two worlds: views and chips", () => {
+  const settings = { accounts: { acc: { name: "FP 100K", kind: "prop", firm: "FundingPips", size: 100000 }, old: { name: "Old", kind: "prop", archived: true } } };
+  assert.equal(viewOf(settings, "acc", "personal").id, "All", "a prop account asked for in Personal → Personal");
+  assert.equal(viewOf(settings, "Kite", "prop").id, "Prop", "Kite asked for in Prop → All prop");
+  assert.deepEqual(viewChoices(settings, "personal").map(c => c.id), ["All", "Kite", "Offline"]);
+  assert.deepEqual(viewChoices(settings, "prop").map(c => c.id), ["Prop", "FundingPips", "FundedNext", "acc"]);
+  assert.ok(viewChoices(settings, "prop", "old").some(c => c.id === "old"), "an archived account shows while you look at it");
+  assert.ok(viewOf(settings, "Prop", "prop").has({ platform: "acc", cur: "$" }));
+  // the old phase "challenge" reads as Phase 1
+  assert.equal(accountsOf({ accounts: { FundingPips: { phase: "challenge" } } }).find(a => a.id === "FundingPips").phase, "p1");
+});
+
+test("MT5 trades link themselves to plans on their account", async () => {
+  const r = await load("mt5_report.xlsx");
+  const trades = buildTrades(r, { account: "acc" });
+  const plan = newPlan({ platform: "acc", cur: "$", stockName: "XAUUSD", market: "XAUUSD", direction: "Short", entry: "2550", stopLoss: "2560", target: "2530", qty: "2", multiplier: 100 }, Date.parse("2026-09-09T10:00:00Z"));
+  const linked = autoLinkPlans([plan, ...trades]);
+  const t = linked.find(x => x.positions?.includes("1007"));
+  assert.equal(t.planId, plan.id);
+  assert.equal(linked.find(x => x.id === plan.id).status, "Filled");
+});

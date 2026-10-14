@@ -23,7 +23,12 @@ export const chargesOf = (t) => remember(t, "c", () => isUsd(t) ? null : calcCha
 export const chargesInr = (t) => remember(t, "ch", () => chargesOf(t)?.totalInr || 0);
 // In the trade's own currency: ₹ for broker accounts, $ for prop accounts (whose P&L is the firm's, never converted)
 export const grossOf = (t) => remember(t, "go", () => +calcMetrics(t).pnl || 0);
-export const netOf = (t) => remember(t, "no", () => grossOf(t) - (isUsd(t) ? 0 : chargesInr(t)));
+// What a $ trade cost on top of its price move: the broker's commission and the overnight swap (MT5 reports both;
+// commission comes as a negative number, swap either way)
+export const usdCostsOf = (t) => -((+t.commission || 0) + (+t.swap || 0));
+/** Costs in the trade's own currency: Indian charges & taxes, or commission and swap */
+export const costsOf = (t) => isUsd(t) ? usdCostsOf(t) : chargesInr(t);
+export const netOf = (t) => remember(t, "no", () => grossOf(t) - costsOf(t));
 // Converted to ₹ at the fixed rate: only where a sign or a ratio is needed across accounts (behaviour flags)
 export const grossInr = (t) => grossOf(t) * fxOf(t);
 export const netInr = (t) => netOf(t) * fxOf(t);

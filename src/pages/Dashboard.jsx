@@ -1,16 +1,17 @@
 import { useState, useEffect, useRef } from "react";
 import { AreaChart, Area, ResponsiveContainer, XAxis, YAxis, Tooltip, CartesianGrid, ReferenceLine } from "recharts";
 import { AccountBar } from "../components/AccountBar.jsx";
+import { Cockpit, CockpitMini, RunsCard } from "../components/Cockpit.jsx";
 import { PlanningCard, PlansCard } from "../components/Plans.jsx";
-import { accountName } from "../lib/accounts.js";
-import { propMoney } from "../lib/capital.js";
+import { accountName, accountsOf, worldOfTrade } from "../lib/accounts.js";
+import { ledgerOf, propMoney } from "../lib/capital.js";
 import { CHARGE_PARTS, segOf } from "../lib/charges.js";
 import { CONTRACT_MULTIPLIERS } from "../lib/constants.js";
 import { cmp, pad2, today, addDays, weekStart, monthStart, shiftMonth, fmtDay, fmtClock, istDayOfMonth, istYmd } from "../lib/dates.js";
 import { fmt, fmtAbs, px, amt, axisAmt, pct } from "../lib/money.js";
 import { PERIODS, fyRange, periodRange, periodName } from "../lib/periods.js";
 import { maxDrawdown, thinSeries } from "../lib/series.js";
-import { isUsd, platformOf, chargesOf, chargesInr, grossOf, netOf, rMultipleOf, nameOf, closedDate, isClosed, isOpen, activeFlagsOf, flagLabel } from "../lib/trades.js";
+import { isUsd, platformOf, chargesOf, costsOf, grossOf, netOf, rMultipleOf, nameOf, closedDate, isClosed, isOpen, activeFlagsOf, flagLabel } from "../lib/trades.js";
 import { underlyingOf } from "../lib/kite.js";
 import { isPlan, istStamp } from "../lib/plans.js";
 
@@ -98,11 +99,20 @@ function AnimatedNumber({ value, format }) {
 // Review nudges cover the current review window (this week + last week). An imported history full of ungraded
 // trades is a backlog for the Trades page, not something that needs you today.
 const reviewWindowStart = () => addDays(weekStart(), -7);
-const needsYouItems = ({ trades, kiteLive, reviews }) => {
+const needsYouItems = ({ trades, kiteLive, reviews, propStates = [], ledger = [] }) => {
   const closed = trades.filter(isClosed);
   const since = reviewWindowStart();
   const recent = closed.filter(t => closedDate(t) >= since);
   const items = [];
+  // Prop: limits, a target reached, payouts waiting for the rupees that reached you
+  for (const { acct, st } of propStates) {
+    if (!st) continue;
+    if (st.breached) items.push({ kind: "view", account: acct.id, text: `${acct.name}: a limit was broken by closed trades`, action: "Check", tone: C.red });
+    else if (st.myRoom != null && st.myRoom <= 0) items.push({ kind: "view", account: acct.id, text: `${acct.name}: your daily stop is hit`, action: "View", tone: C.amber });
+    else if (st.ready) items.push({ kind: "view", account: acct.id, text: `${acct.name} reached its target`, action: "Pass it", tone: C.green });
+  }
+  const waiting = ledger.filter(e => e.type === "payout" && !e.amount && e.usd > 0);
+  for (const e of waiting.slice(0, 3)) items.push({ kind: "ledger", text: `Payout of $${e.usd.toLocaleString("en-US")} on ${fmtDay(e.date)}: add the ₹ received`, action: "Add" });
   const stale = trades.filter(t => staleOf(t, kiteLive)).length;
   if (stale) items.push({ kind: "close", text: `${stale} position${stale !== 1 ? "s" : ""} need${stale === 1 ? "s" : ""} an exit`, action: "Fix", tone: C.amber });
   const ungraded = recent.filter(t => !t.grade).length;
@@ -264,7 +274,7 @@ function MoneyCard({ pm, view, totalNet, pName, disp, openAccounts }) {
   );
 }
 
-export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, settings, setSettings, disp, view, capital, setAccount, reviews, plans, onCloseManual, onEditManual, onSettle, onNeed, go, onAdd, openAccounts }) {
+export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, settings, setSettings, disp, view, capital, setAccount, reviews, plans, onCloseManual, onEditManual, onSettle, onNeed, go, onAdd, openAccounts, propStates = [], propActions }) {
   const [period, setPeriod] = usePersisted("nsf_period", "month");
   const [range, setRange] = usePersisted("nsf_range", { from: monthStart(), to: today() });
   const [tab, setTab] = usePersisted("nsf_dash_tab", "overview");
@@ -273,6 +283,21 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
   const isMobile = useIsMobile();
 
   const openPlans = allTrades.filter(t => isPlan(t) && t.status === "Planned" && view.has(t));
+  const propWorld = view.world === "prop";
+  const liveProps = view.id === "Prop" ? propStates : [];
+  if (propWorld && !trades.length && !openPlans.length && !propStates.some(x => x.st)) {
+    return (
+      <div className="stack" style={{ gap: 16 }}>
+        <AccountBar account={view.id} setAccount={setAccount} settings={settings} world="prop" trades={allTrades} />
+        <Card>
+          <Empty icon="layers" title="Your prop accounts" action={<>
+            <Btn variant="primary" icon="upload" onClick={() => go("import")}>Import an MT5 report</Btn>
+            <Btn icon="plus" onClick={onAdd}>Add a trade</Btn>
+          </>}>Import an account's MT5 history and this page becomes its cockpit: room left today and to the max-loss line, in losses at your size, progress to the target, and every rule checked.</Empty>
+        </Card>
+      </div>
+    );
+  }
   if (!allTrades.some(t => !isPlan(t)) && !openPlans.length) {
     return (
       <Card>
@@ -296,7 +321,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
   // ── KPIs ──
   const totalNet = filtered.reduce((s, t) => s + net(t), 0);
   const totalGross = filtered.reduce((s, t) => s + grossOf(t), 0);
-  const totalCharges = filtered.reduce((s, t) => s + (isUsd(t) ? 0 : chargesInr(t)), 0);
+  const totalCharges = filtered.reduce((s, t) => s + costsOf(t), 0); // charges & taxes (₹), or commission & swap ($)
   const exactCount = filtered.filter(t => chargesOf(t)?.exact).length;
   const chargeParts = Object.fromEntries(CHARGE_PARTS.map(([k]) => [k, 0]));
   filtered.forEach(t => { const c = chargesOf(t); if (c) CHARGE_PARTS.forEach(([k]) => { chargeParts[k] += c[k] || 0; }); });
@@ -445,12 +470,15 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
     { label: "Average win", value: avgWin, fmtV: v => v == null ? "—" : money(v), color: avgWin == null ? C.textD : C.green, sub: wins.length ? `${wins.length} trade${wins.length !== 1 ? "s" : ""}` : "—" },
     { label: "Average loss", value: avgLoss == null ? null : -avgLoss, fmtV: v => v == null ? "—" : money(v), color: avgLoss == null ? C.textD : C.red, sub: losses.length ? `${losses.length} trade${losses.length !== 1 ? "s" : ""}` : "—" },
   ];
-  const needs = needsYouItems({ trades: allTrades.filter(t => !isPlan(t)), kiteLive, reviews }); // a to-do list for every account
+  // A to-do list for the world you're in
+  const needs = needsYouItems({ trades: allTrades.filter(t => !isPlan(t) && worldOfTrade(t) === view.world), kiteLive: propWorld ? null : kiteLive, reviews: propWorld ? null : reviews,
+    propStates: propWorld ? propStates : [], ledger: propWorld ? ledgerOf(settings) : [] });
+  const single = propWorld && view.kind === "prop" && view.accounts.length === 1 ? propStates.find(x => x.acct.id === view.id) || null : null;
 
   return (
     <div className="stack" style={{ gap: 16 }}>
       <div className="toolbar">
-        <AccountBar account={view.id} setAccount={setAccount} settings={settings} trades={allTrades} />
+        <AccountBar account={view.id} setAccount={setAccount} settings={settings} world={view.world} trades={allTrades} />
         <Segmented label="Period" options={PERIODS} value={period} onChange={setPeriod} className="seg-auto" />
       </div>
       {period === "custom" && (() => {
@@ -467,19 +495,25 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
         );
       })()}
 
+      {single && <Cockpit acct={single.acct} st={single.st} disp={disp} actions={propActions} />}
+      {propWorld && !single && view.kind === "prop" && view.accounts.length === 1 && (() => { const a = view.accounts[0]; return a.archived ? <p className="nsf-hint">{a.name} is {a.status === "failed" ? "a failed" : a.status === "passed" ? "a passed" : "an archived"} account. Its trades and history stay here.</p> : null; })()}
+      {propWorld && view.id === "Prop" && liveProps.length > 0 && (
+        <section aria-label="Prop accounts" className="cockpit-grid">
+          {liveProps.map(x => <CockpitMini key={x.acct.id} acct={x.acct} st={x.st} disp={disp} onOpen={setAccount} />)}
+        </section>
+      )}
+
       {/* Hero: the one number that matters, with its curve */}
       <section className="nsf-card hero" aria-label={`${usdView ? "Account" : "Net"} P&L ${pName}`}>
         <div className="hero-main">
-          <div className="nsf-stat-label">{usdView ? <>Account P&amp;L · {pName} · {view.label}</> : <>Net P&amp;L after charges &amp; taxes · {pName}{view.id !== "All" ? ` · ${view.label}` : ""}</>}</div>
+          <div className="nsf-stat-label">{usdView ? <>Account P&amp;L after commission &amp; swap · {pName} · {view.label}</> : <>Net P&amp;L after charges &amp; taxes · {pName}{view.id !== "All" ? ` · ${view.label}` : ""}</>}</div>
           <div className="hero-value tnum" style={{ color: filtered.length ? tone(totalNet) : C.textD }}>
             <AnimatedNumber value={totalNet} format={v => money(v, { signed: true })} />
           </div>
           <div className="hero-sub">
             {filtered.length ? <>
-              {usdView ? <span>The firm's money until it's paid out</span> : <>
-                <span>Gross <span className="tnum">{money(totalGross, { signed: true })}</span></span>
-                <span>Charges &amp; taxes <span className="tnum">{money(-totalCharges)}</span></span>
-              </>}
+              <span>Gross <span className="tnum">{money(totalGross, { signed: true })}</span></span>
+              <span>{usdView ? "Commission & swap" : <>Charges &amp; taxes</>} <span className="tnum">{money(-totalCharges)}</span></span>
               {retPct != null && disp.mode !== "hidden" && <span className="tnum" style={{ color: tone(retPct) }}>{retPct >= 0 ? "+" : "−"}{Math.abs(retPct).toFixed(2)}% of {usdView ? "account size" : "capital"}</span>}
             </> : <span>No closed trades {pName}</span>}
           </div>
@@ -509,14 +543,16 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
       </div>
 
       {(() => {
-        const left = hasOpen || openPlans.length > 0 || notTaken.length > 0 || !!pm;
+        const runs = propWorld && view.id === "Prop";
+        const left = hasOpen || openPlans.length > 0 || notTaken.length > 0 || (!!pm && (!propWorld || pm.any)) || runs;
         return (
           <div className={cx("overview-grid", !left && "no-open")}>
             {left && (
               <div className="stack" style={{ gap: 16, minWidth: 0 }}>
                 {hasOpen && <OpenPositions trades={trades} settings={settings} disp={d} onCloseManual={onCloseManual} onEditManual={onEditManual} onSettle={onSettle} kiteLive={kiteLive} onKiteSync={onKiteSync} kiteBusy={kiteBusy} />}
                 <PlansCard plans={openPlans} notTaken={notTaken} settings={settings} onEdit={plans.edit} onEnter={plans.enter} onCancel={plans.cancel} onReopen={plans.reopen} onRemove={plans.remove} />
-                {pm && <MoneyCard pm={pm} view={view} totalNet={totalNet} pName={pName} disp={disp} openAccounts={openAccounts} />}
+                {pm && (!propWorld || pm.any) && <MoneyCard pm={pm} view={view} totalNet={totalNet} pName={pName} disp={disp} openAccounts={openAccounts} />}
+                {runs && <RunsCard accounts={accountsOf(settings)} ledger={ledgerOf(settings)} disp={disp} onView={setAccount} openAccounts={openAccounts} />}
               </div>
             )}
             <div className="stack side-stack" style={{ gap: 16 }}>

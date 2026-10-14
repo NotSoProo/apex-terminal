@@ -1,15 +1,16 @@
-import { useState } from "react";
-import { accountsOf, DEFAULT_SPLIT, newAccountId, PHASES } from "../lib/accounts.js";
+import { useEffect, useState } from "react";
+import { accountsOf, DEFAULT_SPLIT, newAccountId } from "../lib/accounts.js";
 import { LEDGER_LABEL, LEDGER_TYPES, ledgerOf, newLedgerId, propMoney } from "../lib/capital.js";
 import { fmtDay, today } from "../lib/dates.js";
 import { fmt } from "../lib/money.js";
 import { personalCapital, platformOf } from "../lib/trades.js";
+import { FIRMS, nextPhase, PHASE_LABEL, phaseName, programOf, PROGRAMS, programsFor, rulesOf, SERVER_TZ, STATUSES } from "../lib/prop.js";
 import { Alert, Badge, Btn, IconBtn, Input, Modal, Segmented, Select } from "../ui/kit.jsx";
 import { C, tone } from "../ui/theme.js";
 
 // Accounts & capital: your starting capital, money in and out, and the accounts trades are kept in.
 // Changes apply straight away (each one is its own synced record), like adding a trade.
-export function AccountsModal({ settings, trades, capital, onChange, onClose, notify }) {
+export function AccountsModal({ settings, trades, capital, onChange, onClose, notify, focus = null, world = "personal", propActions }) {
   const accounts = accountsOf(settings);
   const ledger = ledgerOf(settings);
   const used = new Set(trades.map(platformOf));
@@ -22,9 +23,15 @@ export function AccountsModal({ settings, trades, capital, onChange, onClose, no
   return (
     <Modal title="Accounts & capital" eyebrow="Your money" width={680} onClose={onClose} footer={<Btn variant="primary" size="lg" onClick={onClose} style={{ flex: 1 }}>Done</Btn>}>
       <div className="stack" style={{ gap: 18 }}>
-        <CapitalSection settings={settings} capital={capital} ledger={ledger} onChange={onChange} notify={notify} />
-        <LedgerSection accounts={accounts} ledger={ledger} setEntry={setEntry} notify={notify} />
-        <AccountsSection accounts={accounts} used={used} ledger={ledger} settings={settings} trades={trades} setAccount={setAccount} onChange={onChange} notify={notify} />
+        {world === "prop" ? <>
+          <AccountsSection accounts={accounts} used={used} ledger={ledger} settings={settings} trades={trades} setAccount={setAccount} onChange={onChange} notify={notify} focus={focus} world={world} propActions={propActions} />
+          <LedgerSection accounts={accounts} ledger={ledger} setEntry={setEntry} notify={notify} world={world} focus={focus} />
+          <CapitalSection settings={settings} capital={capital} ledger={ledger} onChange={onChange} notify={notify} />
+        </> : <>
+          <CapitalSection settings={settings} capital={capital} ledger={ledger} onChange={onChange} notify={notify} />
+          <LedgerSection accounts={accounts} ledger={ledger} setEntry={setEntry} notify={notify} world={world} focus={focus} />
+          <AccountsSection accounts={accounts} used={used} ledger={ledger} settings={settings} trades={trades} setAccount={setAccount} onChange={onChange} notify={notify} focus={focus} world={world} propActions={propActions} />
+        </>}
       </div>
     </Modal>
   );
@@ -63,9 +70,10 @@ function CapitalSection({ settings, capital, ledger, onChange, notify }) {
   );
 }
 
-const emptyEntry = () => ({ type: "deposit", account: "", date: today(), amount: "", usd: "", note: "" });
-function LedgerSection({ accounts, ledger, setEntry, notify }) {
-  const [f, setF] = useState(emptyEntry);
+const emptyEntry = (type = "deposit") => ({ type, account: "", date: today(), amount: "", usd: "", note: "" });
+function LedgerSection({ accounts, ledger, setEntry, notify, world, focus }) {
+  const [f, setF] = useState(() => emptyEntry(world === "prop" ? "fee" : "deposit"));
+  useEffect(() => { if (focus === "ledger") document.getElementById("acc-ledger")?.scrollIntoView({ block: "start" }); }, [focus]);
   const [err, setErr] = useState("");
   const isProp = f.type === "payout" || f.type === "fee";
   const choices = accounts.filter(a => isProp ? a.kind === "prop" : a.cur === "₹" && a.kind === "broker").filter(a => !a.archived || isProp);
@@ -96,7 +104,8 @@ function LedgerSection({ accounts, ledger, setEntry, notify }) {
                 <div className="row-meta">{fmtDay(e.date, { day: "numeric", month: "short", year: "numeric" })}{e.usd ? ` · $${e.usd.toLocaleString("en-US")} out of the account` : ""}{e.note ? ` · ${e.note}` : ""}</div>
               </div>
               <div className="row" style={{ gap: 6 }}>
-                <span className="tnum" style={{ fontWeight: 650, color: sign(e.type) > 0 ? C.green : C.red }}>{sign(e.type) > 0 ? "+" : "−"}{fmt(e.amount)}</span>
+                {e.type === "payout" && !e.amount ? <RupeesFor e={e} setEntry={setEntry} notify={notify} /> :
+                <span className="tnum" style={{ fontWeight: 650, color: sign(e.type) > 0 ? C.green : C.red }}>{sign(e.type) > 0 ? "+" : "−"}{fmt(e.amount)}</span>}
                 <IconBtn icon="trash" className="sm" label={`Delete ${LEDGER_LABEL[e.type].toLowerCase()} of ${fmt(e.amount)} on ${fmtDay(e.date)}`} onClick={() => {
                   const { id, ...entry } = e;
                   setEntry(id, null);
@@ -125,60 +134,92 @@ function LedgerSection({ accounts, ledger, setEntry, notify }) {
   );
 }
 
-const blankAccount = () => ({ name: "", kind: "prop", size: "", split: String(DEFAULT_SPLIT), phase: "challenge" });
-function AccountsSection({ accounts, used, ledger, settings, trades, setAccount, onChange, notify }) {
-  const [editing, setEditing] = useState(null); // id
+// A payout found in an MT5 report: the $ taken out is known, the ₹ that reached your bank isn't yet
+function RupeesFor({ e, setEntry, notify }) {
+  const [v, setV] = useState("");
+  const save = (ev) => {
+    ev.preventDefault();
+    if (!(+v > 0)) return;
+    const { id, ...entry } = e;
+    setEntry(id, { ...Object.fromEntries(Object.entries(entry).filter(([, x]) => x !== "")), amount: +v });
+    notify(`Payout of ${fmt(+v)} saved`);
+  };
+  return (
+    <form className="row" style={{ gap: 6 }} onSubmit={save}>
+      <Input aria-label={`Rupees received for the $${e.usd} payout`} type="number" value={v} onChange={ev => setV(ev.target.value)} placeholder="₹ received" className="compact" style={{ width: 120 }} />
+      <Btn size="sm" type="submit" variant="accent" disabled={!(+v > 0)}>Save</Btn>
+    </form>
+  );
+}
+
+const blankAccount = (world) => ({ name: "", kind: world === "prop" ? "prop" : "broker", size: "", split: String(DEFAULT_SPLIT), firm: "FundingPips", program: "fp-2step", phase: "p1", status: "active", login: "", start: today(),
+  risk: "", myDaily: "", commission: "", tz: "ny", rules: { target: "", daily: "", max: "", minDays: "", payoutDays: "" } });
+const formOfAccount = (a) => ({ name: a.name, kind: a.kind, size: a.size ? String(a.size) : "", split: String(a.split || DEFAULT_SPLIT), firm: a.firm || "", program: a.program, phase: a.phase || "funded",
+  status: a.status || "active", login: a.login || "", start: a.start || "", risk: String(a.risk ?? ""), myDaily: String(a.myDaily ?? ""), commission: String(a.commission ?? ""), tz: a.tz || "ny",
+  rules: Object.fromEntries(Object.entries(a.rules || {}).map(([k, v]) => [k, String(v ?? "")])) });
+const accountFields = (v) => v.kind === "prop" ? {
+  name: v.name, size: +v.size || 0, split: +v.split || DEFAULT_SPLIT, firm: v.firm, program: v.program, phase: v.phase, status: v.status, login: v.login.trim(), start: v.start,
+  risk: v.risk === "" ? "" : +v.risk, myDaily: v.myDaily === "" ? "" : +v.myDaily, commission: v.commission === "" ? "" : +v.commission, tz: v.tz,
+  rules: Object.fromEntries(Object.entries(v.rules || {}).map(([k, x]) => [k, x === "" ? "" : +x])),
+} : { name: v.name };
+
+function AccountsSection({ accounts, used, ledger, settings, trades, setAccount, onChange, notify, focus, world, propActions }) {
+  const [editing, setEditing] = useState(focus === "ledger" ? null : focus); // id
   const [adding, setAdding] = useState(false);
+  useEffect(() => { if (focus) document.getElementById(`acct-${focus}`)?.scrollIntoView({ block: "start" }); }, [focus]);
   const money = propMoney(settings, trades);
-  const shown = accounts.filter(a => !a.archived || used.has(a.id) || a.id === editing || ledger.some(e => e.account === a.id) || a.kind === "prop");
+  const mine = (a) => (world === "prop") === (a.kind === "prop" || a.cur === "$");
+  const shown = accounts.filter(a => mine(a) && (!a.archived || used.has(a.id) || a.id === editing || ledger.some(e => e.account === a.id) || a.kind === "prop"));
   const nameTaken = (name, except) => accounts.some(a => a.id !== except && a.name.trim().toLowerCase() === name.trim().toLowerCase());
   return (
     <section className="stack" style={{ gap: 10 }} aria-labelledby="acc-list">
-      <h3 id="acc-list" className="sub-head">Accounts</h3>
+      <h3 id="acc-list" className="sub-head">{world === "prop" ? "Prop accounts" : "Accounts"}</h3>
       <div>
         {shown.map(a => {
           const pm = money.accounts.find(x => x.id === a.id);
           const has = used.has(a.id) || ledger.some(e => e.account === a.id);
+          const next = a.kind === "prop" && a.status === "active" ? nextPhase(a) : null;
           return (
-            <div key={a.id} className="list-row" style={{ flexWrap: "wrap", opacity: a.archived ? 0.65 : 1 }}>
+            <div key={a.id} id={`acct-${a.id}`} className="list-row" style={{ flexWrap: "wrap", opacity: a.archived && editing !== a.id ? 0.65 : 1 }}>
               <div style={{ minWidth: 0, flex: "1 1 220px" }}>
                 <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
                   <span className="row-title">{a.name}</span>
-                  <Badge color={a.kind === "prop" ? C.blue : C.textM}>{a.kind === "prop" ? "Prop · $" : `Broker · ${a.cur}`}</Badge>
-                  {a.kind === "prop" && <Badge color={a.phase === "funded" ? C.green : C.amber}>{a.phase === "funded" ? "Funded" : "Challenge"}</Badge>}
+                  {a.kind === "prop" ? <Badge color={a.status === "failed" ? C.red : a.status === "passed" || a.phase === "funded" ? C.green : C.amber}>{a.status === "failed" ? "Failed" : a.status === "passed" ? "Passed" : PHASE_LABEL[a.phase]}</Badge>
+                    : <Badge color={C.textM}>{`Broker · ${a.cur}`}</Badge>}
                   {a.archived && <Badge color={C.textD}>Archived</Badge>}
                 </div>
                 <div className="row-meta tnum">
-                  {a.kind === "prop" ? <>{a.size ? `$${a.size.toLocaleString("en-US")} account` : "Size not set"} · {a.split}% split{pm && pm.pnl ? <> · P&amp;L <span style={{ color: tone(pm.pnl) }}>{pm.pnl > 0 ? "+" : "−"}{fmt(Math.abs(pm.pnl), "$")}</span>{pm.unpaid > 0 ? ` · your share unpaid ≈ ${fmt(pm.share, "$")}` : ""}</> : null}</>
-                    : a.id === "Kite" ? "Zerodha · synced trades land here" : "Part of your personal capital"}
+                  {a.kind === "prop" ? <>{a.firm ? `${a.firm} ` : ""}{programOf(a).name} · {a.size ? `$${a.size.toLocaleString("en-US")}` : "size not set"}{a.login ? ` · #${a.login}` : ""} · {a.split}% split{pm && pm.pnl ? <> · P&amp;L <span style={{ color: tone(pm.pnl) }}>{pm.pnl > 0 ? "+" : "−"}{fmt(Math.abs(pm.pnl), "$")}</span></> : null}</>
+                    : a.id === "Kite" ? "Zerodha · synced trades land here" : a.cur === "$" ? "Older $ trades" : "Part of your personal capital"}
                 </div>
               </div>
-              <div className="row" style={{ gap: 6 }}>
+              <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                {next && propActions && editing !== a.id && <Btn size="sm" variant="ghost" icon="check" onClick={() => propActions.pass(a, { phase: next, name: `${a.firm || a.name.split(" ")[0]} ${a.size >= 1000 ? Math.round(a.size / 1000) + "K " : ""}${PHASE_LABEL[next] === "Funded" ? "Funded" : PHASE_LABEL[next].replace("Phase ", "P")}` })}>Passed → {PHASE_LABEL[next]}</Btn>}
                 {a.id !== "Kite" && editing !== a.id && <Btn size="sm" variant="ghost" icon="edit" onClick={() => { setEditing(a.id); setAdding(false); }}>Edit</Btn>}
                 {a.id !== "Kite" && (
                   <Btn size="sm" variant="quiet" onClick={() => {
                     if (!a.archived || has || a.id in BUILT_IN_IDS) { setAccount(a.id, { archived: !a.archived }); notify(a.archived ? `${a.name} restored` : `${a.name} archived — its trades stay`); }
-                    else { onChange(prev => { const next = { ...(prev.accounts || {}) }; delete next[a.id]; return { ...prev, accounts: next }; }); notify(`${a.name} removed`); }
+                    else { onChange(prev => { const next2 = { ...(prev.accounts || {}) }; delete next2[a.id]; return { ...prev, accounts: next2 }; }); notify(`${a.name} removed`); }
                   }}>{a.archived ? (has || a.id in BUILT_IN_IDS ? "Restore" : "Remove") : "Archive"}</Btn>
                 )}
               </div>
-              {editing === a.id && <AccountForm initial={{ name: a.name, kind: a.kind, size: a.size ? String(a.size) : "", split: String(a.split || DEFAULT_SPLIT), phase: a.phase || "funded" }} lockKind
+              {editing === a.id && <AccountForm initial={formOfAccount(a)} lockKind
                 nameTaken={(n) => nameTaken(n, a.id)} onCancel={() => setEditing(null)}
-                onSave={(v) => { setAccount(a.id, a.kind === "prop" ? { name: v.name, size: +v.size || 0, split: +v.split || DEFAULT_SPLIT, phase: v.phase } : { name: v.name }); setEditing(null); notify(`${v.name} saved`); }} />}
+                onSave={(v) => { setAccount(a.id, accountFields(v)); setEditing(null); notify(`${v.name} saved`); }} />}
             </div>
           );
         })}
       </div>
       {adding ? (
-        <AccountForm initial={blankAccount()} nameTaken={(n) => nameTaken(n)} onCancel={() => setAdding(false)} onSave={(v) => {
+        <AccountForm initial={blankAccount(world)} nameTaken={(n) => nameTaken(n)} onCancel={() => setAdding(false)} onSave={(v) => {
           const id = newAccountId();
           const order = 10 + accounts.filter(a => a.order < 90).length;
-          setAccount(id, v.kind === "prop" ? { name: v.name, kind: "prop", cur: "$", size: +v.size || 0, split: +v.split || DEFAULT_SPLIT, phase: v.phase, order } : { name: v.name, kind: "broker", cur: "₹", order });
+          setAccount(id, v.kind === "prop" ? { ...accountFields(v), kind: "prop", cur: "$", order } : { name: v.name, kind: "broker", cur: "₹", order });
           setAdding(false);
           notify(`${v.name} added`);
         }} />
-      ) : <Btn variant="ghost" icon="plus" onClick={() => { setAdding(true); setEditing(null); }} style={{ alignSelf: "flex-start" }}>Add an account</Btn>}
-      <p className="nsf-hint">Archiving hides an account from the pickers; its trades and history stay. Broker accounts are part of your personal capital. Prop accounts trade the firm's money: their P&amp;L stays in $, and only payouts count as yours.</p>
+      ) : <Btn variant="ghost" icon="plus" onClick={() => { setAdding(true); setEditing(null); }} style={{ alignSelf: "flex-start" }}>{world === "prop" ? "Add a prop account" : "Add an account"}</Btn>}
+      <p className="nsf-hint">{world === "prop" ? "One account per MT5 login: each challenge phase gets its own. Passing a phase archives it and opens the next one in the same challenge, so the Challenges card can show what each challenge cost and paid. Importing an MT5 report links its login for you." : "Archiving hides an account from the pickers; its trades and history stay. Broker accounts are part of your personal capital."}</p>
     </section>
   );
 }
@@ -188,6 +229,9 @@ function AccountForm({ initial, lockKind, nameTaken, onSave, onCancel }) {
   const [v, setV] = useState(initial);
   const [err, setErr] = useState("");
   const up = (patch) => { setV(prev => ({ ...prev, ...patch })); setErr(""); };
+  const upRule = (k, x) => setV(prev => ({ ...prev, rules: { ...(prev.rules || {}), [k]: x } }));
+  const prog = PROGRAMS[v.program] || programOf({ firm: v.firm });
+  const preset = v.kind === "prop" ? rulesOf({ ...v, rules: {} }) : null;
   const submit = (e) => {
     e.preventDefault();
     const name = v.name.trim();
@@ -196,19 +240,43 @@ function AccountForm({ initial, lockKind, nameTaken, onSave, onCancel }) {
     if (v.kind === "prop" && !(+v.split > 0 && +v.split <= 100)) return setErr("The profit split is a % between 1 and 100.");
     onSave({ ...v, name });
   };
+  const firmOpts = [...FIRMS, ...(v.firm && !FIRMS.includes(v.firm) ? [v.firm] : []), ""].map(f => ({ value: f, label: f || "Another firm" }));
   return (
     <form className="inset stack" style={{ gap: 12, flexBasis: "100%", marginTop: 8 }} onSubmit={submit} aria-label={lockKind ? "Edit account" : "New account"}>
       {!lockKind && (
         <Segmented label="Account type" options={[["prop", "Prop firm ($)"], ["broker", "Broker (₹)"]]} value={v.kind} onChange={(k) => up({ kind: k })} />
       )}
       <div className="g2" style={{ gap: 12 }}>
-        <Input label="Name" className="text" value={v.name} onChange={e => up({ name: e.target.value })} placeholder={v.kind === "prop" ? "e.g. Tradeify 50K" : "e.g. Groww"} autoFocus />
+        <Input label="Name" className="text" value={v.name} onChange={e => up({ name: e.target.value })} placeholder={v.kind === "prop" ? "e.g. FundingPips 100K" : "e.g. Groww"} autoFocus />
         {v.kind === "prop" && <>
-          <Input label="Account size ($)" type="number" value={v.size} onChange={e => up({ size: e.target.value })} placeholder="e.g. 100000" hint="Risk % on this account is of this size" />
+          <Select label="Firm" value={v.firm} onChange={e => { const f = e.target.value; const keep = PROGRAMS[v.program] && (!PROGRAMS[v.program].firm || PROGRAMS[v.program].firm === f); up({ firm: f, ...(keep ? {} : { program: programsFor(f)[0][0] }) }); }} options={firmOpts} />
+          <Select label="Program" value={v.program} onChange={e => { const p = PROGRAMS[e.target.value]; up({ program: e.target.value, phase: p.phases.includes(v.phase) ? v.phase : p.phases[0] }); }}
+            options={programsFor(v.firm).map(([id, p]) => ({ value: id, label: p.name }))} />
+          <div className="nsf-field"><div className="nsf-label">Phase</div><Segmented label="Phase" options={prog.phases.map(ph => [ph, PHASE_LABEL[ph]])} value={v.phase} onChange={(p) => up({ phase: p })} /></div>
+          <div className="nsf-field"><div className="nsf-label">Status</div><Segmented label="Status" options={STATUSES} value={v.status} onChange={(x) => up({ status: x })} /></div>
+          <Input label="Account size ($)" type="number" value={v.size} onChange={e => up({ size: e.target.value })} placeholder="e.g. 100000" hint="The firm's limits and your risk % are of this size" />
+          <Input label={<>MT5 login <span className="opt">· optional</span></>} className="text" inputMode="numeric" value={v.login} onChange={e => up({ login: e.target.value })} placeholder="e.g. 12345678" hint="Imports of this login land here" />
+          <Input label="Started" type="date" value={v.start} max={today()} onChange={e => up({ start: e.target.value })} hint="Trades before this belong to an earlier account" />
           <Input label="Your profit split (%)" type="number" value={v.split} onChange={e => up({ split: e.target.value })} placeholder="80" />
-          <div className="nsf-field"><div className="nsf-label">Phase</div><Segmented label="Phase" options={PHASES} value={v.phase} onChange={(p) => up({ phase: p })} /></div>
         </>}
       </div>
+      {v.kind === "prop" && (
+        <details className="opt-details" open={!lockKind ? undefined : true}>
+          <summary>Rules and your limits</summary>
+          <p className="nsf-hint" style={{ margin: "8px 0 12px" }}>{prog.firm || "Custom"} {prog.name}, {phaseName({ ...v })}: leave a field empty to use the program's number (shown greyed). Check them against your firm's dashboard.</p>
+          <div className="g2" style={{ gap: 12 }}>
+            <Input label="Your risk per trade (%)" type="number" value={v.risk} onChange={e => up({ risk: e.target.value })} placeholder="1" hint="Turns room into losses left" />
+            <Input label="Your daily stop (%)" type="number" value={v.myDaily} onChange={e => up({ myDaily: e.target.value })} placeholder={preset.daily ? String(preset.daily / 2) : ""} hint="Yours, under the firm's limit. Half of it by default." />
+            {v.phase !== "funded" && <Input label="Profit target (%)" type="number" value={v.rules?.target ?? ""} onChange={e => upRule("target", e.target.value)} placeholder={preset.target != null ? String(preset.target) : ""} />}
+            <Input label="Firm's daily loss limit (%)" type="number" value={v.rules?.daily ?? ""} onChange={e => upRule("daily", e.target.value)} placeholder={String(preset.daily ?? "")} />
+            <Input label="Firm's max loss (%)" type="number" value={v.rules?.max ?? ""} onChange={e => upRule("max", e.target.value)} placeholder={String(preset.max ?? "")} />
+            {v.phase !== "funded" && <Input label="Minimum trading days" type="number" value={v.rules?.minDays ?? ""} onChange={e => upRule("minDays", e.target.value)} placeholder={String(preset.minDays ?? 0)} />}
+            {v.phase === "funded" && <Input label="Payout every (days)" type="number" value={v.rules?.payoutDays ?? ""} onChange={e => upRule("payoutDays", e.target.value)} placeholder={String(preset.payoutDays ?? "")} />}
+            <Input label="Commission per lot ($)" type="number" value={v.commission} onChange={e => up({ commission: e.target.value })} placeholder="5" hint="Forex and metals, round trip. Oil and indices: none." />
+            <Select label="Server clock" value={v.tz} onChange={e => up({ tz: e.target.value })} options={SERVER_TZ.map(([value, label]) => ({ value, label }))} hint="When the firm's day (and its daily limit) resets" />
+          </div>
+        </details>
+      )}
       {err && <Alert color={C.red} role="alert">{err}</Alert>}
       <div className="row" style={{ gap: 8 }}>
         <Btn type="submit" variant="accent">{lockKind ? "Save account" : "Add account"}</Btn>

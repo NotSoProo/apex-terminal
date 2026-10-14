@@ -24,8 +24,9 @@ export const ledgerOf = (settings) => {
   const raw = settings?.ledger;
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return [];
   return Object.entries(raw)
-    .filter(([, e]) => e && typeof e === "object" && LEDGER_LABEL[e.type] && isDay(e.date) && +e.amount > 0)
-    .map(([id, e]) => ({ id, date: e.date, type: e.type, account: String(e.account || ""), amount: +e.amount, usd: +e.usd > 0 ? +e.usd : 0, note: String(e.note || "") }))
+    // a payout found in an MT5 report waits for the ₹ that reached you (amount 0, the $ taken out known)
+    .filter(([, e]) => e && typeof e === "object" && LEDGER_LABEL[e.type] && isDay(e.date) && (+e.amount > 0 || (e.type === "payout" && +e.usd > 0)))
+    .map(([id, e]) => ({ id, date: e.date, type: e.type, account: String(e.account || ""), amount: +e.amount > 0 ? +e.amount : 0, usd: +e.usd > 0 ? +e.usd : 0, note: String(e.note || "") }))
     .sort((a, b) => cmp(a.date, b.date) || cmp(a.id, b.id));
 };
 export const newLedgerId = () => "l_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);

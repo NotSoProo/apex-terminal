@@ -96,13 +96,13 @@ with sync_playwright() as p:
         ms = pg.evaluate("window.__nsf.data().trades.filter(t => t.source === 'manual')")
         check(len(ms) == 1 and ms[0]["id"] == t["id"] and ms[0]["pnl"] == 6000 and ms[0]["exitPrice"] == "71700" and ms[0].get("grade") == "A",
               f"[{tag}] edit updates the same trade and keeps its grade")
-        pg.get_by_role("button", name="All accounts").click()
+        pg.locator('[aria-label="Account filter"]').get_by_role("button", name="All", exact=True).click()
 
         # ── Dashboard tabs + display modes ──
         navto(pg, "Dashboard")
         for tab in ["Discipline", "Breakdown", "Overview"]:
             pg.get_by_role("button", name=tab, exact=True).click(); pg.wait_for_timeout(150)
-        pg.get_by_role("button", name="All", exact=True).click(); pg.wait_for_timeout(150)
+        pg.locator('[aria-label="Account filter"]').get_by_role("button", name="All", exact=True).click(); pg.wait_for_timeout(150)
         if not mobile: axe(pg, "dashboard")
         if mobile:
             for _ in range(3): pg.locator("header .nsf-icon-btn").first.click()

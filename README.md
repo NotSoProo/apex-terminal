@@ -1,10 +1,12 @@
 # NSF² · NotSoFolio Alpha
 
-A trading journal built for one trader: Zerodha Kite (F&O, MCX, equity), offline MCX trades and USD prop accounts in one
-place. It shows P&L **after** every charge and tax (Zerodha's exact figures for synced days), your capital through
+A trading journal built for one trader, in two worlds behind one switch: **Personal** (Zerodha Kite F&O, MCX and equity,
+offline MCX trades, your own ₹) and **Prop** (FundingPips, FundedNext or any MT5 account, the firms' $). It shows P&L **after** every charge and tax (Zerodha's exact figures for synced days), your capital through
 deposits and withdrawals, what prop firms really paid you, trade plans locked before the entry and compared with what you
 did, discipline flags (revenge trades, overtrading, stops not followed), weekly and monthly reviews, a position-size
-calculator, an options calculator built around your futures levels, and the same data on phone and computer.
+calculator, an options calculator built around your futures levels, MT5 history import, a cockpit per prop account
+(room left today and to the max-loss line in losses at your size, target, trading days, payouts, rule checks), and the
+same data on phone and computer.
 
 Live: <https://apex-terminal-chi.vercel.app> · deploys from `main` on Vercel (Hobby plan, functions in Mumbai `bom1`).
 
@@ -34,7 +36,7 @@ between devices and to keep daily backups.
 
 | Path | What lives there |
 | --- | --- |
-| `src/lib/` | Pure logic, importable from Node for unit tests: charges (`charges.js`), trade maths (`trades.js`), option pricing and the options calculator (`options.js`, `optcalc.js`), accounts and views (`accounts.js`), capital, ledger and prop money (`capital.js`), trade plans (`plans.js`), Kite CSV/positions engine (`kite.js`), behaviour flags (`flags.js`), sync merge (`merge.js`), cloud client (`cloud.js`), storage, dates, money formatting, periods, chart series |
+| `src/lib/` | Pure logic, importable from Node for unit tests: charges (`charges.js`), trade maths (`trades.js`), option pricing and the options calculator (`options.js`, `optcalc.js`), accounts and views (`accounts.js`), capital, ledger and prop money (`capital.js`), trade plans (`plans.js`), Kite CSV/positions engine (`kite.js`), MT5 report reader (`mt5.js`), prop programs, rules, the firm's clock and the cockpit (`prop.js`), behaviour flags (`flags.js`), sync merge (`merge.js`), cloud client (`cloud.js`), storage, dates, money formatting, periods, chart series |
 | `src/pages/` | Dashboard, Trades (journal), Calculator, Import |
 | `src/components/` | Quick add, Accounts & capital, plans (card, editor, plan vs actual, planning stats), Settings (cloud, backups), weekly/monthly reviews, recovery screen, restore |
 | `src/ui/` | Design kit, theme, hooks (`useDraft` for text fields over big data) |
@@ -49,7 +51,7 @@ between devices and to keep daily backups.
 | plans (in `trades`) | `{ id: "p_…", source: "plan", status: "Planned" \| "Filled" \| "Cancelled", platform, stockName, market, direction, entry, stopLoss, target, qty, confidence, plannedAt, history: [{ at, …numbers }], tradeId?, cancelReason? }` | Locked from the calculator. Nothing is frozen: every save adds to `history` with its time. Kite positions link themselves (same instrument and direction, entered after the plan, only when unambiguous); other accounts link when you log the entry from the plan |
 | `fills` | `[{ key, sym, side, qty, price, date, time, ts, orderId, exchange, segment, expiry, oc? }]` | One per broker fill, keyed `kite:EXCH:trade_id`, so CSV uploads and daily syncs never double count. Kite positions are **rebuilt** from fills (FIFO per symbol) and inherit review work by id or shared fill. `oc`: Zerodha's exact charges for the fill's order, shared over positions by quantity |
 | `ignored` | `["kite:NFO:…"]` | Fill keys of Kite trades you deleted, so they stay deleted on re-import |
-| `settings` | `{ totalCapital, accounts, ledger, weeklyCeilingPct, defaultRiskPct, maxRiskPct, stopPresets, … }` | `totalCapital` is the **starting** capital of your ₹ accounts. `accounts: { [id]: { name, kind: "broker" \| "prop", cur, size, split, phase, archived } }` (the four originals keep their old names as ids). `ledger: { [id]: { date, type: deposit \| withdrawal \| payout \| fee, account, amount (₹), usd? } }`. Maps, so each account and entry merges on its own |
+| `settings` | `{ totalCapital, accounts, ledger, weeklyCeilingPct, defaultRiskPct, maxRiskPct, stopPresets, … }` | `totalCapital` is the **starting** capital of your ₹ accounts. `accounts: { [id]: { name, kind: "broker" \| "prop", cur, size, split, archived, … } }` (the four originals keep their old names as ids); a prop account is one MT5 login with `firm, program, phase (p1 \| p2 \| funded), status, login, start, run, risk, myDaily, commission, tz, rules`. `ledger: { [id]: { date, type: deposit \| withdrawal \| payout \| fee, account, amount (₹), usd? } }`. Maps, so each account and entry merges on its own |
 | `reviews` | `{ "2026-09": {…}, "week_2026-10-05": {…} }` | Weekly and monthly reviews |
 | `kiteLive` | `{ syncedAt, positions, missing }` | Last Kite snapshot (floating P&L, never counted in stats) |
 
@@ -72,8 +74,21 @@ levels (`under`) and links to the Kite fill by symbol (`CRUDEOIL 8500 CE` ↔ `C
 = starting capital + deposits − withdrawals + net P&L, taken as it stood at the time for risk %, the weekly ceiling
 (capital on Monday), drawdown mode (capital on the 1st) and returns (Modified Dietz over the period). Prop accounts trade
 the firm's money: their P&L stays in $ (never converted), risk % is of the account size, and only payouts less fees (₹,
-from the ledger) count as yours — the *Your money* card adds them to your trading. The journal also has *All accounts*,
-each row in its own currency.
+from the ledger) count as yours — the *Your money* card adds them to your trading.
+
+**Prop accounts.** One account per MT5 login; each phase of a challenge gets its own, linked by `run`, so the
+Challenges card can show what each challenge cost and paid. The rules come from the program (FundingPips 2-Step,
+1-Step, 2-Step Pro, Zero; FundedNext Stellar 2-Step, 1-Step, Lite, Instant; or custom) and can be overridden per
+account. Days are the firm's: MT5 servers run on UTC+2, +3 during US daylight saving, so the daily limit resets at
+2:30 / 3:30 AM IST. FundingPips' daily limit is a % of the day's starting balance; FundedNext's a % of the account size.
+Everything is from closed trades (the firms also count open ones).
+
+**MT5 import.** MT5 desktop → History → Report → Open XML or HTML. `mt5.js` reads both (the .xlsx with the browser's
+own DecompressionStream; MT5 writes its XML as UTF-16), takes the stop and target each order was placed with, and
+builds trades flat to flat per instrument and direction: orders sent together are one entry, adds while open are
+scale-ins, partial closes are exit legs. Re-importing updates in place (keyed by position ids), keeps your review
+work, matches trades you added by hand, never brings back a deleted trade, and records withdrawals as payouts waiting
+for the ₹ amount.
 
 ## Cloud sync
 

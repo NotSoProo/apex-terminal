@@ -39,7 +39,8 @@ with sync_playwright() as p:
     # ── Needs you: only this week + last week ──
     needs = pg.locator(".nsf-card").filter(has_text="Needs you").inner_text()
     print(needs.replace("\n", " | "))
-    ungraded_recent = sum(1 for t in seed if not t.get("grade") and t["exitDate"] >= d(mon - dt.timedelta(days=7)))
+    # each world has its own to-do list: the Personal one counts only your own accounts' trades
+    ungraded_recent = sum(1 for t in seed if not t.get("grade") and t["exitDate"] >= d(mon - dt.timedelta(days=7)) and t["platform"] in ("Kite", "Offline"))
     check(f"Grade {ungraded_recent} recent trade" in needs, f"Needs you counts only the review window ({ungraded_recent}), not all {sum(1 for t in seed if not t.get('grade'))}")
     pg.locator(".need-row").filter(has_text="Grade").click(); pg.wait_for_timeout(700)
     main = pg.inner_text("main")
@@ -54,8 +55,12 @@ with sync_playwright() as p:
     main = pg.inner_text("main")
     check("13,095 → 13,120" in main, "INR futures price rounded (13,094.88 → 13,095)")
     check("6.78 → 7.1" in main, "option premium keeps 2 decimals")
+    check("EURUSD" not in main, "prop trades stay in the Prop world")
+    pg.locator('[aria-label="World"]').get_by_role("button", name="Prop", exact=True).click(); pg.wait_for_timeout(400)
+    main = pg.inner_text("main")
     check("1.08345 → 1.08512" in main, "EUR/USD keeps 5 decimals")
     check("150.123 → 149.871" in main, "USD/JPY keeps 3 decimals")
+    pg.locator('[aria-label="World"]').get_by_role("button", name="Personal", exact=True).click(); pg.wait_for_timeout(300)
 
     # ── Weekly ceiling: limit 20K, realised −5K + this week's small wins, open −12K ──
     pg.locator("nav").get_by_role("button", name="Dashboard").click(); pg.wait_for_timeout(900)

@@ -1,0 +1,349 @@
+// MetaTrader 5 "Trade History Report" files: MT5 desktop → History tab → right-click → Report → Open XML (.xlsx) or
+// HTML. Read here without any library: the .xlsx is a zip of XML (unzipped with the browser's own DecompressionStream),
+// the .html is a table (often UTF-16).
+//
+// The report has the account (login, server, firm), and three lists:
+//   Positions  one row per closed position: open time/price, final S/L and T/P, close time/price, commission, swap, profit
+//   Orders     every order: the opening order of a position has the same number as the position, with the S/L and T/P
+//              it was placed with (the original stop, before you trailed it)
+//   Deals      every fill, plus balance operations (the initial deposit, withdrawals = payouts)
+// Times are the broker's server time (see prop.js for the clock).
+//
+// Positions become trades the way Kite fills do: from flat to flat on one instrument and direction. Orders opened
+// together (10 + 5 + 20 lots in the same second) are one entry; an add while the first is still open is a scale-in.
+import { canonSymbol, istOf, pointValue, srvOfUtc, utcOfSrv } from "./prop.js";
+
+// ── Reading the file into rows of cells ──
+const ENT = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
+const decode = (s) => String(s).replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e) => e[0] === "#" ? String.fromCodePoint(e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : +e.slice(1)) : ENT[e.toLowerCase()] ?? m);
+
+/** The files inside a zip: { name: Uint8Array }, for the names `want` accepts */
+export const unzip = async (bytes, want = () => true) => {
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let eocd = -1;
+  for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 65557); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  if (eocd < 0) throw new Error("not a zip file");
+  const count = dv.getUint16(eocd + 10, true);
+  let p = dv.getUint32(eocd + 16, true);
+  const out = {};
+  for (let k = 0; k < count; k++) {
+    if (dv.getUint32(p, true) !== 0x02014b50) throw new Error("damaged zip directory");
+    const method = dv.getUint16(p + 10, true), csize = dv.getUint32(p + 20, true);
+    const nlen = dv.getUint16(p + 28, true), xlen = dv.getUint16(p + 30, true), clen = dv.getUint16(p + 32, true), local = dv.getUint32(p + 42, true);
+    const name = new TextDecoder().decode(bytes.subarray(p + 46, p + 46 + nlen));
+    p += 46 + nlen + xlen + clen;
+    if (!want(name)) continue;
+    const start = local + 30 + dv.getUint16(local + 26, true) + dv.getUint16(local + 28, true);
+    const data = bytes.subarray(start, start + csize);
+    if (method === 0) out[name] = data;
+    else if (method === 8) out[name] = new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer());
+    else throw new Error("unsupported compression");
+  }
+  return out;
+};
+
+// MT5 writes the XML inside its .xlsx as UTF-16 (with a byte-order mark); Excel and others write UTF-8
+const textOf = (b) => new TextDecoder(b[0] === 0xff && b[1] === 0xfe ? "utf-16le" : b[0] === 0xfe && b[1] === 0xff ? "utf-16be" : "utf-8").decode(b);
+const colIndex = (ref) => { let n = 0; for (const ch of ref.replace(/\d+$/, "")) n = n * 26 + (ch.charCodeAt(0) - 64); return n - 1; };
+/** First worksheet of an .xlsx → rows (arrays of cell values; "" where a cell is empty) */
+export const readXlsx = async (bytes) => {
+  const files = await unzip(bytes, n => n === "xl/sharedStrings.xml" || /^xl\/worksheets\/sheet\d*\.xml$/.test(n));
+  const shared = files["xl/sharedStrings.xml"] ? [...textOf(files["xl/sharedStrings.xml"]).matchAll(/<si>([\s\S]*?)<\/si>/g)]
+    .map(m => decode([...m[1].matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)].map(x => x[1]).join(""))) : [];
+  const sheetName = Object.keys(files).filter(n => n.startsWith("xl/worksheets/")).sort((a, b) => (parseInt(a.match(/\d+/)) || 0) - (parseInt(b.match(/\d+/)) || 0))[0];
+  if (!sheetName) throw new Error("no worksheet in this file");
+  const xml = textOf(files[sheetName]);
+  const rows = [];
+  for (const rm of xml.matchAll(/<row\b([^>]*)>([\s\S]*?)<\/row>|<row\b([^>]*)\/>/g)) {
+    const rn = +(/\br="(\d+)"/.exec(rm[1] || rm[3] || "")?.[1] || rows.length + 1);
+    const row = [];
+    for (const cm of (rm[2] || "").matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
+      const attrs = cm[1], inner = cm[2] || "";
+      const ref = /\br="([A-Z]+)\d*"/.exec(attrs)?.[1];
+      const type = /\bt="(\w+)"/.exec(attrs)?.[1] || "n";
+      const v = /<v>([\s\S]*?)<\/v>/.exec(inner)?.[1];
+      const val = type === "s" ? shared[+v] ?? ""
+        : type === "inlineStr" ? decode([...inner.matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)].map(x => x[1]).join(""))
+        : type === "str" || type === "e" ? decode(v ?? "")
+        : type === "b" ? v === "1"
+        : v == null || v === "" ? "" : +v;
+      row[ref ? colIndex(ref) : row.length] = val;
+    }
+    rows[rn - 1] = Array.from(row, x => x ?? "");
+  }
+  return Array.from(rows, r => r || []);
+};
+
+/** An HTML report → rows. Cells spanning several columns keep their place, so columns line up with the header. */
+export const readHtml = (text) => {
+  const rows = [];
+  for (const tr of String(text).matchAll(/<tr\b[^>]*>([\s\S]*?)(?=<tr\b|<\/table>|$)/gi)) {
+    const row = [];
+    for (const td of tr[1].matchAll(/<t([dh])\b([^>]*)>([\s\S]*?)(?=<t[dh]\b|<\/tr>|$)/gi)) {
+      const span = +(/colspan\s*=\s*"?(\d+)/i.exec(td[2])?.[1] || 1);
+      const txt = decode(td[3].replace(/<\/t[dh]>[\s\S]*$/i, "").replace(/<br\s*\/?>/gi, " ").replace(/<[^>]+>/g, "")).replace(/\s+/g, " ").trim();
+      row.push(txt);
+      for (let i = 1; i < span; i++) row.push("");
+    }
+    rows.push(row);
+  }
+  return rows;
+};
+
+/** A File (or { name, bytes }) → rows */
+export const readReportFile = async (file) => {
+  const bytes = file.bytes || new Uint8Array(await file.arrayBuffer());
+  const name = String(file.name || "");
+  if (bytes[0] === 0x50 && bytes[1] === 0x4b) return readXlsx(bytes); // "PK": a zip, so .xlsx
+  if (/\.xlsx$/i.test(name)) throw new Error("this .xlsx file is damaged");
+  const enc = bytes[0] === 0xff && bytes[1] === 0xfe ? "utf-16le" : bytes[0] === 0xfe && bytes[1] === 0xff ? "utf-16be" : bytes[1] === 0 && bytes[3] === 0 ? "utf-16le" : "utf-8";
+  return readHtml(new TextDecoder(enc).decode(bytes));
+};
+
+// ── Rows → the report ──
+const cellNum = (v) => {
+  if (typeof v === "number") return v;
+  const s = String(v ?? "").replace(/[\s\u00a0\u2009\u202f]/g, "").split("/")[0]; // "1 650.00", "8 / 8"
+  return s === "" || isNaN(+s) ? null : +s;
+};
+const clean = (n, d = 8) => n == null ? null : Math.round(n * 10 ** d) / 10 ** d;
+const isTime = (v) => /^\d{4}\.\d{2}\.\d{2} \d{2}:\d{2}(:\d{2})?$/.test(String(v || "").trim());
+const srv = (v) => String(v).trim().replace(/\./g, "-").slice(0, 19); // "2026.09.11 10:12:47" → "2026-09-11 10:12:47"
+const label = (v) => String(v || "").toLowerCase().replace(/[^a-z]/g, "");
+const firstText = (row, from = 1) => { for (let i = from; i < row.length; i++) if (String(row[i] ?? "").trim() !== "") return String(row[i]).trim(); return ""; };
+
+// The table that follows a section title ("Positions"): its header row, then data rows that start with a time
+const section = (rows, title) => {
+  const i = rows.findIndex(r => label(r[0]) === label(title) && r.slice(1).every(c => String(c ?? "").trim() === ""));
+  if (i < 0) return null;
+  const head = rows[i + 1] || [];
+  const data = [];
+  for (let k = i + 2; k < rows.length && isTime(rows[k][0]); k++) data.push(rows[k]);
+  // header labels → column numbers; a label used twice (Time, Price) → the first, then the second
+  const cols = {};
+  head.forEach((h, idx) => { const l = label(h); if (!l) return; if (cols[l] == null) cols[l] = idx; else cols[l + "2"] = idx; });
+  return { cols, data };
+};
+const get = (row, cols, key) => cols[key] == null ? "" : row[cols[key]];
+
+/** Everything the importer needs from a report's rows. Throws with a readable reason when it isn't one. */
+export const parseReport = (rows) => {
+  const meta = {};
+  for (const r of rows.slice(0, 12)) {
+    const k = label(r[0]);
+    if (["name", "account", "company", "date"].includes(k)) meta[k] = firstText(r);
+  }
+  const pos = section(rows, "Positions");
+  if (!pos || !meta.account) throw new Error("This doesn't look like an MT5 trade history report. In MT5 desktop: History tab → right-click → Report → Open XML (or HTML), with the terminal in English.");
+  const am = /^(\d+)\s*(?:\(([^)]*)\))?/.exec(meta.account) || [];
+  const parts = (am[2] || "").split(",").map(s => s.trim());
+  const login = am[1] || meta.account;
+  const p = pos.cols;
+  const positions = pos.data.map(r => ({
+    id: String(cellNum(get(r, p, "position")) ?? get(r, p, "position")), raw: String(get(r, p, "symbol")), sym: canonSymbol(get(r, p, "symbol")),
+    side: /sell/i.test(get(r, p, "type")) ? "sell" : "buy", vol: cellNum(get(r, p, "volume")) || 0,
+    openT: srv(get(r, p, "time")), openP: cellNum(get(r, p, "price")), sl: cellNum(get(r, p, "sl")) || null, tp: cellNum(get(r, p, "tp")) || null,
+    closeT: srv(get(r, p, "time2")), closeP: cellNum(get(r, p, "price2")),
+    comm: cellNum(get(r, p, "commission")) || 0, fee: cellNum(get(r, p, "fee")) || 0, swap: cellNum(get(r, p, "swap")) || 0, profit: cellNum(get(r, p, "profit")) || 0,
+  })).filter(x => x.id && x.vol > 0 && isTime(x.openT.replace(/-/g, ".")) && x.closeP != null);
+  const ord = section(rows, "Orders");
+  const orders = new Map();
+  if (ord) for (const r of ord.data) {
+    const o = ord.cols, id = String(cellNum(get(r, o, "order")) ?? get(r, o, "order"));
+    orders.set(id, { type: String(get(r, o, "type")), sl: cellNum(get(r, o, "sl")) || null, tp: cellNum(get(r, o, "tp")) || null, price: cellNum(get(r, o, "price")), state: String(get(r, o, "state")), placed: srv(get(r, o, "opentime") || get(r, o, "time")) });
+  }
+  const dl = section(rows, "Deals");
+  const deals = [];
+  if (dl) for (const r of dl.data) {
+    const d = dl.cols;
+    deals.push({ id: String(cellNum(get(r, d, "deal")) ?? get(r, d, "deal")), t: srv(get(r, d, "time")), sym: canonSymbol(get(r, d, "symbol")), type: String(get(r, d, "type")).toLowerCase(),
+      dir: String(get(r, d, "direction")).toLowerCase(), vol: cellNum(get(r, d, "volume")) || 0, price: cellNum(get(r, d, "price")), order: String(cellNum(get(r, d, "order")) ?? ""),
+      comm: cellNum(get(r, d, "commission")) || 0, swap: cellNum(get(r, d, "swap")) || 0, profit: cellNum(get(r, d, "profit")) || 0, comment: String(get(r, d, "comment") || "") });
+  }
+  const open = section(rows, "Open Positions");
+  const balRow = rows.find(r => label(r[0]) === "balance" && r.length > 1);
+  const balance = balRow ? cellNum(firstText(balRow)) : null;
+  // Balance operations: the first deposit is the account size; money taken out is a payout
+  const ops = deals.filter(d => d.type === "balance" || d.type === "credit").map(d => ({ id: d.id, t: d.t, amount: d.profit, comment: d.comment }));
+  const deposit = ops.find(o => o.amount > 0) || null;
+  return {
+    name: meta.name || "", login, currency: parts[0] || "USD", server: parts[1] || "", demo: /demo/i.test(parts[2] || ""), hedge: !/netting/i.test(parts[3] || ""),
+    company: meta.company || "", generated: meta.date ? srv(meta.date) : "", positions, orders, deals, ops, deposit,
+    withdrawals: ops.filter(o => o.amount < 0), openCount: open ? open.data.length : 0, balance,
+  };
+};
+
+// ── Positions → trades ──
+const round = (n, d = 5) => Math.round(n * 10 ** d) / 10 ** d;
+// Legs at the same moment (orders sent together) are one leg at their average price
+const mergeLegs = (legs) => {
+  const out = [];
+  for (const l of [...legs].sort((a, b) => a.ms - b.ms)) {
+    const last = out[out.length - 1];
+    if (last && l.ms - last.ms <= 2000) { const q = last.qty + l.qty; last.price = (last.price * last.qty + l.price * l.qty) / q; last.qty = q; }
+    else out.push({ ...l });
+  }
+  return out;
+};
+const avg = (legs) => { const q = legs.reduce((s, l) => s + l.qty, 0); return q ? legs.reduce((s, l) => s + l.price * l.qty, 0) / q : 0; };
+// Contract value per point per lot: from the money the trade really made, else from the instrument table
+const NICE = [1, 10, 100, 1000, 5000, 10000, 100000];
+const multiplierOf = (list, long, entry, exit, vol, gross) => {
+  const move = (long ? 1 : -1) * (exit - entry) * vol;
+  let m = Math.abs(move) > 1e-9 ? gross / move : null;
+  if (!(m > 0)) { // a breakeven trade: try position by position
+    let money = 0, mv = 0;
+    for (const p of list) { const d = (p.side === "buy" ? 1 : -1) * (p.closeP - p.openP) * p.vol; if (Math.abs(d) > 1e-9) { money += p.profit; mv += d; } }
+    m = Math.abs(mv) > 1e-9 && money / mv > 0 ? money / mv : null;
+  }
+  if (m > 0) return NICE.find(n => Math.abs(m - n) / n < 0.005) || round(m, 2);
+  return pointValue(list[0].sym, list[0].openP) || 1;
+};
+
+/**
+ * The report's positions as journal trades for one account. Pure: the same report always gives the same trades.
+ * opts: { account: id, tz } — tz is the server clock (prop.js SERVER_TZ).
+ */
+export const buildTrades = (report, { account, tz = "ny" }) => {
+  const ps = report.positions.map(p => ({ ...p, openMs: utcOfSrv(p.openT, tz), closeMs: utcOfSrv(p.closeT, tz) }))
+    .sort((a, b) => a.openMs - b.openMs || a.id.localeCompare(b.id));
+  // Flat to flat per instrument and direction: a position opened while another is still open joins it
+  const groups = [], live = new Map();
+  for (const p of ps) {
+    const k = p.sym + "|" + p.side, g = live.get(k);
+    if (g && p.openMs < g.end) { g.list.push(p); g.end = Math.max(g.end, p.closeMs); }
+    else { const ng = { list: [p], end: p.closeMs }; groups.push(ng); live.set(k, ng); }
+  }
+  const outDeals = report.deals.filter(d => d.dir === "out" || d.dir === "in/out");
+  return groups.map(({ list }) => {
+    const first = list[0], long = first.side === "buy";
+    const start = Math.min(...list.map(p => p.openMs)), end = Math.max(...list.map(p => p.closeMs));
+    const vol = list.reduce((s, p) => s + p.vol, 0);
+    const entryLegs = mergeLegs(list.map(p => ({ ms: p.openMs, qty: p.vol, price: p.openP })));
+    // Exits: the closing deals in this trade's window (partial closes show as separate legs); positions as a fallback
+    const closing = outDeals.filter(d => d.sym === first.sym && d.type === (long ? "sell" : "buy") && utcOfSrv(d.t, tz) >= start && utcOfSrv(d.t, tz) <= end);
+    const fromDeals = Math.abs(closing.reduce((s, d) => s + d.vol, 0) - vol) < 1e-6;
+    const exitRaw = fromDeals ? closing.map(d => ({ ms: utcOfSrv(d.t, tz), qty: d.vol, price: d.price, comment: d.comment })) : list.map(p => ({ ms: p.closeMs, qty: p.vol, price: p.closeP }));
+    const exitLegs = mergeLegs(exitRaw);
+    const leg = (l) => { const i = istOf(l.ms); return { qty: round(l.qty, 2), price: round(l.price), date: i.date, time: i.time }; };
+    // The stop and target you placed: the opening order's, else the position's own (a stop already moved past the
+    // entry isn't the original risk, so it's left out)
+    const placed = list.map(p => report.orders.get(p.id) || {});
+    const riskSide = (p) => p.sl && (long ? p.sl < p.openP : p.sl > p.openP) ? p.sl : null;
+    const sl = placed.find(o => o.sl)?.sl || list.map(riskSide).find(Boolean) || null;
+    const tp = placed.find(o => o.tp)?.tp || list.find(p => p.tp)?.tp || null;
+    const lastComment = (exitRaw[exitRaw.length - 1]?.comment || "");
+    const via = /\[tp\b/i.test(lastComment) ? "tp" : /\[sl\b/i.test(lastComment) ? "sl" : /\[so\b/i.test(lastComment) ? "stopout" : null;
+    const slHit = via === "sl" ? cellNum(/\[sl\s+([\d.]+)/i.exec(lastComment)?.[1]) : null;
+    const entry = avg(entryLegs), exit = avg(exitLegs);
+    const gross = list.reduce((s, p) => s + p.profit, 0), comm = list.reduce((s, p) => s + p.comm + p.fee, 0), swap = list.reduce((s, p) => s + p.swap, 0);
+    let exitType = null;
+    if (via === "tp") exitType = "Target";
+    else if (via === "sl" && slHit != null) {
+      const risk = sl ? Math.abs(entry - sl) : 0, beyond = long ? slHit - entry : entry - slHit;
+      exitType = risk && Math.abs(beyond) <= risk * 0.1 ? "Stopped at BE" : beyond > 0 ? "Trailed" : "Stop";
+    }
+    const i0 = istOf(start), i1 = istOf(end);
+    return {
+      id: `mt5_${report.login}_${first.id}`, source: "mt5_import", platform: account, cur: "$", login: report.login,
+      positions: list.map(p => p.id), mt5Symbol: first.raw, stockName: first.sym, market: first.sym, direction: long ? "Long" : "Short",
+      entry: round(entry), exitPrice: round(exit), qty: round(vol, 2), multiplier: multiplierOf(list, long, entry, exit, vol, gross),
+      stopLoss: sl ? round(sl) : "", target: tp ? round(tp) : "", imp: { sl: sl ? round(sl) : "", tp: tp ? round(tp) : "" },
+      pnl: clean(gross, 2), commission: clean(comm, 2), swap: clean(swap, 2), status: "Closed",
+      date: i0.date, entryTime: i0.time, exitDate: i1.date, exitTime: i1.time,
+      srvOpen: srvOfUtc(start, tz), srvClose: srvOfUtc(end, tz),
+      entryLegs: entryLegs.map(leg), exitLegs: exitLegs.map(leg),
+      quick: list.filter(p => p.closeMs - p.openMs < 30e3).length, exitVia: via, ...(exitType ? { autoExit: exitType } : {}),
+    };
+  });
+};
+/** Net result of a report's closed positions and the balance it should leave, to check the import adds up */
+export const reportCheck = (report) => {
+  const net = report.positions.reduce((s, p) => s + p.profit + p.comm + p.fee + p.swap, 0);
+  const opsTotal = report.ops.reduce((s, o) => s + o.amount, 0);
+  const expected = clean(opsTotal + net, 2);
+  return { net: clean(net, 2), expected, balance: report.balance, matches: report.balance == null || Math.abs(expected - report.balance) < 0.02 };
+};
+
+// ── Into the journal ──
+// What an import sets on a trade. Everything else (grade, notes, setup, mood, plan link, a stop you corrected) is
+// your review work and survives every re-import.
+const IMPORTED = ["source", "platform", "cur", "login", "positions", "mt5Symbol", "stockName", "market", "direction", "entry", "exitPrice", "qty",
+  "multiplier", "pnl", "commission", "swap", "status", "date", "entryTime", "exitDate", "exitTime", "srvOpen", "srvClose", "entryLegs", "exitLegs", "quick", "exitVia", "imp"];
+const pick = (o, keys) => Object.fromEntries(keys.filter(k => o[k] !== undefined).map(k => [k, o[k]]));
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+export const ignoreKey = (login, posId) => `mt5:${login}:${posId}`;
+const minutes = (t) => { const [h, m] = String(t || "").split(":").map(Number); return isFinite(h) && isFinite(m) ? h * 60 + m : null; };
+
+/**
+ * Fold freshly built trades (buildTrades) into the journal. Returns { trades, added, updated, matched, unchanged, skipped }.
+ *  · a trade already imported (any of its positions) is updated in place, keeping your review work
+ *  · a trade you added by hand on the same account (same instrument, direction and day, entered within 10 minutes,
+ *    or about the same size when you left the time out) gets the exact numbers and becomes the imported trade
+ *  · trades you deleted stay deleted (their positions are in `ignored`)
+ */
+export const mergeMt5 = (trades, built, { account, ignored = [] }) => {
+  const skip = new Set(ignored);
+  const fresh = built.filter(b => !b.positions.every(p => skip.has(ignoreKey(b.login, p))));
+  const skipped = built.length - fresh.length;
+  const byPos = new Map();
+  for (const t of trades) if (t.source === "mt5_import" && t.login) for (const p of t.positions || []) byPos.set(`${t.login}:${p}`, t);
+  const used = new Set();
+  const replace = new Map(); // old id → new record (null: folded into another)
+  const additions = [];
+  let added = 0, updated = 0, matched = 0, unchanged = 0;
+  const manual = trades.filter(t => t.source === "manual" && t.platform === account && !t.isPaper);
+  for (const b of fresh) {
+    const olds = [...new Set(b.positions.map(p => byPos.get(`${b.login}:${p}`)).filter(Boolean))];
+    if (olds.length) {
+      const old = olds[0];
+      const userSl = old.stopLoss !== (old.imp?.sl ?? old.stopLoss) ? old.stopLoss : b.stopLoss;
+      const userTp = old.target !== (old.imp?.tp ?? old.target) ? old.target : b.target;
+      const next = { ...old, ...pick(b, IMPORTED), id: old.id, stopLoss: userSl, target: userTp };
+      if (!old.exitType && b.autoExit) next.exitType = b.autoExit;
+      olds.slice(1).forEach(o => replace.set(o.id, null)); // positions now one trade: the first keeps the review work
+      if (same(next, old) && olds.length === 1) unchanged++; else { replace.set(old.id, next); updated++; }
+      olds.forEach(o => used.add(o.id));
+      continue;
+    }
+    const cands = manual.filter(t => !used.has(t.id) && canonSymbol(t.stockName || t.market) === b.stockName && t.direction === b.direction && t.date === b.date)
+      .map(t => {
+        const mt = minutes(t.entryTime && t.entryTime !== "00:00" ? t.entryTime : null), bt = minutes(b.entryTime);
+        const gap = mt != null && bt != null ? Math.abs(mt - bt) : null;
+        const sizeOk = Math.abs((+t.qty || 0) - b.qty) <= b.qty * 0.25;
+        return { t, gap, ok: gap != null ? gap <= 10 : sizeOk };
+      }).filter(x => x.ok).sort((x, y) => (x.gap ?? 999) - (y.gap ?? 999));
+    if (cands.length) {
+      const t = cands[0].t;
+      used.add(t.id);
+      const next = { ...t, ...pick(b, IMPORTED), id: t.id, stopLoss: +t.stopLoss > 0 ? t.stopLoss : b.stopLoss, target: +t.target > 0 ? t.target : b.target, imp: b.imp };
+      if (!t.exitType && b.autoExit) next.exitType = b.autoExit;
+      replace.set(t.id, next);
+      matched++;
+      continue;
+    }
+    const { autoExit, ...rest } = b;
+    additions.push({ ...rest, setupTag: "", checklist: {}, mistakeTag: null, ...(autoExit ? { exitType: autoExit } : {}) });
+    added++;
+  }
+  const out = [];
+  for (const t of trades) {
+    if (!replace.has(t.id)) { out.push(t); continue; }
+    const r = replace.get(t.id);
+    if (r) out.push(r);
+  }
+  return { trades: additions.length || replace.size ? [...additions, ...out] : trades, added, updated, matched, unchanged, skipped };
+};
+
+/** Money taken out of the account (payouts), as ledger entries keyed by the deal, so re-imports never repeat them.
+ *  The ₹ that reached your bank isn't in the report: the entry waits for you to add it. */
+export const payoutsFrom = (report, account, settings, tz = "ny") => {
+  const have = settings?.ledger || {};
+  const out = {};
+  for (const w of report.withdrawals) {
+    const id = `l_mt5_${report.login}_${w.id}`;
+    if (have[id]) continue;
+    out[id] = { type: "payout", account, date: istOf(utcOfSrv(w.t, tz)).date, amount: 0, usd: Math.round(-w.amount * 100) / 100, note: w.comment || "From the MT5 report" };
+  }
+  return out;
+};

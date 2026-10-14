@@ -22,23 +22,28 @@ test("accounts: the four built-in ones, old prop sizes carried over, Kite can't 
   const by = Object.fromEntries(list.map(a => [a.id, a]));
   assert.equal(by.Kite.name, "Kite"); assert.equal(by.Kite.archived, false);
   assert.equal(by.FundingPips.size, 100000); assert.equal(by.FundingPips.split, 80); assert.equal(by.FundingPips.cur, "$");
-  assert.equal(by.a_x.cur, "$"); assert.equal(by.a_x.split, 90); assert.equal(by.a_x.phase, "challenge");
+  assert.equal(by.a_x.cur, "$"); assert.equal(by.a_x.split, 90); assert.equal(by.a_x.phase, "p1", "the old \"challenge\" phase reads as Phase 1");
+  assert.equal(by.FundingPips.firm, "FundingPips"); assert.equal(by.FundingPips.program, "fp-2step"); assert.equal(by.a_x.program, "custom");
   assert.ok(!activeAccounts(s).some(a => a.id === "Exness"), "the old Exness account is archived");
   assert.equal(accountsOf(s), accountsOf(s), "remembered per settings object");
 });
 
-test("views: Personal is every ₹ trade, Prop is every prop trade, archived accounts only while they have trades", () => {
+test("views: two worlds — Personal is every ₹ trade, Prop every prop trade; archived accounts only while looked at", () => {
   const s = { accounts: { a_p: { name: "Tradeify", kind: "prop" }, a_g: { name: "Groww", kind: "broker" } } };
   const trades = [T("k", {}), T("o", { platform: "Offline" }), T("g", { platform: "a_g" }), T("f", { platform: "FundingPips" }), T("t", { platform: "a_p", cur: "$" }), T("e", { platform: "Exness" })];
-  const pick = (v) => trades.filter(viewOf(s, v).has).map(t => t.id);
-  assert.deepEqual(pick(PERSONAL), ["k", "o", "g"]);
-  assert.deepEqual(pick(PROP), ["f", "t"]);
-  assert.deepEqual(pick("a_g"), ["g"]);
-  assert.equal(viewOf(s, "nope").id, PERSONAL, "unknown view falls back to Personal");
-  assert.equal(viewOf(s, PROP).cur, "$");
-  const ids = (tr) => viewChoices(s, tr).map(v => v.id);
-  assert.deepEqual(ids([]), ["All", "Kite", "Offline", "a_g", "Prop", "FundingPips", "FundedNext", "a_p"]);
-  assert.ok(ids(trades).includes("Exness"), "archived account with trades still has a chip");
+  const pick = (v, w) => trades.filter(viewOf(s, v, w).has).map(t => t.id);
+  assert.deepEqual(pick(PERSONAL, "personal"), ["k", "o", "g"]);
+  assert.deepEqual(pick(PROP, "prop"), ["f", "t"]);
+  assert.deepEqual(pick("a_g", "personal"), ["g"]);
+  assert.deepEqual(pick("Exness", "prop"), ["e"], "the old $ broker account lives in the Prop world");
+  assert.equal(viewOf(s, "nope", "personal").id, PERSONAL, "unknown view falls back to the world's overview");
+  assert.equal(viewOf(s, "a_g", "prop").id, PROP, "an account from the other world falls back too");
+  assert.equal(viewOf(s, PROP, "prop").cur, "$");
+  assert.deepEqual(viewChoices(s, "personal").map(v => v.id), ["All", "Kite", "Offline", "a_g"]);
+  assert.deepEqual(viewChoices(s, "prop").map(v => v.id), ["Prop", "FundingPips", "FundedNext", "a_p"]);
+  assert.ok(viewChoices(s, "prop", "Exness").some(v => v.id === "Exness"), "an archived account has a chip while it's open");
+  assert.ok(viewChoices(s, "prop", null, trades).some(v => v.id === "Exness"), "the old Exness history keeps its chip while it has trades");
+  assert.ok(!viewChoices(s, "prop", null, []).some(v => v.id === "Exness"), "and goes once it has none");
   assert.ok(isUsd(trades[4]) && !isUsd(trades[2]), "currency follows the account");
 });
 

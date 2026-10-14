@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef } from "react";
-import { accountById, activeAccounts } from "../lib/accounts.js";
+import { accountById, activeAccounts, worldAccounts } from "../lib/accounts.js";
 import { today } from "../lib/dates.js";
 import { fmt } from "../lib/money.js";
+import { canonSymbol, commissionPerLot, pointValue, PROP_SYMBOLS, symbolInfo } from "../lib/prop.js";
 import { isUsd } from "../lib/trades.js";
 
 import { Btn, IconBtn, Meter, Alert, Input } from "../ui/kit.jsx";
@@ -15,40 +16,56 @@ const QA_INSTRUMENTS = {
     { label: "Copper", market: "MCX Copper", mult: 2500 }, { label: "Nifty", market: "Nifty 50", mult: 65 },
     { label: "BankNifty", market: "BankNifty", mult: 30 }, { label: "Stock / other", market: "Stock Futures", mult: 1, custom: true },
   ],
-  USD: [
-    { label: "XAUUSD", market: "XAU/USD (Gold)", mult: 100 }, { label: "XAGUSD", market: "XAG/USD (Silver)", mult: 5000 },
-    { label: "USOIL", market: "Oil (WTI/USOIL)", mult: 1000 }, { label: "EURUSD", market: "EUR/USD", mult: 100000 },
-    { label: "GBPUSD", market: "GBP/USD", mult: 100000 }, { label: "US30", market: "US30", mult: 1 },
-    { label: "NAS100", market: "NAS100", mult: 1 }, { label: "Other", market: "Custom", mult: 1, custom: true },
-  ],
 };
+// Prop instruments, the ones you trade most first
+const usdChoices = (trades) => {
+  const n = new Map();
+  for (const t of trades || []) if (isUsd(t)) { const k = canonSymbol(t.stockName || t.market); n.set(k, (n.get(k) || 0) + 1); }
+  const list = [...PROP_SYMBOLS].sort((a, b) => (n.get(b.sym) || 0) - (n.get(a.sym) || 0)).slice(0, 11);
+  return [...list.map(x => ({ label: x.sym, market: x.sym, mult: x.contract, sym: x.sym })), { label: "Other", market: "Custom", mult: 1, custom: true }];
+};
+// $ value of a trade's price move: quote-in-dollar pairs and metals move contract × lots per point; dollar-based pairs
+// (USDCAD, USDJPY) earn the quote currency, converted at the exit price as MT5 does
+const usdMove = (sym, dir, entry, exit, qty, mult) => {
+  const d = (dir === "Long" ? exit - entry : entry - exit) * qty;
+  const info = symbolInfo(sym);
+  if (info?.kind === "fx" && info.sym.startsWith("USD")) return d * info.contract / exit;
+  if (info?.kind === "fx" && !info.sym.endsWith("USD")) return null; // EURJPY, EURGBP: needs a rate we don't have — type the P&L
+  const pv = pointValue(sym, exit);
+  return d * (pv || mult);
+};
+const newId = () => "m_" + Date.now();
 const QA_STEPS = ["account", "instrument", "direction", "prices", "size", "pnl"];
 const QaTitle = ({ headRef, children }) => <h2 ref={headRef} tabIndex={-1} className="qa-q">{children}</h2>;
 
 // A saved manual trade, back into the form's fields (to edit it)
 const formOf = (t) => {
   const usd = isUsd(t);
-  const preset = QA_INSTRUMENTS[usd ? "USD" : "INR"].find(it => !it.custom && it.market === t.market && it.label === (t.stockName || ""));
+  const preset = usd ? symbolInfo(t.stockName) : QA_INSTRUMENTS.INR.find(it => !it.custom && it.market === t.market && it.label === (t.stockName || ""));
   const mult = +t.multiplier || 1;
   const auto = t.exitPrice && t.entry && t.qty ? (t.direction === "Long" ? +t.exitPrice - +t.entry : +t.entry - +t.exitPrice) * +t.qty * mult : null;
   return {
     platform: t.platform || "Kite", instrument: t.stockName || t.market || "", market: t.market || "", multiplier: String(mult), customPick: !preset,
     direction: t.direction || "Long", entry: String(t.entry ?? ""), stopLoss: String(t.stopLoss ?? ""), target: String(t.target ?? ""),
-    exitPrice: String(t.exitPrice ?? ""), qty: String(t.qty ?? ""), pnl: String(t.pnl ?? ""),
+    exitPrice: String(t.exitPrice ?? ""), qty: String(t.qty ?? ""), pnl: String(t.pnl ?? ""), exitTime: t.exitTime || "",
+    commission: t.commission != null ? String(Math.abs(t.commission)) : "", commissionEdited: t.commission != null, swap: t.swap ? String(t.swap) : "",
     pnlEdited: auto != null && Math.abs(auto - (+t.pnl || 0)) > 0.5, // keep a P&L you typed in (broker figure)
     entryTime: t.entryTime && t.entryTime !== "00:00" ? t.entryTime : "", date: t.date || today(), exitDate: t.exitDate || today(), isOption: !!t.isOption,
   };
 };
 
 // editing: a saved manual trade to change (its review — grade, notes, tags — is kept). prefill: fields to start a new one.
-export function QuickAdd({ settings, prefill, editing, fromPlan, onSave, onClose, isMobile }) {
-  const accounts = activeAccounts(settings);
+export function QuickAdd({ settings, prefill, editing, fromPlan, onSave, onClose, isMobile, world = "personal", trades }) {
+  const inWorld = worldAccounts(settings, world);
+  const accounts = inWorld.length ? inWorld : activeAccounts(settings);
+  const only = !prefill && !editing && accounts.length === 1 ? accounts[0].id : "";
   const [f, setF] = useState(() => ({
-    platform: "", instrument: "", market: "", multiplier: "", direction: "",
-    entry: "", stopLoss: "", target: "", exitPrice: "", qty: "", pnl: "", pnlEdited: false, entryTime: "",
+    platform: only, instrument: "", market: "", multiplier: "", direction: "",
+    entry: "", stopLoss: "", target: "", exitPrice: "", qty: "", pnl: "", pnlEdited: false, entryTime: "", exitTime: "",
+    commission: "", commissionEdited: false, swap: "",
     date: today(), exitDate: today(), ...(editing ? formOf(editing) : prefill || {}),
   }));
-  const [step, setStep] = useState(prefill || editing ? 3 : 0);
+  const [step, setStep] = useState(prefill || editing ? 3 : only ? 1 : 0);
   const headRef = useRef(null);
   const closeRef = useRef(onClose);
   useEffect(() => { closeRef.current = onClose; });
@@ -65,7 +82,11 @@ export function QuickAdd({ settings, prefill, editing, fromPlan, onSave, onClose
   const cur = usd ? "$" : "₹";
   const isOpen = !f.exitPrice;
   const mult = +f.multiplier || 1;
-  const autoPnl = (f.entry && f.exitPrice && f.qty) ? ((f.direction === "Long" ? +f.exitPrice - +f.entry : +f.entry - +f.exitPrice) * +f.qty * mult) : null;
+  const sym = usd ? canonSymbol(f.instrument) : "";
+  const autoPnl = (f.entry && f.exitPrice && f.qty) ? (usd ? usdMove(sym, f.direction, +f.entry, +f.exitPrice, +f.qty, mult) : (f.direction === "Long" ? +f.exitPrice - +f.entry : +f.entry - +f.exitPrice) * +f.qty * mult) : null;
+  // Prop: the commission the firm charges for this many lots (you can change it), and any swap
+  const autoComm = usd && +f.qty > 0 ? Math.round(commissionPerLot(acct, sym) * +f.qty * 100) / 100 : 0;
+  const commVal = f.commissionEdited ? f.commission : String(autoComm || "");
   const pnlVal = f.pnlEdited ? f.pnl : (autoPnl == null ? "" : String(Math.round(autoPnl * 100) / 100));
   const up = (patch) => setF(prev => ({ ...prev, ...patch }));
   const exitBeforeEntry = !isOpen && f.exitDate && f.date && f.exitDate < f.date;
@@ -84,13 +105,16 @@ export function QuickAdd({ settings, prefill, editing, fromPlan, onSave, onClose
   // synced in while the form was open isn't reverted.
   const save = () => {
     const pnlNum = isOpen ? 0 : (pnlVal === "" ? 0 : +pnlVal);
+    const costs = usd && !isOpen ? { commission: -(+commVal || 0), swap: +f.swap || 0 } : {};
+    // a dollar-based pair's $ per point depends on the price: kept at the entry, for risk and R
+    const multOut = usd && symbolInfo(sym)?.kind === "fx" && sym.startsWith("USD") ? Math.round(pointValue(sym, +f.entry) * 100) / 100 : mult;
     const review = editing ? {} : { setupTag: "", checklist: {}, mistakeTag: null };
     onSave({
       ...review,
-      id: editing ? editing.id : "m_" + Date.now(), source: "manual", platform: f.platform, ...(usd ? { cur: "$" } : {}),
-      market: f.market || f.instrument, stockName: f.instrument.trim(), direction: f.direction,
+      id: editing ? editing.id : newId(), source: "manual", platform: f.platform, ...(usd ? { cur: "$" } : {}),
+      market: usd ? (sym || f.market || f.instrument) : f.market || f.instrument, stockName: usd ? sym || f.instrument.trim() : f.instrument.trim(), direction: f.direction,
       entry: f.entry, stopLoss: f.stopLoss || "", target: f.target || "", exitPrice: isOpen ? "" : f.exitPrice,
-      qty: String(f.qty), multiplier: mult, pnl: pnlNum,
+      qty: String(f.qty), multiplier: multOut, pnl: pnlNum, ...costs, ...(!isOpen && f.exitTime ? { exitTime: f.exitTime } : {}),
       status: isOpen ? "Open" : "Closed", date: f.date, exitDate: isOpen ? "" : f.exitDate,
       entryTime: f.entryTime || "00:00", // unknown time → no false revenge/tilt flags
       segment: usd ? "" : (f.market || "").startsWith("MCX") ? "COM" : f.market === "Stocks" ? "EQ_DELIVERY" : "FO",
@@ -127,7 +151,7 @@ export function QuickAdd({ settings, prefill, editing, fromPlan, onSave, onClose
           <QaTitle headRef={headRef}>What did you trade?</QaTitle>
           <p className="qa-hint">Pick one, or choose “{usd ? "Other" : "Stock / other"}” to type a name.</p>
           <div className={isMobile ? "g2-fixed" : "g3-fixed"} style={{ gap: 8 }}>
-            {QA_INSTRUMENTS[usd ? "USD" : "INR"].map(it => (
+            {(usd ? usdChoices(trades) : QA_INSTRUMENTS.INR).map(it => (
               <button key={it.label} type="button" className="choice" style={{ fontSize: 15, minHeight: 54 }}
                 aria-pressed={f.market === it.market && (it.custom ? !!f.customPick : f.instrument === it.label)}
                 onClick={() => pick({ instrument: it.custom ? "" : it.label, market: it.market, multiplier: it.mult, customPick: !!it.custom }, it.custom ? null : 2)}>{it.label}</button>
@@ -166,13 +190,17 @@ export function QuickAdd({ settings, prefill, editing, fromPlan, onSave, onClose
               <Input label="Exit" type="number" value={f.exitPrice} onChange={e => up({ exitPrice: e.target.value, pnlEdited: false })} placeholder="Still open" />
               <Input label="Exit date" type="date" value={isOpen ? "" : f.exitDate} onChange={e => up({ exitDate: e.target.value })} disabled={isOpen} max={today()} aria-invalid={exitBeforeEntry} />
             </div>
+            {!isOpen && <div className="g2-fixed" style={{ gap: 10 }}>
+              <Input label={<>Target <span className="opt">· optional</span></>} type="number" value={f.target} onChange={e => up({ target: e.target.value })} placeholder="0.00" />
+              <Input label={<>Exit time <span className="opt">· optional</span></>} type="time" value={f.exitTime} onChange={e => up({ exitTime: e.target.value })} className="text" hint={usd ? "Puts it on the firm's right day" : null} />
+            </div>}
             {exitBeforeEntry && <Alert color={C.red} role="alert">Exit date is before the entry date.</Alert>}
           </div>
         </>}
 
         {QA_STEPS[step] === "size" && <>
           <QaTitle headRef={headRef}>How many lots?</QaTitle>
-          <p className="qa-hint">{f.instrument} moves {cur}{mult.toLocaleString("en-IN")} per point per lot. Change it if your contract differs.</p>
+          <p className="qa-hint">{usd && symbolInfo(sym)?.kind === "fx" && sym.startsWith("USD") ? `${f.instrument} earns its quote currency; the P&L is converted at your exit price, like MT5 does.` : `${f.instrument} moves ${cur}${mult.toLocaleString("en-IN")} per point per lot. Change it if your contract differs.`}</p>
           <div className="g2-fixed" style={{ gap: 10 }}>
             <Input label="Lots / quantity" type="number" value={f.qty} onChange={e => up({ qty: e.target.value, pnlEdited: false })} placeholder="0" autoFocus />
             <Input label={`${cur} per point, per lot`} type="number" value={f.multiplier} onChange={e => up({ multiplier: e.target.value, pnlEdited: false })} />
@@ -184,9 +212,14 @@ export function QuickAdd({ settings, prefill, editing, fromPlan, onSave, onClose
         {QA_STEPS[step] === "pnl" && <>
           <QaTitle headRef={headRef}>Profit or loss</QaTitle>
           <p className="qa-hint">Worked out from your prices, before charges. Edit it if your broker shows a different figure.</p>
-          <Input label={`P&L (${cur})`} type="number" value={pnlVal} onChange={e => up({ pnl: e.target.value, pnlEdited: true })} placeholder="0"
+          <Input label={`P&L (${cur})${usd ? " · before commission" : ""}`} type="number" value={pnlVal} onChange={e => up({ pnl: e.target.value, pnlEdited: true })} placeholder="0"
             style={{ fontSize: 28, minHeight: 64, fontWeight: 650, color: (+pnlVal || 0) >= 0 ? C.green : C.red }} autoFocus
-            hint={usd ? "The account's P&L in $. It stays the firm's money until a payout." : null} />
+            hint={usd ? "MT5's Profit column. It stays the firm's money until a payout." : null} />
+          {usd && <div className="g2-fixed" style={{ gap: 10, marginTop: 14 }}>
+            <Input label="Commission ($)" type="number" value={commVal} onChange={e => up({ commission: e.target.value, commissionEdited: true })} placeholder="0" hint={`${commissionPerLot(acct, sym)} per lot`} />
+            <Input label={<>Swap ($) <span className="opt">· optional</span></>} type="number" value={f.swap} onChange={e => up({ swap: e.target.value })} placeholder="0" hint="Overnight holds" />
+          </div>}
+          {usd && pnlVal !== "" && <p className="nsf-hint tnum" style={{ marginTop: 12 }}>Net to the account: <b style={{ color: (+pnlVal - (+commVal || 0) + (+f.swap || 0)) >= 0 ? C.green : C.red }}>{fmt(+pnlVal - (+commVal || 0) + (+f.swap || 0), "$")}</b></p>}
         </>}
       </form>
 

@@ -33,7 +33,10 @@ def data(pg): return pg.evaluate("window.__nsf.data()")
 def trades(pg): return data(pg)["trades"]
 def plans(pg): return [t for t in trades(pg) if t.get("source") == "plan"]
 def nav(pg, name): pg.locator("nav.sidebar").get_by_role("button", name=re.compile("^" + re.escape(name))).first.click(); pg.wait_for_timeout(350)
-def chip(pg, name): pg.locator('[aria-label="Account filter"]').get_by_role("button", name=name, exact=True).click(); pg.wait_for_timeout(700)
+def world(pg, name): pg.locator('[aria-label="World"]').get_by_role("button", name=name, exact=True).click(); pg.wait_for_timeout(400)
+def chip(pg, name):
+    if name == "Personal": world(pg, "Personal"); name = "All"
+    pg.locator('[aria-label="Account filter"]').get_by_role("button", name=name, exact=True).click(); pg.wait_for_timeout(700)
 def card(pg, title): return pg.locator("section.nsf-card").filter(has=pg.get_by_role("heading", name=title, exact=True)).first
 
 with sync_playwright() as p:
@@ -69,15 +72,21 @@ with sync_playwright() as p:
     dlg.get_by_role("button", name="Add deposit").count()  # form back to empty
     dlg.get_by_label("Type", exact=True).select_option("deposit"); dlg.get_by_label("Amount (₹)").fill("0"); dlg.get_by_role("button", name="Add deposit").click()
     check(dlg.get_by_role("alert").filter(has_text="Enter the amount").count() == 1, "an empty amount is refused")
-    # FundingPips is now a $50K account; add a custom prop account
-    row = dlg.locator(".list-row").filter(has_text="Prop · $").filter(has_text="FundingPips")
+    # prop accounts live in the Prop world: FundingPips is now a $50K account; add a custom prop account
+    check(dlg.locator(".row-title").filter(has_text=re.compile("^FundingPips$")).count() == 0, "the Personal world's Accounts screen lists only your own accounts")
+    dlg.get_by_role("button", name="Done").click(); pg.wait_for_timeout(200)
+    world(pg, "Prop"); nav(pg, "Accounts & capital")
+    row = dlg.locator(".list-row").filter(has=pg.locator(".row-title").filter(has_text=re.compile("^FundingPips$")))
     row.get_by_role("button", name="Edit").click(); dlg.get_by_label("Account size ($)").fill("50000"); dlg.get_by_role("button", name="Save account").click(); pg.wait_for_timeout(200)
-    dlg.get_by_role("button", name="Add an account").click()
-    dlg.get_by_label("Name").fill("Tradeify 50K"); dlg.get_by_label("Account size ($)").fill("50000"); dlg.get_by_role("button", name="Add account").click(); pg.wait_for_timeout(200)
+    dlg.get_by_role("button", name="Add a prop account").click()
+    dlg.get_by_label("Name").fill("Tradeify 50K"); dlg.get_by_label("Firm", exact=True).select_option(label="Another firm"); dlg.get_by_label("Account size ($)").fill("50000")
+    dlg.get_by_role("button", name="Add account").click(); pg.wait_for_timeout(200)
     accts = data(pg)["settings"]["accounts"]
     custom = [k for k, v in accts.items() if v.get("name") == "Tradeify 50K"]
     check(accts["FundingPips"]["size"] == 50000 and len(custom) == 1 and accts[custom[0]]["kind"] == "prop", "account size edited and a prop account added")
     dlg.get_by_role("button", name="Done").click(); pg.wait_for_timeout(500)
+    check("Prop balance" in side() and "₹" not in side().split("Prop balance")[1].split("\n")[1], "the Prop world's sidebar shows the firms' balance, in $")
+    world(pg, "Personal")
     check("₹11.65L" in side(), "sidebar capital follows deposits and withdrawals")
     # weekly ceiling: 2% of the capital on Monday = (10L + 20K + 2L − 50K) × 2% = 23.4K
     check("₹23.4K" in card(pg, "Weekly loss ceiling").inner_text(), "weekly ceiling measured on Monday's capital")
@@ -87,26 +96,31 @@ with sync_playwright() as p:
     check("+₹26.0K" in money and "+₹40.0K" in money and "−₹9.0K" in money, f"your money: trading + payouts − fees ({money[:120]!r})")
     check("FundingPips $800 profit" in money and "$640" in money, "unpaid prop profit and your 80% share")
     # Prop account view: dollars, % of its own size
-    chip(pg, "FundingPips")
+    world(pg, "Prop"); chip(pg, "FundingPips")
     hero = pg.inner_text(".hero")
     check("+$1.3K" in pg.inner_text(".hero-value") and "2.60% of account size" in hero, f"prop P&L in $ and % of the $50K account ({hero!r})")
     check(card(pg, "Weekly loss ceiling").count() == 0, "no weekly ceiling on a prop account")
     chip(pg, "Personal")
     check("−₹5.0K" in pg.inner_text(".hero-value"), "Personal hero leaves the prop P&L out")
 
-    # ── A trade on the new prop account ──
+    # ── A trade on the new prop account (quick add in the Prop world offers only prop accounts) ──
     pg.keyboard.press("n"); pg.wait_for_timeout(200)
     qa = pg.locator(".qa")
+    check(qa.get_by_role("button", name="Tradeify 50K").count() == 0 and qa.get_by_role("button", name="Kite", exact=True).count() == 1, "quick add in the Personal world offers only your own accounts")
+    pg.keyboard.press("Escape"); pg.wait_for_timeout(150)
+    world(pg, "Prop"); pg.keyboard.press("n"); pg.wait_for_timeout(200)
+    qa = pg.locator(".qa")
+    check(qa.get_by_role("button", name="Kite", exact=True).count() == 0 and qa.get_by_role("button", name="Tradeify 50K").count() == 1, "quick add in the Prop world offers the prop accounts")
     qa.get_by_role("button", name="Tradeify 50K").click(); qa.get_by_role("button", name="XAUUSD").click(); qa.get_by_role("button", name="Long").click()
     pg.get_by_label("Entry", exact=True).fill("2650"); pg.get_by_label("Exit", exact=True).fill("2660")
     qa.get_by_role("button", name="Next", exact=True).click(); pg.get_by_label("Lots / quantity").fill("1"); qa.get_by_role("button", name="Next", exact=True).click()
     check(pg.get_by_label("P&L ($)").input_value() == "1000", "quick add works out the prop P&L in $")
+    check(pg.get_by_label("Commission ($)").input_value() == "5", "and the commission: $5 a lot on gold")
     qa.get_by_role("button", name="Save trade").click(); pg.wait_for_timeout(400)
     tr = [t for t in trades(pg) if t.get("platform") == custom[0]]
-    check(len(tr) == 1 and tr[0].get("cur") == "$", "trade on the custom account carries its currency")
-    chip(pg, "Prop firms")
-    check("+$2.3K" in pg.inner_text(".hero-value"), "Prop firms view adds both prop accounts in $")
-    chip(pg, "Personal")
+    check(len(tr) == 1 and tr[0].get("cur") == "$" and tr[0].get("commission") == -5, "trade on the custom account carries its currency and commission")
+    chip(pg, "All prop")
+    check("+$2.2K" in pg.inner_text(".hero-value"), "All prop adds both prop accounts in $, after commission (1,300 + 995)")
     # archive it: gone from the pickers, its trade stays
     nav(pg, "Accounts & capital")
     dlg.locator(".list-row").filter(has_text="Tradeify 50K").get_by_role("button", name="Archive").click(); dlg.get_by_role("button", name="Done").click(); pg.wait_for_timeout(200)
@@ -116,6 +130,7 @@ with sync_playwright() as p:
     check(any(t.get("platform") == custom[0] for t in trades(pg)), "archived account's trade kept")
 
     # ── Plans: lock in the calculator, edit, the Kite fill links itself ──
+    world(pg, "Personal")
     nav(pg, "Calculator")
     pg.get_by_role("group", name="Account").get_by_role("button", name="Kite", exact=True).click()
     pg.get_by_label("Market").select_option("MCX Gold Mini")
