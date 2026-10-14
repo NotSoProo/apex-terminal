@@ -6,7 +6,7 @@ import { isPlan, openPlans as openPlansOf, planFits } from "../lib/plans.js";
 import { MOODS, REVIEW_FIELDS, JOURNAL_QUESTIONS, MISTAKE_TAGS, SETUP_TAGS } from "../lib/constants.js";
 import { cmp, today, fmtDay, daysBetween } from "../lib/dates.js";
 import { px, amt } from "../lib/money.js";
-import { chartOf, isUsd, platformOf, curOf, chargesOf, chargesInr, grossOf, netOf, riskPctOf, rMultipleOf, nameOf, closedDate, isClosed, isOpen, scalingFlagsOf, activeFlagsOf, flagLabel } from "../lib/trades.js";
+import { chartOf, isUsd, platformOf, curOf, chargesOf, chargesInr, grossOf, netOf, usdCostsOf, riskPctOf, rMultipleOf, nameOf, closedDate, isClosed, isOpen, scalingFlagsOf, activeFlagsOf, flagLabel } from "../lib/trades.js";
 
 import { Icon, Btn, Chip, Badge, Card, Stat, Alert, Empty, Input, Select, Textarea, Group } from "../ui/kit.jsx";
 import { useDraft } from "../ui/hooks.js";
@@ -91,8 +91,8 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
   if (closedTrades.length === 0) {
     return (
       <Card>
-        <Empty icon="list" title={view.id === "All" || view.id === "Every" ? "No closed trades yet" : `No closed ${view.label} trades yet`} action={<>
-          <Btn variant="primary" icon="upload" onClick={() => go("import")}>Import Kite tradebook</Btn>
+        <Empty icon="list" title={view.id === "All" || view.id === "Prop" ? "No closed trades yet" : `No closed ${view.label} trades yet`} action={<>
+          <Btn variant="primary" icon="upload" onClick={() => go("import")}>{view.world === "prop" ? "Import an MT5 report" : "Import Kite tradebook"}</Btn>
           <Btn icon="plus" onClick={onAdd}>Add a trade</Btn>
         </>}>Closed trades land here for review: grade them, tag the setup, add your stop, and the dashboard does the rest.{openCount > 0 ? ` You have ${openCount} open position${openCount !== 1 ? "s" : ""} on the Dashboard.` : ""}</Empty>
       </Card>
@@ -311,9 +311,9 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, plan, cand
           <div className="g4" style={{ gap: 8 }}>
             {[
               ["Entry", px(t.entry, isUsd(t)), `${fmtDay(t.date, { day: "numeric", month: "short", year: "numeric" })}${t.entryTime && t.entryTime !== "00:00" ? " · " + t.entryTime : ""}`],
-              ["Exit", px(t.exitPrice, isUsd(t)), fmtDay(t.exitDate, { day: "numeric", month: "short", year: "numeric" })],
+              ["Exit", px(t.exitPrice, isUsd(t)), `${fmtDay(t.exitDate, { day: "numeric", month: "short", year: "numeric" })}${t.exitTime && t.exitTime !== "00:00" ? " · " + t.exitTime : ""}`],
               ["Quantity", `${t.qty || "—"}`, +t.multiplier > 1 ? `× ${t.multiplier} per point` : null],
-              [isUsd(t) ? "Account P&L" : "Net P&L", money(net, { signed: true }), isUsd(t) ? "No charges counted" : `Gross ${money(grossOf(t), { signed: true })} · charges ${money(chargesInr(t))}${chargesOf(t)?.exact ? " (exact)" : ""}`],
+              [isUsd(t) ? "Account P&L" : "Net P&L", money(net, { signed: true }), isUsd(t) ? (usdCostsOf(t) ? `Gross ${money(grossOf(t), { signed: true })} · commission & swap ${money(usdCostsOf(t))}` : "No commission recorded") : `Gross ${money(grossOf(t), { signed: true })} · charges ${money(chargesInr(t))}${chargesOf(t)?.exact ? " (exact)" : ""}`],
             ].map(([k, v, sub]) => <div key={k} className="inset"><Stat size="sm" label={k} value={v} sub={sub} color={k === "Net P&L" ? tone(net) : undefined} /></div>)}
           </div>
           {isUsd(t) && <p className="nsf-hint" style={{ marginTop: 8 }}>In $, as the prop account reports it. It stays the firm's money until a payout.</p>}
@@ -331,7 +331,7 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, plan, cand
           </div>
 
           <div className="between" style={{ marginTop: 20, paddingTop: 16, borderTop: `1px solid ${C.border}` }}>
-            <span className="nsf-hint">{t.source === "kite_import" ? "Imported from Kite. Deleting keeps it out of future imports." : "Added manually."}</span>
+            <span className="nsf-hint">{t.source === "kite_import" ? "Imported from Kite. Deleting keeps it out of future imports." : t.source === "mt5_import" ? `From the MT5 report${t.positions?.length > 1 ? ` (${t.positions.length} positions)` : ""}. Deleting keeps it out of future imports.` : "Added manually."}</span>
             <div className="row" style={{ gap: 8 }}>
               {t.source === "manual" && onEdit && <Btn size="sm" variant="ghost" icon="edit" onClick={() => onEdit(t)}>Edit</Btn>}
               <Btn size="sm" variant="danger" icon="trash" onClick={() => onDelete(t)}>Delete</Btn>

@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { ConfidenceBadge } from "../components/Plans.jsx";
 import { OptionsCalc } from "./OptionsCalc.jsx";
-import { activeAccounts } from "../lib/accounts.js";
+import { worldAccounts } from "../lib/accounts.js";
 import { accountCapital } from "../lib/capital.js";
 import { MARKETS_INR, MARKETS_USD, USD_MULTIPLIERS, CONTRACT_MULTIPLIERS, WHOLE_LOT_MARKETS } from "../lib/constants.js";
 import { today } from "../lib/dates.js";
@@ -14,8 +14,8 @@ import { C, tone } from "../ui/theme.js";
 
 export function Calculator({ settings, setSettings, trades, disp, capital, isMobile, recommendedRisk, onLogTrade, onLockPlan, openAccounts }) {
   const [calcMode, setCalcMode] = usePersisted("nsf_calc_tab", "size");
-  const accounts = activeAccounts(settings);
-  const [platformRaw, setPlatform] = useState(() => { let p = store.get("nsf_calc_platform", "Kite"); if (p === "AB") p = "Kite"; if (p === "Exness") p = "FundingPips"; return p; });
+  const accounts = worldAccounts(settings, "personal"); // prop accounts size in the Prop world's calculator
+  const [platformRaw, setPlatform] = useState(() => { let p = store.get("nsf_calc_platform", "Kite"); if (p === "AB") p = "Kite"; return p; });
   const acct = accounts.find(a => a.id === platformRaw) || accounts.find(a => a.id === "Kite") || accounts[0];
   const platform = acct.id;
   const propOf = (id) => accounts.find(a => a.id === id)?.cur === "$";

@@ -1,0 +1,269 @@
+// Prop firms: their programs and rules, the firm's clock, and where each account stands against its rules.
+//
+// An account here is one MT5 login. Each phase of a challenge gets its own login, so a challenge you buy is a "run":
+// Phase 1 → Phase 2 → Funded, linked by settings.accounts[id].run. The rules come from the account's program (the
+// presets below, checked against the firms' own pages in October 2026) and can be overridden per account.
+//
+// Everything is worked out from closed trades only. The firms also count open (floating) losses, so the room shown
+// is "as of your last closed trade" and can look better than reality while a trade is open.
+import { cmp } from "./dates.js";
+import { isClosed, netOf, platformOf } from "./trades.js";
+
+// ── The firm's clock ──
+// MT5 servers run on "New York close" time: UTC+3 while the US is on daylight saving, UTC+2 the rest of the year, so
+// 00:00 server time is 17:00 in New York all year. Daily loss limits reset at 00:00 server time (2:30 AM IST in summer,
+// 3:30 AM IST in winter).
+export const SERVER_TZ = [["ny", "UTC+2, +3 in US summer"], ["3", "UTC+3 all year"], ["2", "UTC+2 all year"]];
+const HOUR = 3600e3, IST = 5.5 * HOUR;
+const usDst = (ms) => {
+  const y = new Date(ms).getUTCFullYear();
+  const sunday = (m, n) => { const w = new Date(Date.UTC(y, m, 1)).getUTCDay(); return (7 - w) % 7 + 1 + 7 * (n - 1); };
+  // 2nd Sunday of March 02:00 EST (07:00 UTC) → 1st Sunday of November 02:00 EDT (06:00 UTC)
+  return ms >= Date.UTC(y, 2, sunday(2, 2), 7) && ms < Date.UTC(y, 10, sunday(10, 1), 6);
+};
+export const srvOffset = (tz, ms) => tz === "3" ? 3 : tz === "2" ? 2 : usDst(ms) ? 3 : 2;
+const isoOf = (ms) => new Date(ms).toISOString().slice(0, 19).replace("T", " "); // "YYYY-MM-DD HH:MM:SS" of a shifted clock
+/** "2026.09.11 10:12:47" or "2026-09-11 10:12:47" (server time) → ms since epoch */
+export const utcOfSrv = (s, tz = "ny") => {
+  const m = /^(\d{4})[.-](\d{2})[.-](\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?/.exec(String(s || "").trim());
+  if (!m) return NaN;
+  const naive = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0));
+  return naive - srvOffset(tz, naive - 3 * HOUR) * HOUR;
+};
+export const srvOfUtc = (ms, tz = "ny") => isoOf(ms + srvOffset(tz, ms) * HOUR);
+/** Today on the firm's clock */
+export const srvToday = (tz = "ny", now = Date.now()) => srvOfUtc(now, tz).slice(0, 10);
+/** { date, time } in India for a moment */
+export const istOf = (ms) => { const s = isoOf(ms + IST); return { date: s.slice(0, 10), time: s.slice(11, 16), sec: s.slice(11, 19) }; };
+const utcOfIst = (date, time) => {
+  const [y, mo, d] = String(date).split("-").map(Number), [h, mi] = String(time || "00:00").split(":").map(Number);
+  return Date.UTC(y, mo - 1, d, h || 0, mi || 0) - IST;
+};
+const knownTime = (x) => !!x && x !== "00:00";
+/** The firm's day a trade closed on (its daily limit counts it there) */
+export const firmCloseDay = (t, tz = "ny") => {
+  if (t.srvClose) return t.srvClose.slice(0, 10);
+  const time = t.exitTime || (t.exitLegs || []).slice(-1)[0]?.time;
+  return t.exitDate && knownTime(time) ? srvOfUtc(utcOfIst(t.exitDate, time), tz).slice(0, 10) : t.exitDate || t.date || "";
+};
+export const firmOpenDay = (t, tz = "ny") => {
+  if (t.srvOpen) return t.srvOpen.slice(0, 10);
+  return t.date && knownTime(t.entryTime) ? srvOfUtc(utcOfIst(t.date, t.entryTime), tz).slice(0, 10) : t.date || "";
+};
+
+// ── Instruments ──
+// contract: units per lot. A price move of 1.0 on one lot is worth `contract` in the quote currency.
+export const PROP_SYMBOLS = [
+  { sym: "XAUUSD", label: "Gold", contract: 100, kind: "metal" }, { sym: "XAGUSD", label: "Silver", contract: 5000, kind: "metal" },
+  { sym: "EURUSD", contract: 100000, kind: "fx" }, { sym: "GBPUSD", contract: 100000, kind: "fx" }, { sym: "AUDUSD", contract: 100000, kind: "fx" },
+  { sym: "NZDUSD", contract: 100000, kind: "fx" }, { sym: "USDCAD", contract: 100000, kind: "fx" }, { sym: "USDJPY", contract: 100000, kind: "fx" },
+  { sym: "USDCHF", contract: 100000, kind: "fx" }, { sym: "EURGBP", contract: 100000, kind: "fx" }, { sym: "EURJPY", contract: 100000, kind: "fx" },
+  { sym: "GBPJPY", contract: 100000, kind: "fx" }, { sym: "USOIL", label: "WTI oil", contract: 1000, kind: "energy" },
+  { sym: "UKOIL", label: "Brent", contract: 1000, kind: "energy" }, { sym: "US30", label: "Dow", contract: 1, kind: "index" },
+  { sym: "NAS100", label: "Nasdaq", contract: 1, kind: "index" }, { sym: "US500", label: "S&P 500", contract: 1, kind: "index" },
+  { sym: "BTCUSD", label: "Bitcoin", contract: 1, kind: "crypto" },
+];
+const SYM = new Map(PROP_SYMBOLS.map(s => [s.sym, s]));
+export const symbolInfo = (sym) => SYM.get(canonSymbol(sym)) || null;
+/** EURUSD.r, EURUSDm, EURUSD+ → EURUSD: what the broker added to the name isn't part of the instrument */
+export const canonSymbol = (raw) => {
+  const s = String(raw || "").trim();
+  const head = s.split(/[^A-Za-z0-9]/)[0] || s;
+  return (head.replace(/[a-z]+$/, "") || head).toUpperCase();
+};
+/** $ per 1.0 move per lot, or null when it depends on a rate we don't have (EURJPY, GBPJPY: profit in yen) */
+export const pointValue = (sym, price) => {
+  const info = symbolInfo(sym);
+  if (!info) return null;
+  if (info.kind !== "fx") return info.contract;
+  const s = info.sym;
+  if (s.endsWith("USD")) return info.contract;
+  if (s.startsWith("USD")) return +price > 0 ? info.contract / +price : null;
+  return null;
+};
+/** Commission per lot, round trip, in $. FundingPips charges $5 on forex and metals and nothing on oil and indices. */
+export const commissionPerLot = (acct, sym) => {
+  const kind = symbolInfo(sym)?.kind;
+  if (kind && kind !== "fx" && kind !== "metal") return 0;
+  return acct && acct.commission !== "" && acct.commission != null && +acct.commission >= 0 ? +acct.commission : 5;
+};
+
+// ── Programs ──
+// daily: % lost in one firm day. dailyBase: "dayStart" = % of the balance at the start of the day (FundingPips: the
+// higher of balance or equity, which with closed trades is the balance); "initial" = % of the account size, measured
+// from the day's starting balance, so a profit booked today widens today's room (FundedNext).
+// max: % below the account size (trailing: below the highest balance, stopping at the account size).
+export const PHASES = [["p1", "Phase 1"], ["p2", "Phase 2"], ["funded", "Funded"]];
+export const PHASE_LABEL = Object.fromEntries(PHASES);
+const FP_NAMES = { p1: "Student", p2: "Practitioner", funded: "Master" };
+export const PROGRAMS = {
+  "fp-2step": { firm: "FundingPips", name: "2-Step", phases: ["p1", "p2", "funded"], target: { p1: 8, p2: 5 }, daily: 5, dailyBase: "dayStart", max: 10, minDays: 3, consistency: 35, weekend: "funded", payoutDays: 14, split: 80 },
+  "fp-1step": { firm: "FundingPips", name: "1-Step", phases: ["p1", "funded"], target: { p1: 10 }, daily: 3, dailyBase: "dayStart", max: 6, minDays: 3, consistency: 35, weekend: "funded", payoutDays: 14, split: 80 },
+  "fp-pro": { firm: "FundingPips", name: "2-Step Pro", phases: ["p1", "p2", "funded"], target: { p1: 6, p2: 6 }, daily: 3, dailyBase: "dayStart", max: 6, minDays: 1, weekend: "funded", payoutDays: 7, split: 80 },
+  "fp-zero": { firm: "FundingPips", name: "Zero", phases: ["funded"], target: {}, daily: 3, dailyBase: "dayStart", max: 5, trailing: true, minDays: 0, consistency: 15, weekend: "always", payoutDays: 14, split: 95 },
+  "fn-2step": { firm: "FundedNext", name: "Stellar 2-Step", phases: ["p1", "p2", "funded"], target: { p1: 8, p2: 5 }, daily: 5, dailyBase: "initial", max: 10, minDays: 5, quickStrike: true, payoutFirst: 21, payoutDays: 14, split: 80 },
+  "fn-1step": { firm: "FundedNext", name: "Stellar 1-Step", phases: ["p1", "funded"], target: { p1: 10 }, daily: 3, dailyBase: "initial", max: 6, minDays: 2, quickStrike: true, payoutFirst: 5, payoutDays: 5, split: 80 },
+  "fn-lite": { firm: "FundedNext", name: "Stellar Lite", phases: ["p1", "p2", "funded"], target: { p1: 8, p2: 4 }, daily: 4, dailyBase: "initial", max: 8, minDays: 5, quickStrike: true, payoutFirst: 21, payoutDays: 14, split: 80 },
+  "fn-instant": { firm: "FundedNext", name: "Stellar Instant", phases: ["funded"], target: {}, daily: 0, dailyBase: "initial", max: 6, trailing: true, minDays: 0, quickStrike: true, payoutDays: 14, split: 70 },
+  custom: { firm: "", name: "Custom rules", phases: ["p1", "p2", "funded"], target: { p1: 8, p2: 5 }, daily: 5, dailyBase: "dayStart", max: 10, minDays: 0, payoutDays: 14, split: 80 },
+};
+export const FIRMS = ["FundingPips", "FundedNext"];
+export const firmOf = (s) => /funding\s*pips/i.test(s || "") ? "FundingPips" : /funded\s*next|growth\s*next/i.test(s || "") ? "FundedNext" : "";
+export const defaultProgram = (firm) => firm === "FundingPips" ? "fp-2step" : firm === "FundedNext" ? "fn-lite" : "custom";
+export const programsFor = (firm) => Object.entries(PROGRAMS).filter(([, p]) => !firm || !p.firm || p.firm === firm || !FIRMS.includes(firm));
+export const programOf = (acct) => PROGRAMS[acct?.program] || PROGRAMS[defaultProgram(acct?.firm)];
+export const phaseName = (acct, phase = acct?.phase) => (programOf(acct).firm === "FundingPips" ? `${PHASE_LABEL[phase]} · ${FP_NAMES[phase]}` : PHASE_LABEL[phase]) || "";
+export const nextPhase = (acct) => { const ph = programOf(acct).phases; const i = ph.indexOf(acct.phase); return i >= 0 && i < ph.length - 1 ? ph[i + 1] : null; };
+const num = (v) => v === "" || v == null || !isFinite(+v) ? null : +v;
+/** The rules in force on an account: its program's, with anything set on the account itself on top */
+export const rulesOf = (acct) => {
+  const p = programOf(acct), o = acct?.rules || {};
+  const funded = acct?.phase === "funded";
+  return {
+    program: p, target: funded ? null : num(o.target) ?? p.target?.[acct?.phase] ?? null,
+    daily: num(o.daily) ?? p.daily, dailyBase: p.dailyBase, max: num(o.max) ?? p.max, trailing: !!p.trailing,
+    minDays: funded ? 0 : num(o.minDays) ?? p.minDays ?? 0,
+    consistency: funded ? p.consistency || null : null,
+    weekend: p.weekend === "always" || (p.weekend === "funded" && funded),
+    quickStrike: !!p.quickStrike,
+    payoutFirst: num(o.payoutDays) ?? p.payoutFirst ?? p.payoutDays, payoutDays: num(o.payoutDays) ?? p.payoutDays,
+  };
+};
+/** Your own daily stop, as % of the account size: half the firm's limit unless you set one */
+export const myStopPct = (acct) => num(acct?.myDaily) ?? (rulesOf(acct).daily ? rulesOf(acct).daily / 2 : null);
+export const riskPctOf = (acct, settings) => num(acct?.risk) ?? (+settings?.propRiskPct > 0 ? +settings.propRiskPct : +settings?.defaultRiskPct > 0 ? +settings.defaultRiskPct : 1);
+
+// ── Where an account stands ──
+const sameWeek = (a, b) => { // two "YYYY-MM-DD" days in the same Monday-to-Sunday week
+  const d = (s) => Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10));
+  const monday = (s) => d(s) - ((new Date(d(s)).getUTCDay() + 6) % 7) * 864e5;
+  return monday(a) === monday(b);
+};
+const addDay = (s, k) => new Date(Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10) + k)).toISOString().slice(0, 10);
+
+/**
+ * Everything the cockpit shows for one prop account. ledger: ledgerOf(settings) (payouts take money out of the account).
+ * Returns null when the account has no size yet.
+ */
+export const accountState = (acct, trades, ledger, settings, now = Date.now()) => {
+  const size = +acct?.size || 0;
+  if (!size) return null;
+  const tz = acct.tz || "ny";
+  const r = rulesOf(acct);
+  const since = acct.start || "";
+  const mine = trades.filter(t => isClosed(t) && platformOf(t) === acct.id)
+    .map(t => ({ t, day: firmCloseDay(t, tz), open: firmOpenDay(t, tz), net: netOf(t), key: t.srvClose || `${t.exitDate || ""} ${t.exitTime || "99:99"}` }))
+    .filter(x => !since || x.day >= since)
+    .sort((a, b) => cmp(a.key, b.key) || cmp(a.t.id, b.t.id));
+  const outs = ledger.filter(e => e.account === acct.id && e.type === "payout" && e.usd > 0 && (!since || e.date >= since)).map(e => ({ day: e.date, usd: e.usd }));
+  const today = srvToday(tz, now);
+
+  // Walk the account's history: balance after each trade, the floor under it, and each day's result
+  const events = [...mine.map(x => ({ day: x.day, key: x.key, v: x.net, trade: true })), ...outs.map(o => ({ day: o.day, key: o.day + " 99", v: -o.usd }))]
+    .sort((a, b) => cmp(a.key, b.key));
+  let bal = size, peak = size, closest = null;
+  const days = new Map(); // day → { start, pnl, n, amt }
+  const floorAt = (pk) => r.trailing ? Math.min(size, pk - r.max / 100 * size) : size * (1 - r.max / 100);
+  for (const e of events) {
+    let d = days.get(e.day);
+    if (!d) days.set(e.day, d = { day: e.day, start: bal, pnl: 0, n: 0 });
+    bal += e.v;
+    if (e.trade) { d.pnl += e.v; d.n++; }
+    if (e.trade) {
+      const room = bal - floorAt(peak);
+      if (!closest || room < closest.room) closest = { day: e.day, room };
+    }
+    peak = Math.max(peak, bal);
+  }
+  const dailyAmtFor = (start) => r.daily ? r.daily / 100 * (r.dailyBase === "initial" ? size : start) : null;
+  const dayList = [...days.values()].sort((a, b) => cmp(a.day, b.day));
+  dayList.forEach(d => { d.amt = dailyAmtFor(d.start); });
+  const todayRec = days.get(today);
+  const dayStart = todayRec ? todayRec.start : bal;
+  const todayPnl = todayRec ? todayRec.pnl : 0;
+  const dailyAmt = dailyAmtFor(dayStart);
+  const roomToday = dailyAmt == null ? null : dailyAmt + todayPnl;
+  const myPct = myStopPct(acct);
+  const myAmt = myPct ? myPct / 100 * size : null;
+  const myRoom = myAmt == null ? null : myAmt + Math.min(0, todayPnl);
+  const maxFloor = floorAt(peak);
+  const roomMax = bal - maxFloor;
+  const riskPct = riskPctOf(acct, settings), riskAmt = riskPct / 100 * size;
+  const count = (room) => room == null ? null : Math.max(0, Math.floor((room + 1e-6) / riskAmt));
+
+  // Past days: the worst one against its limit, and any limit broken by closed trades alone
+  let worstDay = null;
+  for (const d of dayList) if (d.pnl < 0 && d.amt) { const used = -d.pnl / d.amt; if (!worstDay || used > worstDay.used) worstDay = { day: d.day, pnl: d.pnl, used }; }
+  const dailyBreach = dayList.find(d => d.amt && d.pnl < -d.amt - 0.005) || null;
+  const maxBreach = closest && closest.room < -0.005 ? closest : null;
+
+  // Target and trading days
+  const tgtAmt = r.target ? r.target / 100 * size : null;
+  const progress = tgtAmt ? (bal - size) / tgtAmt : null;
+  const tradingDays = new Set([...mine.map(x => x.open), ...mine.map(x => x.day)].filter(d => d && (!since || d >= since))).size;
+  const daysLeft = Math.max(0, (r.minDays || 0) - tradingDays);
+  const breached = !!(dailyBreach || maxBreach);
+  const ready = acct.phase !== "funded" && progress != null && progress >= 1 && daysLeft === 0 && !breached;
+
+  // Funded: profit waiting for a payout, the next payout date, consistency
+  const funded = acct.phase === "funded";
+  const lastPayout = outs.length ? outs.map(o => o.day).sort(cmp).slice(-1)[0] : null;
+  const cycleStart = lastPayout || since || (dayList[0]?.day ?? today);
+  const nextPayout = funded && r.payoutDays ? addDay(cycleStart, lastPayout ? r.payoutDays : r.payoutFirst || r.payoutDays) : null;
+  const unpaid = funded ? Math.max(0, bal - size) : 0;
+  const split = +acct.split > 0 ? +acct.split : r.program.split || 80;
+  let consistency = null;
+  if (r.consistency) {
+    const cyc = dayList.filter(d => d.day >= cycleStart && d.n > 0);
+    const total = cyc.reduce((s, d) => s + d.pnl, 0), best = cyc.reduce((m, d) => d.pnl > (m?.pnl ?? 0) ? d : m, null);
+    consistency = { limit: r.consistency, best: best ? { day: best.day, pnl: best.pnl } : null, total, score: total > 0 && best ? best.pnl / total * 100 : null };
+  }
+
+  // Rule checks the trades themselves can show
+  const weekendHolds = r.weekend ? mine.filter(x => x.open && x.day && !sameWeek(x.open, x.day)).map(x => x.t) : [];
+  const quick = r.quickStrike ? mine.reduce((s, x) => s + (+x.t.quick || 0), 0) : 0;
+  const perDay = new Map();
+  for (const x of mine) perDay.set(x.open, (perDay.get(x.open) || 0) + Math.max(1, (x.t.positions || []).length));
+  const busiest = Math.max(0, ...perDay.values());
+
+  return {
+    tz, today, rules: r, size, balance: bal, pnl: bal - size + outs.reduce((s, o) => s + o.usd, 0), trades: mine.length,
+    dayStart, todayPnl, todayCount: todayRec?.n || 0, dailyAmt, roomToday, myPct, myAmt, myRoom,
+    maxFloor, roomMax, peak, riskPct, riskAmt,
+    lossesToday: count(roomToday), lossesMine: count(myRoom), lossesMax: count(roomMax),
+    tgtAmt, progress, tradingDays, daysLeft, ready,
+    worstDay, closest, dailyBreach, maxBreach, breached,
+    funded, unpaid, share: unpaid * split / 100, split, lastPayout, nextPayout, consistency,
+    weekendHolds, quick, busiest,
+  };
+};
+
+// ── Runs: one challenge from purchase to funded (or failed) ──
+const PHASE_ORDER = { p1: 0, p2: 1, funded: 2 };
+export const runsOf = (accounts, ledger) => {
+  // an account counts once it's real: it has a size, or money recorded against it
+  const props = accounts.filter(a => a.kind === "prop" && (a.size > 0 || ledger.some(e => e.account === a.id)));
+  const by = new Map();
+  for (const a of props) { const k = a.run || a.id; if (!by.has(k)) by.set(k, []); by.get(k).push(a); }
+  const runs = [...by.entries()].map(([id, list]) => {
+    list.sort((a, b) => (PHASE_ORDER[a.phase] ?? 9) - (PHASE_ORDER[b.phase] ?? 9) || cmp(a.start || "", b.start || ""));
+    const ids = new Set(list.map(a => a.id));
+    const mine = ledger.filter(e => ids.has(e.account));
+    const fees = mine.filter(e => e.type === "fee").reduce((s, e) => s + e.amount, 0);
+    const payouts = mine.filter(e => e.type === "payout").reduce((s, e) => s + e.amount, 0);
+    const payoutsUsd = mine.filter(e => e.type === "payout").reduce((s, e) => s + e.usd, 0);
+    const last = list[list.length - 1];
+    const failed = list.some(a => a.status === "failed");
+    const funded = list.some(a => a.phase === "funded");
+    const status = failed ? "failed" : funded ? "funded" : last.status === "passed" ? "passed" : "active";
+    return { id, accounts: list, last, firm: last.firm, program: programOf(last), size: last.size, start: list.map(a => a.start).filter(Boolean).sort(cmp)[0] || "", fees, payouts, payoutsUsd, net: payouts - fees, status, funded, failed };
+  }).sort((a, b) => cmp(b.start, a.start));
+  const finished = runs.filter(x => x.funded || x.failed);
+  const fundedN = runs.filter(x => x.funded).length;
+  return {
+    runs, fees: runs.reduce((s, x) => s + x.fees, 0), payouts: runs.reduce((s, x) => s + x.payouts, 0),
+    passRate: finished.length ? fundedN / finished.length * 100 : null, funded: fundedN, finished: finished.length,
+    costPerFunded: fundedN ? runs.reduce((s, x) => s + x.fees, 0) / fundedN : null,
+  };
+};
+export const STATUSES = [["active", "Active"], ["passed", "Passed"], ["failed", "Failed"]];

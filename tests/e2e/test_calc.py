@@ -124,15 +124,20 @@ def read_dash(pg):
         vals[k] = pg.inner_text(f'[data-stat="{k}"] .tile-value').strip()
     return vals
 
+def pick(pg, acct):
+    """Personal and Prop are two worlds: pick the world, then the account (Personal's overview chip is "All")."""
+    pg.locator('[aria-label="World"]').get_by_role("button", name="Prop" if acct in PROP else "Personal", exact=True).click()
+    pg.locator('[aria-label="Account filter"]').get_by_role("button", name="All" if acct == "Personal" else acct, exact=True).click()
+
 def sweep(pg, trades, label):
     for acct in ["Personal", "Kite", "Offline", "FundingPips"]:
-        pg.locator('[aria-label="Account filter"]').get_by_role("button", name=acct, exact=True).click()
+        pick(pg, acct)
         for period in ["Today", "Week", "Month", "3M", "YTD", "All"]:
             pg.locator('[aria-label="Period"]').get_by_role("button", name=period, exact=True).click()
             got, exp = read_dash(pg), expected(trades, period, acct)
             for k in exp:
                 check(got[k] == exp[k], f"[{label}] {acct} · {period} · {k}: app {got[k]!r} vs expected {exp[k]!r}")
-    pg.locator('[aria-label="Account filter"]').get_by_role("button", name="Personal", exact=True).click()
+    pick(pg, "Personal")
     pg.locator('[aria-label="Period"]').get_by_role("button", name="Month", exact=True).click()
     pg.wait_for_timeout(900)
 
@@ -175,16 +180,18 @@ def secondary(pg, trades, label):
         check(line.count() == 1 and amt(-dd) in line.inner_text(), f"[{label}] max drawdown {amt(-dd)} in {line.inner_text() if line.count() else None!r}")
     else:
         check(line.count() == 0, f"[{label}] no drawdown line when equity never fell")
-    # trades page totals: Personal in ₹; All accounts shows each currency on its own
+    # trades page totals: Personal in ₹; the Prop world in $ (never mixed)
     pg.locator("nav").get_by_role("button", name="Trades").first.click(); pg.wait_for_timeout(400)
-    pg.locator('[aria-label="Account filter"]').get_by_role("button", name="Personal", exact=True).click(); pg.wait_for_timeout(300)
+    pick(pg, "Personal"); pg.wait_for_timeout(300)
     txt = pg.inner_text("main")
     allnet = sum(net(t) for t in personal)
     check(f"{len(personal)} trades · {amt(allnet, signed=True)}" in txt, f"[{label}] trades page '{len(personal)} trades · {amt(allnet, signed=True)}'")
-    pg.locator('[aria-label="Account filter"]').get_by_role("button", name="All accounts", exact=True).click(); pg.wait_for_timeout(300)
+    pg.locator('[aria-label="World"]').get_by_role("button", name="Prop", exact=True).click(); pg.wait_for_timeout(300)
     props = [t for t in trades if t["platform"] in PROP]
-    both = f"{len(trades)} trades · {amt(allnet, signed=True)} · {amt(sum(net(t) for t in props), signed=True, cur='$')}"
-    check(both in pg.inner_text("main"), f"[{label}] all accounts '{both}'")
+    exp = f"{len(props)} trade{'s' if len(props) != 1 else ''} · {amt(sum(net(t) for t in props), signed=True, cur='$')}"
+    check(exp in pg.inner_text("main"), f"[{label}] prop trades '{exp}'")
+    check("₹" not in pg.inner_text("main"), f"[{label}] the Prop world shows no rupees")
+    pick(pg, "Personal")
     pg.locator("nav").get_by_role("button", name="Dashboard").first.click(); pg.wait_for_timeout(500)
 
 with sync_playwright() as p:

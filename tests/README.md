@@ -2,14 +2,14 @@
 
 | Command | What it checks |
 | --- | --- |
-| `npm run test:unit` | Logic without a browser: charges, CSV parsing, positions, flags, dates, money, drawdown (`lib`), accounts, capital over time, prop money, plans, plan matching and exact charges (`accounts`), Black-76, implied vol and the options calculator (`options`), sync merge (`merge`), the cloud endpoint against an etag-aware in-memory Blob (`sync`), the Kite endpoints against a fake Zerodha (`kite-handlers`, `kite`), CSP and headers (`security`) |
+| `npm run test:unit` | Logic without a browser: charges, CSV parsing, positions, flags, dates, money, drawdown (`lib`), accounts, capital over time, prop money, plans, plan matching and exact charges (`accounts`), Black-76, implied vol and the options calculator (`options`), sync merge (`merge`), the cloud endpoint against an etag-aware in-memory Blob (`sync`), the Kite endpoints against a fake Zerodha (`kite-handlers`, `kite`), CSP and headers (`security`), the MT5 reader (.xlsx and .html), trades from positions, re-import merging, payouts, the firm's clock, the cockpit maths, challenges and the two worlds (`prop`) |
 | `npm run build && npm run test:e2e` | Thirteen browser suites against the built app (starts `vite preview` itself) |
 | `npm test` | Lint, build, unit and browser suites — what CI runs on every PR |
 
 The browser suites need Python 3 with `pip install playwright` and `python -m playwright install chromium`
 (or set `NSF_CHROME` to an existing Chromium). Run a single suite with `python3 tests/e2e/run_all.py test_charges`.
 
-- **test_calc** recomputes every dashboard number in Python (its own charges and formatting code) for every period × account (Personal in ₹, a prop account in $), before and after adding and deleting a trade, plus max drawdown, the weekly ceiling on Monday's capital and the journal's per-currency totals.
+- **test_calc** recomputes every dashboard number in Python (its own charges and formatting code) for every period × account (Personal in ₹, a prop account in $), before and after adding and deleting a trade, plus max drawdown, the weekly ceiling on Monday's capital and each world's journal totals (₹ in Personal, $ in Prop).
 - **test_money**: accounts & capital (deposits, withdrawals, prop fees and payouts, editing and archiving accounts), the Your money card, prop views in $, plans (lock, edit history, a Kite fill linking itself, unlink/relink, logging a manual entry from a plan, not taken), exact Kite charges, chart links under the CSP, and all of it reaching a second device.
 - **test_options**: the options calculator against an independent Black-76 in Python (premiums at the futures stop and target, lots for the risk, strike table), Kite cross-checks, IV after the move, saved contract details, picking a strike, logging and locking an option plan that keeps the futures levels and links to the Kite option fill, the old options pieces gone, and the phone layout.
 - **test_charges** imports a tradebook and checks gross, charges & taxes (each part), net and the custom date range against a calculation done straight from the CSV rows. `NSF_TRADEBOOK=/path/to/your-tradebook.csv` runs the same checks on a real Kite export, locally.
@@ -18,6 +18,7 @@ The browser suites need Python 3 with `pip install playwright` and `python -m pl
 - **test_kite**, **test_kite_auto**: Kite daily sync, the signed login flow, background sync and its throttle.
 - **test_storage**: IndexedDB move-over, years of fills beyond localStorage, edits made right before closing, recovery screen, two-step restore, backups before clearing, refused saves.
 - **test_offline**: service worker, the app opening with no network, no CSP violations, no third-party requests.
+- **test_prop**: the Personal | Prop switch, a trade added by hand on the prop account, importing the made-up MT5 report (`fixtures/make_mt5.py`) with its preview and balance check, the hand-added trade taking the exact numbers, re-importing the HTML version, the cockpit's numbers, a payout's rupees, your own daily stop, deleting and re-importing, the prop calculator capped by your stop, passing a phase, and the phone header.
 - **test_app**, **test_review**: import → review → quick add (and edit) → calculator → modals on desktop and phone, axe accessibility, Needs-you, currency-aware prices, the weekly ceiling with open positions.
 
 Suites run with service workers blocked (so route mocks stay in charge) except `test_offline`. Uploads in tests use

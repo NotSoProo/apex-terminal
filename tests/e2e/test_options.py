@@ -86,7 +86,8 @@ with sync_playwright() as p:
     check(shown == lots, f"lots for 1% risk: app {shown}, model {lots}")
     main = pg.inner_text("main")
     check("Buy CRUDEOIL 8500 CE" in main and "you buy a call (CE)" in main, "a long buys the call, named as Kite does")
-    check("IV 40.0%" in main, "IV implied by the premium")
+    iv_txt = f"IV {sig * 100:.1f}%"  # 495 is ~40% IV; the exact figure moves with the hours left to expiry
+    check(iv_txt in main, f"IV implied by the premium ({iv_txt})")
     check("future 8,700" in main and "future 9,100 in 1 day" in main, "each premium shows its futures level")
     check(not pg.get_by_text("Kite's delta").count(), "matching delta: no warning")
     vs = pg.locator("section").filter(has=pg.get_by_role("heading", name="Option vs future")).inner_text()
@@ -106,7 +107,7 @@ with sync_playwright() as p:
     check(pg.get_by_text(re.compile("Kite's delta")).count() == 0, "Kite-style 66 reads as 0.66")
     before = level(pg, "Target")
     fill(pg, "IV after the move (%) · optional", "30"); pg.wait_for_timeout(250)
-    check(level(pg, "Target") < before and "IV 40.0% → 30.0%" in pg.inner_text("main"), "an IV drop at the target lowers the target premium")
+    check(level(pg, "Target") < before and f"{iv_txt} → 30.0%" in pg.inner_text("main"), "an IV drop at the target lowers the target premium")
     fill(pg, "IV after the move (%) · optional", "")
     pg.get_by_role("group", name="Target expected in").get_by_role("button", name="5 days").click(); pg.wait_for_timeout(250)
     check(level(pg, "Target") < before, "a slower move is worth less")

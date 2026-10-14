@@ -4,9 +4,10 @@ import { parseKiteCsv, buildKitePositions } from "../lib/kite.js";
 import { px, fmt } from "../lib/money.js";
 import { Icon, Btn, Badge, Card, Stat, Alert } from "../ui/kit.jsx";
 import { C, cx, tone } from "../ui/theme.js";
+import { Mt5Import } from "../components/Mt5Import.jsx";
 import { RestoreBackup } from "../components/RestoreBackup.jsx";
 
-export function Import({ kite, openSettings, trades, fills, ignored, onImportFills, onReflag, onRestore, onClearKite, onClearAll, onExport, backup, notify }) {
+export function Import({ world, settings, onImportMt5, disp, kite, openSettings, trades, fills, ignored, onImportFills, onReflag, onRestore, onClearKite, onClearAll, onExport, backup, notify }) {
   const [status, setStatus] = useState(null); // { tone: "ok"|"warn"|"err", text }
   const [pending, setPending] = useState(null); // { fills, newCount, preview, fileName }
   const [drag, setDrag] = useState(false);
@@ -18,6 +19,7 @@ export function Import({ kite, openSettings, trades, fills, ignored, onImportFil
   const legacyCount = trades.filter(t => t.source === "kite_import" && !t.fillKeys).length;
   const kiteTrades = trades.filter(t => t.source === "kite_import").length;
   const manualTrades = trades.filter(t => t.source === "manual").length;
+  const mt5Trades = trades.filter(t => t.source === "mt5_import").length;
   const tradeCount = trades.filter(t => t.source !== "plan").length; // plans aren't trades
   const latest = kiteFills.map(f => f.date).sort().pop();
   const hiddenPositions = ignored.length ? buildKitePositions(kiteFills.filter(f => ignored.includes(f.key))).length : 0;
@@ -56,6 +58,8 @@ export function Import({ kite, openSettings, trades, fills, ignored, onImportFil
 
   return (
     <div className="stack" style={{ gap: 16 }}>
+      {world === "prop" && <Mt5Import settings={settings} trades={trades} ignored={ignored} onImport={onImportMt5} notify={notify} disp={disp} />}
+      {world !== "prop" && <>
       <Card title="Kite daily sync" sub="Pulls today's trades and your open positions straight from Zerodha."
         aside={kite.live?.syncedAt ? <Badge color={C.green}>{fmtDay(new Date(kite.live.syncedAt).toISOString().slice(0, 10))} · {fmtClock(kite.live.syncedAt)}</Badge> : <Badge>Not synced yet</Badge>}>
         {!kite.cloudOn ? (
@@ -111,10 +115,12 @@ export function Import({ kite, openSettings, trades, fills, ignored, onImportFil
         </Card>
       )}
 
+      </>}
+
       <Card title="Your data" sub="Stored in this browser on this device.">
         <div className="g3-fixed" style={{ marginBottom: 16 }}>
           <div className="inset"><Stat size="sm" label="Trades" value={tradeCount} /></div>
-          <div className="inset"><Stat size="sm" label="From Kite" value={kiteTrades} color={C.accent} /></div>
+          <div className="inset"><Stat size="sm" label={world === "prop" ? "From MT5" : "From Kite"} value={world === "prop" ? mt5Trades : kiteTrades} color={C.accent} /></div>
           <div className="inset"><Stat size="sm" label="Added by hand" value={manualTrades} /></div>
         </div>
         <div className="row btn-row" style={{ flexWrap: "wrap" }}>
@@ -125,17 +131,11 @@ export function Import({ kite, openSettings, trades, fills, ignored, onImportFil
         </div>
       </Card>
 
-      <Card title="Coming next" sub="Being built in the next phases.">
-        <div>
-          <div className="list-row"><div className="row" style={{ gap: 10 }}><Icon name="file" /><div><div style={{ fontSize: 14, fontWeight: 600 }}>MT5 / prop history import</div><div className="row-meta">FundingPips and FundedNext — waiting on a sample file</div></div></div><Badge>Phase 4</Badge></div>
-        </div>
-      </Card>
-
       <Card title="Danger zone" toneColor={C.red}>
         <div className="row" style={{ flexWrap: "wrap" }}>
-          <Btn variant="danger" disabled={!kiteTrades && !kiteFills.length} onClick={() => { if (confirming === "kite") { onClearKite(); setConfirming(null); setStatus({ tone: "ok", text: "Kite trades cleared." }); } else armConfirm("kite"); }}>
+          {world !== "prop" && <Btn variant="danger" disabled={!kiteTrades && !kiteFills.length} onClick={() => { if (confirming === "kite") { onClearKite(); setConfirming(null); setStatus({ tone: "ok", text: "Kite trades cleared." }); } else armConfirm("kite"); }}>
             {confirming === "kite" ? `Tap again to delete ${kiteTrades} Kite trades` : "Clear Kite imports"}
-          </Btn>
+          </Btn>}
           <Btn variant="danger" disabled={!trades.length} onClick={() => { if (confirming === "all") { onClearAll(); setConfirming(null); setStatus({ tone: "ok", text: "All trades cleared." }); } else armConfirm("all"); }}>
             {confirming === "all" ? `Tap again to delete all ${tradeCount} trades and your plans` : "Clear everything"}
           </Btn>

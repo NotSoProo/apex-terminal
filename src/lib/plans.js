@@ -89,11 +89,13 @@ export const planFits = (p, t) => planMatches(p, t) || (platformOf(p) === platfo
  * doing it reach the same records. Returns the same list when there's nothing to link.
  * A position the person unlinked (noPlan) is left alone, and so is any plan or position with more than one candidate.
  */
+// Imported trades link themselves: Kite positions to Kite plans, MT5 trades to plans on their prop account
+const AUTO = new Set(["kite_import", "mt5_import"]);
 export const autoLinkPlans = (trades) => {
   trades = tidyLinks(trades);
-  const plans = trades.filter(p => isPlan(p) && p.status === "Planned" && platformOf(p) === "Kite");
+  const plans = trades.filter(p => isPlan(p) && p.status === "Planned" && (platformOf(p) === "Kite" || p.cur === "$"));
   if (!plans.length) return trades;
-  const free = trades.filter(t => t.source === "kite_import" && !t.planId && !t.noPlan && !t.isPaper);
+  const free = trades.filter(t => AUTO.has(t.source) && !t.planId && !t.noPlan && !t.isPaper);
   const pairs = new Map(), claims = new Map();
   for (const p of plans) {
     const stamp = istStamp(p.plannedAt || 0);
