@@ -47,6 +47,25 @@ test("views: two worlds — Personal is every ₹ trade, Prop every prop trade; 
   assert.ok(isUsd(trades[4]) && !isUsd(trades[2]), "currency follows the account");
 });
 
+test("firm views: a firm gets its own chip once it has two accounts (a live one and a phase you traded)", () => {
+  const s = { accounts: {
+    FundingPips: { name: "FP 100K", kind: "prop", firm: "FundingPips", size: 100000, status: "passed", archived: true, order: 2 },
+    a_p2: { name: "FP 100K P2", kind: "prop", firm: "FundingPips", size: 100000, phase: "p2", order: 10 },
+    a_c: { name: "Tradeify", kind: "prop", firm: "", order: 11 },
+  } };
+  const trades = [T("p1", { platform: "FundingPips", cur: "$" }), T("p2", { platform: "a_p2", cur: "$" }), T("fn", { platform: "FundedNext", cur: "$" })];
+  assert.deepEqual(viewChoices(s, "prop", null, trades).map(v => v.id), ["Prop", "firm:FundingPips", "a_p2", "FundedNext", "a_c"],
+    "FundingPips: its phases together, then the live account; one-account firms keep just the account");
+  assert.deepEqual(viewChoices(s, "prop", null, []).map(v => v.id), ["Prop", "FundedNext", "a_p2", "a_c"], "a passed phase with no trades doesn't make a firm chip");
+  const fp = viewOf(s, "firm:FundingPips", "prop");
+  assert.equal(fp.label, "FundingPips"); assert.equal(fp.firm, "FundingPips");
+  assert.deepEqual(fp.accounts.map(a => a.id), ["FundingPips", "a_p2"]);
+  assert.deepEqual(trades.filter(fp.has).map(t => t.id), ["p1", "p2"], "both phases' trades, not the other firm's");
+  assert.equal(viewOf(s, "firm:FundingPips", "personal").id, PERSONAL, "a firm is a Prop view");
+  assert.equal(viewOf(s, "firm:Nobody", "prop").id, PROP, "an unknown firm falls back to all prop");
+  assert.equal(viewOf(s, "firm:Other", "prop").label, "Other firms");
+});
+
 test("capital: starting capital + deposits − withdrawals + net P&L, as it stood on each day", () => {
   const d0 = "2026-01-05", d1 = "2026-02-02", d2 = "2026-03-02";
   const s = { totalCapital: 1_000_000, ledger: {

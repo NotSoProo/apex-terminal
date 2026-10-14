@@ -1,6 +1,7 @@
 import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback } from "react";
 import { AccountBar } from "./components/AccountBar.jsx";
 import { AccountsModal } from "./components/Accounts.jsx";
+import { PropSide } from "./components/Cockpit.jsx";
 import { PlanEditor } from "./components/Plans.jsx";
 import { QuickAdd } from "./components/QuickAdd.jsx";
 import { RiskStrip, RiskSummary } from "./components/RiskBar.jsx";
@@ -16,7 +17,7 @@ import { ENGINE_VERSION, rebuildKite, normalizeKiteData } from "./lib/kite.js";
 import { mergeData } from "./lib/merge.js";
 import { buildTrades, ignoreKey, mergeMt5, pasteIgnoreKey, payoutsFrom } from "./lib/mt5.js";
 import { accountState, srvToday } from "./lib/prop.js";
-import { fmt, amt, pct } from "./lib/money.js";
+import { amt, pct } from "./lib/money.js";
 import { autoLinkPlans, cancelPlan, editPlan, isPlan, linkPlan, newPlan, reopenPlan, unlinkPlan } from "./lib/plans.js";
 import { store, saveBig, saveSyncBase, storageMode, SYNC_BASE_KEY } from "./lib/storage.js";
 import { isUsd, netOf, riskOf, nameOf, closedDate, isClosed, isOpen, activeFlagsOf } from "./lib/trades.js";
@@ -612,7 +613,7 @@ export default function App({ big }) {
     // Drawdown mode scales YOUR default risk: half after 40% of the monthly limit is gone, a quarter after 70%
     const baseRisk = +settings.defaultRiskPct > 0 ? +settings.defaultRiskPct : 1;
     const recommendedRisk = monthPct <= -(mLimit * 0.7) ? baseRisk / 4 : monthPct <= -(mLimit * 0.4) ? baseRisk / 2 : baseRisk;
-    const all = trades.filter(isClosed); // discipline counts every account
+    const all = viewTrades.filter(isClosed); // discipline, for what you're looking at: its world, firm or account
     const clean = all.filter(x => activeFlagsOf(x).length === 0).length;
     const recent = [...all].sort((a, b) => cmp(closedDate(b), closedDate(a)) || cmp(b.entryTime || "", a.entryTime || ""));
     let streak = 0;
@@ -627,7 +628,7 @@ export default function App({ big }) {
       needsReview: all.filter(x => !x.grade && worldOfTrade(x) === world).length,
       openCount: trades.filter(isOpen).length,
     };
-  }, [trades, personalTrades, settings, capital, world]);
+  }, [trades, personalTrades, viewTrades, settings, capital, world]);
   // Personal: what one trade may risk right now — your risk % of the capital you have, halved or quartered in
   // drawdown mode; adding to a winner risks the add % on top
   const risk = useMemo(() => {
@@ -637,11 +638,12 @@ export default function App({ big }) {
     const cap = shell.capitalNow;
     return { base, pct: shell.recommendedRisk, add, amount: cap * shell.recommendedRisk / 100, addAmount: cap * add / 100, drawdown: scale < 1 };
   }, [settings.defaultRiskPct, settings.addRiskPct, shell.recommendedRisk, shell.capitalNow]);
-  // The prop accounts together, on each firm's clock
+  // The prop accounts together, on each firm's clock; today for what you're looking at (all prop, a firm, an account)
   const propShell = useMemo(() => {
     const live = propStates.filter(x => x.st);
-    return { n: live.length, balance: live.reduce((s, x) => s + x.st.balance, 0), today: live.reduce((s, x) => s + x.st.todayPnl, 0), todayCount: live.reduce((s, x) => s + x.st.todayCount, 0) };
-  }, [propStates]);
+    const seen = live.filter(x => view.accounts.some(a => a.id === x.acct.id));
+    return { n: live.length, balance: live.reduce((s, x) => s + x.st.balance, 0), today: seen.reduce((s, x) => s + x.st.todayPnl, 0), todayCount: seen.reduce((s, x) => s + x.st.todayCount, 0) };
+  }, [propStates, view]);
   const propDisp = useMemo(() => ({ mode: hideMode, cur: "$", cap: propShell.balance, avgRisk: propRisk }), [hideMode, propShell.balance, propRisk]);
 
   const pageInfo = PAGES[page] || PAGES.dashboard;
@@ -741,15 +743,14 @@ export default function App({ big }) {
 
           <div style={{ marginTop: "auto", paddingTop: 16 }}>
             <div className="side-summary">
-              {world === "prop" ? <>
-                <div className="nsf-stat-label">Prop balance · {propShell.n} live account{propShell.n !== 1 ? "s" : ""}</div>
-                <div className="tnum" style={{ fontSize: 20, fontWeight: 650, marginTop: 4 }}>{hideMode === "numbers" ? fmt(propShell.balance, "$") : "•••"}</div>
-                <div className="faint" style={{ fontSize: 12, marginTop: 2 }}>The firms' money · yours once paid out</div>
-              </> : <RiskSummary risk={risk} capital={shell.capitalNow} allTime={shell.allTimePersonal} shown={capShown} setShown={setCapShown} hideMode={hideMode} />}
-              <div className="g2-fixed" style={{ marginTop: 12, gap: 8 }}>
-                <Stat size="sm" label="Adherence" value={shell.adherence == null ? "—" : pct(shell.adherence)} color={shell.adherence == null ? C.textD : shell.adherence >= 80 ? C.green : shell.adherence >= 60 ? C.amber : C.red} />
-                <Stat size="sm" label="Clean streak" value={shell.streak} color={shell.streak >= 5 ? C.green : C.text} />
-              </div>
+              {world === "prop" ? <PropSide settings={settings} trades={trades} view={view} propStates={propStates} disp={propDisp} adherence={shell.adherence} streak={shell.streak}
+                onView={(id) => { setAccount(id); if (page !== "dashboard" && page !== "trades") go("dashboard"); }} /> : <>
+                <RiskSummary risk={risk} capital={shell.capitalNow} allTime={shell.allTimePersonal} shown={capShown} setShown={setCapShown} hideMode={hideMode} />
+                <div className="g2-fixed" style={{ marginTop: 12, gap: 8 }}>
+                  <Stat size="sm" label="Adherence" value={shell.adherence == null ? "—" : pct(shell.adherence)} color={shell.adherence == null ? C.textD : shell.adherence >= 80 ? C.green : shell.adherence >= 60 ? C.amber : C.red} />
+                  <Stat size="sm" label="Clean streak" value={shell.streak} color={shell.streak >= 5 ? C.green : C.text} />
+                </div>
+              </>}
             </div>
             <button type="button" className="nav-item" onClick={() => setModal("settings")} title={sync.msg || undefined}>
               <span style={{ position: "relative", display: "flex" }}><Icon name={sync.state === "off" ? "cloudOff" : "cloud"} />{sync.state !== "off" && <span aria-hidden="true" style={{ position: "absolute", right: -2, bottom: -1, width: 8, height: 8, borderRadius: 8, background: syncColor(sync.state), boxShadow: `0 0 0 2px ${C.surface}` }} />}</span>
@@ -800,7 +801,7 @@ export default function App({ big }) {
               )}
               {world === "prop" ? (
                 <div className="header-kpi">
-                  <div className="k">Today · prop{propShell.todayCount ? ` · ${propShell.todayCount} closed` : ""}</div>
+                  <div className="k">Today · {view.id === PROP ? "prop" : view.label}{propShell.todayCount ? ` · ${propShell.todayCount} closed` : ""}</div>
                   <div className="v tnum" style={{ color: tone(propShell.today) }}>{propShell.todayCount ? amt(propShell.today, propDisp, { signed: true }) : "—"}</div>
                 </div>
               ) : (

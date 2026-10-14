@@ -160,7 +160,8 @@ test("two worlds: views and chips", () => {
   assert.equal(viewOf(settings, "acc", "personal").id, "All", "a prop account asked for in Personal → Personal");
   assert.equal(viewOf(settings, "Kite", "prop").id, "Prop", "Kite asked for in Prop → All prop");
   assert.deepEqual(viewChoices(settings, "personal").map(c => c.id), ["All", "Kite", "Offline"]);
-  assert.deepEqual(viewChoices(settings, "prop").map(c => c.id), ["Prop", "FundingPips", "FundedNext", "acc"]);
+  assert.deepEqual(viewChoices(settings, "prop").map(c => c.id), ["Prop", "FundingPips", "acc", "FundedNext"], "grouped by firm; an empty built-in account doesn't make a firm chip");
+  assert.deepEqual(viewChoices({ accounts: { ...settings.accounts, FundingPips: { size: 50000 } } }, "prop").map(c => c.id), ["Prop", "firm:FundingPips", "FundingPips", "acc", "FundedNext"], "two set-up FundingPips accounts: a firm chip");
   assert.ok(viewChoices(settings, "prop", "old").some(c => c.id === "old"), "an archived account shows while you look at it");
   assert.ok(viewOf(settings, "Prop", "prop").has({ platform: "acc", cur: "$" }));
   // the old phase "challenge" reads as Phase 1

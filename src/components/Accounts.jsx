@@ -24,9 +24,9 @@ export function AccountsModal({ settings, trades, capital, onChange, onClose, no
     <Modal title="Accounts & capital" eyebrow="Your money" width={680} onClose={onClose} footer={<Btn variant="primary" size="lg" onClick={onClose} style={{ flex: 1 }}>Done</Btn>}>
       <div className="stack" style={{ gap: 18 }}>
         {world === "prop" ? <>
+          <PropMoneySection settings={settings} trades={trades} />
           <AccountsSection accounts={accounts} used={used} ledger={ledger} settings={settings} trades={trades} setAccount={setAccount} onChange={onChange} notify={notify} focus={focus} world={world} propActions={propActions} />
           <LedgerSection accounts={accounts} ledger={ledger} setEntry={setEntry} notify={notify} world={world} focus={focus} />
-          <CapitalSection settings={settings} capital={capital} ledger={ledger} onChange={onChange} notify={notify} />
         </> : <>
           <CapitalSection settings={settings} capital={capital} ledger={ledger} onChange={onChange} notify={notify} />
           <LedgerSection accounts={accounts} ledger={ledger} setEntry={setEntry} notify={notify} world={world} focus={focus} />
@@ -34,6 +34,23 @@ export function AccountsModal({ settings, trades, capital, onChange, onClose, no
         </>}
       </div>
     </Modal>
+  );
+}
+
+// Prop: what the firms have actually paid you, in rupees. Their balances are theirs until paid out, so prop never
+// counts in your personal capital (that lives in the Personal world).
+function PropMoneySection({ settings, trades }) {
+  const pm = propMoney(settings, trades);
+  return (
+    <section className="stack" style={{ gap: 10 }} aria-labelledby="acc-propmoney">
+      <h3 id="acc-propmoney" className="sub-head" style={{ marginTop: 0 }}>Prop money</h3>
+      <div className="inset">
+        <div className="nsf-stat-label">What prop trading has paid you · payouts less fees</div>
+        <div className="tnum" style={{ fontSize: 24, fontWeight: 700, marginTop: 2, color: pm.payouts || pm.fees ? tone(pm.net) : C.text }}>{pm.net > 0 ? "+" : pm.net < 0 ? "−" : ""}{fmt(Math.abs(pm.net))}</div>
+        <div className="nsf-hint tnum" style={{ marginTop: 4 }}>Payouts received {fmt(pm.payouts)} · fees paid {fmt(pm.fees)}</div>
+      </div>
+      <p className="nsf-hint">Only rupees that reached or left your bank. Your personal capital is in the Personal world: prop money never counts in it.</p>
+    </section>
   );
 }
 

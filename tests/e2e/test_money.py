@@ -78,6 +78,8 @@ with sync_playwright() as p:
     check(dlg.locator(".row-title").filter(has_text=re.compile("^FundingPips$")).count() == 0, "the Personal world's Accounts screen lists only your own accounts")
     dlg.get_by_role("button", name="Done").click(); pg.wait_for_timeout(200)
     world(pg, "Prop"); nav(pg, "Accounts & capital")
+    check(dlg.get_by_label("Starting capital (₹)").count() == 0 and "prop money" in dlg.inner_text().lower() and "Payouts received ₹40.0K · fees paid ₹9.0K" in dlg.inner_text(),
+          "the Prop world's Accounts screen: prop money (payouts less fees), not your personal capital")
     row = dlg.locator(".list-row").filter(has=pg.locator(".row-title").filter(has_text=re.compile("^FundingPips$")))
     row.get_by_role("button", name="Edit").click(); dlg.get_by_label("Account size ($)").fill("50000"); dlg.get_by_role("button", name="Save account").click(); pg.wait_for_timeout(200)
     dlg.get_by_role("button", name="Add a prop account").click()
@@ -87,7 +89,8 @@ with sync_playwright() as p:
     custom = [k for k, v in accts.items() if v.get("name") == "Tradeify 50K"]
     check(accts["FundingPips"]["size"] == 50000 and len(custom) == 1 and accts[custom[0]]["kind"] == "prop", "account size edited and a prop account added")
     dlg.get_by_role("button", name="Done").click(); pg.wait_for_timeout(500)
-    check("Prop balance" in side() and "₹" not in side().split("Prop balance")[1].split("\n")[1], "the Prop world's sidebar shows the firms' balance, in $")
+    sd = side()
+    check("Prop P&L · all time" in sd and "Tradeify 50K" in sd and "Reached you +₹31.0K" in sd, f"the Prop world's sidebar: P&L in $, a line per firm, ₹31K payouts less fees ({sd[:240]!r})")
     world(pg, "Personal")
     check("₹11.65L" in side(), "sidebar capital follows deposits and withdrawals")
     # weekly ceiling: 2% of the capital on Monday = (10L + 20K + 2L − 50K) × 2% = 23.4K
