@@ -14,7 +14,7 @@ import { cmp, today, weekStart, monthStart, shiftMonth, fmtClock, fmtToday, istD
 import { reflagAll } from "./lib/flags.js";
 import { ENGINE_VERSION, rebuildKite, normalizeKiteData } from "./lib/kite.js";
 import { mergeData } from "./lib/merge.js";
-import { buildTrades, ignoreKey, mergeMt5, payoutsFrom } from "./lib/mt5.js";
+import { buildTrades, ignoreKey, mergeMt5, pasteIgnoreKey, payoutsFrom } from "./lib/mt5.js";
 import { accountState, srvToday } from "./lib/prop.js";
 import { fmt, amt, pct } from "./lib/money.js";
 import { autoLinkPlans, cancelPlan, editPlan, isPlan, linkPlan, newPlan, reopenPlan, unlinkPlan } from "./lib/plans.js";
@@ -511,6 +511,7 @@ export default function App({ big }) {
     const { trades: prevTrades, ignored: prevIgnored } = latest.current.data;
     if (t.source === "kite_import" && t.fillKeys?.length) setIgnored([...new Set([...prevIgnored, ...t.fillKeys])]); // stays deleted on re-import
     if (t.source === "mt5_import" && t.positions?.length) setIgnored([...new Set([...prevIgnored, ...t.positions.map(p => ignoreKey(t.login, p))])]);
+    if (t.source === "paste" && t.positions?.length) setIgnored([...new Set([...prevIgnored, ...t.positions.map(p => pasteIgnoreKey(t.platform, p))])]);
     setTrades(reflagAll(prevTrades.filter(x => x.id !== t.id), settingsRef.current));
     syncFns.current.notify(`${nameOf(t)} deleted`, { label: "Undo", fn: () => { setTrades(prevTrades); setIgnored(prevIgnored); } });
   }, []);
@@ -680,6 +681,14 @@ export default function App({ big }) {
     setWorld("prop");
     return { ...res, payouts: Object.keys(payouts).length, account: id };
   };
+  // Trades pasted from the firm's dashboard (lib/paste.js), already built for their account
+  const importPaste = ({ account: id, built }) => {
+    const cur = latest.current.data;
+    const res = mergeMt5(cur.trades, built, { account: id, ignored: cur.ignored });
+    if (res.trades !== cur.trades) reflag(res.trades);
+    setViews(v => ({ ...(v && typeof v === "object" ? v : {}), prop: id }));
+    return res;
+  };
   // A challenge phase passed: archive it and open the next phase's account in the same run
   const passAccount = (a, next) => {
     const order = 10 + accountsOf(settings).filter(x => x.order < 90).length;
@@ -839,7 +848,7 @@ export default function App({ big }) {
           {page === "trades" && <AccountBar account={view.id} setAccount={setAccount} settings={settings} world={world} trades={trades} />}
           {page === "dashboard" && <Dashboard kiteLive={view.id === "All" || view.id === "Kite" ? kiteLive : null} onKiteSync={cloud.enabled ? kiteSync : null} kiteBusy={kiteBusy} trades={viewTrades} allTrades={trades} settings={settings} setSettings={setSettings} disp={disp} view={view} capital={capital} setAccount={setAccount} reviews={reviews} plans={plans} onCloseManual={closeManualTrade} onEditManual={editTrade} onSettle={settleKitePosition} onNeed={onNeed} go={go} onAdd={() => setQuickAdd({ prefill: null })} openAccounts={openAccounts} propStates={propStates} propActions={propActions} />}
           {page === "trades" && <Journal key={journalPreset?.at || "j"} preset={journalPreset} trades={trades} view={view} capital={capital} setTrades={setTrades} reflag={reflag} settings={settings} disp={disp} udisp={udisp} plans={plans} onDelete={deleteTrade} onEdit={editTrade} onAdd={() => setQuickAdd({ prefill: null })} go={go} />}
-          {page === "import" && <Import world={world} settings={settings} onImportMt5={importMt5} disp={propDisp} kite={{ live: kiteLive, busy: kiteBusy, sync: kiteSync, cloudOn: cloud.enabled }} openSettings={() => setModal("settings")} trades={trades} fills={fills} ignored={ignored} onImportFills={applyKiteFills} onReflag={() => { reflag(trades); notify("Behaviour flags re-analysed"); }} onRestore={restoreDeletedKite} onClearKite={clearKite} onClearAll={clearAll} onExport={exportData} backup={backup} notify={notify} />}
+          {page === "import" && <Import world={world} settings={settings} onImportMt5={importMt5} onImportPaste={importPaste} currentAccount={views?.prop} disp={propDisp} kite={{ live: kiteLive, busy: kiteBusy, sync: kiteSync, cloudOn: cloud.enabled }} openSettings={() => setModal("settings")} trades={trades} fills={fills} ignored={ignored} onImportFills={applyKiteFills} onReflag={() => { reflag(trades); notify("Behaviour flags re-analysed"); }} onRestore={restoreDeletedKite} onClearKite={clearKite} onClearAll={clearAll} onExport={exportData} backup={backup} notify={notify} />}
           {page === "calculator" && world === "prop" && <PropCalc settings={settings} propStates={propStates} trades={trades} disp={propDisp} isMobile={isMobile} onLogTrade={(pf) => setQuickAdd({ prefill: pf })} onLockPlan={plans.lock} openAccounts={openAccounts} go={go} />}
           {page === "calculator" && world !== "prop" && <Calculator settings={settings} setSettings={setSettings} trades={trades} disp={pdisp} capital={capital} isMobile={isMobile} recommendedRisk={shell.recommendedRisk} onLogTrade={(pf) => setQuickAdd({ prefill: pf })} onLockPlan={plans.lock} openAccounts={openAccounts} />}
           </div>

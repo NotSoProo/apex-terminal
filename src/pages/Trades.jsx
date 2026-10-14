@@ -332,7 +332,7 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, plan, cand
           </div>
 
           <div className="between" style={{ marginTop: 20, paddingTop: 16, borderTop: `1px solid ${C.border}` }}>
-            <span className="nsf-hint">{t.source === "kite_import" ? "Imported from Kite. Deleting keeps it out of future imports." : t.source === "mt5_import" ? `From the MT5 report${t.positions?.length > 1 ? ` (${t.positions.length} positions)` : ""}. Deleting keeps it out of future imports.` : "Added manually."}</span>
+            <span className="nsf-hint">{t.source === "kite_import" ? "Imported from Kite. Deleting keeps it out of future imports." : t.source === "mt5_import" ? `From the MT5 report${t.positions?.length > 1 ? ` (${t.positions.length} positions)` : ""}. Deleting keeps it out of future imports.` : t.source === "paste" ? "Pasted from the firm's dashboard; the next MT5 report fills in your original stop. Deleting keeps it out of future pastes." : "Added manually."}</span>
             <div className="row" style={{ gap: 8 }}>
               {t.source === "manual" && onEdit && <Btn size="sm" variant="ghost" icon="edit" onClick={() => onEdit(t)}>Edit</Btn>}
               <Btn size="sm" variant="danger" icon="trash" onClick={() => onDelete(t)}>Delete</Btn>

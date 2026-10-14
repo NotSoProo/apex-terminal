@@ -96,6 +96,12 @@ scale-ins, partial closes are exit legs. Re-importing updates in place (keyed by
 work, matches trades you added by hand, never brings back a deleted trade, and records withdrawals as payouts waiting
 for the ₹ amount.
 
+**Pasting from the firm's dashboard** (`paste.js`), the phone route: copy the trade history table on the firm's website
+and paste it under Prop → Import. Rows are grouped into trades exactly as the report's are; the profit column (after
+commission) gives the gross and, for partial closes, the true average exit. The table lacks the stop you placed (it
+shows where the stop ended), position numbers and payouts, so the next MT5 report upgrades pasted trades in place,
+keeping your review work; pasting trades the report already brought in adds nothing.
+
 ## Cloud sync
 
 - **Turning it on:** Settings → Cloud sync → passcode (the `APP_PASSCODE` set in Vercel). A device that already has data

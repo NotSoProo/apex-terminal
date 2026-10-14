@@ -19,6 +19,7 @@ The browser suites need Python 3 with `pip install playwright` and `python -m pl
 - **test_storage**: IndexedDB move-over, years of fills beyond localStorage, edits made right before closing, recovery screen, two-step restore, backups before clearing, refused saves.
 - **test_offline**: service worker, the app opening with no network, no CSP violations, no third-party requests.
 - **test_prop**: the Personal | Prop switch, a trade added by hand on the prop account, importing the made-up MT5 report (`fixtures/make_mt5.py`) with its preview and balance check, the hand-added trade taking the exact numbers, re-importing the HTML version, the cockpit's numbers, a payout's rupees, your own daily stop, deleting and re-importing, the prop calculator capped by your stop, passing a phase, and the phone header.
+- **test_paste**: pasting the made-up dashboard table (`fixtures/mt5_paste.txt`) on a device in India, desktop and phone: preview, saving, India time vs the firm's day, partial-close exits, the MT5 report upgrading pasted trades in place with the placed stops and kept grades, and pasting again adding nothing.
 - **test_risk**: Personal risk per trade in the sidebar and the phone strip, capital hidden until tapped (and in Hide mode), 2.5% per trade + 2.5% per add, a trade with an add allowed both, and prop accounts keeping their own risk.
 - **test_app**, **test_review**: import → review → quick add (and edit) → calculator → modals on desktop and phone, axe accessibility, Needs-you, currency-aware prices, the weekly ceiling with open positions.
 
