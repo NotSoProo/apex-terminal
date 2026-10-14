@@ -17,7 +17,43 @@ export const ENGINE_VERSION = 3; // bump when the Kite position builder changes,
 export const rebuildKite = (trades, fills, ignored, settings) => {
   const skip = new Set(ignored);
   const base = trades.filter(t => !(t.source === "kite_import" && !t.fillKeys)); // old-importer trades are replaced
-  return reflagAll(mergeKitePositions(base, buildKitePositions(fills.filter(f => f.source === "kite" && !skip.has(f.key)))), settings);
+  const real = fills.filter(f => f.source === "kite" && !skip.has(f.key));
+  const carries = fills.filter(f => f.source === CARRY && !skip.has(f.key));
+  return reflagAll(mergeKitePositions(base, buildKitePositions(withCarries(real, carries))), settings);
+};
+export const hasKiteFills = (fills) => fills.some(f => f.source === "kite" || f.source === CARRY);
+
+// ── Positions carried in from before your history here ──
+// Kite's sync only has the day's fills, so a position opened on a day that never synced (or before you started) has no
+// opening fill here, and selling it would read as opening a short. Each sync records what Kite says you carried into
+// that day (`kite_carry`: symbol, side, quantity, Kite's traded price for it). Where the fills before that day don't
+// account for it, the gap becomes an entry at Kite's price, dated the day it was seen carried (the true date isn't
+// known) and marked `carried`. Real fills win: once a tradebook upload brings the opening fill, the gap is gone and so
+// is the stand-in entry.
+export const CARRY = "kite_carry";
+export const carryKey = (exchange, sym, date) => `carry:${String(exchange || "").toUpperCase()}:${sym}:${date}`;
+export const carryFills = (carried, date) => (carried || []).filter(c => c && c.sym && +c.qty > 0 && +c.price > 0 && (c.side === "buy" || c.side === "sell"))
+  .map(c => {
+    const key = carryKey(c.exchange, c.sym, date);
+    return { key, source: CARRY, sym: c.sym, side: c.side, qty: +c.qty, price: +c.price, date, time: "00:00", ts: `${date}T00:00:00`, orderId: key,
+      exchange: String(c.exchange || "").toUpperCase(), segment: c.segment || "", ...(c.from && c.from !== "traded" ? { priceFrom: c.from } : {}) };
+  });
+const withCarries = (fills, carries) => {
+  if (!carries.length) return fills;
+  const out = [...fills];
+  const bySym = new Map();
+  for (const c of [...carries].sort((a, b) => cmp(a.date, b.date))) { if (!bySym.has(c.sym)) bySym.set(c.sym, []); bySym.get(c.sym).push(c); }
+  for (const [sym, list] of bySym) {
+    const mine = fills.filter(f => f.sym === sym), added = [];
+    for (const c of list) {
+      const held = [...mine, ...added].filter(f => f.date < c.date).reduce((s, f) => s + (f.side === "buy" ? f.qty : -f.qty), 0);
+      const want = c.side === "buy" ? c.qty : -c.qty, gap = want - held;
+      if (Math.abs(gap) < 1e-7 || Math.sign(gap) !== Math.sign(want)) continue; // explained (or a missing exit: not guessed)
+      const g = { ...c, qty: Math.abs(gap), carried: true };
+      added.push(g); out.push(g);
+    }
+  }
+  return out;
 };
 
 // Kite's tradebook CSV names F&O fills NSE/BSE + segment FO; the Kite API names the same fills NFO/BFO.
@@ -155,7 +191,7 @@ export const buildKitePositions = (fills) => {
   const orders = {};
   fills.forEach(f => {
     const k = `${f.sym}|${f.orderId}|${f.side}`;
-    const o = orders[k] = orders[k] || { sym: f.sym, side: f.side, qty: 0, val: 0, date: f.date, time: f.time, ts: f.ts, keys: [], segment: f.segment, exchange: f.exchange, expiry: f.expiry || '', oc: undefined };
+    const o = orders[k] = orders[k] || { sym: f.sym, side: f.side, qty: 0, val: 0, date: f.date, time: f.time, ts: f.ts, keys: [], segment: f.segment, exchange: f.exchange, expiry: f.expiry || '', oc: undefined, carried: !!f.carried };
     if (!o.expiry && f.expiry) o.expiry = f.expiry;
     o.qty += f.qty; o.val += f.qty * f.price; o.keys.push(f.key);
     // every fill of the order must carry the charges, or the order counts as estimated
@@ -171,7 +207,7 @@ export const buildKitePositions = (fills) => {
     let pos = null;
     const expiryOf = () => [...legs].map(l => l.expiry).find(Boolean) || expiryFromSymbol(sym);
     const r2 = n => Math.round(n * 100) / 100;
-    const legOut = l => ({ qty: l.qty, price: r2(l.price), date: l.date, time: l.time });
+    const legOut = l => ({ qty: l.qty, price: r2(l.price), date: l.date, time: l.carried ? '' : l.time, ...(l.carried ? { carried: true } : {}) });
     // This position's share of its orders' exact charges: entries scaled to the quantity it closed, exits as used
     const exactOf = (entryLegs, exitLegs, qty) => {
       const legs = [...entryLegs, ...exitLegs];
@@ -187,7 +223,7 @@ export const buildKitePositions = (fills) => {
     };
     const make = (id, keys, entryLegs, exitLegs, dir, qty, avgE, avgX, open) => ({
       id, tradeId: keys[0], fillKeys: keys,
-      date: entryLegs[0].date, entryTime: entryLegs[0].time,
+      date: entryLegs[0].date, entryTime: entryLegs[0].carried ? '' : entryLegs[0].time, carriedIn: entryLegs[0].carried ? true : undefined,
       exitDate: exitLegs.length ? exitLegs[exitLegs.length - 1].date : '',
       market: sym, stockName: sym, segment: kiteIsOpt(sym) ? 'FO' : (entryLegs[0].segment || 'COM'), exchange: entryLegs[0].exchange || '',
       direction: dir, entry: String(r2(avgE)), exitPrice: avgX ? String(r2(avgX)) : '',
@@ -236,7 +272,7 @@ export const buildKitePositions = (fills) => {
 
 // Merge rebuilt Kite positions into the trade list. A rebuilt position inherits your review work
 // (stop, grade, mood, notes…) from any old position that shares one of its fills.
-export const KITE_COMPUTED = ['tradeId', 'fillKeys', 'date', 'entryTime', 'exitDate', 'market', 'stockName', 'segment', 'exchange', 'direction', 'entry', 'exitPrice', 'qty', 'openQty', 'multiplier', 'status', 'pnl', 'isOption', 'source', 'platform', 'expiry', 'entryLegs', 'exitLegs', 'exactCharges'];
+export const KITE_COMPUTED = ['tradeId', 'fillKeys', 'carriedIn', 'date', 'entryTime', 'exitDate', 'market', 'stockName', 'segment', 'exchange', 'direction', 'entry', 'exitPrice', 'qty', 'openQty', 'multiplier', 'status', 'pnl', 'isOption', 'source', 'platform', 'expiry', 'entryLegs', 'exitLegs', 'exactCharges'];
 const mergeKitePositions = (trades, rebuilt) => {
   const others = trades.filter(t => t.source !== 'kite_import');
   const oldKite = trades.filter(t => t.source === 'kite_import' && t.fillKeys);

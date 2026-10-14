@@ -13,7 +13,7 @@ import { capitalModel, ledgerOf } from "./lib/capital.js";
 import { DISPLAY_MODES, DISPLAY_NAMES, DEFAULT_SETTINGS } from "./lib/constants.js";
 import { cmp, today, weekStart, monthStart, shiftMonth, fmtClock, fmtToday, istDayOfMonth, istWeekday } from "./lib/dates.js";
 import { reflagAll } from "./lib/flags.js";
-import { ENGINE_VERSION, rebuildKite, normalizeKiteData } from "./lib/kite.js";
+import { carryFills, ENGINE_VERSION, hasKiteFills, rebuildKite, normalizeKiteData } from "./lib/kite.js";
 import { mergeData } from "./lib/merge.js";
 import { buildTrades, ignoreKey, mergeMt5, pasteIgnoreKey, payoutsFrom } from "./lib/mt5.js";
 import { accountState, srvToday } from "./lib/prop.js";
@@ -46,7 +46,7 @@ const loadInitial = (big = {}) => {
   let ignored = arr(big.nsf_ignored).filter(k => typeof k === "string");
   let trades = arr(big.nsf_trades).filter(t => t && typeof t === "object" && t.id);
   // Rebuild Kite positions when the engine changed, or when another version's copy just came in (see storage.js)
-  if ((store.get("nsf_engine", 1) < ENGINE_VERSION || big.foreign) && fills.some(f => f.source === "kite")) trades = rebuildKite(trades, fills, ignored, settings);
+  if ((store.get("nsf_engine", 1) < ENGINE_VERSION || big.foreign) && hasKiteFills(fills)) trades = rebuildKite(trades, fills, ignored, settings);
   ({ trades, fills, ignored } = normalizeKiteData({ trades, fills, ignored }, settings));
   // Rolled back past the mirror and forward again (storage.js "union"): the older version started from nothing and may
   // have uploaded a near-empty journal, so upload the combined copy (its first merge deletes nothing this device has).
@@ -210,7 +210,7 @@ export default function App({ big }) {
     const s = { ...DEFAULT_SETTINGS, ...m.settings };
     const norm = normalizeKiteData(m, s);
     // Kite positions are rebuilt from the combined fills, carrying over grades and notes from either side
-    const mergedTrades = norm.fills.some(f => f.source === "kite") ? rebuildKite(norm.trades, norm.fills, norm.ignored, s) : reflagAll(norm.trades, s);
+    const mergedTrades = hasKiteFills(norm.fills) ? rebuildKite(norm.trades, norm.fills, norm.ignored, s) : reflagAll(norm.trades, s);
     const merged = { trades: mergedTrades, fills: norm.fills, ignored: norm.ignored, settings: s, reviews: m.reviews, kiteLive: m.kiteLive ?? null };
     skipPush.current = true;
     setTrades(merged.trades); setFills(merged.fills); setIgnored(merged.ignored); setSettings(merged.settings); setReviews(merged.reviews); setKiteLive(merged.kiteLive);
@@ -435,15 +435,15 @@ export default function App({ big }) {
   const applyKiteFills = (newFills, charges = null) => {
     const { fills, trades, ignored } = latest.current?.data || { fills: [], trades: [], ignored: [] };
     const map = new Map(fills.map(f => [f.key, f]));
-    let added = 0, priced = 0;
-    newFills.forEach(f => { if (!map.has(f.key)) { map.set(f.key, f); added++; } });
+    let added = 0, priced = 0, carried = 0;
+    newFills.forEach(f => { if (!map.has(f.key)) { map.set(f.key, f); if (f.source === "kite_carry") carried++; else added++; } });
     if (charges && typeof charges === "object") {
       for (const [k, f] of map) {
         const oc = f.source === "kite" ? charges[String(f.orderId)] : null;
         if (oc && JSON.stringify(oc) !== JSON.stringify(f.oc)) { map.set(k, { ...f, oc }); priced++; }
       }
     }
-    if (!added && !priced) return 0; // nothing new: leave the data (and the cloud) untouched
+    if (!added && !priced && !carried) return 0; // nothing new: leave the data (and the cloud) untouched
     const all = [...map.values()];
     setFills(all);
     setTrades(rebuildKite(trades, all, ignored, settings));
@@ -476,9 +476,11 @@ export default function App({ big }) {
     if (res.status !== 200) { if (!auto) notify(res.notConfigured ? "Kite isn't set up yet — add your Kite API key in Vercel" : cloudError(res)); return; }
     setKiteNeedsLogin(false);
     const known = new Set(cur.data.fills.filter(f => f.source === "kite").map(f => f.sym));
-    // Positions carried in from before your history here would be rebuilt the wrong way round
-    const missing = (res.positions || []).filter(p => p.overnight && !known.has(p.sym)).map(p => p.sym);
-    const added = applyKiteFills(res.fills || [], res.charges || null);
+    // What Kite says you carried into today: fills in an entry missing from your history (kite.js withCarries)
+    const carried = carryFills(res.carried, today());
+    const covered = new Set(carried.map(c => c.sym));
+    const missing = (res.positions || []).filter(p => p.overnight && !known.has(p.sym) && !covered.has(p.sym)).map(p => p.sym);
+    const added = applyKiteFills([...(res.fills || []), ...carried], res.charges || null);
     setKiteLive({ syncedAt: Date.parse(res.syncedAt) || Date.now(), positions: res.positions || [], missing });
     if (!auto || added) notify(added ? `Kite synced · ${added} new fill${added !== 1 ? "s" : ""}` : "Kite synced · nothing new");
   };

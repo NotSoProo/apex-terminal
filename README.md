@@ -23,7 +23,7 @@ Live: <https://apex-terminal-chi.vercel.app> · deploys from `main` on Vercel (H
    ├─ /api/data ........ cloud copy: GET / PUT, daily backups        (api/_lib/sync.js)
    ├─ /api/kite/start .. signed Zerodha login URL                     (api/_lib/kite-handlers.js)
    ├─ /api/kite/callback  token exchange, account pin
-   └─ /api/kite/sync ... today's fills, open positions, exact charges per order
+   └─ /api/kite/sync ... today's fills, open positions, positions carried in, exact charges per order
         │
         ▼
  Private Vercel Blob store: nsf/state.json, nsf/backups/YYYY-MM-DD.json, nsf/kite-session.json
@@ -171,6 +171,13 @@ Logins start inside the app: `/api/kite/start` (needs the passcode) returns Zero
 logged in) can replace the session. NSF² only calls Kite's read endpoints (`/trades`, `/portfolio/positions`) and its
 charges calculator (`POST /charges/orders`, which prices orders and places nothing). If Zerodha won't price them, the
 app keeps its own estimate.
+
+Kite's `/trades` only has the day's fills, so a position opened on a day that never synced has no opening fill here, and
+selling it would read as opening a short. Each sync also records what Kite says you carried into the day
+(`overnight_quantity`, priced at its traded value: buy value less today's buys, over the quantity carried) as a
+`kite_carry` record. Where the fills before that day don't account for it, the gap becomes the trade's entry, dated the
+day it was seen carried and marked "held before" (`carriedIn`). A tradebook CSV with the real opening fill replaces it
+on the next rebuild. A missing exit is never guessed: Kite's snapshot only flags it ("Closed in Kite").
 
 ## Security
 
