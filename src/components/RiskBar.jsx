@@ -1,6 +1,6 @@
 import { fmt } from "../lib/money.js";
 import { Icon } from "../ui/kit.jsx";
-import { C, tone } from "../ui/theme.js";
+import { C, cx, tone } from "../ui/theme.js";
 
 // Personal world: what one trade may risk, always in sight, and your capital behind a tap.
 // risk: { pct, base, add, amount, addAmount, drawdown } from riskNow() in App; capital is only shown while `shown`
@@ -10,13 +10,14 @@ const pctText = (n) => `${+n.toFixed(2)}%`;
 export function CapitalToggle({ capital, allTime, shown, setShown, hidden, compact }) {
   const open = shown && !hidden;
   return (
-    <button type="button" className={compact ? "cap-toggle compact" : "cap-toggle"} onClick={() => !hidden && setShown(!shown)} aria-pressed={open} disabled={hidden}
+    <button type="button" className={cx("cap-toggle", compact && "compact", open && "open")} onClick={() => !hidden && setShown(!shown)} aria-pressed={open} disabled={hidden}
       aria-label={hidden ? "Capital hidden (Hide mode)" : open ? `Capital ${fmt(capital)}. Tap to hide.` : "Show capital"}>
       {!compact && <span className="faint">Capital</span>}
       {compact && !hidden && <Icon name={open ? "eyeOff" : "eye"} size={15} />}
-      <span className="tnum">{open ? fmt(capital) : compact ? "₹ •••••" : "••••••"}</span>
-      {open && !compact && allTime != null && <span className="tnum" style={{ fontSize: 12, color: tone(allTime) }}>{allTime >= 0 ? "+" : "−"}{fmt(Math.abs(allTime))} all time</span>}
+      {!open && <span className="tnum">{compact ? "₹ •••••" : "••••••"}</span>}
       {!hidden && !compact && <Icon name={open ? "eyeOff" : "eye"} size={15} />}
+      {open && <span className="tnum cap-value">{fmt(capital)}</span>}
+      {open && !compact && allTime != null && <span className="tnum cap-all" style={{ color: tone(allTime) }}>{allTime >= 0 ? "+" : "−"}{fmt(Math.abs(allTime))} all time</span>}
     </button>
   );
 }
@@ -27,10 +28,7 @@ export function RiskSummary({ risk, capital, allTime, shown, setShown, hideMode 
   return (
     <div data-risk="summary">
       <div className="nsf-stat-label">Risk per trade{risk.drawdown ? " · drawdown mode" : ""}</div>
-      <div className="tnum" style={{ fontSize: 22, fontWeight: 700, marginTop: 4, color: risk.drawdown ? C.amber : C.text }}>{hidden ? "•••" : fmt(risk.amount)}</div>
-      <div className="nsf-hint" style={{ marginTop: 2 }}>
-        <span className="tnum">{pctText(risk.pct)}</span> of your capital{risk.drawdown ? ` (half of your ${pctText(risk.base)} until the month recovers)` : ""}
-      </div>
+      <div className="tnum" title={risk.drawdown ? `${pctText(risk.pct)} until the month recovers (your ${pctText(risk.base)}, cut in drawdown)` : `${pctText(risk.pct)} of your capital`} style={{ fontSize: 22, fontWeight: 700, marginTop: 4, color: risk.drawdown ? C.amber : C.text }}>{hidden ? "•••" : fmt(risk.amount)}</div>
       {risk.add > 0 && <div className="nsf-hint" style={{ marginTop: 2 }}>Adding to a winner: <span className="tnum" style={{ color: C.text }}>{hidden ? "•••" : `+${fmt(risk.addAmount)}`}</span> ({pctText(risk.add)})</div>}
       <CapitalToggle capital={capital} allTime={allTime} shown={shown} setShown={setShown} hidden={hidden} />
     </div>
