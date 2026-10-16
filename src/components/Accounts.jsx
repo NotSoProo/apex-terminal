@@ -170,15 +170,15 @@ function RupeesFor({ e, setEntry, notify }) {
 }
 
 const blankAccount = (world) => ({ name: "", kind: world === "prop" ? "prop" : "broker", size: "", split: String(DEFAULT_SPLIT), firm: "FundingPips", program: "fp-2step", phase: "p1", status: "active", login: "", start: today(),
-  risk: "", myDaily: "", commission: "", tz: "ny", rules: { target: "", daily: "", max: "", minDays: "", payoutDays: "" } });
+  risk: "", myDaily: "", commission: "", tz: "ny", rules: { target: "", daily: "", max: "", minDays: "", payoutDays: "" }, lotFee: "", lotFeePer: "trade" });
 const formOfAccount = (a) => ({ name: a.name, kind: a.kind, size: a.size ? String(a.size) : "", split: String(a.split || DEFAULT_SPLIT), firm: a.firm || "", program: a.program, phase: a.phase || "funded",
   status: a.status || "active", login: a.login || "", start: a.start || "", risk: String(a.risk ?? ""), myDaily: String(a.myDaily ?? ""), commission: String(a.commission ?? ""), tz: a.tz || "ny",
-  rules: Object.fromEntries(Object.entries(a.rules || {}).map(([k, v]) => [k, String(v ?? "")])) });
+  rules: Object.fromEntries(Object.entries(a.rules || {}).map(([k, v]) => [k, String(v ?? "")])), lotFee: String(a.lotFee ?? ""), lotFeePer: a.lotFeePer || "trade" });
 const accountFields = (v) => v.kind === "prop" ? {
   name: v.name, size: +v.size || 0, split: +v.split || DEFAULT_SPLIT, firm: v.firm, program: v.program, phase: v.phase, status: v.status, login: v.login.trim(), start: v.start,
   risk: v.risk === "" ? "" : +v.risk, myDaily: v.myDaily === "" ? "" : +v.myDaily, commission: v.commission === "" ? "" : +v.commission, tz: v.tz,
   rules: Object.fromEntries(Object.entries(v.rules || {}).map(([k, x]) => [k, x === "" ? "" : +x])),
-} : { name: v.name };
+} : { name: v.name, lotFee: v.lotFee === "" ? "" : +v.lotFee, lotFeePer: v.lotFeePer || "trade" };
 
 function AccountsSection({ accounts, used, ledger, settings, trades, setAccount, onChange, notify, focus, world, propActions }) {
   const [editing, setEditing] = useState(focus === "ledger" ? null : focus); // id
@@ -207,7 +207,7 @@ function AccountsSection({ accounts, used, ledger, settings, trades, setAccount,
                 </div>
                 <div className="row-meta tnum">
                   {a.kind === "prop" ? <>{a.firm ? `${a.firm} ` : ""}{programOf(a).name} · {a.size ? `$${a.size.toLocaleString("en-US")}` : "size not set"}{a.login ? ` · #${a.login}` : ""} · {a.split}% split{pm && pm.pnl ? <> · P&amp;L <span style={{ color: tone(pm.pnl) }}>{pm.pnl > 0 ? "+" : "−"}{fmt(Math.abs(pm.pnl), "$")}</span></> : null}</>
-                    : a.id === "Kite" ? "Zerodha · synced trades land here" : a.cur === "$" ? "Older $ trades" : "Part of your personal capital"}
+                    : a.id === "Kite" ? "Zerodha · synced trades land here" : a.cur === "$" ? "Older $ trades" : `Part of your personal capital · ${+a.lotFee > 0 ? `${fmt(a.lotFee)} a lot${a.lotFeePer === "side" ? " each side" : " a trade"}, no other charges` : "Zerodha's charges"}`}
                 </div>
               </div>
               <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
@@ -231,7 +231,7 @@ function AccountsSection({ accounts, used, ledger, settings, trades, setAccount,
         <AccountForm initial={blankAccount(world)} nameTaken={(n) => nameTaken(n)} onCancel={() => setAdding(false)} onSave={(v) => {
           const id = newAccountId();
           const order = 10 + accounts.filter(a => a.order < 90).length;
-          setAccount(id, v.kind === "prop" ? { ...accountFields(v), kind: "prop", cur: "$", order } : { name: v.name, kind: "broker", cur: "₹", order });
+          setAccount(id, v.kind === "prop" ? { ...accountFields(v), kind: "prop", cur: "$", order } : { ...accountFields(v), kind: "broker", cur: "₹", order });
           setAdding(false);
           notify(`${v.name} added`);
         }} />
@@ -257,6 +257,7 @@ function AccountForm({ initial, lockKind, nameTaken, onSave, onCancel }) {
     if (nameTaken(name)) return setErr("Another account already has that name.");
     if (v.kind === "prop" && !(+v.split > 0 && +v.split <= 100)) return setErr("The profit split is a % between 1 and 100.");
     if (v.kind === "prop" && v.size !== "" && !(+v.size >= 0)) return setErr("The account size is a number of dollars, e.g. 100000.");
+    if (v.kind === "broker" && v.lotFee !== "" && v.lotFee != null && !(+v.lotFee >= 0)) return setErr("The commission is rupees per lot, e.g. 5000, or empty for Zerodha's charges.");
     if (v.kind === "prop" && v.start > today()) return setErr("The start date can't be after today.");
     const bad = v.kind === "prop" && [["Your risk per trade", v.risk], ["Your daily stop", v.myDaily], ["Commission per lot", v.commission], ...Object.entries(v.rules || {}).map(([k, x]) => [RULE_LABEL[k], x])]
       .find(([, x]) => x !== "" && x != null && !(+x >= 0));
@@ -283,6 +284,14 @@ function AccountForm({ initial, lockKind, nameTaken, onSave, onCancel }) {
           <Input label="Your profit split (%)" type="number" value={v.split} onChange={e => up({ split: e.target.value })} placeholder="80" />
         </>}
       </div>
+      {v.kind === "broker" && (
+        <div className="g2" style={{ gap: 12 }}>
+          <Input label={<>Commission per lot (₹) <span className="opt">· optional</span></>} type="number" value={v.lotFee} onChange={e => up({ lotFee: e.target.value })} placeholder="Zerodha's charges"
+            hint="A flat fee per lot on everything, in place of Zerodha's charges and taxes. Empty: Zerodha's rate card." />
+          {+v.lotFee > 0 && <div className="nsf-field"><div className="nsf-label">Charged</div><Segmented label="Charged" options={[["trade", "Once a trade"], ["side", "On each side"]]} value={v.lotFeePer || "trade"} onChange={(x) => up({ lotFeePer: x })} />
+            <div className="nsf-hint">{v.lotFeePer === "side" ? `${fmt(+v.lotFee * 2)} a lot for a round trip (in and out)` : `${fmt(+v.lotFee)} a lot for a round trip (in and out)`}</div></div>}
+        </div>
+      )}
       {v.kind === "prop" && (
         <details className="opt-details" open={!lockKind ? undefined : true}>
           <summary>Rules and your limits</summary>

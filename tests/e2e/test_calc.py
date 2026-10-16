@@ -38,8 +38,14 @@ def fo_rates(d):
     if d >= "2026-04-01": return dict(fs=0.0005, os=0.0015, fe=0.0000183, oe=0.0003553)
     if d >= "2024-10-01": return dict(fs=0.0002, os=0.001, fe=0.0000173, oe=0.0003503)
     return dict(fs=0.000125, os=0.000625, fe=0.000019, oe=0.0005)
+CONTRACT = {"MCX Gold": 100, "MCX Gold Mini": 10, "MCX Silver": 30, "MCX Silver Mini": 5, "MCX Crude Oil": 100, "MCX Natural Gas": 1250, "MCX Copper": 2500,
+            "MCX Aluminium": 5000, "Nifty 50": 65, "BankNifty": 30, "Stocks": 1}
+def lots(t):
+    c = CONTRACT.get(t["market"])
+    return round(float(t["qty"]) * float(t.get("multiplier") or 1) / c, 2) if c else float(t["qty"])
 def charges(t):
     if t["platform"] in ("FundingPips", "FundedNext", "Exness"): return 0.0
+    if t["platform"] == "Offline": return 5000 * lots(t)   # the offline broker: a flat ₹5,000 a lot for the trade, nothing else
     qty, entry, ex, mult = float(t["qty"]), float(t["entry"]), float(t["exitPrice"] or 0), float(t.get("multiplier") or 1)
     m, seg = t["market"], t.get("segment")
     if t.get("isOption"): seg = "OPT"

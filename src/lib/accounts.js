@@ -18,7 +18,7 @@ const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 
 export const BUILT_IN = {
   Kite: { name: "Kite", kind: "broker", cur: "₹", order: 0 },
-  Offline: { name: "Offline", kind: "broker", cur: "₹", order: 1 },
+  Offline: { name: "Offline", kind: "broker", cur: "₹", order: 1, lotFee: 5000 }, // a flat ₹5,000 a lot, on everything
   FundingPips: { name: "FundingPips", kind: "prop", cur: "$", order: 2 },
   FundedNext: { name: "FundedNext", kind: "prop", cur: "$", order: 3 },
   Exness: { name: "Exness", kind: "broker", cur: "$", order: 90, archived: true }, // older trades only
@@ -51,6 +51,10 @@ const clean = (id, raw, sizes) => {
     const r = isObj(a.rules) ? a.rules : {};
     out.rules = { target: optNum(r.target), daily: optNum(r.daily), max: optNum(r.max), minDays: optNum(r.minDays), payoutDays: optNum(r.payoutDays) };
   }
+  if (kind === "broker" && out.cur === "₹" && id !== "Kite") {
+    // Brokers that charge a flat commission per lot instead of Zerodha's rate card; empty = the rate card
+    out.lotFee = optNum(a.lotFee); out.lotFeePer = a.lotFeePer === "side" ? "side" : "trade";
+  }
   if (id === "Kite") Object.assign(out, { name: "Kite", kind: "broker", cur: "₹", archived: false }); // Zerodha sync lands here
   return out;
 };
@@ -66,6 +70,8 @@ export const accountsOf = (settings) => {
   last = { s: settings, list };
   return list;
 };
+/** The accounts charging a flat commission per lot: { [id]: { perLot, per } } (trades.js setAccountFees) */
+export const accountFees = (settings) => Object.fromEntries(accountsOf(settings).filter(a => +a.lotFee > 0).map(a => [a.id, { perLot: +a.lotFee, per: a.lotFeePer }]));
 export const accountById = (settings, id) => accountsOf(settings).find(a => a.id === id) || null;
 export const accountName = (settings, id) => accountById(settings, id)?.name || id || "Kite";
 /** Accounts to pick from when adding a trade or a plan. */
