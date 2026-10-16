@@ -15,7 +15,7 @@ const speedLabel = (d) => d < 1 ? `${Math.round(d * 24)} hours` : `${+d.toFixed(
 
 // Options for a futures setup: your stop and target come from the futures chart; this turns them into the premium
 // levels for the option you're looking at, sizes it for your risk, and sets it next to the future and nearby strikes.
-export function OptionsCalc({ settings, setSettings, capital, disp, isMobile, onLockPlan, onLogTrade, openAccounts }) {
+export function OptionsCalc({ settings, setSettings, capital, pledged = 0, disp, isMobile, onLockPlan, onLogTrade, openAccounts }) {
   const [saved, setO] = usePersisted("nsf_opt", DEF);
   const o = { ...DEF, ...saved };
   const set = (k) => (e) => setO(prev => ({ ...DEF, ...prev, [k]: e.target.value, ...(k === "premium" || k === "strike" ? { estimated: false } : {}) }));
@@ -24,7 +24,8 @@ export function OptionsCalc({ settings, setSettings, capital, disp, isMobile, on
   const account = accounts.find(a => a.id === o.account) || accounts[0];
   const inst = presetOf(settings, o.inst);
   const riskPct = +o.riskPct > 0 ? +o.riskPct : +settings.defaultRiskPct || 1;
-  const cap = capital.now();
+  // the account's own capital once split (else all your own money), plus the margin pledged holdings give on Kite
+  const cap = (capital.of ? capital.of(account?.id) : capital).now() + (account?.id === "Kite" ? pledged : 0);
   const r = analyse({ inst, futNow: o.futNow, entry: o.entry, sl: o.sl, target: o.target, strike: o.strike, premium: o.premium, iv: o.iv, delta: o.delta,
     expiry: o.expiry, speedDays: +o.speed || 0, ivAfter: o.ivAfter, riskPct, capital: cap, today: today() });
   const ok = !r.error;

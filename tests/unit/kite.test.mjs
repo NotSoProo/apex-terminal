@@ -1,4 +1,4 @@
-import { tradesToFills, openPositions, carriedPositions, sessionValid, lastResetMs, unitFactor, checksum } from "../../api/_lib/kite.js";
+import { tradesToFills, openPositions, carriedPositions, holdingsOf, marginsOf, sessionValid, lastResetMs, unitFactor, checksum } from "../../api/_lib/kite.js";
 import assert from "node:assert/strict";
 // MCX in lots with multiplier: SILVERM 1 lot = 5 kg
 const posLots = { day: [{ exchange: "MCX", tradingsymbol: "SILVERM26JUNFUT", buy_quantity: 1, buy_price: 88150, buy_value: 440750, multiplier: 5 }], net: [] };
@@ -26,6 +26,17 @@ assert.equal(cr.length, 3);
 assert.deepEqual(cr[0], { sym: "GOLDM26NOVFUT", exchange: "MCX", segment: "COM", product: "NRML", side: "buy", qty: 50, price: 146000, from: "traded" }, "the long's traded price, not today's sale");
 assert.equal(cr[1].side, "sell"); assert.equal(cr[1].qty, 200); assert.equal(cr[1].price, 6400, "the carried short: (1,926,000 − 646,000) / (2 × 100)");
 assert.equal(cr[2].price, 1500); assert.equal(cr[2].from, "average");
+// Holdings: today's T+1 shares count, the pledged quantity comes along; empty rows are left out
+const hs = holdingsOf([
+  { tradingsymbol: "INFY", exchange: "NSE", isin: "INE009A01021", quantity: 40, t1_quantity: 10, average_price: 1500, last_price: 1600, close_price: 1590, pnl: 5000, day_change: 10, day_change_percentage: 0.63, collateral_quantity: 30, collateral_type: "collateral" },
+  { tradingsymbol: "TCS", exchange: "NSE", quantity: 0, t1_quantity: 0 },
+]);
+assert.equal(hs.length, 1); assert.equal(hs[0].qty, 50); assert.equal(hs[0].pledged, 30); assert.equal(hs[0].t1, 10); assert.equal(hs[0].dayChange, 10);
+const mg = marginsOf({ equity: { net: 250000, available: { cash: 100000, collateral: 150000, opening_balance: 100000, live_balance: 90000 }, utilised: { debits: 60000, span: 40000, exposure: 20000, stock_collateral: 30000 } } });
+assert.deepEqual([mg.cash, mg.collateral, mg.span + mg.exposure, mg.stockCollateralUsed], [100000, 150000, 60000, 30000], "the margin pledged stocks give, and F&O margin in use");
+assert.equal(marginsOf({}), null);
+// Fills keep the product (CNC delivery, MIS intraday, NRML)
+assert.equal(tradesToFills([{ ...t[0], product: "cnc" }], posLots)[0].product, "CNC");
 // Session expiry at 00:30 UTC
 const at = (s) => Date.parse(s);
 assert.equal(lastResetMs(at("2026-10-12T05:00:00Z")), at("2026-10-12T00:30:00Z"));

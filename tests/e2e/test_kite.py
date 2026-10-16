@@ -1,5 +1,5 @@
 """Kite daily-sync flow against mocked /api/data, /api/kite/sync, /api/kite/start and a stand-in Zerodha login page."""
-import datetime as dt
+import datetime as dt, re
 from playwright.sync_api import sync_playwright
 from _nsf import BASE, PASSCODE as PASS, Cloud, check, finish, launch, FAST_SYNC
 from _seed import future_contract
@@ -32,6 +32,14 @@ def kite_handler(route, request):
         body["fills"] = FILLS + [{"key": "kite:MCX:9010", "source": "kite", "sym": NATGAS, "side": "sell", "qty": 1250, "price": 250, "date": TODAY, "time": "18:05", "ts": f"{TODAY}T18:05:00", "orderId": "o10", "exchange": "MCX", "segment": "COM"}]
         body["carried"] = [{"sym": NATGAS, "exchange": "MCX", "segment": "COM", "product": "NRML", "side": "buy", "qty": 1250, "price": 240, "from": "traded"},
                            {"sym": SILVER, "exchange": "MCX", "segment": "COM", "product": "NRML", "side": "sell", "qty": 5, "price": 88000, "from": "traded"}]
+    if kite.get("invest"):  # long-term holdings: a delivery buy, a sale of shares held for years, pledged margin
+        body["fills"] = body["fills"] + [
+            {"key": "kite:NSE:9020", "source": "kite", "sym": "INFY", "side": "buy", "qty": 50, "price": 1500, "date": TODAY, "time": "10:00", "ts": f"{TODAY}T10:00:00", "orderId": "o20", "exchange": "NSE", "segment": "EQ", "product": "CNC"},
+            {"key": "kite:NSE:9021", "source": "kite", "sym": "HDFCBANK", "side": "sell", "qty": 20, "price": 1700, "date": TODAY, "time": "11:00", "ts": f"{TODAY}T11:00:00", "orderId": "o21", "exchange": "NSE", "segment": "EQ", "product": "CNC"}]
+        body["positions"] = body["positions"] + [{"sym": "INFY", "exchange": "NSE", "product": "CNC", "qty": 50, "avg": 1500, "last": 1510, "pnl": 500, "overnight": 0}]
+        body["holdings"] = [{"sym": "RELIANCE", "exchange": "NSE", "qty": 100, "avg": 2400, "last": 2500, "close": 2480, "pnl": 10000, "dayChange": 20, "pledged": 100},
+                            {"sym": "ITC", "exchange": "NSE", "qty": 200, "avg": 450, "last": 440, "close": 445, "pnl": -2000, "dayChange": -5, "pledged": 0}]
+        body["margins"] = {"cash": 50000, "collateral": 200000, "span": 120000, "exposure": 40000, "stockCollateralUsed": 80000, "used": 160000}
     return route.fulfill(json=body)
 def start_handler(route, request):
     kite["starts"] = kite.get("starts", 0) + 1
@@ -87,5 +95,22 @@ with sync_playwright() as p:
     main = pg.inner_text("main")
     check("Closed in Kite" not in main and "not in your trade history yet" not in main and "held before" in main, "nothing to close by hand; the carried position is labelled")
     check(pg.get_by_text(SILVER).count() >= 1 and pg.locator(".need-row").filter(has_text="import").count() == 0, "no import warning for a carried position Kite priced")
+    # ── Investments: holdings, pledged margin; delivery stays out of the journal ──
+    pg.evaluate("localStorage.setItem('nsf_settings', JSON.stringify({ ...JSON.parse(localStorage.getItem('nsf_settings') || '{}'), totalCapital: 800000, inrCapital: 800000 }))")
+    pg.reload(); pg.wait_for_timeout(800)
+    kite["invest"] = True
+    pg.get_by_role("button", name="Sync Kite").click(); pg.wait_for_timeout(800)
+    trades = [t for t in pg.evaluate("window.__nsf.data().trades") if t.get("source") == "kite_import"]
+    check(not [t for t in trades if t["stockName"] in ("INFY", "HDFCBANK")], "a delivery buy and a sale of holdings never become trades (no phantom short)")
+    main = pg.inner_text("main")
+    check("INFY" not in pg.locator("#open-positions").inner_text(), "the delivery buy isn't an open trading position")
+    inv = pg.locator("[data-investments=card]")
+    check(inv.count() == 1 and "₹2.00L" in pg.inner_text("main"), "Investments card: holdings worth ₹3.38L, pledged margin ₹2.00L")
+    check("short of the 50% cash rule" in inv.inner_text(), "F&O margin ₹1.6L needs ₹80K cash, Kite shows ₹50K: interest warning")
+    rs = pg.inner_text("nav.sidebar [data-risk=summary]")
+    check("Includes ₹2.00L pledged margin" in rs and re.search(r"₹10\.[01]K", rs), f"risk per trade: 1% of (₹8L + the day's trading P&L) + ₹2L pledged ≈ ₹10.1K ({rs[:90]!r})")
+    pg.locator("[data-investments=card]").get_by_role("button", name="Holdings").click(); pg.wait_for_timeout(300)
+    panel = pg.locator("[data-investments=panel]").inner_text()
+    check("RELIANCE" in panel and "Pledged" in panel and "ITC" in panel and "₹3.38L" in panel, "Accounts & capital opens on Investments: the holdings, what's pledged")
     b.close()
 finish(errs)

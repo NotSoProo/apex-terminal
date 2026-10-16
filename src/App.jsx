@@ -14,6 +14,7 @@ import { DISPLAY_MODES, DISPLAY_NAMES, DEFAULT_SETTINGS } from "./lib/constants.
 import { cmp, today, weekStart, monthStart, shiftMonth, fmtClock, fmtToday, istDayOfMonth, istWeekday } from "./lib/dates.js";
 import { reflagAll } from "./lib/flags.js";
 import { carryFills, ENGINE_VERSION, hasKiteFills, rebuildKite, normalizeKiteData } from "./lib/kite.js";
+import { pledgedMarginOf } from "./lib/investments.js";
 import { mergeData } from "./lib/merge.js";
 import { buildTrades, ignoreKey, mergeMt5, pasteIgnoreKey, payoutsFrom } from "./lib/mt5.js";
 import { accountState, srvToday } from "./lib/prop.js";
@@ -482,9 +483,12 @@ export default function App({ big }) {
     // What Kite says you carried into today: fills in an entry missing from your history (kite.js withCarries)
     const carried = carryFills(res.carried, today());
     const covered = new Set(carried.map(c => c.sym));
-    const missing = (res.positions || []).filter(p => p.overnight && !known.has(p.sym) && !covered.has(p.sym)).map(p => p.sym);
+    const missing = (res.positions || []).filter(p => p.overnight && p.product !== "CNC" && !known.has(p.sym) && !covered.has(p.sym)).map(p => p.sym);
     const added = applyKiteFills([...(res.fills || []), ...carried], res.charges || null);
-    setKiteLive({ syncedAt: Date.parse(res.syncedAt) || Date.now(), positions: res.positions || [], missing });
+    // Holdings and funds ride along with the snapshot; if Kite didn't send them this time, the last ones stay
+    const prev = latest.current?.data.kiteLive || {};
+    setKiteLive({ syncedAt: Date.parse(res.syncedAt) || Date.now(), positions: res.positions || [], missing,
+      ...(res.holdings || prev.holdings ? { holdings: res.holdings || prev.holdings } : {}), ...(res.margins || prev.margins ? { margins: res.margins || prev.margins } : {}) });
     if (!auto || added) notify(added ? `Kite synced · ${added} new fill${added !== 1 ? "s" : ""}` : "Kite synced · nothing new");
   };
   useEffect(() => { syncFns.current = { push, pull, kiteSync, kiteLogin, notify }; });
@@ -656,10 +660,12 @@ export default function App({ big }) {
     const base = +settings.defaultRiskPct > 0 ? +settings.defaultRiskPct : 1;
     const scale = shell.recommendedRisk / base;
     const add = (+settings.addRiskPct >= 0 && settings.addRiskPct !== "" && settings.addRiskPct != null ? +settings.addRiskPct : base) * scale;
-    const cap = viewCapital.now(); // the account's own capital on its chip, once split
+    // the account's own capital on its chip, once split; on Kite and Personal, plus the margin your pledged holdings give
+    const pledged = view.id === PERSONAL || view.id === "Kite" ? pledgedMarginOf(kiteLive) : 0;
+    const own = viewCapital.now(), cap = own + pledged;
     return { base, pct: shell.recommendedRisk, add, amount: cap * shell.recommendedRisk / 100, addAmount: cap * add / 100, drawdown: scale < 1,
-      account: viewCapital !== capital ? view.label : null, capital: cap, allTime: viewCapital !== capital ? viewCapital.pnl : null };
-  }, [settings.defaultRiskPct, settings.addRiskPct, shell.recommendedRisk, viewCapital, capital, view.label]);
+      account: viewCapital !== capital ? view.label : null, capital: own, pledged, allTime: viewCapital !== capital ? viewCapital.pnl : null };
+  }, [settings.defaultRiskPct, settings.addRiskPct, shell.recommendedRisk, viewCapital, capital, view.label, view.id, kiteLive]);
   // The prop accounts together, on each firm's clock; today for what you're looking at (all prop, a firm, an account)
   const propShell = useMemo(() => {
     const live = propStates.filter(x => x.st);
@@ -873,7 +879,7 @@ export default function App({ big }) {
           {page === "trades" && <Journal key={journalPreset?.at || "j"} preset={journalPreset} trades={trades} view={view} capital={capital} setTrades={setTrades} reflag={reflag} settings={settings} disp={disp} udisp={udisp} plans={plans} onDelete={deleteTrade} onEdit={editTrade} onAdd={() => setQuickAdd({ prefill: null })} go={go} />}
           {page === "import" && <Import world={world} settings={settings} onImportMt5={importMt5} onImportPaste={importPaste} currentAccount={views?.prop} disp={propDisp} kite={{ live: kiteLive, busy: kiteBusy, sync: kiteSync, cloudOn: cloud.enabled }} openSettings={() => setModal("settings")} trades={trades} fills={fills} ignored={ignored} onImportFills={applyKiteFills} onReflag={() => { reflag(trades); notify("Behaviour flags re-analysed"); }} onRestore={restoreDeletedKite} onClearKite={clearKite} onClearAll={clearAll} onExport={exportData} backup={backup} notify={notify} />}
           {page === "calculator" && world === "prop" && <PropCalc settings={settings} propStates={propStates} trades={trades} disp={propDisp} isMobile={isMobile} onLogTrade={(pf) => setQuickAdd({ prefill: pf })} onLockPlan={plans.lock} openAccounts={openAccounts} go={go} />}
-          {page === "calculator" && world !== "prop" && <Calculator settings={settings} setSettings={setSettings} trades={trades} disp={pdisp} capital={capital} isMobile={isMobile} recommendedRisk={shell.recommendedRisk} onLogTrade={(pf) => setQuickAdd({ prefill: pf })} onLockPlan={plans.lock} openAccounts={openAccounts} />}
+          {page === "calculator" && world !== "prop" && <Calculator settings={settings} setSettings={setSettings} trades={trades} disp={pdisp} capital={capital} pledged={pledgedMarginOf(kiteLive)} isMobile={isMobile} recommendedRisk={shell.recommendedRisk} onLogTrade={(pf) => setQuickAdd({ prefill: pf })} onLockPlan={plans.lock} openAccounts={openAccounts} />}
           </div>
         </main>
       </div>
@@ -902,7 +908,7 @@ export default function App({ big }) {
         setSettings(prev => ({ ...prev, ...patch }));
         notify("Settings saved");
       }} hideMode={hideMode} setHideMode={setHideMode} onClose={() => setModal(null)} onExport={exportData} backup={backup} notify={notify} openAccounts={openAccounts} />}
-      {modal === "accounts" && <AccountsModal focus={accFocus} world={world} settings={settings} trades={trades} capital={capital} propActions={propActions} onChange={(fn) => setSettings(prev => fn(prev))} onClose={() => { setModal(null); setAccFocus(null); }} notify={notify} />}
+      {modal === "accounts" && <AccountsModal focus={accFocus} world={world} settings={settings} trades={trades} capital={capital} kiteLive={kiteLive} propActions={propActions} onChange={(fn) => setSettings(prev => fn(prev))} onClose={() => { setModal(null); setAccFocus(null); }} notify={notify} />}
       {editingPlan && <PlanEditor key={editingPlan.id} plan={editingPlan} account={accountById(settings, editingPlan.platform)} onSave={savePlanEdit} onClose={() => setPlanEditing(null)} />}
       {modal === "monthly" && <MonthlyReviewModal trades={trades} settings={settings} disp={pdisp} capital={capital} reviews={reviews} onSave={(key, form) => { setReviews({ ...reviews, [key]: { ...form, completedAt: new Date().toISOString() } }); notify("Monthly review saved"); }} onClose={() => { setSettings(s => ({ ...s, reviewShownDate: today() })); setModal(null); }} />}
       {modal === "weekly" && <WeeklyReviewModal trades={trades} settings={settings} disp={pdisp} capital={capital} reviews={reviews} onSave={(key, form) => { setReviews({ ...reviews, [key]: { ...form, completedAt: new Date().toISOString() } }); notify("Weekly review saved"); }} onClose={() => { store.set("nsf_weekly_snooze", today()); setModal(null); }} onOpenTrades={() => { setModal(null); go("trades"); }} />}

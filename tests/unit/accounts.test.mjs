@@ -344,3 +344,28 @@ test("Kite and Offline each with its own capital: the total is their sum", async
   assert.equal(m1.now(), m1.of("Offline").now() + m1.of("Kite").now(), "personal capital = the accounts' sum");
   assert.equal(m1.of("Offline").on("2026-10-01"), 400000, "as it stood: the loss counts from the next day");
 });
+
+test("investments: delivery equity stays out of the journal; holdings and pledged margin", async () => {
+  const { investmentsOf, pledgedMarginOf } = await import("../../src/lib/investments.js");
+  const f = (key, sym, side, qty, price, ts, extra = {}) => ({ key, source: "kite", sym, side, qty, price, date: ts.slice(0, 10), time: ts.slice(11, 16), ts, orderId: key, exchange: "NSE", segment: "EQ", ...extra });
+  const fills = [
+    f("kite:NSE:1", "INFY", "buy", 50, 1500, "2026-10-16T10:00:00", { product: "CNC" }),         // bought to hold
+    f("kite:NSE:2", "HDFCBANK", "sell", 20, 1700, "2026-10-16T11:00:00"),                        // selling shares held for years
+    f("kite:NSE:3", "SBIN", "buy", 100, 800, "2026-10-16T09:20:00"), f("kite:NSE:4", "SBIN", "sell", 100, 806, "2026-10-16T14:00:00"), // a same-day trade
+    f("kite:NSE:5", "TATAMOTORS", "buy", 200, 700, "2026-10-16T09:30:00", { product: "MIS" }),   // intraday, still open
+    { ...f("kite:NFO:6", "NIFTY26OCTFUT", "buy", 75, 25000, "2026-10-15T10:00:00"), exchange: "NFO", segment: "FO" },             // F&O held overnight
+  ];
+  const ts = rebuildKite([], fills, [], {}).filter(t => t.source === "kite_import");
+  const syms = ts.map(t => t.stockName).sort();
+  assert.deepEqual(syms, ["NIFTY26OCTFUT", "SBIN", "TATAMOTORS"], "a delivery buy and a sale of holdings are investments, not trades (no phantom short)");
+  assert.equal(ts.find(t => t.stockName === "TATAMOTORS").status, "Open", "an open intraday (MIS) position stays a trade");
+  // holdings and what pledging them gives
+  const live = { syncedAt: 1, holdings: [{ sym: "INFY", qty: 50, avg: 1500, last: 1600, dayChange: 10, pledged: 30 }, { sym: "ITC", qty: 100, avg: 400, last: 380, dayChange: -2, pledged: 0 }],
+    margins: { cash: 20000, collateral: 40000, span: 40000, exposure: 20000, stockCollateralUsed: 25000 } };
+  const inv = investmentsOf(live);
+  assert.equal(inv.value, 80000 + 38000); assert.equal(inv.invested, 75000 + 40000); assert.equal(inv.pnl, 3000); assert.equal(inv.today, 500 - 200);
+  assert.equal(inv.pledgedValue, 30 * 1600); assert.equal(inv.pledgedMargin, 40000); assert.equal(pledgedMarginOf(live), 40000);
+  assert.equal(inv.cashNeeded, 30000); assert.equal(inv.shortfall, 10000, "half of ₹60,000 F&O margin in cash; ₹20,000 there");
+  assert.ok(Math.abs(inv.interestPerDay - 10000 * 0.00035 * 1.18) < 1e-9);
+  assert.equal(investmentsOf(null).any, false);
+});

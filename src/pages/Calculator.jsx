@@ -12,7 +12,7 @@ import { usePersisted } from "../ui/hooks.js";
 import { Btn, Chip, Segmented, Card, Stat, Alert, Empty, Input, Select, Group } from "../ui/kit.jsx";
 import { C, tone } from "../ui/theme.js";
 
-export function Calculator({ settings, setSettings, trades, disp, capital, isMobile, recommendedRisk, onLogTrade, onLockPlan, openAccounts }) {
+export function Calculator({ settings, setSettings, trades, disp, capital, pledged = 0, isMobile, recommendedRisk, onLogTrade, onLockPlan, openAccounts }) {
   const [calcMode, setCalcMode] = usePersisted("nsf_calc_tab", "size");
   const accounts = worldAccounts(settings, "personal"); // prop accounts size in the Prop world's calculator
   const [platformRaw, setPlatform] = useState(() => { let p = store.get("nsf_calc_platform", "Kite"); if (p === "AB") p = "Kite"; return p; });
@@ -61,7 +61,8 @@ export function Calculator({ settings, setSettings, trades, disp, capital, isMob
   const isStockFut = c.market === "Stock Futures";
   const isCustom = c.market === "Custom";
   // Capital in the account's own currency: your personal capital now (₹), or the prop account's size ($)
-  const { cap: capAcct, dayStart } = accountCapital(settings, capital, platform);
+  const { cap: own, dayStart } = accountCapital(settings, capital, platform);
+  const capAcct = own + (platform === "Kite" ? pledged : 0); // Kite: plus the margin your pledged holdings give
   const cur = isProp ? "$" : "₹";
   const riskPct = +c.riskPct || 0;
   const riskBudget = capAcct * riskPct / 100;
@@ -191,7 +192,7 @@ export function Calculator({ settings, setSettings, trades, disp, capital, isMob
     <div className="stack" style={{ gap: 16 }}>
       <Segmented label="Calculator" variant="accent" options={[["size", "Position size"], ["options", "Options"]]} value={calcMode} onChange={setCalcMode} className="seg-auto" />
 
-      {calcMode === "options" && <OptionsCalc settings={settings} setSettings={setSettings} capital={capital} disp={disp} isMobile={isMobile} onLockPlan={onLockPlan} onLogTrade={onLogTrade} openAccounts={openAccounts} />}
+      {calcMode === "options" && <OptionsCalc settings={settings} setSettings={setSettings} capital={capital} pledged={pledged} disp={disp} isMobile={isMobile} onLockPlan={onLockPlan} onLogTrade={onLogTrade} openAccounts={openAccounts} />}
       {calcMode === "size" && (
         <div className="calc-grid">
           <div className="stack" style={{ gap: 16 }}>
