@@ -1,0 +1,70 @@
+import { fmtClock } from "../lib/dates.js";
+import { amt, fmt, px } from "../lib/money.js";
+import { Alert, Badge, Btn, Card } from "../ui/kit.jsx";
+import { C, tone } from "../ui/theme.js";
+
+// Long-term holdings from Kite and what pledging them gives you (lib/investments.js). Never trading P&L.
+const signed = (n, f) => `${n > 0 ? "+" : n < 0 ? "−" : ""}${f(Math.abs(n))}`;
+
+// Exchanges want half the F&O margin in cash; short of it, the shortfall pays interest every day
+function CashRule({ inv, m }) {
+  if (!inv.hasMargins || !(inv.fo > 0)) return null;
+  return inv.shortfall > 0
+    ? <Alert color={C.amber} role="status">F&amp;O margin in use {m(inv.fo)} needs {m(inv.cashNeeded)} in cash; Kite shows {m(inv.cash)}. <b>{m(inv.shortfall)} short</b> of the 50% cash rule: about {m(inv.interestPerDay)} a day in interest (0.035% + GST) until you add cash.</Alert>
+    : <p className="nsf-hint" style={{ margin: 0 }}>✓ Cash covers half your F&amp;O margin ({m(inv.cashNeeded)} of {m(inv.fo)}), so pledged margin carries no interest.</p>;
+}
+
+/** Accounts & capital → Investments */
+export function InvestmentsPanel({ inv }) {
+  const m = (n) => fmt(n);
+  if (!inv.any) return <p className="nsf-hint" data-investments="empty">Your Kite holdings show here after the next Kite sync: what you hold, what it's worth, and how much is pledged.</p>;
+  return (
+    <div className="stack" style={{ gap: 12 }} data-investments="panel">
+      <div className="inset">
+        <div className="nsf-stat-label">Investments · Kite holdings</div>
+        <div className="tnum" style={{ fontSize: 22, fontWeight: 700, marginTop: 2 }}>{fmt(inv.value)}</div>
+        <div className="nsf-hint tnum" style={{ marginTop: 4 }}>
+          Invested {fmt(inv.invested)} · P&amp;L <span style={{ color: tone(inv.pnl), whiteSpace: "nowrap" }}>{signed(inv.pnl, fmt)}{inv.pnlPct != null ? ` (${signed(inv.pnlPct, x => x.toFixed(1) + "%")})` : ""}</span> · today <span style={{ color: tone(inv.today), whiteSpace: "nowrap" }}>{signed(inv.today, fmt)}</span>
+        </div>
+      </div>
+      <div className="inset">
+        <div className="nsf-stat-label">Pledged{inv.pledgedCount ? ` · ${inv.pledgedCount} stock${inv.pledgedCount !== 1 ? "s" : ""}, worth ${fmt(inv.pledgedValue)}` : ""}</div>
+        <div style={{ fontSize: 18, fontWeight: 650, marginTop: 2 }}><span className="tnum">{fmt(inv.pledgedMargin)}</span> <span className="faint" style={{ fontSize: 13, fontWeight: 500 }}>margin after the haircut</span></div>
+        <div className="nsf-hint tnum" style={{ marginTop: 4 }}>{inv.collateralUsed > 0 ? `${fmt(inv.collateralUsed)} of it in use · ` : ""}Counts in your risk per trade on Kite and Personal.</div>
+      </div>
+      <CashRule inv={inv} m={m} />
+      <div>
+        {inv.holdings.map(h => (
+          <div key={h.sym} className="list-row" data-holding={h.sym}>
+            <div style={{ minWidth: 0 }}>
+              <div className="row" style={{ gap: 6, flexWrap: "wrap" }}><span className="row-title">{h.sym}</span>{+h.pledged > 0 && <Badge color={C.blue}>{+h.pledged >= +h.qty ? "Pledged" : `${h.pledged} pledged`}</Badge>}</div>
+              <div className="row-meta tnum">{h.qty} × {px(h.avg)} → {px(h.last)}</div>
+            </div>
+            <div style={{ textAlign: "right" }}>
+              <div className="tnum" style={{ fontWeight: 650 }}>{fmt(h.value)}</div>
+              <div className="row-meta tnum"><span style={{ color: tone(h.value - h.cost) }}>{signed(h.value - h.cost, fmt)}</span> · today <span style={{ color: tone(h.today) }}>{signed(h.today, fmt)}</span></div>
+            </div>
+          </div>
+        ))}
+      </div>
+      <p className="nsf-hint" style={{ margin: 0 }}>From Kite{inv.syncedAt ? ` · synced ${fmtClock(inv.syncedAt)}` : ""}. Delivery buys and sales stay out of your trade journal: they're investments, not trades.</p>
+    </div>
+  );
+}
+
+/** Dashboard (Personal, Kite) */
+export function InvestmentsCard({ inv, disp, onOpen }) {
+  const m = (n, o) => amt(n, { ...disp, cur: "₹" }, { cur: "₹", ...o });
+  return (
+    <Card title="Investments" sub={`Kite holdings${inv.syncedAt ? ` · synced ${fmtClock(inv.syncedAt)}` : ""} · never in your trading P&L`}
+      aside={<div className="tnum" style={{ fontSize: 15, fontWeight: 700 }}>{m(inv.value)}</div>}>
+      <div className="stack" style={{ gap: 8 }} data-investments="card">
+        <div className="between tnum" style={{ fontSize: 14 }}><span className="faint">Today</span><span style={{ color: tone(inv.today), fontWeight: 650 }}>{m(inv.today, { signed: true })}</span></div>
+        <div className="between tnum" style={{ fontSize: 14 }}><span className="faint">P&amp;L on {m(inv.invested)} invested</span><span style={{ color: tone(inv.pnl), fontWeight: 650 }}>{m(inv.pnl, { signed: true })}</span></div>
+        {inv.pledgedMargin > 0 && <div className="between tnum" style={{ fontSize: 14 }}><span className="faint">Pledged margin{inv.collateralUsed > 0 ? ` · ${m(inv.collateralUsed)} in use` : ""}</span><span style={{ fontWeight: 650 }}>{m(inv.pledgedMargin)}</span></div>}
+        <CashRule inv={inv} m={(n) => m(n)} />
+        <Btn size="sm" variant="ghost" onClick={onOpen} style={{ alignSelf: "flex-start" }}>Holdings</Btn>
+      </div>
+    </Card>
+  );
+}

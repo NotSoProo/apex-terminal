@@ -5,13 +5,15 @@ import { fmtDay, today } from "../lib/dates.js";
 import { fmt } from "../lib/money.js";
 import { platformOf } from "../lib/trades.js";
 import { FIRMS, nextPhase, PHASE_LABEL, phaseName, programOf, PROGRAMS, programsFor, rulesOf, SERVER_TZ, STATUSES } from "../lib/prop.js";
+import { investmentsOf } from "../lib/investments.js";
 import { Alert, Badge, Btn, IconBtn, Input, Modal, Segmented, Select } from "../ui/kit.jsx";
+import { InvestmentsPanel } from "./Investments.jsx";
 import { C, tone } from "../ui/theme.js";
 
 // Accounts & capital, for the world you're in. Personal: your own money, one tab per ₹ account (Kite, Offline…) with
 // its own starting capital and money in and out. Prop: what the firms paid you, your prop accounts (with what each
 // challenge cost) and their payouts and fees. Changes apply straight away (each one is its own synced record).
-export function AccountsModal({ settings, trades, capital, onChange, onClose, notify, focus = null, world = "personal", propActions }) {
+export function AccountsModal({ settings, trades, capital, kiteLive = null, onChange, onClose, notify, focus = null, world = "personal", propActions }) {
   const accounts = accountsOf(settings);
   const ledger = ledgerOf(settings);
   const used = new Set(trades.map(platformOf));
@@ -29,7 +31,7 @@ export function AccountsModal({ settings, trades, capital, onChange, onClose, no
           <AccountsSection accounts={accounts} used={used} ledger={ledger} settings={settings} trades={trades} setAccount={setAccount} setEntry={setEntry} onChange={onChange} notify={notify} focus={focus} world={world} propActions={propActions} />
           <LedgerSection accounts={accounts} ledger={ledger} setEntry={setEntry} notify={notify} world={world} focus={focus} />
         </> : <>
-          <PersonalSection accounts={accounts} used={used} ledger={ledger} capital={capital} setEntry={setEntry} onChange={onChange} notify={notify} />
+          <PersonalSection accounts={accounts} used={used} ledger={ledger} capital={capital} kiteLive={kiteLive} focus={focus} setEntry={setEntry} onChange={onChange} notify={notify} />
           <AccountsSection accounts={accounts} used={used} ledger={ledger} settings={settings} trades={trades} setAccount={setAccount} setEntry={setEntry} onChange={onChange} notify={notify} focus={focus} world={world} propActions={propActions} />
         </>}
       </div>
@@ -54,11 +56,12 @@ function PropMoneySection({ settings, trades }) {
   );
 }
 
-// Personal: your capital, every ₹ account together, then one tab per account with its own
-function PersonalSection({ accounts, used, ledger, capital, setEntry, onChange, notify }) {
+// Personal: your capital, every ₹ account together, then one tab per account with its own, and your investments
+const INV = "__investments";
+function PersonalSection({ accounts, used, ledger, capital, kiteLive, focus, setEntry, onChange, notify }) {
   const own = accounts.filter(a => a.kind === "broker" && a.cur === "₹" && (!a.archived || used.has(a.id) || ledger.some(e => e.account === a.id)));
-  const [seg, setSeg] = useState(own[0]?.id || "Kite");
-  const a = own.find(x => x.id === seg) || own[0];
+  const [seg, setSeg] = useState(focus === "investments" ? INV : own[0]?.id || "Kite");
+  const a = seg === INV ? null : own.find(x => x.id === seg) || own[0];
   return (
     <section className="stack" style={{ gap: 12 }} aria-labelledby="acc-capital">
       <h3 id="acc-capital" className="sub-head" style={{ marginTop: 0 }}>Personal capital</h3>
@@ -68,7 +71,8 @@ function PersonalSection({ accounts, used, ledger, capital, setEntry, onChange, 
         <div className="nsf-hint tnum" style={{ marginTop: 4 }}>{own.map(x => `${x.name} ${fmt(capital.account(x.id).now())}`).join(" · ")}</div>
       </div>
       {!capital.split && <p className="nsf-hint" style={{ margin: 0 }}>Your starting capital is all Kite's for now. Give each account its own below and each is tracked apart: its capital, risk per trade and returns.</p>}
-      {own.length > 1 && <Segmented label="Account" options={own.map(x => [x.id, x.name])} value={a?.id} onChange={setSeg} />}
+      <Segmented label="Account" options={[...own.map(x => [x.id, x.name]), [INV, "Investments"]]} value={a?.id || INV} onChange={setSeg} />
+      {!a && <InvestmentsPanel inv={investmentsOf(kiteLive)} />}
       {a && <AccountCapital key={a.id} account={a} model={capital.account(a.id)} start={capital.starts[a.id] || 0} onChange={onChange} notify={notify} />}
       {a && <LedgerSection accounts={accounts} ledger={ledger} setEntry={setEntry} notify={notify} world="personal" account={a.id} />}
     </section>

@@ -23,7 +23,7 @@ Live: <https://apex-terminal-chi.vercel.app> · deploys from `main` on Vercel (H
    ├─ /api/data ........ cloud copy: GET / PUT, daily backups        (api/_lib/sync.js)
    ├─ /api/kite/start .. signed Zerodha login URL                     (api/_lib/kite-handlers.js)
    ├─ /api/kite/callback  token exchange, account pin
-   └─ /api/kite/sync ... today's fills, open positions, positions carried in, exact charges per order
+   └─ /api/kite/sync ... today's fills, open positions, positions carried in, holdings, margins, exact charges per order
         │
         ▼
  Private Vercel Blob store: nsf/state.json, nsf/backups/YYYY-MM-DD.json, nsf/kite-session.json
@@ -87,6 +87,16 @@ returns use that account's capital (the weekly ceiling and drawdown mode stay on
 firms paid you, your prop accounts (each with the challenge fee you paid, kept as its `l_fee_<id>` ledger entry) and
 their payouts and fees. A file of `{ "nsf": "add-trades", "trades": [...] }` given to Restore backup only adds the
 trades you don't have (past trades known by P&L alone: `pnlOnly`, no prices, shown "P&L only").
+
+**Investments and pledged margin.** Your demat holdings are long-term investments, not trades. Each Kite sync also reads
+`/portfolio/holdings` (quantity incl. T+1, average, last price, day change, `collateral_quantity` pledged) and
+`/user/margins` (`available.collateral`: the margin pledged stocks give after the haircut; SPAN + exposure in use; cash).
+Accounts & capital → Personal → Investments and a dashboard card (Personal and Kite) show value, P&L, today, what's
+pledged and its margin, and the exchanges' 50% cash rule for F&O margin (a shortfall pays 0.035% a day + GST). The
+pledged margin counts in risk per trade on Kite and Personal (₹80 capital + ₹20 pledged → 1% = ₹1), and in the
+calculators on Kite. Delivery equity is never a trade: an equity position is a trade only when opened and closed the
+same day or traded intraday (MIS); a delivery buy, or selling shares you've held, stays out of the journal (its fills
+are kept).
 
 **Risk per trade (Personal).** Always in sight — the sidebar on a computer, a strip under the header on a phone: your
 risk % (Settings) of the capital you have now, halved or quartered in drawdown mode, and what an add risks on top

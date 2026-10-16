@@ -12,14 +12,28 @@ export const underlyingOf = (sym) => {
   return s;
 };
 
-export const ENGINE_VERSION = 3; // bump when the Kite position builder changes, to rebuild stored positions once
+export const ENGINE_VERSION = 4; // bump when the Kite position builder changes, to rebuild stored positions once
 
 export const rebuildKite = (trades, fills, ignored, settings) => {
   const skip = new Set(ignored);
   const base = trades.filter(t => !(t.source === "kite_import" && !t.fillKeys)); // old-importer trades are replaced
   const real = fills.filter(f => f.source === "kite" && !skip.has(f.key));
-  const carries = fills.filter(f => f.source === CARRY && !skip.has(f.key));
-  return reflagAll(mergeKitePositions(base, buildKitePositions(withCarries(real, carries))), settings);
+  const carries = fills.filter(f => f.source === CARRY && !skip.has(f.key) && f.product !== "CNC");
+  const byKey = new Map(real.map(f => [f.key, f]));
+  return reflagAll(mergeKitePositions(base, buildKitePositions(withCarries(real, carries)).filter(p => !isInvestment(p, byKey))), settings);
+};
+
+// ── Investments aren't trades ──
+// Stocks bought for delivery are your long-term holdings (the Investments tab, from Kite's holdings), not trades: you
+// don't swing-trade in delivery. So an equity position is a trade only when it's opened and closed the same day, or
+// its orders were intraday (MIS). Everything else — a delivery buy, or selling shares you've held (which would
+// otherwise read as a short nobody took) — stays out of the journal; its fills are kept.
+const EQUITY_EXCH = new Set(["NSE", "BSE"]);
+export const isInvestment = (p, byKey) => {
+  if (!EQUITY_EXCH.has(String(p.exchange || "").toUpperCase()) || p.isOption || /FUT$/i.test(p.stockName || "")) return false;
+  const fills = (p.fillKeys || []).map(k => byKey.get(k)).filter(Boolean);
+  if (fills.some(f => f.product === "MIS")) return false;
+  return !(p.status === "Closed" && p.exitDate === p.date);
 };
 export const hasKiteFills = (fills) => fills.some(f => f.source === "kite" || f.source === CARRY);
 
@@ -32,7 +46,7 @@ export const hasKiteFills = (fills) => fills.some(f => f.source === "kite" || f.
 // is the stand-in entry.
 export const CARRY = "kite_carry";
 export const carryKey = (exchange, sym, date) => `carry:${String(exchange || "").toUpperCase()}:${sym}:${date}`;
-export const carryFills = (carried, date) => (carried || []).filter(c => c && c.sym && +c.qty > 0 && +c.price > 0 && (c.side === "buy" || c.side === "sell"))
+export const carryFills = (carried, date) => (carried || []).filter(c => c && c.sym && +c.qty > 0 && +c.price > 0 && (c.side === "buy" || c.side === "sell") && String(c.product || "").toUpperCase() !== "CNC") // delivery: an investment
   .map(c => {
     const key = carryKey(c.exchange, c.sym, date);
     return { key, source: CARRY, sym: c.sym, side: c.side, qty: +c.qty, price: +c.price, date, time: "00:00", ts: `${date}T00:00:00`, orderId: key,

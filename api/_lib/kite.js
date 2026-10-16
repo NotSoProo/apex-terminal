@@ -55,7 +55,7 @@ export const tradesToFills = (trades, positions) => {
       side: String(t.transaction_type).toUpperCase() === "BUY" ? "buy" : "sell",
       qty: +t.quantity * f, price: +t.average_price,
       date: ts.slice(0, 10), time: ts.length > 10 ? ts.slice(11, 16) : "00:00", ts,
-      orderId: String(t.order_id || t.trade_id), exchange, segment: segmentOf(exchange), via: "sync",
+      orderId: String(t.order_id || t.trade_id), exchange, segment: segmentOf(exchange), via: "sync", ...(t.product ? { product: String(t.product).toUpperCase() } : {}),
     };
   });
 };
@@ -86,6 +86,28 @@ export const carriedPositions = (positions) => (positions?.net || []).filter(p =
   return { sym: p.tradingsymbol, exchange, segment: segmentOf(exchange), product: p.product, side: long ? "buy" : "sell", qty: Math.abs(on) * f,
     price: Math.round(price * 1e4) / 1e4, from };
 }).filter(c => c.qty > 0 && c.price > 0);
+
+// Your demat holdings (long-term investments) as of the sync: what you hold, at what average, worth what, and how much of
+// each is pledged as collateral. Quantities include shares bought yesterday that haven't reached the demat yet (T+1).
+export const holdingsOf = (rows) => (rows || []).filter(h => h && h.tradingsymbol && (+h.quantity || 0) + (+h.t1_quantity || 0) > 0).map(h => {
+  const qty = (+h.quantity || 0) + (+h.t1_quantity || 0);
+  const last = +h.last_price || +h.close_price || 0;
+  return {
+    sym: h.tradingsymbol, exchange: String(h.exchange || "").toUpperCase(), isin: h.isin || "", qty, avg: +h.average_price || 0, last, close: +h.close_price || 0,
+    pnl: h.pnl != null ? +h.pnl : (last - (+h.average_price || 0)) * qty, dayChange: +h.day_change || 0, dayChangePct: +h.day_change_percentage || 0,
+    pledged: +h.collateral_quantity || 0, ...(h.collateral_type ? { pledgeType: String(h.collateral_type) } : {}), t1: +h.t1_quantity || 0,
+  };
+});
+// Funds and margins (equity): cash, the margin your pledged holdings give (after the haircut), and what's in use. F&O
+// margin = SPAN + exposure; exchanges want half of it in cash, else the shortfall pays interest.
+export const marginsOf = (m) => {
+  const e = m?.equity;
+  if (!e || typeof e !== "object") return null;
+  const a = e.available || {}, u = e.utilised || {};
+  const n = (v) => Math.round((+v || 0) * 100) / 100;
+  return { cash: n(a.cash), opening: n(a.opening_balance), live: n(a.live_balance), collateral: n(a.collateral), net: n(e.net),
+    used: n(u.debits), span: n(u.span), exposure: n(u.exposure), premium: n(u.option_premium), stockCollateralUsed: n(u.stock_collateral), liquidCollateralUsed: n(u.liquid_collateral) };
+};
 
 // ── exact charges (Kite's "virtual contract note": POST /charges/orders) ──
 // One entry per order, built from today's fills of it: quantities as Kite reports them, at the order's average price.

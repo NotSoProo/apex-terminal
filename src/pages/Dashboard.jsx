@@ -5,6 +5,8 @@ import { Cockpit, CockpitMini, RunsCard } from "../components/Cockpit.jsx";
 import { PlanningCard, PlansCard } from "../components/Plans.jsx";
 import { accountName, accountsOf, firmOfAccount, PROP, worldOfTrade } from "../lib/accounts.js";
 import { ledgerOf, propMoney } from "../lib/capital.js";
+import { investmentsOf } from "../lib/investments.js";
+import { InvestmentsCard } from "../components/Investments.jsx";
 import { CHARGE_PARTS, segOf } from "../lib/charges.js";
 import { CONTRACT_MULTIPLIERS } from "../lib/constants.js";
 import { cmp, pad2, today, addDays, weekStart, monthStart, shiftMonth, fmtDay, fmtClock, istDayOfMonth, istYmd } from "../lib/dates.js";
@@ -162,7 +164,7 @@ function OpenPositions({ trades, settings, disp, onCloseManual, onEditManual, on
   const [exitPx, setExitPx] = useState("");
   const [exitDt, setExitDt] = useState(today());
   const [showAll, setShowAll] = useState(false);
-  const live = kiteLive?.positions || [];
+  const live = (kiteLive?.positions || []).filter(p => p.product !== "CNC"); // delivery buys are investments
   const liveBySym = new Map(live.map(p => [p.sym, p]));
   const matched = new Set(open.filter(t => platformOf(t) === "Kite" && liveBySym.has(t.stockName)).map(t => t.stockName));
   const extra = live.filter(p => !matched.has(p.sym));
@@ -546,7 +548,9 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
 
       {(() => {
         const runs = propWorld && overview;
-        const left = hasOpen || openPlans.length > 0 || notTaken.length > 0 || (!!pm && (!propWorld || pm.any)) || runs;
+        // Your Kite holdings on Personal and Kite (kiteLive only comes for those)
+        const inv = !propWorld && kiteLive ? investmentsOf(kiteLive) : null;
+        const left = hasOpen || openPlans.length > 0 || notTaken.length > 0 || (!!pm && (!propWorld || pm.any)) || runs || !!inv?.any;
         return (
           <div className={cx("overview-grid", !left && "no-open")}>
             {left && (
@@ -554,6 +558,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
                 {hasOpen && <OpenPositions trades={trades} settings={settings} disp={d} onCloseManual={onCloseManual} onEditManual={onEditManual} onSettle={onSettle} kiteLive={kiteLive} onKiteSync={onKiteSync} kiteBusy={kiteBusy} />}
                 <PlansCard plans={openPlans} notTaken={notTaken} settings={settings} onEdit={plans.edit} onEnter={plans.enter} onCancel={plans.cancel} onReopen={plans.reopen} onRemove={plans.remove} />
                 {pm && (!propWorld || pm.any) && <MoneyCard pm={pm} view={view} totalNet={totalNet} pName={pName} disp={disp} openAccounts={openAccounts} />}
+                {inv?.any && <InvestmentsCard inv={inv} disp={disp} onOpen={() => openAccounts("investments")} />}
                 {runs && <RunsCard accounts={accountsOf(settings).filter(a => !view.firm || firmOfAccount(a) === view.firm)} ledger={ledgerOf(settings)} disp={disp} onView={setAccount} openAccounts={openAccounts} />}
               </div>
             )}
