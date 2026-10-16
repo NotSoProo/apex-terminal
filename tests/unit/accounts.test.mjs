@@ -320,3 +320,27 @@ test("Offline: a flat commission per lot (₹5,000 by default) in place of Zerod
   assert.equal(setAccountFees(accountFees({ accounts: { Offline: { lotFeePer: "side" } } })), false, "unchanged: nothing forgotten");
   setAccountFees({});
 });
+
+test("Kite and Offline each with its own capital: the total is their sum", async () => {
+  const { capitalModel, capitalSplit, startCapitals, withStartCapital } = await import("../../src/lib/capital.js");
+  const { setAccountFees } = await import("../../src/lib/trades.js");
+  setAccountFees({}); // rate card off the table: no prices, no charges
+  const t = (id, platform, pnl, d) => ({ id, source: "manual", platform, market: "Stock Futures", direction: "Long", entry: "", exitPrice: "", qty: "1", multiplier: 1, pnl, status: "Closed", date: d, exitDate: d, segment: "FO" });
+  const trades = [t("k", "Kite", 20000, "2026-09-10"), t("o", "Offline", -50000, "2026-10-01")];
+  const s0 = { totalCapital: 1000000, ledger: { a: { type: "deposit", date: "2026-09-01", amount: 100000, account: "Offline" }, b: { type: "deposit", date: "2026-09-02", amount: 5000 } } };
+  assert.equal(capitalSplit(s0), false);
+  assert.deepEqual(startCapitals(s0), { Kite: 1000000, Offline: 0 }, "before any split, the one starting capital is Kite's");
+  const m0 = capitalModel(trades, s0);
+  assert.equal(m0.now(), 1000000 + 105000 + 20000 - 50000);
+  assert.equal(m0.of("Offline"), m0, "not split: an account's capital is all of it");
+  assert.equal(m0.account("Offline").now(), 0 + 100000 - 50000, "but each account's own is there to show");
+  assert.equal(m0.account("Kite").now(), 1000000 + 5000 + 20000, "a deposit with no account counts as Kite's");
+  const s1 = withStartCapital(s0, "Offline", 300000);
+  assert.equal(s1.accounts.Offline.startCapital, 300000); assert.equal(s1.accounts.Kite.startCapital, 1000000); assert.equal(s1.totalCapital, 1300000);
+  const m1 = capitalModel(trades, s1);
+  assert.equal(m1.split, true);
+  assert.equal(m1.of("Offline").now(), 300000 + 100000 - 50000);
+  assert.equal(m1.of("Kite").now(), 1000000 + 5000 + 20000);
+  assert.equal(m1.now(), m1.of("Offline").now() + m1.of("Kite").now(), "personal capital = the accounts' sum");
+  assert.equal(m1.of("Offline").on("2026-10-01"), 400000, "as it stood: the loss counts from the next day");
+});

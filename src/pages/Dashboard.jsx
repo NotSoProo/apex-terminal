@@ -274,7 +274,7 @@ function MoneyCard({ pm, view, totalNet, pName, disp, openAccounts }) {
   );
 }
 
-export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, settings, setSettings, disp, view, capital, setAccount, reviews, plans, onCloseManual, onEditManual, onSettle, onNeed, go, onAdd, openAccounts, propStates = [], propActions }) {
+export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, settings, setSettings, disp, view, capital, allCapital = capital, setAccount, reviews, plans, onCloseManual, onEditManual, onSettle, onNeed, go, onAdd, openAccounts, propStates = [], propActions }) {
   const [period, setPeriod] = usePersisted("nsf_period", "month");
   const [range, setRange] = usePersisted("nsf_range", { from: monthStart(), to: today() });
   const [tab, setTab] = usePersisted("nsf_dash_tab", "overview");
@@ -452,7 +452,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
   const pName = periodName(period, range);
   const money = (n, o) => amt(n, d, o);
   const hasOpen = trades.some(isOpen) || !!kiteLive?.positions?.length;
-  const hasCeiling = !usdView && +settings.weeklyCeilingPct > 0 && capital.on(weekStart()) > 0;
+  const hasCeiling = !usdView && +settings.weeklyCeilingPct > 0 && allCapital.on(weekStart()) > 0; // the ceiling is on all your own money
   const plansById = new Map(allTrades.filter(isPlan).map(p => [p.id, p]));
   const notTaken = allTrades.filter(t => isPlan(t) && t.status === "Cancelled" && view.has(t)).sort((a, b) => (b.cancelledAt || 0) - (a.cancelledAt || 0));
   const pm = propMoneyFor(view, settings, allTrades, rFrom, rTo);
@@ -559,7 +559,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
             )}
             <div className="stack side-stack" style={{ gap: 16 }}>
               <NeedsYou items={needs} onAction={onNeed} />
-              {hasCeiling && <WeeklyCeiling trades={allTrades} settings={settings} disp={disp} kiteLive={kiteLive} capital={capital} />}
+              {hasCeiling && <WeeklyCeiling trades={allTrades} settings={settings} disp={disp} kiteLive={kiteLive} capital={allCapital} />}
             </div>
           </div>
         );

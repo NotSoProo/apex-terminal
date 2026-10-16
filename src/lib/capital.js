@@ -1,7 +1,8 @@
 // Your capital over time, and the money that really reached you from prop firms.
 //
-// Personal capital (every ₹ account together, as you've always sized them) = the starting capital in Settings
-// + deposits − withdrawals (the ledger) + net P&L of every closed ₹ trade. Risk %, the weekly ceiling, drawdown mode
+// Personal capital (every ₹ account together) = the starting capital + deposits − withdrawals (the ledger) + net P&L of
+// every closed ₹ trade. Each account can have its own starting capital (below): then each is tracked apart and
+// personal capital is their sum. Risk %, the weekly ceiling, drawdown mode
 // and returns all use the capital as it stood at the time, so a withdrawal or a good month moves them the way it
 // moves your real account.
 //
@@ -45,6 +46,28 @@ const runner = (items) => {
   return { upTo, first: dates[0] || null };
 };
 
+// ── Your own accounts' capital, apart ──
+// Each ₹ account (Kite, Offline…) can have its own starting capital; then each one's capital is its start + its
+// deposits − withdrawals + its trades' net P&L, and personal capital is their sum. Before any account has its own, the
+// one starting capital you had is Kite's (where your history lives) and the rest start at nothing.
+const ownAccounts = (settings) => accountsOf(settings).filter(a => a.kind === "broker" && a.cur === "₹");
+const hasStart = (a) => a.startCapital !== "" && a.startCapital != null;
+export const capitalSplit = (settings) => ownAccounts(settings).some(hasStart);
+export const startCapitals = (settings) => {
+  const own = ownAccounts(settings), split = own.some(hasStart);
+  return Object.fromEntries(own.map(a => [a.id, split ? (+a.startCapital || 0) : a.id === "Kite" ? personalCapital(settings) : 0]));
+};
+/** Settings with one account's starting capital set: the others become explicit, and the total follows */
+export const withStartCapital = (settings, id, v) => {
+  const starts = { ...startCapitals(settings), [id]: Math.max(0, +v || 0) };
+  const accounts = { ...(settings.accounts || {}) };
+  for (const [k, x] of Object.entries(starts)) accounts[k] = { ...(accounts[k] || {}), startCapital: x };
+  const total = Object.values(starts).reduce((a, x) => a + x, 0);
+  return { ...settings, accounts, totalCapital: total, inrCapital: total };
+};
+// Deposits and withdrawals before accounts were picked for them are Kite's
+const flowAccount = (e) => e.account || "Kite";
+
 let cache = { trades: null, settings: null, model: null };
 /**
  * Personal capital through time. Remembered for the last (trades, settings) pair, since several screens ask.
@@ -55,11 +78,28 @@ let cache = { trades: null, settings: null, model: null };
  */
 export const capitalModel = (trades, settings) => {
   if (cache.trades === trades && cache.settings === settings) return cache.model;
-  const opening = personalCapital(settings);
-  const flows = ledgerOf(settings).filter(e => FLOW[e.type]).map(e => ({ date: e.date, v: FLOW[e.type] * e.amount }));
+  const split = capitalSplit(settings), starts = startCapitals(settings);
+  const entries = ledgerOf(settings).filter(e => FLOW[e.type]);
+  const model = buildModel(trades, split ? Object.values(starts).reduce((a, x) => a + x, 0) : personalCapital(settings), entries, null);
+  // One account's own model (Kite, Offline): always available to show; `of` uses it only once capital is split
+  const per = new Map();
+  model.account = (id) => {
+    if (!(id in starts)) return model;
+    if (!per.has(id)) { const m = buildModel(trades, starts[id], entries.filter(e => flowAccount(e) === id), id); m.account = model.account; m.of = model.of; m.split = split; per.set(id, m); }
+    return per.get(id);
+  };
+  /** The capital behind an account: its own once split, else the one personal capital */
+  model.of = (id) => split && id && id in starts ? model.account(id) : model;
+  model.split = split;
+  model.starts = starts;
+  cache = { trades, settings, model };
+  return model;
+};
+const buildModel = (trades, opening, entries, account) => {
+  const flows = entries.map(e => ({ date: e.date, v: FLOW[e.type] * e.amount }));
   const byDay = new Map();
   for (const t of trades) {
-    if (!isClosed(t) || isUsd(t)) continue;
+    if (!isClosed(t) || isUsd(t) || (account && platformOf(t) !== account)) continue;
     const d = closedDate(t);
     byDay.set(d, (byDay.get(d) || 0) + netOf(t));
   }
@@ -79,15 +119,14 @@ export const capitalModel = (trades, settings) => {
     for (const f of flows) if (f.date >= start && f.date <= end) weighted += f.v * (daysBetween(f.date, end) + 1) / span;
     return c0 + weighted;
   };
-  const model = { opening, on, now, periodBase, contributed: (d) => contributed(d), pnlBefore: (d) => pnl.upTo(d, false) };
-  cache = { trades, settings, model };
-  return model;
+  return { opening, on, now, periodBase, contributed: (d) => contributed(d), pnlBefore: (d) => pnl.upTo(d, false),
+    flows: flows.reduce((a, f) => a + f.v, 0), pnl: pnl.upTo("9999", true) };
 };
 
 /** The capital a trade's risk is measured against, in the trade's own currency: personal capital on the day it was
  *  entered for ₹ trades, the account size for prop trades. */
 export const tradeCapital = (settings, model) => (t) => {
-  if (!isUsd(t)) return model.on(t.date || today());
+  if (!isUsd(t)) return (model.of ? model.of(platformOf(t)) : model).on(t.date || today());
   const a = accountsOf(settings).find(x => x.id === platformOf(t));
   return a?.kind === "prop" ? a.size : +settings.usdCapital || 0;
 };
@@ -116,7 +155,7 @@ export const riskLimits = (settings) => {
 /** Capital to size a new trade on, in the account's currency: personal capital now, or the prop account's size. */
 export const accountCapital = (settings, model, id) => {
   const a = accountsOf(settings).find(x => x.id === id);
-  if (!a || a.cur === "₹") return { cap: model.now(), dayStart: model.on(today()), cur: "₹" };
+  if (!a || a.cur === "₹") { const m = model.of ? model.of(id) : model; return { cap: m.now(), dayStart: m.on(today()), cur: "₹" }; }
   const cap = a.kind === "prop" ? a.size : +settings.usdCapital || 0;
   return { cap, dayStart: cap, cur: "$" };
 };

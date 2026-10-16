@@ -1,6 +1,6 @@
 """On-device storage: IndexedDB move-over, saves surviving reloads, data far beyond localStorage's ~5 MB,
 the recovery screen, two-step backup restore, and a loud warning when the device refuses to save."""
-import json, os, random
+import re, json, os, random
 from playwright.sync_api import sync_playwright
 from _nsf import BASE, check, finish, launch, nsf, ready, reset, tmp_path
 
@@ -124,6 +124,25 @@ with sync_playwright() as p:
     check("before-restore" in dl2.value.suggested_filename, f"current data downloaded first ({dl2.value.suggested_filename})")
     pg3.wait_for_timeout(400)
     check(len(nsf(pg3, "trades")) == 3, "backup applied after confirming")
+    # 5a. An add-only file puts its trades in alongside yours and replaces nothing (past P&L-only trades, made up)
+    past = [{"id": f"pnl_test_{i}", "source": "manual", "pnlOnly": True, "platform": "Offline", "market": m, "stockName": m, "direction": "", "entry": "", "exitPrice": "",
+             "qty": str(lots), "multiplier": mult, "pnl": pnl, "status": "Closed", "date": "2026-10-01", "exitDate": "2026-10-01", "entryTime": "00:00", "segment": "COM"}
+            for i, (m, lots, mult, pnl) in enumerate([("MCX Silver", 2, 30, -12000), ("MCX Gold", 1, 100, 8000)])]
+    add = tmp_path("add.json"); json.dump({"nsf": "add-trades", "trades": past}, open(add, "w"))
+    before = len(nsf(pg3, "trades")); cap = nsf(pg3, "settings").get("totalCapital")
+    pg3.locator("input[type=file][accept*=json]").set_input_files(add); pg3.wait_for_timeout(300)
+    check(pg3.get_by_text("Add 2 trades to your journal?").count() == 1 and pg3.get_by_text("Replace everything").count() == 0, "an add-only file says it only adds")
+    pg3.get_by_role("button", name="Add 2 trades").click(); pg3.wait_for_timeout(400)
+    ts = nsf(pg3, "trades")
+    check(len(ts) == before + 2 and nsf(pg3, "settings").get("totalCapital") == cap, "two trades added, nothing else changed")
+    pg3.locator("input[type=file][accept*=json]").set_input_files(add); pg3.wait_for_timeout(300)
+    check(pg3.get_by_role("button", name="Nothing new").count() == 1, "the same file again adds nothing")
+    pg3.keyboard.press("Escape"); pg3.wait_for_timeout(200)
+    pg3.locator("nav").get_by_role("button", name=re.compile("^Trades")).first.click(); pg3.wait_for_timeout(300)
+    row = pg3.locator("[data-trade-row]").filter(has_text="MCX Silver").first
+    check("P&L only" in row.inner_text(), "a trade without prices shows as P&L only")
+    row.locator(".trade-toggle").click(); pg3.wait_for_timeout(200)
+    check("commission ₹10.0K (flat per lot)" in pg3.locator(".trade.open").inner_text(), "Offline's ₹5,000 a lot: 2 lots")
     pg3.close()
 
     # 5b. "Clear everything" asks twice and downloads what it deletes

@@ -51,6 +51,7 @@ const clean = (id, raw, sizes) => {
     const r = isObj(a.rules) ? a.rules : {};
     out.rules = { target: optNum(r.target), daily: optNum(r.daily), max: optNum(r.max), minDays: optNum(r.minDays), payoutDays: optNum(r.payoutDays) };
   }
+  if (kind === "broker" && out.cur === "₹") out.startCapital = optNum(a.startCapital); // its own starting capital, once split
   if (kind === "broker" && out.cur === "₹" && id !== "Kite") {
     // Brokers that charge a flat commission per lot instead of Zerodha's rate card; empty = the rate card
     out.lotFee = optNum(a.lotFee); out.lotFeePer = a.lotFeePer === "side" ? "side" : "trade";
