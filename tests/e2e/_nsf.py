@@ -45,9 +45,17 @@ def tmp_path(name):
 def axe_source():
     return open(os.path.join(ROOT, "node_modules", "axe-core", "axe.min.js")).read()
 
+def settle(pg, timeout_ms=3000):
+    """Wait for running CSS animations to finish (dialogs fade and pop in). Checked mid-fade, half-transparent text
+    reads as failing contrast: on a slow CI machine a fixed short wait isn't enough."""
+    pg.evaluate("""ms => Promise.race([
+        Promise.all(document.getAnimations().filter(a => a.effect?.getTiming?.().iterations !== Infinity).map(a => a.finished.catch(() => {}))),
+        new Promise(r => setTimeout(r, ms))])""", timeout_ms)
+
 def axe(pg, label):
     # Injected through DevTools rather than a <script> tag, which the app's Content Security Policy (rightly) refuses
     if not pg.evaluate("typeof window.axe !== 'undefined'"): pg.evaluate(axe_source())
+    settle(pg)
     res = pg.evaluate("""async () => { const r = await axe.run(document, { runOnly: ['wcag2a','wcag2aa','wcag21aa','best-practice'], rules: { region: { enabled: false } } });
       return r.violations.map(v => ({ id: v.id, impact: v.impact, n: v.nodes.length, ex: v.nodes.slice(0,2).map(x => x.target.join(' ')) })); }""")
     for v in res: print(f"   axe[{label}] {v['impact']} {v['id']} x{v['n']} {v['ex']}")
