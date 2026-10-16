@@ -314,7 +314,7 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, plan, cand
               ["Entry", px(t.entry, isUsd(t)), `${fmtDay(t.date, { day: "numeric", month: "short", year: "numeric" })}${t.entryTime && t.entryTime !== "00:00" ? " · " + t.entryTime : ""}`],
               ["Exit", px(t.exitPrice, isUsd(t)), `${fmtDay(t.exitDate, { day: "numeric", month: "short", year: "numeric" })}${t.exitTime && t.exitTime !== "00:00" ? " · " + t.exitTime : ""}`],
               ["Quantity", `${t.qty || "—"}`, +t.multiplier > 1 ? `× ${t.multiplier} per point` : null],
-              [isUsd(t) ? "Account P&L" : "Net P&L", money(net, { signed: true }), isUsd(t) ? (usdCostsOf(t) ? `Gross ${money(grossOf(t), { signed: true })} · commission & swap ${money(usdCostsOf(t))}` : "No commission recorded") : `Gross ${money(grossOf(t), { signed: true })} · charges ${money(chargesInr(t))}${chargesOf(t)?.exact ? " (exact)" : ""}`],
+              [isUsd(t) ? "Account P&L" : "Net P&L", money(net, { signed: true }), isUsd(t) ? (usdCostsOf(t) ? `Gross ${money(grossOf(t), { signed: true })} · commission & swap ${money(usdCostsOf(t))}` : "No commission recorded") : `Gross ${money(grossOf(t), { signed: true })} · ${chargesOf(t)?.flat ? "commission" : "charges"} ${money(chargesInr(t))}${chargesOf(t)?.exact ? " (exact)" : chargesOf(t)?.flat ? " (flat per lot)" : ""}`],
             ].map(([k, v, sub]) => <div key={k} className="inset"><Stat size="sm" label={k} value={v} sub={sub} color={k === "Net P&L" ? tone(net) : undefined} /></div>)}
           </div>
           {isUsd(t) && <p className="nsf-hint" style={{ marginTop: 8 }}>In $, as the prop account reports it. It stays the firm's money until a payout.</p>}

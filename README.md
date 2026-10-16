@@ -58,6 +58,9 @@ between devices and to keep daily backups.
 **Money.** Net P&L = gross − charges. Charges follow Zerodha's rate card by segment and by the date of each side
 (F&O STT changed on 1 Oct 2024 and 1 Apr 2026): brokerage per executed order, STT/CTT, exchange, SEBI, stamp duty, GST,
 DP charges on delivery sells. Days synced from Kite use Zerodha's own figures instead (its charges API, per order).
+A broker account can charge a flat commission per lot instead, with nothing on top (Accounts & capital → the account:
+`lotFee`, once a trade or on each side). Offline does: ₹5,000 a lot, once a trade, unless changed. Lots are the quantity
+for trades added here (whose multiplier is the contract's ₹ per point), or units over the contract size for older ones.
 All dates are India dates (IST), whatever the device's timezone.
 
 **Options calculator.** Built for buying an option in place of a future: you give the futures levels from your chart

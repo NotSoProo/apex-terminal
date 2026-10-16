@@ -12,14 +12,37 @@ export const curOf = (t) => isUsd(t) ? "$" : "₹";
 // Trades are never changed in place (every edit makes a new object), so per-trade results can be remembered for
 // as long as the object lives. The dashboard asks for each trade's net P&L dozens of times per render; with years of
 // history that was most of the time spent drawing it.
-const memo = new WeakMap();
+let memo = new WeakMap();
 const remember = (t, key, fn) => {
   if (!t || typeof t !== "object") return fn();
   let m = memo.get(t);
   if (!m) memo.set(t, m = {});
   return key in m ? m[key] : (m[key] = fn());
 };
-export const chargesOf = (t) => remember(t, "c", () => isUsd(t) ? null : calcCharges(t)); // itemised Indian charges (null for USD)
+// Broker accounts that charge a flat commission per lot instead of Zerodha's rate card (Offline): { [account]: { perLot,
+// per: "trade" | "side" } }, set from your accounts whenever they change. A change forgets every remembered result.
+let fees = {};
+export const setAccountFees = (next) => {
+  const n = next && typeof next === "object" ? next : {};
+  if (JSON.stringify(n) === JSON.stringify(fees)) return false;
+  fees = n; memo = new WeakMap();
+  return true;
+};
+export const feeOf = (t) => fees[platformOf(t)] || null;
+// The flat commission: per lot traded, once for the round trip ("trade") or on each side ("side"; an open trade has
+// paid one). Nothing else: no STT, exchange charges, GST or stamp duty.
+// Lots: trades added here keep lots with the contract's ₹ per point as the multiplier; older ones may keep units with a
+// multiplier of 1. Quantity × multiplier over the contract's size gives lots either way (else the quantity as entered).
+export const lotsOf = (t) => {
+  const qty = Math.abs(+t.qty || 0), mult = +t.multiplier || 1, contract = CONTRACT_MULTIPLIERS[t.market];
+  return contract > 0 ? Math.round(qty * mult / contract * 100) / 100 : qty;
+};
+const flatCharges = (t, f) => {
+  const lots = lotsOf(t), closed = t.status ? t.status !== "Open" : !!(+t.exitPrice);
+  const total = f.perLot * lots * (f.per === "side" ? (closed ? 2 : 1) : 1);
+  return { seg: "FLAT", brokerage: total, stt: 0, exchange: 0, sebi: 0, gst: 0, stamp: 0, dp: 0, totalInr: total, flat: true };
+};
+export const chargesOf = (t) => remember(t, "c", () => isUsd(t) ? null : feeOf(t) ? flatCharges(t, feeOf(t)) : calcCharges(t)); // itemised Indian charges (null for USD)
 export const chargesInr = (t) => remember(t, "ch", () => chargesOf(t)?.totalInr || 0);
 // In the trade's own currency: ₹ for broker accounts, $ for prop accounts (whose P&L is the firm's, never converted)
 export const grossOf = (t) => remember(t, "go", () => +calcMetrics(t).pnl || 0);

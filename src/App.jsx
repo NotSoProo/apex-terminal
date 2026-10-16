@@ -8,7 +8,7 @@ import { RiskStrip, RiskSummary } from "./components/RiskBar.jsx";
 import { MonthlyReviewModal, WeeklyReviewModal } from "./components/Reviews.jsx";
 import { SettingsModal } from "./components/Settings.jsx";
 import { autoAllowance, cloudCall, cloudError, coreOf, deviceName, PUSH_DEBOUNCE_MS, PULL_MIN_GAP_MS, sameCore, startKiteLogin, syncCore, SYNC_LABELS, SYNC_TIMING } from "./lib/cloud.js";
-import { accountById, accountsOf, newAccountId, PERSONAL, PROP, viewOf, worldOfTrade, WORLDS } from "./lib/accounts.js";
+import { accountById, accountFees, accountsOf, newAccountId, PERSONAL, PROP, viewOf, worldOfTrade, WORLDS } from "./lib/accounts.js";
 import { capitalModel, ledgerOf } from "./lib/capital.js";
 import { DISPLAY_MODES, DISPLAY_NAMES, DEFAULT_SETTINGS } from "./lib/constants.js";
 import { cmp, today, weekStart, monthStart, shiftMonth, fmtClock, fmtToday, istDayOfMonth, istWeekday } from "./lib/dates.js";
@@ -20,7 +20,7 @@ import { accountState, srvToday } from "./lib/prop.js";
 import { amt, pct } from "./lib/money.js";
 import { autoLinkPlans, cancelPlan, editPlan, isPlan, linkPlan, newPlan, reopenPlan, unlinkPlan } from "./lib/plans.js";
 import { store, saveBig, saveSyncBase, storageMode, SYNC_BASE_KEY } from "./lib/storage.js";
-import { isUsd, netOf, riskOf, nameOf, closedDate, isClosed, isOpen, activeFlagsOf } from "./lib/trades.js";
+import { isUsd, netOf, riskOf, nameOf, closedDate, isClosed, isOpen, activeFlagsOf, setAccountFees } from "./lib/trades.js";
 import { Calculator } from "./pages/Calculator.jsx";
 import { PropCalc } from "./pages/PropCalc.jsx";
 import { Dashboard } from "./pages/Dashboard.jsx";
@@ -40,6 +40,7 @@ const PAGES = {
 // big = { nsf_trades, nsf_fills, nsf_ignored } read from IndexedDB before the first render (see main.jsx)
 const loadInitial = (big = {}) => {
   const settings = { ...DEFAULT_SETTINGS, ...store.get("nsf_settings", {}) };
+  setAccountFees(accountFees(settings));
   // Stored data is checked on the way in: one damaged record must never take the app down
   const arr = (v) => Array.isArray(v) ? v : [];
   let fills = arr(big.nsf_fills).filter(f => f && typeof f === "object" && f.key);
@@ -80,6 +81,7 @@ export default function App({ big }) {
   const isMobile = useIsMobile();
   const [page, setPage] = usePersisted("nsf_page", "dashboard");
   const [settings, setSettings] = useState(init.settings);
+  setAccountFees(accountFees(settings)); // before anything below prices a trade (a no-op unless the fees changed)
   const [fills, setFills] = useState(init.fills);
   const [ignored, setIgnored] = useState(init.ignored);
   const [trades, setTrades] = useState(init.trades);
@@ -208,6 +210,7 @@ export default function App({ big }) {
     const cur = latest.current.data;
     const m = mergeData(base, cur, remote.data || {}, { keepLocal: keepLocalOnce.current });
     const s = { ...DEFAULT_SETTINGS, ...m.settings };
+    setAccountFees(accountFees(s));
     const norm = normalizeKiteData(m, s);
     // Kite positions are rebuilt from the combined fills, carrying over grades and notes from either side
     const mergedTrades = hasKiteFills(norm.fills) ? rebuildKite(norm.trades, norm.fills, norm.ignored, s) : reflagAll(norm.trades, s);

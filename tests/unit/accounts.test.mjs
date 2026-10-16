@@ -1,7 +1,7 @@
 // Accounts, the capital ledger, prop money, trade plans and exact Kite charges (src/lib, no browser).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { accountsOf, activeAccounts, viewChoices, viewOf, PERSONAL, PROP } from "../../src/lib/accounts.js";
+import { accountFees, accountsOf, activeAccounts, viewChoices, viewOf, PERSONAL, PROP } from "../../src/lib/accounts.js";
 import { capitalModel, ledgerOf, propMoney, tradeCapital, accountCapital } from "../../src/lib/capital.js";
 import { calcCharges } from "../../src/lib/charges.js";
 import { buildKitePositions, carryFills, rebuildKite } from "../../src/lib/kite.js";
@@ -297,4 +297,26 @@ test("a position carried in from before your history: a sale closes the long ins
   assert.equal(held.length, 1); assert.equal(held[0].status, "Open"); assert.equal(held[0].direction, "Long"); assert.equal(+held[0].qty, 1000); assert.equal(held[0].date, "2026-10-13");
   // a deleted one stays out
   assert.equal(rebuildKite([], [sell, ...carried], [carried[0].key, sell.key], {}).filter(t => t.source === "kite_import").length, 0);
+});
+
+test("Offline: a flat commission per lot (₹5,000 by default) in place of Zerodha's charges", async () => {
+  const { chargesOf, chargesInr, lotsOf, netOf, setAccountFees } = await import("../../src/lib/trades.js");
+  assert.deepEqual(accountFees({}), { Offline: { perLot: 5000, per: "trade" } }, "Offline: ₹5,000 a lot, once a trade; Kite keeps Zerodha's");
+  assert.deepEqual(accountFees({ accounts: { Offline: { lotFee: "" } } }), {}, "emptied: back to the rate card");
+  assert.deepEqual(accountFees({ accounts: { Offline: { lotFeePer: "side" }, Kite: { lotFee: 100 }, a_g: { name: "Groww", kind: "broker", lotFee: 50 } } }),
+    { Offline: { perLot: 5000, per: "side" }, a_g: { perLot: 50, per: "trade" } }, "never on Kite; any other ₹ broker can have one");
+  const gold = { id: "g", platform: "Offline", market: "MCX Gold Mini", direction: "Long", entry: "72000", exitPrice: "72300", qty: "2", multiplier: 10, pnl: 6000, status: "Closed", date: "2026-10-15", exitDate: "2026-10-15", segment: "COM" };
+  const units = { ...gold, id: "u", market: "MCX Copper", qty: "2500", multiplier: 1, pnl: 25000 };
+  const kite = { ...gold, id: "k", platform: "Kite" };
+  assert.equal(lotsOf(gold), 2, "lots as entered"); assert.equal(lotsOf(units), 1, "units over the contract: 2,500 kg of copper is a lot");
+  setAccountFees(accountFees({}));
+  assert.equal(chargesInr(gold), 10000); assert.equal(chargesOf(gold).flat, true); assert.equal(chargesOf(gold).stt, 0, "no taxes on top");
+  assert.equal(netOf(gold), -4000); assert.equal(chargesInr(units), 5000);
+  assert.ok(chargesInr(kite) > 0 && chargesInr(kite) < 1000 && !chargesOf(kite).flat, "Kite still on Zerodha's rate card");
+  // on each side: double for a round trip, one side while open
+  assert.equal(setAccountFees(accountFees({ accounts: { Offline: { lotFeePer: "side" } } })), true);
+  assert.equal(chargesInr(gold), 20000, "a change forgets remembered charges");
+  assert.equal(chargesInr({ ...gold, status: "Open", exitPrice: "" }), 10000);
+  assert.equal(setAccountFees(accountFees({ accounts: { Offline: { lotFeePer: "side" } } })), false, "unchanged: nothing forgotten");
+  setAccountFees({});
 });

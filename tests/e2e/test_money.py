@@ -21,7 +21,8 @@ def T(id_, platform, pnl, day, **k):
             "entry": "", "exitPrice": "", "qty": "1", "multiplier": 1, "pnl": pnl, "status": "Closed", "date": iso(day), "exitDate": iso(day),
             "entryTime": "10:00", "segment": "FO", "grade": "A", **k}
 SEED = [T("win", "Kite", 20000, PREV10), T("loss", "Offline", -5000, TODAY), T("prop", "FundingPips", 1300, TODAY)]
-SETTINGS = {"totalCapital": 1_000_000, "inrCapital": 1_000_000, "weeklyCeilingPct": 2, "propSizes": {"FundingPips": 100000, "FundedNext": 50000}}
+# Offline on Zerodha's rate card here (no prices → no charges); its flat ₹5,000 a lot is checked in test_calc
+SETTINGS = {"totalCapital": 1_000_000, "inrCapital": 1_000_000, "weeklyCeilingPct": 2, "propSizes": {"FundingPips": 100000, "FundedNext": 50000}, "accounts": {"Offline": {"lotFee": ""}}}
 
 cloud = Cloud()
 kite = {"fills": [], "charges": None}
@@ -232,6 +233,24 @@ with sync_playwright() as p:
     check("1 because you hesitated" in planning, "hesitation counted from plans not taken")
     pg.get_by_role("button", name="Breakdown", exact=True).click(); pg.wait_for_timeout(400)
     check("Exact from Zerodha for 1 of" in card(pg, "Charges & taxes").inner_text(), "charges card says which figures are exact")
+
+    # ── Offline: a flat commission per lot, set on the account ──
+    world(pg, "Personal"); nav(pg, "Accounts & capital")
+    dlg = pg.get_by_role("dialog", name="Accounts & capital")
+    off = dlg.locator(".list-row").filter(has=pg.locator(".row-title").filter(has_text=re.compile("^Offline$")))
+    check("Zerodha's charges" in off.inner_text(), "Offline here starts on Zerodha's charges (emptied in this test's settings)")
+    off.get_by_role("button", name="Edit").click()
+    dlg.get_by_label(re.compile("^Commission per lot")).fill("5000"); dlg.get_by_role("button", name="On each side").click()
+    check("₹10.0K a lot for a round trip" in dlg.inner_text(), "each side: what a round trip costs a lot")
+    dlg.get_by_label(re.compile("^Commission per lot")).press("Enter"); pg.wait_for_timeout(300)
+    o = data(pg)["settings"]["accounts"]["Offline"]
+    check(o.get("lotFee") == 5000 and o.get("lotFeePer") == "side" and "₹5.0K a lot each side" in off.inner_text(), f"saved on the account ({o})")
+    dlg.get_by_role("button", name="Done").click(); pg.wait_for_timeout(300)
+    nav(pg, "Trades")
+    row = pg.locator("[data-trade-row]").filter(has_text="LOSS").first
+    row.locator(".trade-toggle").click(); pg.wait_for_timeout(200)
+    det = pg.locator(".trade.open").inner_text()
+    check("commission ₹10.0K (flat per lot)" in det, f"the Offline trade pays ₹5,000 a side for its lot ({det[:200]!r})")
 
     # ── Plans, ledger and accounts reach another device ──
     pg.evaluate("window.__nsf.sync()"); pg.wait_for_timeout(1500)
