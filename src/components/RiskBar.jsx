@@ -27,7 +27,7 @@ export function RiskSummary({ risk, capital, allTime, shown, setShown, hideMode 
   const hidden = hideMode === "hidden";
   return (
     <div data-risk="summary">
-      <div className="nsf-stat-label">Risk per trade{risk.drawdown ? " · drawdown mode" : ""}</div>
+      <div className="nsf-stat-label">Risk per trade{risk.account ? ` · ${risk.account}` : ""}{risk.drawdown ? " · drawdown mode" : ""}</div>
       <div className="tnum" title={risk.drawdown ? `${pctText(risk.pct)} until the month recovers (your ${pctText(risk.base)}, cut in drawdown)` : `${pctText(risk.pct)} of your capital`} style={{ fontSize: 22, fontWeight: 700, marginTop: 4, color: risk.drawdown ? C.amber : C.text }}>{hidden ? "•••" : fmt(risk.amount)}</div>
       {risk.add > 0 && <div className="nsf-hint" style={{ marginTop: 2 }}>Adding to a winner: <span className="tnum" style={{ color: C.text }}>{hidden ? "•••" : `+${fmt(risk.addAmount)}`}</span> ({pctText(risk.add)})</div>}
       <CapitalToggle capital={capital} allTime={allTime} shown={shown} setShown={setShown} hidden={hidden} />

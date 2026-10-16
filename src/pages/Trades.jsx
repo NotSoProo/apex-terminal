@@ -182,13 +182,13 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, plan, cand
   const chart = chartOf(t.chart);
 
   return (
-    <article className={cx("trade", open && "open")} data-trade-row aria-label={`${name}, ${t.direction}, ${money(net, { signed: true })}`}>
+    <article className={cx("trade", open && "open")} data-trade-row aria-label={`${name}, ${t.direction || "P&L only"}, ${money(net, { signed: true })}`}>
       <div className="trade-head">
         <button type="button" className="trade-toggle" aria-expanded={open} aria-controls={bodyId} onClick={() => onToggle(t.id)}>
           <div style={{ flex: 1, minWidth: 0 }}>
             <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
               <span className="row-title" style={{ marginRight: 2 }}>{name}</span>
-              <Badge color={isLong ? C.green : C.red}>{t.direction}</Badge>
+              {t.direction ? <Badge color={isLong ? C.green : C.red}>{t.direction}</Badge> : <Badge color={C.textM}>P&amp;L only</Badge>}
               {t.grade && <Badge color={GRADE_COLORS[t.grade]}>Grade {t.grade}</Badge>}
               {t.setupTag && <Badge color={C.textM}>{t.setupTag}</Badge>}
               {flags.length > 0 && <Badge color={C.red} title={flags.join(", ")}>{flags.length === 1 ? flagLabel(flags[0]) : `${flags.length} flags`}</Badge>}

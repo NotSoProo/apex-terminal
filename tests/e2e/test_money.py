@@ -66,11 +66,12 @@ with sync_playwright() as p:
         dlg.get_by_label(label).fill(str(amount))
         if usd: dlg.get_by_label("Taken out of the account ($) · optional").fill(str(usd))
         dlg.get_by_role("button", name=re.compile("^Add (deposit|withdrawal|prop payout|prop fee)$")).click(); pg.wait_for_timeout(200)
+    types = lambda: dlg.get_by_label("Type", exact=True).locator("option").all_inner_texts()
+    check(types() == ["Deposit", "Withdrawal"] and dlg.get_by_role("radio").count() + dlg.locator('[aria-label="Account"] button').count() >= 2,
+          "Personal: deposits and withdrawals only, one tab per account (Kite, Offline)")
     add_entry("deposit", 200000, WEEK)
     add_entry("withdrawal", 50000, PREV15)
-    add_entry("fee", 9000, TODAY, account="FundingPips", label="Paid (₹)")
-    add_entry("payout", 40000, TODAY, account="FundingPips", usd=500, label="Received (₹)")
-    check(len(data(pg)["settings"].get("ledger", {})) == 4, "four ledger entries saved")
+    check(len(data(pg)["settings"].get("ledger", {})) == 2 and all(e["account"] == "Kite" for e in data(pg)["settings"]["ledger"].values()), "two ledger entries saved, on Kite (its tab)")
     check("₹11.65L" in dlg.inner_text(), "capital now in the dialog: 10.15L + 2L − 50K")
     dlg.get_by_role("button", name="Add deposit").count()  # form back to empty
     dlg.get_by_label("Type", exact=True).select_option("deposit"); dlg.get_by_label("Amount (₹)").fill("0"); dlg.get_by_role("button", name="Add deposit").click()
@@ -79,10 +80,20 @@ with sync_playwright() as p:
     check(dlg.locator(".row-title").filter(has_text=re.compile("^FundingPips$")).count() == 0, "the Personal world's Accounts screen lists only your own accounts")
     dlg.get_by_role("button", name="Done").click(); pg.wait_for_timeout(200)
     world(pg, "Prop"); nav(pg, "Accounts & capital")
-    check(dlg.get_by_label("Starting capital (₹)").count() == 0 and "prop money" in dlg.inner_text().lower() and "Payouts received ₹40.0K · fees paid ₹9.0K" in dlg.inner_text(),
-          "the Prop world's Accounts screen: prop money (payouts less fees), not your personal capital")
+    check(dlg.get_by_label(re.compile("starting capital")).count() == 0 and "Deposit" not in dlg.inner_text() and types() == ["Prop payout", "Prop fee"],
+          "Prop: no personal capital, deposits or withdrawals; only payouts and fees")
+    # the challenge fee goes in with the account; the payout in Payouts and fees
     row = dlg.locator(".list-row").filter(has=pg.locator(".row-title").filter(has_text=re.compile("^FundingPips$")))
-    row.get_by_role("button", name="Edit").click(); dlg.get_by_label("Account size ($)").fill("50000"); dlg.get_by_role("button", name="Save account").click(); pg.wait_for_timeout(200)
+    row.get_by_role("button", name="Edit").click(); dlg.get_by_label("Account size ($)").fill("50000"); dlg.get_by_label(re.compile("^Challenge fee")).fill("9000")
+    dlg.get_by_role("button", name="Save account").click(); pg.wait_for_timeout(200)
+    fee = data(pg)["settings"]["ledger"].get("l_fee_FundingPips")
+    check(fee and fee["type"] == "fee" and fee["amount"] == 9000 and fee["account"] == "FundingPips" and "fee ₹9.0K" in row.inner_text(), f"challenge fee saved with the account ({fee})")
+    add_entry("payout", 40000, TODAY, account="FundingPips", usd=500, label="Received (₹)")
+    check(len(data(pg)["settings"].get("ledger", {})) == 4 and "prop money" in dlg.inner_text().lower() and "Payouts received ₹40.0K · fees paid ₹9.0K" in dlg.inner_text(),
+          "the Prop world's Accounts screen: prop money (payouts less fees)")
+    row.get_by_role("button", name="Edit").click()
+    check(dlg.get_by_label(re.compile("^Challenge fee")).input_value() == "9000", "the fee shows when editing again")
+    dlg.get_by_role("button", name="Cancel").click()
     dlg.get_by_role("button", name="Add a prop account").click()
     dlg.get_by_label("Name").fill("Tradeify 50K"); dlg.get_by_label("Firm", exact=True).select_option(label="Another firm"); dlg.get_by_label("Account size ($)").fill("50000")
     dlg.get_by_role("button", name="Add account").click(); pg.wait_for_timeout(200)
@@ -251,6 +262,23 @@ with sync_playwright() as p:
     row.locator(".trade-toggle").click(); pg.wait_for_timeout(200)
     det = pg.locator(".trade.open").inner_text()
     check("commission ₹10.0K (flat per lot)" in det, f"the Offline trade pays ₹5,000 a side for its lot ({det[:200]!r})")
+
+    # ── Kite and Offline each with its own capital ──
+    nav(pg, "Accounts & capital")
+    dlg.locator('[aria-label="Account"]').get_by_role("button", name="Offline", exact=True).click(); pg.wait_for_timeout(200)
+    dlg.get_by_label("Offline starting capital (₹)").fill("300000"); dlg.get_by_label("Offline starting capital (₹)").press("Enter"); pg.wait_for_timeout(300)
+    st = data(pg)["settings"]
+    check(st["accounts"]["Offline"].get("startCapital") == 300000 and st["accounts"]["Kite"].get("startCapital") == 1000000 and st["totalCapital"] == 1300000,
+          "Offline's own starting capital; Kite keeps the one you had; the total follows")
+    off = dlg.locator('[data-capital="Offline"]').inner_text()
+    check("Starting ₹3.00L" in off and "money in/out +₹0" in off and "net P&L −" in off, f"Offline capital now: its own start and P&L ({off[:140]!r})")
+    check("money in and out · offline" in dlg.inner_text().lower(), "the Offline tab: its own money in and out")
+    dlg.get_by_role("button", name="Done").click(); pg.wait_for_timeout(300)
+    nav(pg, "Dashboard"); chip(pg, "Offline")
+    rs = pg.inner_text("nav.sidebar [data-risk=summary]")
+    check("Risk per trade · Offline" in rs and "₹2.5K" in rs, f"on the Offline chip, risk per trade is 1% of Offline's capital, ~₹2.57L ({rs[:80]!r})")
+    chip(pg, "Personal")
+    check("Risk per trade · " not in pg.inner_text("nav.sidebar [data-risk=summary]"), "on Personal, of all your own money")
 
     # ── Plans, ledger and accounts reach another device ──
     pg.evaluate("window.__nsf.sync()"); pg.wait_for_timeout(1500)

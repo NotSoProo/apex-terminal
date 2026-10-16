@@ -556,6 +556,13 @@ export default function App({ big }) {
         try {
           const data = JSON.parse(ev.target.result);
           if (!data || typeof data !== "object" || (!Array.isArray(data.trades) && !data.settings)) throw new Error("not a backup");
+          // An add-only file ({ nsf: "add-trades", trades }): trades to put in alongside yours, nothing replaced
+          if (data.nsf === "add-trades") {
+            const have = new Set((latest.current?.data.trades || []).map(t => t.id));
+            const list = (data.trades || []).filter(t => t && typeof t === "object" && t.id && !isPlan(t));
+            resolve({ ok: true, add: true, data: { trades: list }, trades: list.length, fresh: list.filter(t => !have.has(t.id)).length });
+            return;
+          }
           resolve({ ok: true, data, trades: Array.isArray(data.trades) ? data.trades.length : 0, exportedAt: data.exportedAt || null });
         } catch { resolve({ ok: false }); }
       };
@@ -571,6 +578,13 @@ export default function App({ big }) {
       if (data.settings && typeof data.settings === "object") setSettings({ ...DEFAULT_SETTINGS, ...data.settings });
       if (data.reviews && typeof data.reviews === "object") setReviews(data.reviews);
       notify("Backup restored. Your previous data downloaded first.");
+    },
+    // An add-only file: the trades it has that you don't, nothing else touched
+    add: (data) => {
+      const have = new Set((latest.current?.data.trades || []).map(t => t.id));
+      const fresh = data.trades.filter(t => !have.has(t.id));
+      if (fresh.length) reflag(prev => { const ids = new Set(prev.map(t => t.id)); return [...fresh.filter(t => !ids.has(t.id)), ...prev]; });
+      notify(fresh.length ? `${fresh.length} trade${fresh.length !== 1 ? "s" : ""} added` : "Those trades are already in");
     },
   };
 
@@ -592,7 +606,9 @@ export default function App({ big }) {
   // journal redraws only the row that changed.
   const personalTrades = useMemo(() => trades.filter(t => !isPlan(t) && !isUsd(t)), [trades]);
   const capNow = capital.now();
-  const viewCap = view.cur === "₹" ? capNow : view.accounts.filter(a => a.kind === "prop" && (!a.archived || view.accounts.length === 1)).reduce((s, a) => s + (a.size || 0), 0);
+  // One ₹ account (Kite, Offline) once each has its own capital; else, and for Personal, every ₹ account together
+  const viewCapital = useMemo(() => view.cur === "₹" && view.id !== PERSONAL && view.accounts.length === 1 ? capital.of(view.id) : capital, [capital, view]);
+  const viewCap = view.cur === "₹" ? viewCapital.now() : view.accounts.filter(a => a.kind === "prop" && (!a.archived || view.accounts.length === 1)).reduce((s, a) => s + (a.size || 0), 0);
   const viewRisk = useMemo(() => avgRiskOf(viewTrades), [viewTrades]);
   const ownRisk = useMemo(() => avgRiskOf(personalTrades), [personalTrades]);
   const propRisk = useMemo(() => avgRiskOf(trades.filter(t => !isPlan(t) && isUsd(t))), [trades]);
@@ -640,9 +656,10 @@ export default function App({ big }) {
     const base = +settings.defaultRiskPct > 0 ? +settings.defaultRiskPct : 1;
     const scale = shell.recommendedRisk / base;
     const add = (+settings.addRiskPct >= 0 && settings.addRiskPct !== "" && settings.addRiskPct != null ? +settings.addRiskPct : base) * scale;
-    const cap = shell.capitalNow;
-    return { base, pct: shell.recommendedRisk, add, amount: cap * shell.recommendedRisk / 100, addAmount: cap * add / 100, drawdown: scale < 1 };
-  }, [settings.defaultRiskPct, settings.addRiskPct, shell.recommendedRisk, shell.capitalNow]);
+    const cap = viewCapital.now(); // the account's own capital on its chip, once split
+    return { base, pct: shell.recommendedRisk, add, amount: cap * shell.recommendedRisk / 100, addAmount: cap * add / 100, drawdown: scale < 1,
+      account: viewCapital !== capital ? view.label : null, capital: cap, allTime: viewCapital !== capital ? viewCapital.pnl : null };
+  }, [settings.defaultRiskPct, settings.addRiskPct, shell.recommendedRisk, viewCapital, capital, view.label]);
   // The prop accounts together, on each firm's clock; today for what you're looking at (all prop, a firm, an account)
   const propShell = useMemo(() => {
     const live = propStates.filter(x => x.st);
@@ -750,7 +767,7 @@ export default function App({ big }) {
             <div className="side-summary">
               {world === "prop" ? <PropSide settings={settings} trades={trades} view={view} propStates={propStates} disp={propDisp} adherence={shell.adherence} streak={shell.streak}
                 onView={(id) => { setAccount(id); if (page !== "dashboard" && page !== "trades") go("dashboard"); }} /> : <>
-                <RiskSummary risk={risk} capital={shell.capitalNow} allTime={shell.allTimePersonal} shown={capShown} setShown={setCapShown} hideMode={hideMode} />
+                <RiskSummary risk={risk} capital={risk.capital} allTime={risk.allTime ?? shell.allTimePersonal} shown={capShown} setShown={setCapShown} hideMode={hideMode} />
                 <div className="g2-fixed" style={{ marginTop: 12, gap: 8 }}>
                   <Stat size="sm" label="Adherence" value={shell.adherence == null ? "—" : pct(shell.adherence)} color={shell.adherence == null ? C.textD : shell.adherence >= 80 ? C.green : shell.adherence >= 60 ? C.amber : C.red} />
                   <Stat size="sm" label="Clean streak" value={shell.streak} color={shell.streak >= 5 ? C.green : C.text} />
@@ -795,7 +812,7 @@ export default function App({ big }) {
               <IconBtn icon="sliders" label="Settings" onClick={() => setModal("settings")} />
             </div>
           ) : null}
-          {isMobile && world === "personal" && <RiskStrip risk={risk} capital={shell.capitalNow} shown={capShown} setShown={setCapShown} hideMode={hideMode} />}
+          {isMobile && world === "personal" && <RiskStrip risk={risk} capital={risk.capital} shown={capShown} setShown={setCapShown} hideMode={hideMode} />}
           {isMobile ? null : (
             <div className="row" style={{ gap: 28 }}>
               {shell.resultRun && (
@@ -852,7 +869,7 @@ export default function App({ big }) {
             </Alert>
           )}
           {page === "trades" && <AccountBar account={view.id} setAccount={setAccount} settings={settings} world={world} trades={trades} />}
-          {page === "dashboard" && <Dashboard kiteLive={view.id === "All" || view.id === "Kite" ? kiteLive : null} onKiteSync={cloud.enabled ? kiteSync : null} kiteBusy={kiteBusy} trades={viewTrades} allTrades={trades} settings={settings} setSettings={setSettings} disp={disp} view={view} capital={capital} setAccount={setAccount} reviews={reviews} plans={plans} onCloseManual={closeManualTrade} onEditManual={editTrade} onSettle={settleKitePosition} onNeed={onNeed} go={go} onAdd={() => setQuickAdd({ prefill: null })} openAccounts={openAccounts} propStates={propStates} propActions={propActions} />}
+          {page === "dashboard" && <Dashboard kiteLive={view.id === "All" || view.id === "Kite" ? kiteLive : null} onKiteSync={cloud.enabled ? kiteSync : null} kiteBusy={kiteBusy} trades={viewTrades} allTrades={trades} settings={settings} setSettings={setSettings} disp={disp} view={view} capital={viewCapital} allCapital={capital} setAccount={setAccount} reviews={reviews} plans={plans} onCloseManual={closeManualTrade} onEditManual={editTrade} onSettle={settleKitePosition} onNeed={onNeed} go={go} onAdd={() => setQuickAdd({ prefill: null })} openAccounts={openAccounts} propStates={propStates} propActions={propActions} />}
           {page === "trades" && <Journal key={journalPreset?.at || "j"} preset={journalPreset} trades={trades} view={view} capital={capital} setTrades={setTrades} reflag={reflag} settings={settings} disp={disp} udisp={udisp} plans={plans} onDelete={deleteTrade} onEdit={editTrade} onAdd={() => setQuickAdd({ prefill: null })} go={go} />}
           {page === "import" && <Import world={world} settings={settings} onImportMt5={importMt5} onImportPaste={importPaste} currentAccount={views?.prop} disp={propDisp} kite={{ live: kiteLive, busy: kiteBusy, sync: kiteSync, cloudOn: cloud.enabled }} openSettings={() => setModal("settings")} trades={trades} fills={fills} ignored={ignored} onImportFills={applyKiteFills} onReflag={() => { reflag(trades); notify("Behaviour flags re-analysed"); }} onRestore={restoreDeletedKite} onClearKite={clearKite} onClearAll={clearAll} onExport={exportData} backup={backup} notify={notify} />}
           {page === "calculator" && world === "prop" && <PropCalc settings={settings} propStates={propStates} trades={trades} disp={propDisp} isMobile={isMobile} onLogTrade={(pf) => setQuickAdd({ prefill: pf })} onLockPlan={plans.lock} openAccounts={openAccounts} go={go} />}
