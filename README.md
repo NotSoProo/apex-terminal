@@ -133,7 +133,8 @@ off. The 🔔 in the header collects everything that needs you: the review, posi
 weekly and monthly reviews (on a phone the reviews open from it).
 
 **Early exits.** *Cut before stop* flags a loser closed before 80% of the way to its stop (not when the stop closed it,
-was moved to breakeven or trailed); *Closed early* a winner closed under 60% of the way to its target. Owning one asks
+was moved to breakeven or trailed); *Closed early* a winner closed under 60% of the way to its target. Both show what
+the trade actually made in your R ("Cut before stop (−1.25R)"), worked out when shown. Owning one asks
 what price did after you got out. Dashboard → Discipline → *Early exits* adds it up in money and R: holding would have
 given the move to your target (twice the risk when no target was recorded), the full loss at your stop, or what you got. Open positions show the stop
 and target with the same evidence ("hold to plan"). The answer that works: the stop and target as orders at entry (a

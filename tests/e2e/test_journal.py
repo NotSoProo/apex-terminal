@@ -78,9 +78,9 @@ with sync_playwright() as p:
     nav(pg, "Import")
     pg.get_by_role("button", name="Re-check behaviour flags").click(); pg.wait_for_timeout(500)
     T = by_id(pg)
-    check(T["t1"]["behaviourFlags"] == ["Cut before stop (out at 50% of the stop)"], f"a loser closed at half its stop is flagged 'Cut before stop' ({T['t1']['behaviourFlags']})")
+    check(T["t1"]["behaviourFlags"] == ["Cut before stop"], f"a loser closed at half its stop is flagged 'Cut before stop' ({T['t1']['behaviourFlags']})")
     check(all(T[f"t1{j}"]["behaviourFlags"][0].startswith("Overtrading") for j in range(4)), "four separate silver orders read as overtrading")
-    check(T["t20"]["behaviourFlags"] == ["Closed early (20% of the way to target)"] and T["t22"]["behaviourFlags"] == ["Revenge trade"], f"closed early and revenge flagged ({T['t20']['behaviourFlags']}, {T['t22']['behaviourFlags']})")
+    check(T["t20"]["behaviourFlags"] == ["Closed early"] and T["t22"]["behaviourFlags"] == ["Revenge trade"], f"closed early and revenge flagged ({T['t20']['behaviourFlags']}, {T['t22']['behaviourFlags']})")
 
     pg.locator("[data-review-bar]").get_by_role("button", name="Review").click(); pg.wait_for_timeout(500)
     main = pg.inner_text("main")
@@ -151,6 +151,8 @@ with sync_playwright() as p:
     row(pg, "NIFTY").filter(has_text="Closed early?").locator(".trade-toggle").click(); pg.wait_for_timeout(250)
     n = pg.locator("[data-trade-row]").filter(has=pg.locator('[data-flag="Closed early"]'))   # answered, its badge goes
     qn = n.locator('[data-flag="Closed early"]')
+    title = qn.locator(".flag-q-title").inner_text()
+    check(title.startswith("Closed early (+0.") and title.endswith("R)"), f"the flag shows what the trade made in your R ({title})")
     qn.get_by_role("button", name="No, I had a reason").click(); pg.wait_for_timeout(200)
     qn.get_by_label("The reason").fill("RBI news in 10 minutes"); qn.get_by_label("The reason").blur(); pg.wait_for_timeout(300)
     check("(optional)" in qn.inner_text(), "with a reason, what price did next is optional")

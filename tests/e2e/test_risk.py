@@ -69,7 +69,7 @@ with sync_playwright() as p:
     check("% risk" not in added, "4.5% with one add: within 2.5% + 2.5%")
     # R: 1% of the capital behind the trade (₹12L the day before: ₹12K). SINGLE risked ₹36K = 3R; its P&L is tiny
     row = pg.locator("[data-trade-row]").filter(has_text="SINGLE")
-    check(row.locator("[data-risked]").get_attribute("data-risked") == "3.00" and "risked 3.0R" in single, f"what it risked, in R ({single!r})")
+    check(row.locator("[data-risked]").get_attribute("data-risked") == "3.00" and "risked 3R" in single, f"what it risked, in R ({single!r})")
     check(row.locator("[data-made]").get_attribute("data-made") not in ("", None), "what it made, in R, without needing anything else")
 
     # ── Each account its own risk, changed from today: older trades keep the risk of their day ──

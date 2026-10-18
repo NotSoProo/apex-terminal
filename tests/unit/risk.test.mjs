@@ -29,7 +29,7 @@ test("R is 1% of the capital behind the trade: what it made, and what it risked"
   near(rOf(prop), 0.5, 1e-9, "prop: 1R is 1% of the account size ($1K), so $500 is 0.5R");
   setRUnit(null);
   assert.equal(rOf(win), null, "no capital known: no R");
-  assert.equal(fmtR(6), "+6.0R"); assert.equal(fmtR(-2.5), "−2.5R"); assert.equal(fmtR(0.25), "+0.25R"); assert.equal(fmtR(2.5, false), "2.5R"); assert.equal(fmtR(12.34), "+12.3R");
+  assert.equal(fmtR(6), "+6R"); assert.equal(fmtR(-1.25), "−1.25R"); assert.equal(fmtR(5.934), "+5.93R"); assert.equal(fmtR(-2.5), "−2.5R"); assert.equal(fmtR(0.25), "+0.25R"); assert.equal(fmtR(2.5, false), "2.5R"); assert.equal(fmtR(12.34), "+12.3R");
 });
 
 test("risk per trade: each account its own, else your defaults", () => {

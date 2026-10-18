@@ -81,8 +81,17 @@ export const rUnitOf = (t) => { const u = unitOf(t); return u > 0 ? u : null; };
 export const rOf = (t) => { const u = rUnitOf(t); return u ? netOf(t) / u : null; };
 /** What it risked, in R: the money at its stop over the same 1% (null without a stop) */
 export const riskedROf = (t) => { const r = riskOf(t), u = rUnitOf(t); return r != null && u ? r / u : null; };
-/** "+6.0R" · "−2.5R" */
-export const fmtR = (r, signed = true) => r == null || !isFinite(r) ? "—" : `${r < 0 ? "−" : signed && r > 0 ? "+" : ""}${Math.abs(r) >= 10 ? Math.abs(r).toFixed(1) : Math.abs(r).toFixed(r !== 0 && Math.abs(r) < 1 ? 2 : 1)}R`;
+/** "+6R" · "−1.25R" · "+12.3R": two decimals under 10R (one above), trailing zeros dropped */
+export const fmtR = (r, signed = true) => r == null || !isFinite(r) ? "—" : `${r < 0 ? "−" : signed && r > 0 ? "+" : ""}${+Math.abs(r).toFixed(Math.abs(r) >= 10 ? 1 : 2)}R`;
+// Early exits show what the trade actually made in your R ("Cut before stop (−1.25R)"), worked out when shown, so it
+// follows the capital of the trade's day. Older saved texts ("… (0.5R of 1R)", "… (out at 50% of the stop)") read the same.
+const R_FLAGS = new Set(["Cut before stop", "Closed early"]);
+export const flagText = (t, f) => {
+  const l = flagLabel(f);
+  if (!R_FLAGS.has(l)) return f;
+  const r = rOf(t);
+  return r == null ? l : `${l} (${fmtR(r)})`;
+};
 export const nameOf = (t) => t.stockName || t.market || "Trade";
 // A chart link on a trade: https only. TradingView snapshot pages (tradingview.com/x/ID) also give the picture itself.
 export const chartOf = (url) => {

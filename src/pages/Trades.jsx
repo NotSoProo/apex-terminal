@@ -9,7 +9,7 @@ import { isPlan, openPlans as openPlansOf, planFits } from "../lib/plans.js";
 import { MOODS, REVIEW_FIELDS, JOURNAL_QUESTIONS, MISTAKE_TAGS, SETUP_TAGS } from "../lib/constants.js";
 import { addDays, cmp, today, fmtDay, daysBetween } from "../lib/dates.js";
 import { px, amt } from "../lib/money.js";
-import { chartOf, isUsd, platformOf, curOf, chargesOf, chargesInr, grossOf, netOf, usdCostsOf, riskPctOf, rOf, fmtR, nameOf, closedDate, isClosed, isOpen, scalingFlagsOf, activeFlagsOf, allFlagsOf, flagLabel } from "../lib/trades.js";
+import { chartOf, isUsd, platformOf, curOf, chargesOf, chargesInr, grossOf, netOf, usdCostsOf, riskPctOf, rOf, fmtR, nameOf, closedDate, isClosed, isOpen, scalingFlagsOf, activeFlagsOf, allFlagsOf, flagLabel, flagText } from "../lib/trades.js";
 
 import { Icon, Btn, Chip, Badge, Card, Stat, Alert, Empty, Input, Select, Textarea, Group, Segmented } from "../ui/kit.jsx";
 import { useDraft } from "../ui/hooks.js";
@@ -268,8 +268,8 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, made = nul
               {t.grade && <Badge color={GRADE_COLORS[t.grade]}>Grade {t.grade}</Badge>}
               {t.setupTag && <Badge color={C.textM}>{t.setupTag}</Badge>}
               {parts && <Badge color={C.blue} title="Orders combined into one trade">{parts.length} orders</Badge>}
-              {confirmed.length > 0 && <Badge color={C.red} title={confirmed.join(", ")}>{confirmed.length === 1 ? flagLabel(confirmed[0]) : `${confirmed.length} flags`}</Badge>}
-              {pending.length > 0 && <Badge color={C.amber} title={`To answer: ${pending.join(", ")}`}>{pending.length === 1 ? `${flagLabel(pending[0])}?` : `${pending.length} flags?`}</Badge>}
+              {confirmed.length > 0 && <Badge color={C.red} title={confirmed.map(f => flagText(t, f)).join(", ")}>{confirmed.length === 1 ? flagLabel(confirmed[0]) : `${confirmed.length} flags`}</Badge>}
+              {pending.length > 0 && <Badge color={C.amber} title={`To answer: ${pending.map(f => flagText(t, f)).join(", ")}`}>{pending.length === 1 ? `${flagLabel(pending[0])}?` : `${pending.length} flags?`}</Badge>}
               {overDef && <Badge color={overMax ? C.red : C.amber}>{riskPct.toFixed(1)}% risk{premium && !overMax ? ` · ${t.grade}` : ""}</Badge>}
               {scaled && <Badge color={C.blue}>Scaled</Badge>}
               {plan && <Badge color={C.accent} title="Linked to a plan">Planned</Badge>}
@@ -454,7 +454,7 @@ function FlagQuestion({ t, f, update }) {
     <div className={cx("flag-q", a)} data-flag={label}>
       <div className="between" style={{ gap: 8, alignItems: "flex-start" }}>
         <div style={{ minWidth: 0 }}>
-          <div className="flag-q-title">{f}</div>
+          <div className="flag-q-title">{flagText(t, f)}</div>
           <div className="nsf-hint" style={{ marginTop: 2 }}>{flagWhy(f)}{a ? "" : " Was it a mistake?"}</div>
         </div>
         {!a && <Badge color={C.amber}>To answer</Badge>}
