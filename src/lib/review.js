@@ -1,9 +1,10 @@
 // What reviewing a trade means, and what's still missing on each one.
 //
-// A trade is reviewed when it has a grade, a setup, an answer to "clear draw on liquidity?", its stop, every behaviour
-// flag answered ("Yes, it was" or "No, I had a reason"), and for an early exit you owned up to, what price did after you
-// got out. Or when you skipped it in the daily review (counted, never silent).
-import { activeFlagsOf, allFlagsOf, closedDate, flagLabel, isClosed, riskOf, rMultipleOf } from "./trades.js";
+// A trade is reviewed when it has a grade, a setup, an answer to "clear draw on liquidity?", every behaviour flag
+// answered ("Yes, it was" or "No, I had a reason"), and for an early exit you owned up to, what price did after you got
+// out. Or when you skipped it in the daily review (counted, never silent). The review always asks for the stop (it
+// shows what you risked, and lets the app see an exit before it) but a trade without one can still be finished.
+import { activeFlagsOf, allFlagsOf, closedDate, flagLabel, isClosed, riskOf, rMultipleOf, rUnitOf } from "./trades.js";
 
 export const GRADES = ["A+", "A", "B", "C"];
 // Extra size is for A+ setups. Before A+ existed, A was the top grade and meant exactly that, so trades closed before
@@ -35,7 +36,7 @@ export const flagAnswer = (t, f) => {
   const l = flagLabel(f), a = t.flagAnswers?.[l]?.a;
   if (a) return a;
   if (l === "Tilt re-entry" && t.reentryVerdict) return t.reentryVerdict === "tilt" ? "yes" : "no";
-  if ((t.dismissedFlags || []).includes(f)) return "no";
+  if ((t.dismissedFlags || []).some(x => flagLabel(x) === l)) return "no";
   return null;
 };
 export const pendingFlags = (t) => allFlagsOf(t).filter(f => !flagAnswer(t, f));
@@ -48,7 +49,6 @@ export const reviewGaps = (t) => {
   if (!t.grade) gaps.push("grade");
   if (!t.setupTag) gaps.push("setup");
   if (!t.liquidity) gaps.push("liquidity");
-  if (!(+t.stopLoss > 0)) gaps.push("stop"); // without it there's no R, and no way to see an exit before the stop
   const pending = pendingFlags(t);
   if (pending.length) gaps.push("flags");
   const early = earlyExitFlag(t);
@@ -70,9 +70,9 @@ export const reviewOn = (settings) => settings?.reviewReminder !== false;
 
 /**
  * Early exits (a loser cut before its stop, a winner closed well short of its target) against what price did after
- * you got out. "held" is the R holding to the plan would have given: your target's R when price went on to it (2R when
- * no target was recorded), −1R when it went on to your stop, and what you got when it did neither.
- * diffR / diffMoney > 0: the early exits cost you that much; < 0: they saved it.
+ * you got out. Holding to the plan would have given: the move to your target (twice the risk when no target was
+ * recorded), the full loss at your stop, or what you got when price did neither. diffMoney is the difference in the
+ * trade's currency, diffR the same in your R (1% of the capital behind each trade). > 0: the early exits cost you that.
  */
 export const earlyExitStats = (trades) => {
   const st = { n: 0, cuts: 0, winners: 0, answered: 0, unanswered: 0, toTarget: 0, toStop: 0, neither: 0, assumed: 0, diffR: 0, diffMoney: 0 };
@@ -81,10 +81,10 @@ export const earlyExitStats = (trades) => {
     if (!f) continue;
     st.n++;
     if (flagLabel(f) === "Cut before stop") st.cuts++; else st.winners++;
-    const r = rMultipleOf(t);
-    if (!t.afterExit || r == null) { if (flagAnswer(t, f) !== "no") st.unanswered++; continue; }
+    const moved = rMultipleOf(t), risk = riskOf(t); // the exit against the trade's own stop, and the money at that stop
+    if (!t.afterExit || moved == null || !risk) { if (flagAnswer(t, f) !== "no") st.unanswered++; continue; }
     st.answered++;
-    let held = r;
+    let held = moved;
     if (t.afterExit === "target") {
       st.toTarget++;
       const sd = Math.abs(+t.entry - +t.stopLoss), tgt = +t.target > 0 && sd > 0 ? Math.abs(+t.target - +t.entry) / sd : null;
@@ -92,8 +92,9 @@ export const earlyExitStats = (trades) => {
       held = tgt ?? 2;
     } else if (t.afterExit === "stop") { st.toStop++; held = -1; }
     else st.neither++;
-    st.diffR += held - r;
-    st.diffMoney += (held - r) * (riskOf(t) || 0);
+    const money = (held - moved) * risk, unit = rUnitOf(t);
+    st.diffMoney += money;
+    if (unit) st.diffR += money / unit;
   }
   return st;
 };

@@ -7,11 +7,12 @@
 //
 // A prop account is one MT5 login (prop.js): firm, program (its rules), phase (p1 / p2 / funded), status, login, start
 // date, run (the challenge it belongs to), and your own settings for it (risk per trade, daily stop, commission, rule
-// overrides, server clock).
+// overrides, server clock). Every account has its own risk per trade, with the days it changed (risk.js).
 //
 // The app is two worlds: Personal (your own money, ₹) and Prop (the firms' money, $). Every account lives in one.
 import { cmp } from "./dates.js";
 import { defaultProgram, firmOf, FIRMS, PROGRAMS } from "./prop.js";
+import { cleanRiskLog } from "./risk.js";
 import { isUsd, platformOf } from "./trades.js";
 
 const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
@@ -51,7 +52,11 @@ const clean = (id, raw, sizes) => {
     const r = isObj(a.rules) ? a.rules : {};
     out.rules = { target: optNum(r.target), daily: optNum(r.daily), max: optNum(r.max), minDays: optNum(r.minDays), payoutDays: optNum(r.payoutDays) };
   }
-  if (kind === "broker" && out.cur === "₹") out.startCapital = optNum(a.startCapital); // its own starting capital, once split
+  if (kind === "broker" && out.cur === "₹") {
+    out.startCapital = optNum(a.startCapital); // its own starting capital, once split
+    out.risk = optNum(a.risk); out.add = optNum(a.add); // its own risk per trade and per add (risk.js); empty = your default
+  }
+  out.riskLog = cleanRiskLog(a.riskLog); // when its risk changed (risk.js)
   if (kind === "broker" && out.cur === "₹" && id !== "Kite") {
     // Brokers that charge a flat commission per lot instead of Zerodha's rate card; empty = the rate card
     out.lotFee = optNum(a.lotFee); out.lotFeePer = a.lotFeePer === "side" ? "side" : "trade";

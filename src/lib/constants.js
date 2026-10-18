@@ -59,5 +59,6 @@ export const JOURNAL_QUESTIONS = [
 export const PLATFORMS = ["Kite", "Offline", "FundingPips", "FundedNext"];
 export const PROP_PLATFORMS = ["FundingPips", "FundedNext"];
 export const USD_PLATFORMS = ["FundingPips", "FundedNext", "Exness"]; // Exness kept only for legacy trades
-export const DISPLAY_MODES = [["numbers", "₹"], ["R", "R"], ["pct", "%"], ["hidden", "Hide"]];
-export const DISPLAY_NAMES = { numbers: "Rupees", R: "R multiples", pct: "% of capital", hidden: "Hidden" };
+// R is your unit, 1% of capital: an amount in R is the same number as its % of capital
+export const DISPLAY_MODES = [["numbers", "₹"], ["R", "R"], ["hidden", "Hide"]];
+export const DISPLAY_NAMES = { numbers: "Rupees", R: "R (1% of capital)", hidden: "Hidden" };

@@ -81,7 +81,7 @@ export const detectBehaviourFlags = (newTrades, existingTrades, settings = {}) =
         const plannedR = hasTarget ? Math.abs(+trade.target - entry_) / stopDist : 3;
         // Only flag if planned target was meaningful (>=2R) and we captured <60% of it
         if (plannedR >= 2 && achievedR > 0 && achievedR < plannedR * 0.6) {
-          flags.push(`Closed early (${achievedR.toFixed(1)}R of ${plannedR.toFixed(1)}R)`);
+          flags.push(`Closed early (${Math.round(achievedR / plannedR * 100)}% of the way to ${hasTarget ? "target" : "a 1:3 target"})`);
         }
       }
     }
@@ -93,7 +93,7 @@ export const detectBehaviourFlags = (newTrades, existingTrades, settings = {}) =
       const entry_ = +trade.entry, sl = +trade.stopLoss, exit_ = +trade.exitPrice;
       const toStop = isLong ? entry_ - sl : sl - entry_, lost = isLong ? entry_ - exit_ : exit_ - entry_;
       const stopHit = trade.exitVia === "sl" || ["Stop", "Stopped at BE", "Trailed"].includes(trade.exitType);
-      if (toStop > 0 && lost > 0 && lost < toStop * 0.8 && !stopHit) flags.push(`Cut before stop (${(lost / toStop).toFixed(1)}R of 1R)`);
+      if (toStop > 0 && lost > 0 && lost < toStop * 0.8 && !stopHit) flags.push(`Cut before stop (out at ${Math.round(lost / toStop * 100)}% of the stop)`);
     }
 
     // 6. TILT RE-ENTRY (conservative) — flags ONLY aggressive revenge re-entries, not genuine ones.

@@ -78,9 +78,9 @@ with sync_playwright() as p:
     nav(pg, "Import")
     pg.get_by_role("button", name="Re-check behaviour flags").click(); pg.wait_for_timeout(500)
     T = by_id(pg)
-    check(T["t1"]["behaviourFlags"] == ["Cut before stop (0.5R of 1R)"], f"a loser closed at half its stop is flagged 'Cut before stop' ({T['t1']['behaviourFlags']})")
+    check(T["t1"]["behaviourFlags"] == ["Cut before stop (out at 50% of the stop)"], f"a loser closed at half its stop is flagged 'Cut before stop' ({T['t1']['behaviourFlags']})")
     check(all(T[f"t1{j}"]["behaviourFlags"][0].startswith("Overtrading") for j in range(4)), "four separate silver orders read as overtrading")
-    check(T["t20"]["behaviourFlags"] == ["Closed early (0.8R of 4.0R)"] and T["t22"]["behaviourFlags"] == ["Revenge trade"], f"closed early and revenge flagged ({T['t20']['behaviourFlags']}, {T['t22']['behaviourFlags']})")
+    check(T["t20"]["behaviourFlags"] == ["Closed early (20% of the way to target)"] and T["t22"]["behaviourFlags"] == ["Revenge trade"], f"closed early and revenge flagged ({T['t20']['behaviourFlags']}, {T['t22']['behaviourFlags']})")
 
     pg.locator("[data-review-bar]").get_by_role("button", name="Review").click(); pg.wait_for_timeout(500)
     main = pg.inner_text("main")
@@ -178,15 +178,16 @@ with sync_playwright() as p:
     # ── Dashboard: early exits against what price did next, the review's breakdown, hold to plan ──
     nav(pg, "Dashboard")
     hold = pg.locator("[data-hold-plan]").inner_text()
-    check("Hold to plan" in hold and "your target 1×" in hold and "cost you 2.5R" in hold, f"open positions say: hold to plan, with your own evidence ({hold})")
+    check("Hold to plan" in hold and "your target 1×" in hold and "cost you 0.8R" in hold, f"open positions say: hold to plan, with your own evidence ({hold})")
     check("target 6,100" in pg.locator("#open-positions").inner_text(), "the open trade shows its target next to its stop")
     pg.get_by_role("button", name="Discipline", exact=True).click(); pg.wait_for_timeout(300)
     card = pg.locator(".nsf-card").filter(has=pg.locator("[data-early-exits]"))
     ct = card.inner_text().replace("\n", " ")
     print(ct)
     check(card.locator("[data-early-exits]").get_attribute("data-early-exits") == "2", "two early exits this period (a cut loser, a winner closed short)")
-    # GOLDM: out at −0.5R, price went on to its target; no target recorded → holding counts as 2R: 2.5R left behind
-    check("−2.5R" in ct and "2.5R more" in ct, "holding to plan would have made 2.5R more")
+    # GOLDM: out at half its ₹3K stop, price went on to its target; no target recorded → holding counts as twice the risk:
+    # ₹6K − (−₹1.5K) = ₹7.5K left behind = 0.75R of 1% of ₹10L
+    check("−0.8R" in ct and "0.8R more (₹7.5K)" in ct, "holding to plan would have made 0.8R (₹7.5K) more")
     check("no target recorded" in ct, "it says when a missing target was counted as 2R")
     axe(pg, "discipline with early exits")
     pg.get_by_role("button", name="Breakdown", exact=True).click(); pg.wait_for_timeout(300)

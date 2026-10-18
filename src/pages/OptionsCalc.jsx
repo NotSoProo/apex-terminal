@@ -7,6 +7,7 @@ import { analyse, OPT_INSTRUMENTS, optionName, presetOf, yearsTo } from "../lib/
 import { usePersisted } from "../ui/hooks.js";
 import { Alert, Badge, Btn, Card, Chip, Empty, Group, IconBtn, Input, Select, Stat } from "../ui/kit.jsx";
 import { C, tone } from "../ui/theme.js";
+import { riskOn } from "../lib/risk.js";
 
 const SPEEDS = [[0.25, "Hours"], [1, "1 day"], [2, "2 days"], [3, "3 days"], [5, "5 days"]];
 const RISKS = [0.25, 0.5, 1, 1.5, 2];
@@ -23,7 +24,7 @@ export function OptionsCalc({ settings, setSettings, capital, pledged = 0, disp,
   const accounts = activeAccounts(settings).filter(a => a.cur === "₹");
   const account = accounts.find(a => a.id === o.account) || accounts[0];
   const inst = presetOf(settings, o.inst);
-  const riskPct = +o.riskPct > 0 ? +o.riskPct : +settings.defaultRiskPct || 1;
+  const riskPct = +o.riskPct > 0 ? +o.riskPct : riskOn(settings, account).per; // the account's own risk unless you pick one here
   // the account's own capital once split (else all your own money), plus the margin pledged holdings give on Kite
   const cap = (capital.of ? capital.of(account?.id) : capital).now() + (account?.id === "Kite" ? pledged : 0);
   const r = analyse({ inst, futNow: o.futNow, entry: o.entry, sl: o.sl, target: o.target, strike: o.strike, premium: o.premium, iv: o.iv, delta: o.delta,

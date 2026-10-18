@@ -9,7 +9,7 @@ import { isPlan, openPlans as openPlansOf, planFits } from "../lib/plans.js";
 import { MOODS, REVIEW_FIELDS, JOURNAL_QUESTIONS, MISTAKE_TAGS, SETUP_TAGS } from "../lib/constants.js";
 import { addDays, cmp, today, fmtDay, daysBetween } from "../lib/dates.js";
 import { px, amt } from "../lib/money.js";
-import { chartOf, isUsd, platformOf, curOf, chargesOf, chargesInr, grossOf, netOf, usdCostsOf, riskPctOf, rMultipleOf, nameOf, closedDate, isClosed, isOpen, scalingFlagsOf, activeFlagsOf, allFlagsOf, flagLabel } from "../lib/trades.js";
+import { chartOf, isUsd, platformOf, curOf, chargesOf, chargesInr, grossOf, netOf, usdCostsOf, riskPctOf, rOf, fmtR, nameOf, closedDate, isClosed, isOpen, scalingFlagsOf, activeFlagsOf, allFlagsOf, flagLabel } from "../lib/trades.js";
 
 import { Icon, Btn, Chip, Badge, Card, Stat, Alert, Empty, Input, Select, Textarea, Group, Segmented } from "../ui/kit.jsx";
 import { useDraft } from "../ui/hooks.js";
@@ -57,10 +57,12 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
   const openCount = trades.filter(t => isOpen(t) && view.has(t)).length;
   const limitsOf = useMemo(() => riskLimits(settings), [settings]);
   // Risk % against the capital behind each trade at the time (capital.js), worked out once per change
+  // and what each made in R (1% of that same capital, so the % risked is also the R risked)
   const riskPct = useMemo(() => {
     const capOf = tradeCapital(settings, capital);
     return new Map(trades.filter(isClosed).map(t => [t.id, riskPctOf(t, capOf)]));
   }, [trades, settings, capital]);
+  const made = useMemo(() => new Map(trades.filter(isClosed).map(t => [t.id, rOf(t)])), [trades, settings, capital]); // eslint-disable-line react-hooks/exhaustive-deps
   const overDefault = (t) => { const r = riskPct.get(t.id); return r != null && r > limitsOf(t).def + 0.05; };
   const plansById = useMemo(() => new Map(trades.filter(isPlan).map(p => [p.id, p])), [trades]);
   // Each row in its own currency: ₹ rows as the view shows them, prop rows as % of their own account's size
@@ -213,7 +215,7 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
                 <span style={{ fontWeight: 600 }}>{total(dayList[g.date])}</span>
               </h2>
               {g.items.map(t => (
-                <TradeRow key={t.id} t={t} open={expanded === t.id} onToggle={toggle} riskPct={riskPct.get(t.id) ?? null} selecting={selecting} picked={picked.has(t.id)} onPick={pick} onSplit={split}
+                <TradeRow key={t.id} t={t} open={expanded === t.id} onToggle={toggle} riskPct={riskPct.get(t.id) ?? null} made={made.get(t.id) ?? null} selecting={selecting} picked={picked.has(t.id)} onPick={pick} onSplit={split}
                   plan={t.planId ? plansById.get(t.planId) || null : null} candidates={expanded === t.id && !t.planId ? waiting.filter(p => planFits(p, t)) : NONE}
                   update={update} updateAndReflag={updateAndReflag} settings={settings} limits={limitsOf(t)} disp={dispOf(t)} onDelete={remove} onEdit={onEdit} plans={plans} />
               ))}
@@ -227,7 +229,7 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
 }
 
 const NO_LIMITS = { def: 1, max: 2.5 };
-const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, plan, candidates, update, updateAndReflag, settings, limits = NO_LIMITS, disp, onDelete, onEdit, plans, selecting, picked, onPick, onSplit }) {
+const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, made = null, plan, candidates, update, updateAndReflag, settings, limits = NO_LIMITS, disp, onDelete, onEdit, plans, selecting, picked, onPick, onSplit }) {
   const bodyId = useId();
   const net = netOf(t);
   const cur = curOf(t);
@@ -239,7 +241,8 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, plan, cand
   const gaps = reviewGaps(t);
   const parts = t.parts || null;
   const premium = isPremium(t);
-  const r = rMultipleOf(t);
+  const r = made; // in R: 1% of the capital behind the trade; riskPct is what it risked, in the same R
+  const inR = disp?.mode === "R";
   const defRisk = +limits.def.toFixed(2), maxRisk = +limits.max.toFixed(2);
   const overMax = riskPct != null && riskPct > maxRisk;
   const overDef = riskPct != null && riskPct > defRisk + 0.05;
@@ -277,8 +280,12 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, plan, cand
             </div>
           </div>
           <div style={{ textAlign: "right", flexShrink: 0 }}>
-            <div className="tnum" style={{ fontSize: 15, fontWeight: 650, color: tone(net) }}>{money(net, { signed: true })}</div>
-            {r != null && <div className="tnum" style={{ fontSize: 12, marginTop: 2, color: r >= 0 ? C.green : C.red }}>{r >= 0 ? "+" : "−"}{Math.abs(r).toFixed(1)}R</div>}
+            <div className="tnum" style={{ fontSize: 15, fontWeight: 650, color: tone(net) }} data-made={r == null ? "" : r.toFixed(2)}>{inR && r != null ? fmtR(r) : money(net, { signed: true })}</div>
+            {(riskPct != null || (r != null && !inR)) && disp?.mode !== "hidden" && (
+              <div className="tnum" style={{ fontSize: 12, marginTop: 2, color: C.textM }} data-risked={riskPct == null ? "" : riskPct.toFixed(2)}>
+                {riskPct != null && <>risked {fmtR(riskPct, false)}{r != null && !inR ? " → " : ""}</>}{r != null && !inR && <span style={{ color: r >= 0 ? C.green : C.red }}>{fmtR(r)}</span>}
+              </div>
+            )}
           </div>
           {!selecting && <Icon name="chevD" size={18} style={{ flexShrink: 0 }} />}
         </button>
@@ -338,9 +345,9 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, plan, cand
               <div className="stack" style={{ gap: 12 }}>
                 <div className="g2-fixed" style={{ gap: 12 }}>
                   <Input label="Stop loss" type="number" {...stopDraft} placeholder="Your stop"
-                    hint={curPct != null ? `${curPct.toFixed(2)}% from entry${riskPct != null ? ` · ${riskPct.toFixed(2)}% of capital` : ""}` : "Unlocks R and risk %"} />
+                    hint={curPct != null ? `${curPct.toFixed(2)}% from entry${riskPct != null ? ` · risked ${fmtR(riskPct, false)} (${riskPct.toFixed(2)}% of capital)` : ""}` : "Shows what you risked, in R"} />
                   <Input label="Planned target" type="number" {...targetDraft} placeholder="Your target"
-                    hint={r != null ? `Got ${r >= 0 ? "+" : "−"}${Math.abs(r).toFixed(2)}R` : "Used to spot early exits"} />
+                    hint={r != null ? `Made ${fmtR(r)} (1R = 1% of capital)` : "Used to spot early exits"} />
                 </div>
                 {entry > 0 && (
                   <Group label="Quick stop">
@@ -421,10 +428,12 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, plan, cand
 
 // Where the review stands: what's left, skipped, or done
 function ReviewStatus({ t, gaps, pending, update }) {
-  if (!gaps.length) return <p className="review-status done" data-review="done"><Icon name="check" size={15} />Reviewed</p>;
+  // The stop is always asked for (it's what you risked) but never holds a review open
+  const ask = t.direction && !(+t.stopLoss > 0) ? <p className="nsf-hint" data-review-ask="stop" style={{ margin: "-8px 0 14px" }}>No stop yet: add it under Risk to see how many R you risked for what you made.</p> : null;
+  if (!gaps.length) return <><p className="review-status done" data-review="done"><Icon name="check" size={15} />Reviewed</p>{ask}</>;
   const left = gaps.map(g => g === "flags" ? `${pending} flag${pending !== 1 ? "s" : ""} to answer` : GAP_LABEL[g]).join(" · ");
-  if (t.reviewSkipped) return <p className="review-status" data-review="skipped">Skipped in a daily review · still open: {left}. <button type="button" className="link-btn" onClick={() => update(t.id, { reviewSkipped: undefined })}>Back in the review</button></p>;
-  return <p className="review-status" data-review="todo">To finish: {left}</p>;
+  if (t.reviewSkipped) return <><p className="review-status" data-review="skipped">Skipped in a daily review · still open: {left}. <button type="button" className="link-btn" onClick={() => update(t.id, { reviewSkipped: undefined })}>Back in the review</button></p>{ask}</>;
+  return <><p className="review-status" data-review="todo">To finish: {left}</p>{ask}</>;
 }
 
 // One behaviour flag, asked: was it a mistake, or did you have a reason? Early exits also ask what price did next.

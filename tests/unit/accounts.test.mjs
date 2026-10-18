@@ -125,10 +125,12 @@ test("prop money: payouts and fees in rupees; unpaid profit and your split only 
 test("money: dollars in K and M; amounts in the view's own currency", () => {
   assert.equal(fmtAbs(1500, "$"), "$1.5K"); assert.equal(fmtAbs(1_250_000, "$"), "$1.25M"); assert.equal(fmtAbs(42.5, "$"), "$42.50");
   assert.equal(fmtAbs(150000, "₹"), "₹1.50L");
-  const d = { mode: "pct", cur: "$", cap: 100_000 };
-  assert.equal(amt(2_000, d, { signed: true }), "+2.00%");
+  // R is your unit, 1% of the capital behind what's shown: $2K on a $100K account is 2R
+  const d = { mode: "R", cur: "$", cap: 100_000 };
+  assert.equal(amt(2_000, d, { signed: true }), "+2.00R");
+  assert.equal(amt(-25_000, { mode: "R", cur: "₹", cap: 1_000_000 }), "−2.50R");
+  assert.equal(amt(2_000, { mode: "pct", cur: "$", cap: 100_000 }, { signed: true }), "+2.00R", "the old % mode reads as R");
   assert.equal(amt(2_000, { mode: "numbers", cur: "$" }, { signed: true }), "+$2.0K");
-  assert.equal(amt(-500, { mode: "R", cur: "$", avgRisk: 250 }), "−2.00R");
 });
 
 test("chart links: https only, and TradingView snapshots show their picture", () => {

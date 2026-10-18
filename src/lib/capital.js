@@ -12,7 +12,7 @@
 // The ledger lives in settings.ledger as { [id]: { date, type, account, amount, usd?, note? } } so each entry merges
 // on its own between devices.
 import { accountsOf } from "./accounts.js";
-import { riskPctOf as propRiskPct } from "./prop.js";
+import { riskOn } from "./risk.js";
 import { addDays, cmp, daysBetween, today } from "./dates.js";
 import { closedDate, isClosed, isUsd, netOf, personalCapital, platformOf } from "./trades.js";
 
@@ -132,23 +132,37 @@ export const tradeCapital = (settings, model) => (t) => {
 };
 
 /**
- * The risk a trade was allowed, in % of the capital behind it: { def, max }. Personal: your risk per trade, plus your
- * add % for each time you added to it (2.5% and another 2.5% on an add = 5%). Prop: the account's own risk, and 2.5%.
+ * The risk a trade was allowed, in % of the capital behind it: { def, max, adds }. Its account's risk per trade on the
+ * day it was entered (risk.js), plus the add % for each time you added to it (2.5% and another 2.5% on an add = 5%).
+ * Prop accounts don't add. max: your red line (Settings), with the same allowance per add.
  */
 export const riskLimits = (settings) => {
-  const per = +settings?.defaultRiskPct > 0 ? +settings.defaultRiskPct : 1;
-  const add = settings?.addRiskPct === "" || settings?.addRiskPct == null ? per : Math.max(0, +settings.addRiskPct || 0);
   const max = +settings?.maxRiskPct > 0 ? +settings.maxRiskPct : 2.5;
+  const propMax = +settings?.propMaxRiskPct > 0 ? +settings.propMaxRiskPct : 2.5;
   const accts = new Map(accountsOf(settings).map(a => [a.id, a]));
   const seen = new Map(); // the same limits object for the same case, so journal rows that didn't change don't redraw
   return (t) => {
     const usd = isUsd(t), adds = usd ? 0 : Math.max(0, (t.entryLegs || []).length - 1);
-    const key = usd ? "$" + platformOf(t) : "₹" + adds;
+    const a = accts.get(platformOf(t)) || { kind: usd ? "prop" : "broker", cur: usd ? "$" : "₹" };
+    const { per, add } = riskOn(settings, a, t.date || today());
+    const key = `${platformOf(t)}|${per}|${add}|${adds}`;
     let v = seen.get(key);
-    if (!v) seen.set(key, v = usd
-      ? { def: propRiskPct(accts.get(platformOf(t)), settings), max: +settings?.propMaxRiskPct > 0 ? +settings.propMaxRiskPct : 2.5, adds: 0 }
-      : { def: per + add * adds, max: max + add * adds, adds });
+    if (!v) seen.set(key, v = usd ? { def: per, max: propMax, adds: 0 } : { def: per + add * adds, max: max + add * adds, adds });
     return v;
+  };
+};
+
+/**
+ * R, your unit: 1% of the capital behind a trade, in its own currency. Personal: its account's capital on the day it
+ * was entered; prop: 1% of the account size. Worked out once per account and day. (The app hands this to trades.js.)
+ */
+export const rUnits = (settings, model) => {
+  const capOf = tradeCapital(settings, model), memo = new Map();
+  return (t) => {
+    const k = `${platformOf(t)}|${t.date || ""}`;
+    let u = memo.get(k);
+    if (u === undefined) { const c = capOf(t); u = c > 0 ? c / 100 : 0; memo.set(k, u); }
+    return u;
   };
 };
 

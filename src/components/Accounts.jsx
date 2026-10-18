@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
 import { accountsOf, DEFAULT_SPLIT, newAccountId } from "../lib/accounts.js";
 import { LEDGER_LABEL, LEDGER_TYPES, ledgerOf, newLedgerId, propMoney, withStartCapital } from "../lib/capital.js";
-import { fmtDay, today } from "../lib/dates.js";
+import { addDays, fmtDay, today } from "../lib/dates.js";
+import { riskChange, riskDefaults, riskHistory, riskOn } from "../lib/risk.js";
 import { fmt } from "../lib/money.js";
 import { platformOf } from "../lib/trades.js";
 import { FIRMS, nextPhase, PHASE_LABEL, phaseName, programOf, PROGRAMS, programsFor, rulesOf, SERVER_TZ, STATUSES } from "../lib/prop.js";
-import { investmentsOf } from "../lib/investments.js";
+import { investmentsOf, pledgedMarginOf } from "../lib/investments.js";
 import { Alert, Badge, Btn, IconBtn, Input, Modal, Segmented, Select } from "../ui/kit.jsx";
 import { InvestmentsPanel } from "./Investments.jsx";
 import { C, tone } from "../ui/theme.js";
@@ -31,7 +32,7 @@ export function AccountsModal({ settings, trades, capital, kiteLive = null, onCh
           <AccountsSection accounts={accounts} used={used} ledger={ledger} settings={settings} trades={trades} setAccount={setAccount} setEntry={setEntry} onChange={onChange} notify={notify} focus={focus} world={world} propActions={propActions} />
           <LedgerSection accounts={accounts} ledger={ledger} setEntry={setEntry} notify={notify} world={world} focus={focus} />
         </> : <>
-          <PersonalSection accounts={accounts} used={used} ledger={ledger} capital={capital} kiteLive={kiteLive} focus={focus} setEntry={setEntry} onChange={onChange} notify={notify} />
+          <PersonalSection settings={settings} accounts={accounts} used={used} ledger={ledger} capital={capital} kiteLive={kiteLive} focus={focus} setEntry={setEntry} onChange={onChange} notify={notify} />
           <AccountsSection accounts={accounts} used={used} ledger={ledger} settings={settings} trades={trades} setAccount={setAccount} setEntry={setEntry} onChange={onChange} notify={notify} focus={focus} world={world} propActions={propActions} />
         </>}
       </div>
@@ -58,7 +59,7 @@ function PropMoneySection({ settings, trades }) {
 
 // Personal: your capital, every ₹ account together, then one tab per account with its own, and your investments
 const INV = "__investments";
-function PersonalSection({ accounts, used, ledger, capital, kiteLive, focus, setEntry, onChange, notify }) {
+function PersonalSection({ settings, accounts, used, ledger, capital, kiteLive, focus, setEntry, onChange, notify }) {
   const own = accounts.filter(a => a.kind === "broker" && a.cur === "₹" && (!a.archived || used.has(a.id) || ledger.some(e => e.account === a.id)));
   const [seg, setSeg] = useState(focus === "investments" ? INV : own[0]?.id || "Kite");
   const a = seg === INV ? null : own.find(x => x.id === seg) || own[0];
@@ -74,6 +75,7 @@ function PersonalSection({ accounts, used, ledger, capital, kiteLive, focus, set
       <Segmented label="Account" options={[...own.map(x => [x.id, x.name]), [INV, "Investments"]]} value={a?.id || INV} onChange={setSeg} />
       {!a && <InvestmentsPanel inv={investmentsOf(kiteLive)} />}
       {a && <AccountCapital key={a.id} account={a} model={capital.account(a.id)} start={capital.starts[a.id] || 0} onChange={onChange} notify={notify} />}
+      {a && <AccountRisk key={"r" + a.id} settings={settings} account={a} capitalNow={capital.of(a.id).now() + (a.id === "Kite" ? pledgedMarginOf(kiteLive) : 0)} onChange={onChange} notify={notify} />}
       {a && <LedgerSection accounts={accounts} ledger={ledger} setEntry={setEntry} notify={notify} world="personal" account={a.id} />}
     </section>
   );
@@ -104,6 +106,49 @@ function AccountCapital({ account, model, start, onChange, notify }) {
         <Btn type="submit" variant="accent" disabled={Math.max(0, +v || 0) === start}>Save</Btn>
       </form>
     </div>
+  );
+}
+
+// When an account's risk changed: "2% until 17 Oct · 2.5% from 18 Oct"
+const riskHistoryText = (acct, withAdd = true) => riskHistory(acct).map(h => {
+  const pctTxt = `${h.per}%${withAdd && h.add !== h.per ? ` (adds ${h.add}%)` : ""}`;
+  const until = h.to ? fmtDay(addDays(h.to, -1)) : "";
+  return h.from === "0000" ? `${pctTxt} until ${until}` : h.to ? `${pctTxt} ${fmtDay(h.from)} – ${until}` : `${pctTxt} from ${fmtDay(h.from)}`;
+}).join(" · ");
+
+// One personal account's risk per trade (and per add), as % of its capital; 1R = 1%. A change applies from today.
+function AccountRisk({ settings, account, capitalNow, onChange, notify }) {
+  const saved = { risk: String(account.risk ?? ""), add: String(account.add ?? "") };
+  const [v, setV] = useState(saved);
+  const [err, setErr] = useState("");
+  const d = riskDefaults(settings, account), cur = riskOn(settings, account);
+  const per = +v.risk > 0 ? +v.risk : d.per, add = v.add !== "" && +v.add >= 0 ? +v.add : +v.risk > 0 ? per : d.add;
+  const dirty = v.risk !== saved.risk || v.add !== saved.add;
+  const save = (e) => {
+    e?.preventDefault();
+    if ([v.risk, v.add].some(x => x !== "" && !(+x >= 0))) return setErr("Enter a % (e.g. 2.5), or leave it empty for your default.");
+    if (v.risk !== "" && !(+v.risk > 0)) return setErr("Risk per trade is more than 0%.");
+    const patch = riskChange(settings, account, v);
+    onChange(prev => ({ ...prev, accounts: { ...(prev.accounts || {}), [account.id]: { ...(prev.accounts?.[account.id] || {}), ...patch } } }));
+    notify(per === cur.per && add === cur.add ? `${account.name} risk saved` : `${account.name}: ${per}% a trade from today`);
+  };
+  const hist = riskHistoryText(account);
+  return (
+    <form className="stack" style={{ gap: 10 }} onSubmit={save} noValidate data-risk-form={account.id}>
+      <div className="nsf-stat-label" style={{ marginTop: 4 }}>{account.name} · risk per trade</div>
+      <div className="g2-fixed" style={{ gap: 12 }}>
+        <Input label={`${account.name} risk per trade (%)`} type="number" value={v.risk} onChange={e => { setV({ ...v, risk: e.target.value }); setErr(""); }} placeholder={String(d.per)}
+          hint={capitalNow > 0 ? `= ${fmt(capitalNow * per / 100)} now · ${per}R` : `${per}R`} />
+        <Input label={`Each add on ${account.name} (%)`} type="number" value={v.add} onChange={e => { setV({ ...v, add: e.target.value }); setErr(""); }} placeholder={String(+v.risk > 0 ? per : d.add)}
+          hint={add > 0 ? `+${fmt(capitalNow * add / 100)} on each add` : "0 = you don't add"} />
+      </div>
+      {err && <Alert color={C.red} role="alert">{err}</Alert>}
+      <div className="row" style={{ gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+        <Btn type="submit" variant="accent" disabled={!dirty}>Save risk</Btn>
+        <span className="nsf-hint">{v.risk === "" ? `Empty: your default (${d.per}%, Settings).` : "A change applies from today: older trades keep the risk of their day."}</span>
+      </div>
+      {hist && <p className="nsf-hint" style={{ margin: 0 }} data-risk-history={account.id}>{hist}</p>}
+    </form>
   );
 }
 
@@ -253,9 +298,9 @@ function AccountsSection({ accounts, used, ledger, settings, trades, setAccount,
                   }}>{a.archived ? (has || a.id in BUILT_IN_IDS ? "Restore" : "Remove") : "Archive"}</Btn>
                 )}
               </div>
-              {editing === a.id && <AccountForm initial={{ ...formOfAccount(a), fee: String(feeOf(a.id) ?? "") }} lockKind
+              {editing === a.id && <AccountForm initial={{ ...formOfAccount(a), fee: String(feeOf(a.id) ?? "") }} riskHistory={riskHistoryText(a, false)} lockKind
                 nameTaken={(n) => nameTaken(n, a.id)} onCancel={() => setEditing(null)}
-                onSave={(v) => { setAccount(a.id, accountFields(v)); saveFee(a.id, v); setEditing(null); notify(`${v.name} saved`); }} />}
+                onSave={(v) => { setAccount(a.id, { ...accountFields(v), ...(v.kind === "prop" ? riskChange(settings, a, { risk: v.risk }) : {}) }); saveFee(a.id, v); setEditing(null); notify(`${v.name} saved`); }} />}
             </div>
           );
         })}
@@ -277,7 +322,7 @@ function AccountsSection({ accounts, used, ledger, settings, trades, setAccount,
 const RULE_LABEL = { target: "Profit target", daily: "Firm's daily loss limit", max: "Firm's max loss", minDays: "Minimum trading days", payoutDays: "Payout every" };
 const BUILT_IN_IDS = { Kite: 1, Offline: 1, FundingPips: 1, FundedNext: 1, Exness: 1 };
 
-function AccountForm({ initial, lockKind, nameTaken, onSave, onCancel }) {
+function AccountForm({ initial, lockKind, nameTaken, onSave, onCancel, riskHistory: riskHist = "" }) {
   const [v, setV] = useState(initial);
   const [err, setErr] = useState("");
   const up = (patch) => { setV(prev => ({ ...prev, ...patch })); setErr(""); };
@@ -334,7 +379,8 @@ function AccountForm({ initial, lockKind, nameTaken, onSave, onCancel }) {
           <summary>Rules and your limits</summary>
           <p className="nsf-hint" style={{ margin: "8px 0 12px" }}>{prog.firm || "Custom"} {prog.name}, {phaseName({ ...v })}: leave a field empty to use the program's number (shown greyed). Check them against your firm's dashboard.</p>
           <div className="g2" style={{ gap: 12 }}>
-            <Input label="Your risk per trade (%)" type="number" value={v.risk} onChange={e => up({ risk: e.target.value })} placeholder="1" hint="Turns room into losses left" />
+            <Input label="Your risk per trade (%)" type="number" value={v.risk} onChange={e => up({ risk: e.target.value })} placeholder="1"
+              hint={riskHist ? `${riskHist}. A change applies from today.` : `This phase's own (1R = 1% of the size). Turns room into losses left.`} />
             <Input label="Your daily stop (%)" type="number" value={v.myDaily} onChange={e => up({ myDaily: e.target.value })} placeholder={preset.daily ? String(preset.daily / 2) : ""} hint="Yours, under the firm's limit. Half of it by default." />
             {v.phase !== "funded" && <Input label="Profit target (%)" type="number" value={v.rules?.target ?? ""} onChange={e => upRule("target", e.target.value)} placeholder={preset.target != null ? String(preset.target) : ""} />}
             <Input label="Firm's daily loss limit (%)" type="number" value={v.rules?.daily ?? ""} onChange={e => upRule("daily", e.target.value)} placeholder={String(preset.daily ?? "")} />

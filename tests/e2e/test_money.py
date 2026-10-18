@@ -151,7 +151,7 @@ with sync_playwright() as p:
     nav(pg, "Calculator")
     pg.get_by_role("group", name="Account").get_by_role("button", name="Kite", exact=True).click()
     pg.get_by_label("Market").select_option("MCX Gold Mini")
-    pg.get_by_label("Entry", exact=True).fill("72000"); pg.get_by_label("Stop loss", exact=True).fill("71800"); pg.get_by_label("Target · optional, sets R:R").fill("72800")
+    pg.get_by_label("Entry", exact=True).fill("72000"); pg.get_by_label("Stop loss", exact=True).fill("71800"); pg.get_by_label("Target · optional, sets reward : risk").fill("72800")
     pg.wait_for_timeout(200)
     pg.get_by_role("group", name="Confidence").get_by_role("button", name="4", exact=True).click()
     pg.get_by_role("button", name=re.compile("^Lock plan")).first.click(); pg.wait_for_timeout(300)
@@ -212,7 +212,7 @@ with sync_playwright() as p:
     nav(pg, "Calculator")
     pg.get_by_role("group", name="Account").get_by_role("button", name="Offline", exact=True).click()
     pg.get_by_label("Market").select_option("MCX Silver Mini")
-    pg.get_by_label("Entry", exact=True).fill("88000"); pg.get_by_label("Stop loss", exact=True).fill("87500"); pg.get_by_label("Target · optional, sets R:R").fill("89500")
+    pg.get_by_label("Entry", exact=True).fill("88000"); pg.get_by_label("Stop loss", exact=True).fill("87500"); pg.get_by_label("Target · optional, sets reward : risk").fill("89500")
     pg.wait_for_timeout(200)
     pg.get_by_role("button", name=re.compile("^Lock plan")).first.click(); pg.wait_for_timeout(300)
     nav(pg, "Dashboard")
@@ -278,7 +278,8 @@ with sync_playwright() as p:
     rs = pg.inner_text("nav.sidebar [data-risk=summary]")
     check("Risk per trade · Offline" in rs and "₹2.5K" in rs, f"on the Offline chip, risk per trade is 1% of Offline's capital, ~₹2.57L ({rs[:80]!r})")
     chip(pg, "Personal")
-    check("Risk per trade · " not in pg.inner_text("nav.sidebar [data-risk=summary]"), "on Personal, of all your own money")
+    rs = pg.inner_text("nav.sidebar [data-risk=summary]")
+    check("Risk per trade · Kite" in rs and re.search(r"Offline: ₹2\.\dK \(1%\)", rs), f"on Personal, each account's own: Kite, with Offline's under it ({rs[:120]!r})")
 
     # ── Plans, ledger and accounts reach another device ──
     pg.evaluate("window.__nsf.sync()"); pg.wait_for_timeout(1500)

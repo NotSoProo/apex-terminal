@@ -10,7 +10,8 @@ import { Bell, NotificationsModal, ReviewBar } from "./components/Notify.jsx";
 import { SettingsModal } from "./components/Settings.jsx";
 import { autoAllowance, cloudCall, cloudError, coreOf, deviceName, PUSH_DEBOUNCE_MS, PULL_MIN_GAP_MS, sameCore, startKiteLogin, syncCore, SYNC_LABELS, SYNC_TIMING } from "./lib/cloud.js";
 import { accountById, accountFees, accountsOf, newAccountId, PERSONAL, PROP, viewOf, worldOfTrade, WORLDS } from "./lib/accounts.js";
-import { capitalModel, ledgerOf } from "./lib/capital.js";
+import { capitalModel, ledgerOf, rUnits } from "./lib/capital.js";
+import { riskOn } from "./lib/risk.js";
 import { DISPLAY_MODES, DISPLAY_NAMES, DEFAULT_SETTINGS } from "./lib/constants.js";
 import { cmp, today, weekStart, monthStart, shiftMonth, fmtClock, fmtToday, istDayOfMonth, istWeekday } from "./lib/dates.js";
 import { reflagAll } from "./lib/flags.js";
@@ -25,7 +26,7 @@ import { accountState, srvToday } from "./lib/prop.js";
 import { amt, pct } from "./lib/money.js";
 import { autoLinkPlans, cancelPlan, editPlan, isPlan, linkPlan, newPlan, reopenPlan, unlinkPlan } from "./lib/plans.js";
 import { store, saveBig, saveSyncBase, storageMode, SYNC_BASE_KEY } from "./lib/storage.js";
-import { isUsd, netOf, riskOf, nameOf, closedDate, isClosed, isOpen, activeFlagsOf, setAccountFees } from "./lib/trades.js";
+import { isUsd, netOf, nameOf, closedDate, isClosed, isOpen, activeFlagsOf, setAccountFees, setRUnit } from "./lib/trades.js";
 import { Calculator } from "./pages/Calculator.jsx";
 import { PropCalc } from "./pages/PropCalc.jsx";
 import { Dashboard } from "./pages/Dashboard.jsx";
@@ -71,14 +72,8 @@ const loadInitial = (big = {}) => {
   if (istDayOfMonth() === 1 && !reviews[lastMonth] && settings.reviewShownDate !== today() && store.get("nsf_monthly_snooze", "") !== today()) modal = "monthly";
   else if (istWeekday() === 0 && !reviews["week_" + weekStart()] && store.get("nsf_weekly_snooze", "") !== today()) modal = "weekly";
   const h = store.get("nsf_hide", "numbers");
-  const hideMode = h === true ? "hidden" : DISPLAY_MODES.some(([m]) => m === h) ? h : "numbers";
+  const hideMode = h === true ? "hidden" : h === "pct" ? "R" : DISPLAY_MODES.some(([m]) => m === h) ? h : "numbers"; // % and R are one now (1R = 1%)
   return { settings, fills, ignored, trades, reviews, modal, hideMode };
-};
-
-// Average money at risk per closed trade (own currency), the unit behind the R display
-const avgRiskOf = (list) => {
-  const risks = list.filter(isClosed).map(riskOf).filter(r => r > 0);
-  return risks.length ? risks.reduce((a, b) => a + b, 0) / risks.length : 0;
 };
 
 export default function App({ big }) {
@@ -604,6 +599,9 @@ export default function App({ big }) {
   // Orders combined into one trade are one trade on every screen (lib/groups.js); edits still go to the orders
   const tview = useMemo(() => combineGroups(trades), [trades]);
   const capital = useMemo(() => capitalModel(tview, settings), [tview, settings]);
+  // R, your unit: 1% of the capital behind each trade (before anything below shows a trade's R)
+  const rUnit = useMemo(() => rUnits(settings, capital), [settings, capital]);
+  setRUnit(rUnit);
   // Where every live prop account stands against its rules (prop.js). The firm's day is part of the key, so the
   // numbers roll over at the firm's midnight even when nothing else changes.
   const firmDay = srvToday("ny");
@@ -612,7 +610,7 @@ export default function App({ big }) {
     return accountsOf(settings).filter(a => a.kind === "prop" && !a.archived).map(a => ({ acct: a, st: accountState(a, tview, ledger, settings) }));
   }, [tview, settings, firmDay]); // eslint-disable-line react-hooks/exhaustive-deps
   const viewTrades = useMemo(() => tview.filter(t => !isPlan(t) && view.has(t)), [tview, view]);
-  // ₹ / R / % display: % is of the view's capital (personal capital now, or the prop accounts' size).
+  // ₹ / R display: R is 1% of the view's capital (personal capital now, or the prop accounts' size).
   // Built from plain numbers, so an edit that changes none of them (a note, a grade) keeps the same object and the
   // journal redraws only the row that changed.
   const personalTrades = useMemo(() => tview.filter(t => !isPlan(t) && !isUsd(t)), [tview]);
@@ -620,14 +618,11 @@ export default function App({ big }) {
   // One ₹ account (Kite, Offline) once each has its own capital; else, and for Personal, every ₹ account together
   const viewCapital = useMemo(() => view.cur === "₹" && view.id !== PERSONAL && view.accounts.length === 1 ? capital.of(view.id) : capital, [capital, view]);
   const viewCap = view.cur === "₹" ? viewCapital.now() : view.accounts.filter(a => a.kind === "prop" && (!a.archived || view.accounts.length === 1)).reduce((s, a) => s + (a.size || 0), 0);
-  const viewRisk = useMemo(() => avgRiskOf(viewTrades), [viewTrades]);
-  const ownRisk = useMemo(() => avgRiskOf(personalTrades), [personalTrades]);
-  const propRisk = useMemo(() => avgRiskOf(tview.filter(t => !isPlan(t) && isUsd(t))), [tview]);
-  const disp = useMemo(() => ({ mode: hideMode, cur: view.cur, cap: viewCap, avgRisk: viewRisk }), [hideMode, view.cur, viewCap, viewRisk]);
+  const disp = useMemo(() => ({ mode: hideMode, cur: view.cur, cap: viewCap }), [hideMode, view.cur, viewCap]);
   // The header and sidebar always speak about your own money
-  const pdisp = useMemo(() => ({ mode: hideMode, cur: "₹", cap: capNow, avgRisk: ownRisk }), [hideMode, capNow, ownRisk]);
-  // Prop trades in the journal's "All accounts" list: % of each one's account size, R of the average prop risk
-  const udisp = useMemo(() => ({ mode: hideMode, cur: "$", cap: 0, avgRisk: propRisk }), [hideMode, propRisk]);
+  const pdisp = useMemo(() => ({ mode: hideMode, cur: "₹", cap: capNow }), [hideMode, capNow]);
+  // Prop trades in the journal's lists: R of each one's account size (set per account in the journal)
+  const udisp = useMemo(() => ({ mode: hideMode, cur: "$", cap: 0 }), [hideMode]);
   const cycleDisplay = () => setHideMode(m => DISPLAY_MODES[(DISPLAY_MODES.findIndex(([k]) => k === m) + 1) % DISPLAY_MODES.length][0]);
 
   // ── Shell metrics (your own money: every ₹ account) ──
@@ -642,9 +637,8 @@ export default function App({ big }) {
     const cap = capital.on(m0);
     const monthPct = cap > 0 ? monthNet / cap * 100 : 0;
     const mLimit = settings.monthlyDDLimit || 10;
-    // Drawdown mode scales YOUR default risk: half after 40% of the monthly limit is gone, a quarter after 70%
-    const baseRisk = +settings.defaultRiskPct > 0 ? +settings.defaultRiskPct : 1;
-    const recommendedRisk = monthPct <= -(mLimit * 0.7) ? baseRisk / 4 : monthPct <= -(mLimit * 0.4) ? baseRisk / 2 : baseRisk;
+    // Drawdown mode scales each account's risk: half after 40% of the monthly limit is gone, a quarter after 70%
+    const ddScale = monthPct <= -(mLimit * 0.7) ? 0.25 : monthPct <= -(mLimit * 0.4) ? 0.5 : 1;
     const all = viewTrades.filter(isClosed); // discipline, for what you're looking at: its world, firm or account
     const clean = all.filter(x => activeFlagsOf(x).length === 0).length;
     const recent = [...all].sort((a, b) => cmp(closedDate(b), closedDate(a)) || cmp(b.entryTime || "", a.entryTime || ""));
@@ -654,31 +648,35 @@ export default function App({ big }) {
     const lastWin = recent.length ? netOf(recent[0]) > 0 : null;
     for (const x of recent) { if ((netOf(x) > 0) === lastWin) run++; else break; }
     return {
-      todayNet, todayCount, allTimePersonal, recommendedRisk, streak, capitalNow: capital.now(),
+      todayNet, todayCount, allTimePersonal, ddScale, streak, capitalNow: capital.now(),
       adherence: all.length ? clean / all.length * 100 : null,
       resultRun: lastWin == null ? null : { win: lastWin, n: run },
       openCount: trades.filter(isOpen).length,
     };
   }, [trades, personalTrades, viewTrades, settings, capital]);
-  // Personal: what one trade may risk right now — your risk % of the capital you have, halved or quartered in
-  // drawdown mode; adding to a winner risks the add % on top
+  // Personal: what one trade may risk right now, per account — its own risk % (Accounts & capital, lib/risk.js) of its
+  // capital (Kite: plus the margin your pledged holdings give), halved or quartered in drawdown mode; an add risks its
+  // add % on top. On Personal the sidebar shows Kite, with any account whose risk differs listed under it.
   const risk = useMemo(() => {
-    const base = +settings.defaultRiskPct > 0 ? +settings.defaultRiskPct : 1;
-    const scale = shell.recommendedRisk / base;
-    const add = (+settings.addRiskPct >= 0 && settings.addRiskPct !== "" && settings.addRiskPct != null ? +settings.addRiskPct : base) * scale;
-    // the account's own capital on its chip, once split; on Kite and Personal, plus the margin your pledged holdings give
-    const pledged = view.id === PERSONAL || view.id === "Kite" ? pledgedMarginOf(kiteLive) : 0;
-    const own = viewCapital.now(), cap = own + pledged;
-    return { base, pct: shell.recommendedRisk, add, amount: cap * shell.recommendedRisk / 100, addAmount: cap * add / 100, drawdown: scale < 1,
-      account: viewCapital !== capital ? view.label : null, capital: own, pledged, allTime: viewCapital !== capital ? viewCapital.pnl : null };
-  }, [settings.defaultRiskPct, settings.addRiskPct, shell.recommendedRisk, viewCapital, capital, view.label, view.id, kiteLive]);
+    const scale = shell.ddScale, pledgedNow = pledgedMarginOf(kiteLive);
+    const lines = accountsOf(settings).filter(a => a.kind === "broker" && a.cur === "₹" && !a.archived).map(a => {
+      const { per, add } = riskOn(settings, a);
+      const pledged = a.id === "Kite" ? pledgedNow : 0, cap = capital.of(a.id).now() + pledged;
+      return { id: a.id, name: a.name, base: per, pct: per * scale, add: add * scale, amount: cap * per * scale / 100, addAmount: cap * add * scale / 100 };
+    });
+    const single = view.id !== PERSONAL ? lines.find(l => l.id === view.id) : null;
+    const main = single || lines.find(l => l.id === "Kite") || lines[0];
+    const others = single ? [] : lines.filter(l => l !== main && (l.pct !== main.pct || l.add !== main.add || Math.abs(l.amount - main.amount) >= 1));
+    return { ...main, drawdown: scale < 1, others, account: single ? view.label : others.length ? main.name : null, capital: viewCapital.now(),
+      pledged: view.id === PERSONAL || view.id === "Kite" ? pledgedNow : 0, allTime: viewCapital !== capital ? viewCapital.pnl : null };
+  }, [settings, shell.ddScale, viewCapital, capital, view.label, view.id, kiteLive]);
   // The prop accounts together, on each firm's clock; today for what you're looking at (all prop, a firm, an account)
   const propShell = useMemo(() => {
     const live = propStates.filter(x => x.st);
     const seen = live.filter(x => view.accounts.some(a => a.id === x.acct.id));
     return { n: live.length, balance: live.reduce((s, x) => s + x.st.balance, 0), today: seen.reduce((s, x) => s + x.st.todayPnl, 0), todayCount: seen.reduce((s, x) => s + x.st.todayCount, 0) };
   }, [propStates, view]);
-  const propDisp = useMemo(() => ({ mode: hideMode, cur: "$", cap: propShell.balance, avgRisk: propRisk }), [hideMode, propShell.balance, propRisk]);
+  const propDisp = useMemo(() => ({ mode: hideMode, cur: "$", cap: propShell.balance }), [hideMode, propShell.balance]);
 
   // ── What needs you (lib/needs.js): the dashboard card, the 🔔 and the daily review all read this ──
   const reviewing = reviewOn(settings), reviewSince = reviewSinceOf(settings);
@@ -761,7 +759,9 @@ export default function App({ big }) {
     const nid = newAccountId();
     setSettings(prev => ({ ...prev, accounts: { ...(prev.accounts || {}),
       [a.id]: { ...(prev.accounts?.[a.id] || {}), status: "passed", archived: true },
-      ...(next ? { [nid]: { name: next.name, kind: "prop", cur: "$", firm: a.firm, program: a.program, phase: next.phase, size: a.size, split: a.split, run: a.run, start: today(), status: "active", order } } : {}),
+      // the next phase keeps your risk per trade; a funded account starts at 1% (change either in Accounts & capital)
+      ...(next ? { [nid]: { name: next.name, kind: "prop", cur: "$", firm: a.firm, program: a.program, phase: next.phase, size: a.size, split: a.split, run: a.run, start: today(), status: "active", order,
+        risk: next.phase === "funded" ? 1 : riskOn(settings, a).per } } : {}),
     } }));
     if (next) setAccount(nid);
     notify(next ? `${a.name} passed · ${next.name} added` : `${a.name} marked passed`);
@@ -917,7 +917,7 @@ export default function App({ big }) {
           {page === "trades" && <Journal key={journalPreset?.at || "j"} preset={journalPreset} trades={tview} view={view} capital={capital} setTrades={setTrades} reflag={reflag} settings={settings} setSettings={setSettings} disp={disp} udisp={udisp} plans={plans} onDelete={deleteTrade} onEdit={editTrade} onAdd={() => setQuickAdd({ prefill: null })} go={go} />}
           {page === "import" && <Import world={world} settings={settings} onImportMt5={importMt5} onImportPaste={importPaste} currentAccount={views?.prop} disp={propDisp} kite={{ live: kiteLive, busy: kiteBusy, sync: kiteSync, cloudOn: cloud.enabled }} openSettings={() => setModal("settings")} trades={trades} fills={fills} ignored={ignored} onImportFills={applyKiteFills} onReflag={() => { reflag(trades); notify("Behaviour flags re-analysed"); }} onRestore={restoreDeletedKite} onClearKite={clearKite} onClearAll={clearAll} onExport={exportData} backup={backup} notify={notify} />}
           {page === "calculator" && world === "prop" && <PropCalc settings={settings} propStates={propStates} trades={tview} disp={propDisp} isMobile={isMobile} onLogTrade={(pf) => setQuickAdd({ prefill: pf })} onLockPlan={plans.lock} openAccounts={openAccounts} go={go} />}
-          {page === "calculator" && world !== "prop" && <Calculator settings={settings} setSettings={setSettings} trades={tview} disp={pdisp} capital={capital} pledged={pledgedMarginOf(kiteLive)} isMobile={isMobile} recommendedRisk={shell.recommendedRisk} onLogTrade={(pf) => setQuickAdd({ prefill: pf })} onLockPlan={plans.lock} openAccounts={openAccounts} />}
+          {page === "calculator" && world !== "prop" && <Calculator settings={settings} setSettings={setSettings} trades={tview} disp={pdisp} capital={capital} pledged={pledgedMarginOf(kiteLive)} isMobile={isMobile} ddScale={shell.ddScale} onLogTrade={(pf) => setQuickAdd({ prefill: pf })} onLockPlan={plans.lock} openAccounts={openAccounts} />}
           </div>
         </main>
       </div>

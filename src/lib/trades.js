@@ -66,11 +66,23 @@ export const riskOf = (t) => {
 export const riskInrOf = (t) => { const r = riskOf(t); return r == null ? null : r * fxOf(t); };
 /** Risk as % of the capital behind the trade. capOf(t) gives that capital in the trade's currency (capital.js). */
 export const riskPctOf = (t, capOf) => { const r = riskOf(t); const cap = capOf ? capOf(t) : 0; return r != null && cap > 0 ? r / cap * 100 : null; };
+// The move against the trade's own stop (reward : risk). Not your R: that's 1% of capital, below.
 export const rMultipleOf = (t) => {
   const sd = Math.abs(+t.entry - +(t.stopLoss || 0));
   if (!(+t.stopLoss > 0) || !(sd > 0) || !t.exitPrice) return null;
   return (t.direction === "Short" ? +t.entry - +t.exitPrice : +t.exitPrice - +t.entry) / sd;
 };
+// R, your unit: 1% of the capital behind a trade (capital.js rUnits: its account's capital on the day it was entered, or
+// a prop account's size), handed in by the app the way the fees are. Risking 2.5% of capital is risking 2.5R.
+let unitOf = () => 0;
+export const setRUnit = (fn) => { unitOf = typeof fn === "function" ? fn : () => 0; };
+export const rUnitOf = (t) => { const u = unitOf(t); return u > 0 ? u : null; };
+/** What a trade made, in R: its net P&L over 1% of the capital behind it. No stop needed. */
+export const rOf = (t) => { const u = rUnitOf(t); return u ? netOf(t) / u : null; };
+/** What it risked, in R: the money at its stop over the same 1% (null without a stop) */
+export const riskedROf = (t) => { const r = riskOf(t), u = rUnitOf(t); return r != null && u ? r / u : null; };
+/** "+6.0R" · "−2.5R" */
+export const fmtR = (r, signed = true) => r == null || !isFinite(r) ? "—" : `${r < 0 ? "−" : signed && r > 0 ? "+" : ""}${Math.abs(r) >= 10 ? Math.abs(r).toFixed(1) : Math.abs(r).toFixed(r !== 0 && Math.abs(r) < 1 ? 2 : 1)}R`;
 export const nameOf = (t) => t.stockName || t.market || "Trade";
 // A chart link on a trade: https only. TradingView snapshot pages (tradingview.com/x/ID) also give the picture itself.
 export const chartOf = (url) => {
@@ -114,8 +126,8 @@ export const scalingFlagsOf = (t) => {
 export const activeFlagsOf = (t) => remember(t, "f", () => activeFlagsUncached(t));
 // A flag you answered "No, I had a reason" (or dismissed before flags were questions) no longer counts
 const activeFlagsUncached = (t) => {
-  const dis = t.dismissedFlags || [], ans = t.flagAnswers || {};
-  const keep = (f) => !dis.includes(f) && ans[flagLabel(f)]?.a !== "no";
+  const dis = new Set((t.dismissedFlags || []).map(flagLabel)), ans = t.flagAnswers || {};
+  const keep = (f) => !dis.has(flagLabel(f)) && ans[flagLabel(f)]?.a !== "no"; // by name: "Overtrading (5 trades)" is still the one you dismissed
   let base = (t.behaviourFlags || []).filter(keep);
   if (t.reentryVerdict === "genuine") base = base.filter(f => !f.startsWith("Tilt re-entry"));
   return [...base, ...scalingFlagsOf(t).filter(keep)];

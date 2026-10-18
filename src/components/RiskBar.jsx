@@ -3,8 +3,8 @@ import { Icon } from "../ui/kit.jsx";
 import { C, cx, tone } from "../ui/theme.js";
 
 // Personal world: what one trade may risk, always in sight, and your capital behind a tap.
-// risk: { pct, base, add, amount, addAmount, drawdown } from riskNow() in App; capital is only shown while `shown`
-// (and never in Hide mode).
+// risk: { pct, base, add, amount, addAmount, drawdown, others } from App (each account's own risk %, lib/risk.js); capital
+// is only shown while `shown` (and never in Hide mode). others: accounts whose risk differs from the one shown.
 const pctText = (n) => `${+n.toFixed(2)}%`;
 
 export function CapitalToggle({ capital, allTime, shown, setShown, hidden, compact }) {
@@ -30,6 +30,7 @@ export function RiskSummary({ risk, capital, allTime, shown, setShown, hideMode 
       <div className="nsf-stat-label">Risk per trade{risk.account ? ` · ${risk.account}` : ""}{risk.drawdown ? " · drawdown mode" : ""}</div>
       <div className="tnum" title={risk.drawdown ? `${pctText(risk.pct)} until the month recovers (your ${pctText(risk.base)}, cut in drawdown)` : `${pctText(risk.pct)} of your capital`} style={{ fontSize: 22, fontWeight: 700, marginTop: 4, color: risk.drawdown ? C.amber : C.text }}>{hidden ? "•••" : fmt(risk.amount)}</div>
       {risk.add > 0 && <div className="nsf-hint" style={{ marginTop: 2 }}>Adding to a winner: <span className="tnum" style={{ color: C.text }}>{hidden ? "•••" : `+${fmt(risk.addAmount)}`}</span> ({pctText(risk.add)})</div>}
+      {(risk.others || []).map(o => <div key={o.id} className="nsf-hint" style={{ marginTop: 2 }} data-risk-line={o.id}>{o.name}: <span className="tnum" style={{ color: C.text }}>{hidden ? "•••" : fmt(o.amount)}</span> ({pctText(o.pct)})</div>)}
       {risk.pledged > 0 && <div className="nsf-hint" style={{ marginTop: 2 }}>Includes <span className="tnum" style={{ color: C.text }}>{hidden ? "•••" : fmt(risk.pledged)}</span> pledged margin</div>}
       <CapitalToggle capital={capital} allTime={allTime} shown={shown} setShown={setShown} hidden={hidden} />
     </div>

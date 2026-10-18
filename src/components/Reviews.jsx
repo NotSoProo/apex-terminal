@@ -2,7 +2,7 @@ import { useState, useId } from "react";
 import { today, addDays, weekStart, shiftMonth, fmtDay, istDayOfMonth, istWeekday } from "../lib/dates.js";
 import { riskLimits, tradeCapital } from "../lib/capital.js";
 import { amt, fmt, pct } from "../lib/money.js";
-import { curOf, isUsd, netInr, netOf, riskPctOf, rMultipleOf, nameOf, closedDate, isClosed, activeFlagsOf, flagLabel } from "../lib/trades.js";
+import { curOf, isUsd, netInr, netOf, riskPctOf, rOf, nameOf, closedDate, isClosed, activeFlagsOf, flagLabel } from "../lib/trades.js";
 import { isPremium, pendingFlags, reviewGaps } from "../lib/review.js";
 
 import { Icon, Btn, Segmented, Stat, Alert, Empty, Textarea, Modal } from "../ui/kit.jsx";
@@ -14,7 +14,7 @@ const periodStats = (closed, capital, from, to) => {
   const net = own.reduce((a, t) => a + netOf(t), 0);
   const propNet = prop.reduce((a, t) => a + netOf(t), 0);
   const wins = closed.filter(t => netOf(t) > 0).length;
-  const rs = closed.map(rMultipleOf).filter(r => r != null);
+  const rs = closed.map(rOf).filter(r => r != null); // your R: 1% of the capital behind each trade
   const clean = closed.filter(t => activeFlagsOf(t).length === 0).length;
   const cap = capital.periodBase(from, to);
   return {
@@ -30,7 +30,7 @@ const ReviewStats = ({ st, disp }) => (
     <div className="inset"><Stat size="sm" label="Net P&L · your money" value={amt(st.net, disp, { signed: true })} color={tone(st.net)}
       sub={<>{st.returnPct != null && disp.mode !== "hidden" ? `${st.returnPct >= 0 ? "+" : "−"}${Math.abs(st.returnPct).toFixed(2)}% of capital` : null}{st.propN ? <>{st.returnPct != null && disp.mode !== "hidden" ? " · " : ""}prop {disp.mode === "hidden" ? "•••" : `${st.propNet >= 0 ? "+" : "−"}${fmt(Math.abs(st.propNet), "$")}`}</> : null}</>} /></div>
     <div className="inset"><Stat size="sm" label="Trades · win rate" value={`${st.n} · ${pct(st.winRate)}`} /></div>
-    <div className="inset"><Stat size="sm" label="Avg result" value={st.avgR == null ? "—" : `${st.avgR >= 0 ? "+" : "−"}${Math.abs(st.avgR).toFixed(2)}R`} color={st.avgR == null ? C.textD : tone(st.avgR)} sub={st.avgR == null ? "Add stops to see R" : null} /></div>
+    <div className="inset"><Stat size="sm" label="Avg result" value={st.avgR == null ? "—" : `${st.avgR >= 0 ? "+" : "−"}${Math.abs(st.avgR).toFixed(2)}R`} color={st.avgR == null ? C.textD : tone(st.avgR)} sub={st.avgR == null ? "Set your capital to see R" : "a trade, 1R = 1% of capital"} /></div>
     <div className="inset"><Stat size="sm" label="Adherence" value={pct(st.adherence)} color={st.adherence == null ? C.textD : st.adherence >= 80 ? C.green : C.amber} /></div>
   </div>
 );

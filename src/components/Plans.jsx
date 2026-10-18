@@ -2,7 +2,7 @@ import { useState } from "react";
 import { accountName } from "../lib/accounts.js";
 import { amt, px } from "../lib/money.js";
 import { CANCEL_REASONS, PLAN_FIELDS, fmtStamp, planVsActual } from "../lib/plans.js";
-import { curOf, isUsd, nameOf, netOf, platformOf, rMultipleOf } from "../lib/trades.js";
+import { curOf, fmtR, isUsd, nameOf, netOf, platformOf, rOf } from "../lib/trades.js";
 import { Badge, Btn, Card, Chip, Group, IconBtn, Input, Modal, Select, Stat } from "../ui/kit.jsx";
 import { C, tone } from "../ui/theme.js";
 
@@ -84,7 +84,7 @@ export function PlansCard({ plans, notTaken, settings, onEdit, onEnter, onCancel
                   <Badge color={p.direction === "Long" ? C.green : C.red}>{p.direction}</Badge>
                   <ConfidenceBadge n={p.confidence} />
                 </div>
-                <div className="row-meta tnum">{accountName(settings, p.platform)} · {p.qty || "—"} @ {px(p.entry, usd)}{+p.stopLoss ? ` · SL ${px(p.stopLoss, usd)}` : ""}{+p.target ? ` · T ${px(p.target, usd)}` : ""}{rr ? ` · ${rr.toFixed(1)}R` : ""}</div>
+                <div className="row-meta tnum">{accountName(settings, p.platform)} · {p.qty || "—"} @ {px(p.entry, usd)}{+p.stopLoss ? ` · SL ${px(p.stopLoss, usd)}` : ""}{+p.target ? ` · T ${px(p.target, usd)}` : ""}{rr ? ` · 1:${+rr.toFixed(1)}` : ""}</div>
                 <UnderLine p={p} />
                 <div className="row-meta">Locked {fmtStamp(p.plannedAt)}{(p.history || []).length > 1 ? ` · changed ${(p.history.length - 1)}×` : ""}{r != null ? ` · risk ${usd ? "$" : "₹"}${Math.round(r).toLocaleString(usd ? "en-US" : "en-IN")}` : ""}</div>
               </div>
@@ -144,7 +144,7 @@ export function TradePlan({ t, plan, candidates, disp, onLink, onUnlink, onEditP
   const v = planVsActual(plan, t);
   const m = (n, o) => amt(n, disp, { cur, ...o });
   const entryMs = Date.parse(`${t.date}T${t.entryTime && t.entryTime !== "00:00" ? t.entryTime.slice(0, 5) : "00:00"}:00+05:30`);
-  const r = rMultipleOf(t);
+  const r = rOf(t); // in your R: 1% of the capital behind the trade
   return (
     <>
       <h3 className="sub-head">Plan vs what happened</h3>
@@ -164,7 +164,7 @@ export function TradePlan({ t, plan, candidates, disp, onLink, onUnlink, onEditP
         <div className="inset"><Stat size="sm" label="Stop" value={`${+v.plan.stopLoss ? px(v.plan.stopLoss, usd) : "—"} → ${+t.stopLoss ? px(t.stopLoss, usd) : "—"}`}
           sub={v.slMove ? `moved ${v.slMove}` : "kept"} color={v.slMove === "wider" ? C.red : undefined} /></div>
         <div className="inset"><Stat size="sm" label="Target → exit" value={`${+v.plan.target ? px(v.plan.target, usd) : "—"} → ${t.exitPrice ? px(t.exitPrice, usd) : "open"}`}
-          sub={v.leftBeforeTarget > 0 ? `${m(v.leftBeforeTarget)} left before target` : v.pastStopCost > 0 ? `${m(v.pastStopCost)} beyond the stop` : r != null ? `${r >= 0 ? "+" : "−"}${Math.abs(r).toFixed(1)}R` : null} /></div>
+          sub={v.leftBeforeTarget > 0 ? `${m(v.leftBeforeTarget)} left before target` : v.pastStopCost > 0 ? `${m(v.pastStopCost)} beyond the stop` : r != null ? fmtR(r) : null} /></div>
         <div className="inset"><Stat size="sm" label="Risk planned → taken" value={v.riskPlanned != null ? `${m(v.riskPlanned)} → ${v.riskTaken != null ? m(v.riskTaken) : "—"}` : "—"}
           sub={v.size == null ? null : Math.abs(v.size - 1) < 0.01 ? "size as planned" : `size ${v.size > 1 ? "bigger" : "smaller"} by ${Math.round(Math.abs(v.size - 1) * 100)}%`} color={v.size > 1.01 ? C.red : undefined} /></div>
       </div>
@@ -184,7 +184,7 @@ export function PlanningCard({ closed, plansById, notTaken, disp, cur }) {
   const unplanned = closed.filter(t => !plansById.get(t.planId));
   const grp = (list) => {
     const n = list.length, net = list.reduce((s, t) => s + netOf(t), 0);
-    const rs = list.map(rMultipleOf).filter(r => r != null);
+    const rs = list.map(rOf).filter(r => r != null);
     return { n, net, win: n ? list.filter(t => netOf(t) > 0).length / n * 100 : null, avgR: rs.length ? rs.reduce((a, b) => a + b, 0) / rs.length : null };
   };
   const planned = grp(linked.map(([t]) => t)), free = grp(unplanned);
