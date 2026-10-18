@@ -24,9 +24,10 @@ export const px = (p, usd = false) => {
 export const fmt = (n, cur = "₹") => (n == null || isNaN(n)) ? "—" : (n < 0 ? "−" : "") + fmtAbs(Math.abs(n), cur);
 /**
  * Format an amount for the current display mode.
- *  disp: { mode: "numbers" | "R" | "pct" | "hidden", cur, cap, avgRisk } — cap and avgRisk are in disp.cur
+ *  disp: { mode: "numbers" | "R" | "hidden", cur, cap } — cap (in disp.cur) is the capital behind what's shown
+ *  R: your unit, 1% of that capital (so +₹25K on ₹10L capital reads +2.5R)
  *  o.cur  the amount's currency (default disp.cur); only the old Exness trades ever differ, at the fixed rate
- *  o.signed  prefix + on gains;  o.cap  measure % against this instead of disp.cap
+ *  o.signed  prefix + on gains;  o.cap  measure R against this capital instead of disp.cap
  */
 export const amt = (n, disp, o = {}) => {
   const { signed = false, cap } = o;
@@ -37,8 +38,7 @@ export const amt = (n, disp, o = {}) => {
   const inBase = cur === base$ ? n : cur === "$" ? n * USD_INR : n / USD_INR;
   const base = cap ?? disp?.cap;
   let s;
-  if (mode === "pct" && base > 0) { const p = Math.abs(inBase / base * 100); s = (p < 10 ? p.toFixed(2) : p.toFixed(1)) + "%"; }
-  else if (mode === "R" && disp?.avgRisk > 0) s = Math.abs(inBase / disp.avgRisk).toFixed(2) + "R";
+  if ((mode === "R" || mode === "pct") && base > 0) { const r = Math.abs(inBase / base * 100); s = (r < 10 ? r.toFixed(2) : r.toFixed(1)) + "R"; }
   else s = fmtAbs(Math.abs(n), cur);
   const neg = n < 0 && Math.abs(n) >= 0.5;
   return (neg ? "−" : signed && n >= 0.5 ? "+" : "") + s;

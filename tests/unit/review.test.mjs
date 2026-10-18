@@ -6,7 +6,7 @@ import { detectBehaviourFlags, reflagAll } from "../../src/lib/flags.js";
 import { canCombine, combineGroups, groupSuggestions, groupTrades, ungroup } from "../../src/lib/groups.js";
 import { needsYouItems } from "../../src/lib/needs.js";
 import { A_PLUS_FROM, earlyExitStats, flagAnswer, isPremium, isReviewed, needsReview, pendingFlags, reviewGaps, reviewOn, reviewSinceOf, toReview } from "../../src/lib/review.js";
-import { activeFlagsOf, chargesInr, chargesOf, grossOf, netOf } from "../../src/lib/trades.js";
+import { activeFlagsOf, chargesInr, chargesOf, flagText, grossOf, netOf, setRUnit } from "../../src/lib/trades.js";
 
 const near = (a, b, tol = 0.01, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg || ""} expected ${b}, got ${a}`);
 let n = 0;
@@ -23,8 +23,8 @@ test("Cut before stop: a loser closed before its stop, not one stopped out", () 
   const noStop = T({ entry: "100", exitPrice: "95", pnl: -5 });
   const winner = T({ entry: "100", stopLoss: "90", exitPrice: "105", pnl: 5 });
   const f = flagsOf([cut, nearStop, stopped, viaSl, short, noStop, winner], { maxTradesDay: 99 });
-  assert.deepEqual(f[cut.id], ["Cut before stop (0.5R of 1R)"]);
-  assert.deepEqual(f[short.id], ["Cut before stop (0.3R of 1R)"], "shorts too");
+  assert.deepEqual(f[cut.id], ["Cut before stop"]);
+  assert.deepEqual(f[short.id], ["Cut before stop"], "shorts too");
   for (const t of [nearStop, stopped, viaSl, noStop, winner]) assert.ok(!f[t.id].some(x => x.startsWith("Cut before stop")), `${t.id} isn't a cut`);
 });
 
@@ -56,6 +56,11 @@ test("a flag is a question: yes counts, no (or an old dismissal) doesn't, unansw
   assert.equal(flagAnswer({ behaviourFlags: ["Overtrading (5 trades)"], flagAnswers: { Overtrading: { a: "yes" } } }, "Overtrading (5 trades)"), "yes");
 });
 
+test("the stop is asked for, never required to finish a review", () => {
+  const noStop = T({ entry: "100", exitPrice: "101", pnl: 1, grade: "B", setupTag: "NSS", liquidity: "Yes" });
+  assert.deepEqual(reviewGaps(noStop), []); assert.ok(isReviewed(noStop));
+});
+
 test("the daily review: from where it counts, skipped trades out of it, A+ for extra size", () => {
   const a = T({ exitDate: "2026-10-19", grade: "A" }), b = T({ exitDate: "2026-10-21" }), c = T({ exitDate: "2026-10-21", reviewSkipped: true }),
     old = T({ exitDate: "2026-10-01" }), open = T({ status: "Open", exitDate: "" });
@@ -80,7 +85,9 @@ test("early exits against what price did next", () => {
   const neither = T({ entry: "100", stopLoss: "90", exitPrice: "97", afterExit: "neither", behaviourFlags: ["Cut before stop (0.3R of 1R)"] });
   const unasked = T({ entry: "100", stopLoss: "90", exitPrice: "97", behaviourFlags: ["Cut before stop (0.3R of 1R)"] });
   const withReason = T({ entry: "100", stopLoss: "90", exitPrice: "97", behaviourFlags: ["Cut before stop (0.3R of 1R)"], flagAnswers: { "Cut before stop": { a: "no" } } });
+  setRUnit(() => 10); // 1R = 1% of capital: ₹10 here, the same as each trade's risk (₹10 a point × 1)
   const st = earlyExitStats([cutToTarget, cutToStop, winnerNoTarget, neither, unasked, withReason, T({})]);
+  setRUnit(null);
   assert.equal(st.n, 6); assert.equal(st.cuts, 5); assert.equal(st.winners, 1);
   assert.equal(st.answered, 4); assert.equal(st.unanswered, 1, "a cut you had a reason for isn't chased for an answer");
   assert.deepEqual([st.toTarget, st.toStop, st.neither, st.assumed], [2, 1, 1, 1]);
@@ -139,7 +146,7 @@ test("flags judge a combined trade as one: lot-split orders aren't overtrading",
   const cut = legs.map(t => ({ ...t, stopLoss: "90", exitPrice: "95", pnl: -5 }));
   list = reflagAll(groupTrades(cut, cut.map(t => t.id)), { maxTradesDay: 3 });
   const prim = list.find(t => t.groupPrimary);
-  assert.deepEqual(prim.behaviourFlags, ["Cut before stop (0.5R of 1R)"], "the combined trade's flags live on its first order");
+  assert.deepEqual(prim.behaviourFlags, ["Cut before stop"], "the combined trade's flags live on its first order");
   assert.ok(list.filter(t => !t.groupPrimary).every(t => !(t.behaviourFlags || []).length), "the other orders carry none");
   assert.deepEqual(combineGroups(list)[0].behaviourFlags, prim.behaviourFlags);
 });
@@ -155,4 +162,19 @@ test("suggestions: same account, instrument and direction, entered minutes apart
   assert.equal(groupSuggestions([...run], { dismissed: { [sg[0].key]: 1 } }).length, 0, "'Not one trade' is remembered");
   const grouped = groupTrades(run, run.map(t => t.id));
   assert.equal(groupSuggestions(combineGroups(grouped)).length, 0, "already one trade");
+});
+
+test("early exits show what the trade actually made in your R", () => {
+  // a prop trade (no Indian charges): long 1.08 → 1.0795, 1 lot of 100,000 = −$50; 1R = 1% of a $4,000 account = $40
+  const t = T({ platform: "FundingPips", market: "EUR/USD", stockName: "EURUSD", entry: "1.08", stopLoss: "1.079", exitPrice: "1.0795", qty: "1", multiplier: 100000, pnl: -50 });
+  setRUnit(() => 40);
+  try {
+    assert.equal(flagText(t, "Cut before stop"), "Cut before stop (−1.25R)");
+    assert.equal(flagText(t, "Cut before stop (0.5R of 1R)"), "Cut before stop (−1.25R)", "texts saved before read the same");
+    assert.equal(flagText(t, "Cut before stop (out at 50% of the stop)"), "Cut before stop (−1.25R)");
+    const win = { ...t, id: "w", exitPrice: "1.082", pnl: 200 };
+    assert.equal(flagText(win, "Closed early"), "Closed early (+5R)");
+    assert.equal(flagText(t, "Overtrading (4 trades)"), "Overtrading (4 trades)", "other flags keep their text");
+  } finally { setRUnit(null); }
+  assert.equal(flagText(t, "Cut before stop"), "Cut before stop", "no capital set: just the name");
 });

@@ -3,6 +3,7 @@ import { ConfidenceBadge } from "../components/Plans.jsx";
 import { OptionsCalc } from "./OptionsCalc.jsx";
 import { worldAccounts } from "../lib/accounts.js";
 import { accountCapital } from "../lib/capital.js";
+import { riskOn } from "../lib/risk.js";
 import { MARKETS_INR, MARKETS_USD, USD_MULTIPLIERS, CONTRACT_MULTIPLIERS, WHOLE_LOT_MARKETS } from "../lib/constants.js";
 import { today } from "../lib/dates.js";
 import { px, amt } from "../lib/money.js";
@@ -12,7 +13,7 @@ import { usePersisted } from "../ui/hooks.js";
 import { Btn, Chip, Segmented, Card, Stat, Alert, Empty, Input, Select, Group } from "../ui/kit.jsx";
 import { C, tone } from "../ui/theme.js";
 
-export function Calculator({ settings, setSettings, trades, disp, capital, pledged = 0, isMobile, recommendedRisk, onLogTrade, onLockPlan, openAccounts }) {
+export function Calculator({ settings, setSettings, trades, disp, capital, pledged = 0, isMobile, ddScale = 1, onLogTrade, onLockPlan, openAccounts }) {
   const [calcMode, setCalcMode] = usePersisted("nsf_calc_tab", "size");
   const accounts = worldAccounts(settings, "personal"); // prop accounts size in the Prop world's calculator
   const [platformRaw, setPlatform] = useState(() => { let p = store.get("nsf_calc_platform", "Kite"); if (p === "AB") p = "Kite"; return p; });
@@ -25,12 +26,13 @@ export function Calculator({ settings, setSettings, trades, disp, capital, pledg
   const [mode, setMode] = usePersisted("nsf_calc_mode", "auto");
   const [c, setC] = useState(() => {
     const def = {
-      entry: "", sl: "", target: "", riskPct: settings.defaultRiskPct ?? 1, rr: 3,
+      entry: "", sl: "", target: "", riskPct: "", rr: 3, // riskPct "": the account's own risk per trade
       market: "MCX Gold Mini", direction: "Long", multiplier: CONTRACT_MULTIPLIERS["MCX Gold Mini"], marginPerLot: "",
       manualLots: "", stockName: "", customMarket: "", customMult: 1,
     };
     const s = store.get("nsf_calc_state", null);
     const v = s && typeof s === "object" ? { ...def, ...s, customMult: s.customMult ?? s.exnessCustomMult ?? 1 } : def;
+    if (v.riskPct !== "" && +v.riskPct === +(settings.defaultRiskPct ?? 1)) v.riskPct = ""; // the old saved default: follow the account now
     // a market left over from the old options type falls back to the first futures market
     return / Options$/.test(v.market || "") || /^(Nifty|BankNifty|Stock) \d/.test(v.market || "") ? { ...v, market: MARKETS_INR[0], multiplier: CONTRACT_MULTIPLIERS[MARKETS_INR[0]] } : v;
   });
@@ -50,6 +52,7 @@ export function Calculator({ settings, setSettings, trades, disp, capital, pledg
   const onPlatformChange = (p) => {
     const wasUsd = propOf(platform), nowUsd = propOf(p);
     setPlatform(p);
+    up({ riskPct: "" }); // each account sizes at its own risk
     if (wasUsd === nowUsd) return; // same currency — keep the market
     if (nowUsd) { up({ market: "XAU/USD (Gold)", multiplier: USD_MULTIPLIERS["XAU/USD (Gold)"], stockName: "", customMarket: "" }); setTradeType("futures"); }
     else up({ market: MARKETS_INR[0], multiplier: CONTRACT_MULTIPLIERS[MARKETS_INR[0]], stockName: "", customMarket: "" });
@@ -64,7 +67,10 @@ export function Calculator({ settings, setSettings, trades, disp, capital, pledg
   const { cap: own, dayStart } = accountCapital(settings, capital, platform);
   const capAcct = own + (platform === "Kite" ? pledged : 0); // Kite: plus the margin your pledged holdings give
   const cur = isProp ? "$" : "₹";
-  const riskPct = +c.riskPct || 0;
+  // Your risk for this account (Accounts & capital), halved or quartered in drawdown mode; a chip overrides it here
+  const yours = +(riskOn(settings, acct).per * (isProp ? 1 : ddScale)).toFixed(3);
+  const ownRisk = c.riskPct === "" || c.riskPct == null;
+  const riskPct = ownRisk ? yours : +c.riskPct || 0;
   const riskBudget = capAcct * riskPct / 100;
   const mult = isProp ? (isCustom ? (+c.customMult || 1) : (USD_MULTIPLIERS[c.market] || +c.multiplier || 1)) : (+c.multiplier || 0);
   const entry = +c.entry || 0, stop = +c.sl || 0;
@@ -81,7 +87,7 @@ export function Calculator({ settings, setSettings, trades, disp, capital, pledg
   const ready = qty > 0 && riskPerLot > 0 && !stopWrongSide;
   const actualRisk = qty * riskPerLot;
   const actualRiskPct = capAcct > 0 ? actualRisk / capAcct * 100 : 0;
-  const defRisk = settings.defaultRiskPct ?? 1, maxRisk = settings.maxRiskPct || 2.5;
+  const defRisk = yours, maxRisk = settings.maxRiskPct || 2.5;
   const riskColor = actualRiskPct > maxRisk ? C.red : actualRiskPct > defRisk + 0.05 ? C.amber : C.green;
 
   const marginPerLot = +c.marginPerLot || 0;
@@ -155,7 +161,7 @@ export function Calculator({ settings, setSettings, trades, disp, capital, pledg
 
       {ready && (
         <div className="g2-fixed" style={{ gap: 8 }}>
-          <div className="inset"><Stat size="sm" label="Target profit" value={calcTarget > 0 ? m$(actualRisk * effectiveRR, { signed: true }) : "—"} color={C.green} sub={calcTarget > 0 ? `@ ${px(calcTarget, isProp)} · ${effectiveRR.toFixed(1)}R` : null} /></div>
+          <div className="inset"><Stat size="sm" label="Target profit" value={calcTarget > 0 ? m$(actualRisk * effectiveRR, { signed: true }) : "—"} color={C.green} sub={calcTarget > 0 ? `@ ${px(calcTarget, isProp)} · 1:${+effectiveRR.toFixed(1)}${capAcct > 0 ? ` · +${+(actualRisk * effectiveRR / capAcct * 100).toFixed(1)}R` : ""}` : null} /></div>
           <div className="inset"><Stat size="sm" label={isProp ? "Notional" : "Capital needed"} value={m$(capitalReq)} sub={leverage ? `${leverage.toFixed(1)}× leverage` : isProp ? "prop leverage applies" : "add margin per lot for leverage"} /></div>
           <div className="inset"><Stat size="sm" label="1R level" value={oneR > 0 ? px(oneR, isProp) : "—"} color={C.green} sub="Move stop to breakeven here" /></div>
           <div className="inset"><Stat size="sm" label="60% partial" value={partial > 0 ? px(partial, isProp) : "—"} color={C.amber} sub="First scale-out level" /></div>
@@ -196,7 +202,7 @@ export function Calculator({ settings, setSettings, trades, disp, capital, pledg
       {calcMode === "size" && (
         <div className="calc-grid">
           <div className="stack" style={{ gap: 16 }}>
-            {recommendedRisk < (+settings.defaultRiskPct > 0 ? +settings.defaultRiskPct : 1) && <Alert><b>Drawdown mode.</b> This month is down — recommended risk is {+recommendedRisk.toFixed(2)}% per trade until you recover.</Alert>}
+            {ddScale < 1 && !isProp && <Alert><b>Drawdown mode.</b> This month is down — {acct.name}'s risk is cut to {ddScale === 0.5 ? "half" : "a quarter"}, {yours}% per trade, until you recover.</Alert>}
             <Card title="Setup">
               <div className="stack" style={{ gap: 16 }}>
                 <Group label="Account">
@@ -226,10 +232,11 @@ export function Calculator({ settings, setSettings, trades, disp, capital, pledg
 
             <Card title="Risk and prices">
               <div className="stack" style={{ gap: 16 }}>
-                <Group label={`Risk per trade · ${m$(riskBudget)}`} hint={`Default ${defRisk}% · max ${maxRisk}%`}>
+                <Group label={`Risk per trade · ${m$(riskBudget)} · ${+riskPct.toFixed(2)}R`} hint={<>{acct.name}'s risk per trade is {yours}%{ddScale < 1 && !isProp ? " in drawdown mode" : ""} (set it in <button type="button" className="link-btn" onClick={openAccounts}>Accounts &amp; capital</button>) · max {maxRisk}%</>}>
                   <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
-                    {[0.25, 0.5, 1, 1.5, 2, 2.5].map(r => <Chip key={r} className="square" on={+c.riskPct === r} color={r > maxRisk ? C.red : undefined} onClick={() => up({ riskPct: r })}><span className="tnum">{r}%</span></Chip>)}
-                    <Input aria-label="Custom risk %" type="number" value={[0.25, 0.5, 1, 1.5, 2, 2.5].includes(+c.riskPct) ? "" : c.riskPct} onChange={e => up({ riskPct: e.target.value })} placeholder="Other %" className="compact" style={{ width: 96 }} />
+                    <Chip className="square" on={ownRisk} onClick={() => up({ riskPct: "" })}>{acct.name} <span className="tnum">{yours}%</span></Chip>
+                    {[0.25, 0.5, 1, 1.5, 2, 2.5].filter(r => r !== yours).map(r => <Chip key={r} className="square" on={!ownRisk && +c.riskPct === r} color={r > maxRisk ? C.red : undefined} onClick={() => up({ riskPct: r })}><span className="tnum">{r}%</span></Chip>)}
+                    <Input aria-label="Custom risk %" type="number" value={ownRisk || [0.25, 0.5, 1, 1.5, 2, 2.5].includes(+c.riskPct) ? "" : c.riskPct} onChange={e => up({ riskPct: e.target.value })} placeholder="Other %" className="compact" style={{ width: 96 }} />
                   </div>
                 </Group>
                 <div className="g2-fixed" style={{ gap: 12 }}>
@@ -237,10 +244,10 @@ export function Calculator({ settings, setSettings, trades, disp, capital, pledg
                   <Input label="Stop loss" type="number" value={c.sl} onChange={e => up({ sl: e.target.value })} placeholder="0.00" aria-invalid={stopWrongSide}
                     hint={stopWrongSide ? `Must be ${isLong ? "below" : "above"} entry` : entry && stop ? `${(Math.abs(entry - stop) / entry * 100).toFixed(2)}% from entry` : null} />
                 </div>
-                <Input label={<>Target <span className="opt">· optional, sets R:R</span></>} type="number" value={c.target} onChange={e => up({ target: e.target.value })} placeholder="Leave empty to use a preset" hint={targetPx > 0 && perUnitRisk > 0 ? `R:R ${rrFromTarget.toFixed(2)} : 1` : null} />
+                <Input label={<>Target <span className="opt">· optional, sets reward : risk</span></>} type="number" value={c.target} onChange={e => up({ target: e.target.value })} placeholder="Leave empty to use a preset" hint={targetPx > 0 && perUnitRisk > 0 ? `Reward : risk 1:${+rrFromTarget.toFixed(2)}` : null} />
                 {!targetPx && (
-                  <Group label="Target R:R">
-                    <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>{[2, 3, 4, 5, 7, 10].map(r => <Chip key={r} className="square" on={+c.rr === r} onClick={() => up({ rr: r })}><span className="tnum">{r}R</span></Chip>)}</div>
+                  <Group label="Target, reward : risk">
+                    <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>{[2, 3, 4, 5, 7, 10].map(r => <Chip key={r} className="square" on={+c.rr === r} onClick={() => up({ rr: r })}><span className="tnum">1:{r}</span></Chip>)}</div>
                   </Group>
                 )}
                 <Group label="Size">

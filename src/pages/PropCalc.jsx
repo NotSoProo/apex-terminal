@@ -83,7 +83,7 @@ export function PropCalc({ settings, propStates, trades, disp, isMobile, onLogTr
         <div className="g2-fixed" style={{ gap: 8 }}>
           <div className="inset"><Stat size="sm" label="If it stops out" value={st?.roomToday != null ? m(st.roomToday - risk) : "—"} sub={st?.roomToday != null ? `left today${st.myRoom != null ? ` · your stop ${m(Math.max(0, st.myRoom - risk))}` : ""} · then ${plural(Math.max(0, Math.floor((st.roomToday - risk) / Math.max(1, st.riskAmt))), "loss")}` : "set the account size"} color={st && st.roomToday - risk < st.riskAmt ? C.red : C.text} /></div>
           <div className="inset"><Stat size="sm" label="To the max-loss line" value={st ? m(st.roomMax - risk) : "—"} sub="after a stop-out" color={st && st.roomMax - risk < st.riskAmt * 3 ? C.red : C.text} /></div>
-          <div className="inset"><Stat size="sm" label="At the target" value={reward != null && !targetWrong ? m(reward, { signed: true }) : "—"} sub={rr && !targetWrong ? `${rr.toFixed(1)}R · after commission` : "add a target"} color={C.green} /></div>
+          <div className="inset"><Stat size="sm" label="At the target" value={reward != null && !targetWrong ? m(reward, { signed: true }) : "—"} sub={rr && !targetWrong ? `1:${+rr.toFixed(1)} · after commission` : "add a target"} color={C.green} /></div>
           <div className="inset"><Stat size="sm" label="Commission" value={m(cpl * lots)} sub={`${m(cpl)} per lot`} /></div>
         </div>
       )}
@@ -144,7 +144,7 @@ export function PropCalc({ settings, propStates, trades, disp, isMobile, onLogTr
               <Input label="Stop loss" type="number" value={c.sl} onChange={e => up({ sl: e.target.value })} placeholder="0.00" aria-invalid={stopWrong}
                 hint={stopWrong ? `Must be ${long ? "below" : "above"} entry` : entry && stop ? `${px(Math.abs(entry - stop), true)} away · ${m(riskPerLot)} per lot` : null} />
             </div>
-            <Input label={<>Target <span className="opt">· optional</span></>} type="number" value={c.target} onChange={e => up({ target: e.target.value })} placeholder="0.00" aria-invalid={targetWrong} hint={targetWrong ? `Should be ${long ? "above" : "below"} entry` : rr ? `${rr.toFixed(2)} R:R` : null} />
+            <Input label={<>Target <span className="opt">· optional</span></>} type="number" value={c.target} onChange={e => up({ target: e.target.value })} placeholder="0.00" aria-invalid={targetWrong} hint={targetWrong ? `Should be ${long ? "above" : "below"} entry` : rr ? `Reward : risk 1:${+rr.toFixed(2)}` : null} />
           </div>
         </Card>
         {st && (

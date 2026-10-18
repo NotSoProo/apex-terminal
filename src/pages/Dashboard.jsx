@@ -13,7 +13,7 @@ import { cmp, pad2, today, addDays, weekStart, monthStart, shiftMonth, fmtDay, f
 import { fmt, fmtAbs, px, amt, axisAmt, pct } from "../lib/money.js";
 import { PERIODS, fyRange, periodRange, periodName } from "../lib/periods.js";
 import { maxDrawdown, thinSeries } from "../lib/series.js";
-import { isUsd, platformOf, chargesOf, costsOf, grossOf, netOf, rMultipleOf, nameOf, closedDate, isClosed, isOpen, activeFlagsOf, flagLabel } from "../lib/trades.js";
+import { isUsd, platformOf, chargesOf, costsOf, grossOf, netOf, rOf, riskedROf, nameOf, closedDate, isClosed, isOpen, activeFlagsOf, flagLabel } from "../lib/trades.js";
 import { underlyingOf } from "../lib/kite.js";
 import { isPlan, istStamp } from "../lib/plans.js";
 import { kiteSyncedToday, staleOf } from "../lib/needs.js";
@@ -239,7 +239,7 @@ function EarlyExitsCard({ st, money, pName, onOpenTrades }) {
               </p>
             )}
             {st.unanswered > 0 && <p className="nsf-hint" style={{ marginTop: 8 }}>{st.unanswered} still need{st.unanswered === 1 ? "s" : ""} "After you got out, price…" <button type="button" className="link-btn" onClick={onOpenTrades}>Answer in Trades</button></p>}
-            {st.assumed > 0 && <p className="nsf-hint" style={{ marginTop: 6 }}>{st.assumed} had no target recorded, so holding counts as 2R.</p>}
+            {st.assumed > 0 && <p className="nsf-hint" style={{ marginTop: 6 }}>{st.assumed} had no target recorded, so holding counts as twice what {st.assumed === 1 ? "it" : "each"} risked.</p>}
             <p className="nsf-hint" style={{ marginTop: 8 }}>{st.cuts} loser{st.cuts !== 1 ? "s" : ""} cut before the stop · {st.winners} winner{st.winners !== 1 ? "s" : ""} closed short. What works: place the stop and target as orders when you enter (a GTT OCO on Kite, SL and TP on MT5), then close the chart.</p>
           </>
         )}
@@ -251,7 +251,7 @@ function EarlyExitsCard({ st, money, pName, onOpenTrades }) {
 // What your review answers say about your results: a clear draw on liquidity or not, and each grade
 function ReviewSaysCard({ trades, net, money, pName }) {
   const group = (keyOf, keys) => keys.map(k => {
-    const list = trades.filter(t => keyOf(t) === k), rs = list.map(rMultipleOf).filter(r => r != null);
+    const list = trades.filter(t => keyOf(t) === k), rs = list.map(rOf).filter(r => r != null);
     return { k, n: list.length, w: list.filter(t => net(t) > 0).length, pnl: list.reduce((s, t) => s + net(t), 0), avgR: rs.length ? rs.reduce((a, b) => a + b, 0) / rs.length : null };
   }).filter(g => g.n);
   const liq = group(t => t.liquidity, ["Yes", "No"]), grades = group(t => t.grade, GRADES);
@@ -408,7 +408,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
     if (isTilt && net(t) < 0) { tiltLoss += -net(t); tiltCount++; }
     if (t.mood) {
       const m = moodAgg[t.mood] = moodAgg[t.mood] || { rSum: 0, rCount: 0, pnl: 0, n: 0 };
-      const r = rMultipleOf(t);
+      const r = rOf(t);
       if (r != null) { m.rSum += r; m.rCount++; }
       m.pnl += net(t); m.n++;
     }
@@ -467,14 +467,20 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
     const k = t.setupTag || "No setup";
     const b = bySetup[k] = bySetup[k] || { n: 0, w: 0, pnl: 0, rSum: 0, rCount: 0 };
     b.n++; if (net(t) > 0) b.w++; b.pnl += net(t);
-    const r = rMultipleOf(t); if (r != null) { b.rSum += r; b.rCount++; }
+    const r = rOf(t); if (r != null) { b.rSum += r; b.rCount++; }
   });
   const setupRows = Object.entries(bySetup).sort((a, b) => b[1].pnl - a[1].pnl);
 
-  // ── R distribution ──
-  const buckets = [["≤ −2R", -Infinity, -2, C.red], ["−2 to −1R", -2, -1, C.red], ["−1 to 0R", -1, 0, C.red], ["0 to 1R", 0, 1, C.green], ["1 to 2R", 1, 2, C.green], ["2 to 3R", 2, 3, C.green], ["≥ 3R", 3, Infinity, C.green]].map(([label, min, max, color]) => ({ label, min, max, color, n: 0 }));
+  // ── R distribution: each trade's result in R (1% of the capital behind it), in steps of what you usually risk ──
+  const riskedRs = filtered.map(riskedROf).filter(r => r > 0).sort((a, b) => a - b);
+  const step = riskedRs.length ? Math.max(0.25, Math.round(riskedRs[Math.floor(riskedRs.length / 2)] * 4) / 4) : 1;
+  const rl = (x) => `${x < 0 ? "−" : ""}${+Math.abs(x).toFixed(2)}`;
+  const buckets = [[-Infinity, -2], [-2, -1], [-1, 0], [0, 1], [1, 2], [2, 3], [3, Infinity]].map(([a, b]) => ({
+    min: a * step, max: b * step, color: b <= 0 ? C.red : C.green, n: 0, strong: a <= -2 || a >= 2,
+    label: a === -Infinity ? `≤ ${rl(-2 * step)}R` : b === Infinity ? `≥ ${rl(3 * step)}R` : `${rl(a * step)} to ${rl(b * step)}R`,
+  }));
   let rCounted = 0;
-  filtered.forEach(t => { const r = rMultipleOf(t); if (r == null) return; rCounted++; (buckets.find(b => r > b.min && r <= b.max) || buckets[0]).n++; });
+  filtered.forEach(t => { const r = rOf(t); if (r == null) return; rCounted++; (buckets.find(b => r > b.min && r <= b.max) || buckets[0]).n++; });
   const maxBucket = Math.max(1, ...buckets.map(b => b.n));
 
   // ── Monthly consistency ──
@@ -763,13 +769,13 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
 
           <PlanningCard closed={filtered} plansById={plansById} notTaken={notTakenInPeriod} disp={d} cur={view.cur} />
 
-          <Card className="span-all" title="R-multiple distribution" sub={rCounted ? `${rCounted} of ${filtered.length} trades have a stop recorded` : "Add stops to your trades to see results in R"}>
+          <Card className="span-all" title="Results in R" sub={rCounted ? `${rCounted} trade${rCounted !== 1 ? "s" : ""} · 1R = 1% of the capital behind each · steps of ${rl(step)}R, what you usually risk` : "Set your capital in Accounts & capital to see results in R"}>
             {rCounted > 0 && (
               <div className="stack" style={{ gap: 8 }}>
                 {buckets.map(b => (
                   <div key={b.label} className="row" style={{ gap: 10 }}>
-                    <span className="tnum" style={{ fontSize: 12, color: C.textM, width: 78, textAlign: "right", flexShrink: 0 }}>{b.label}</span>
-                    <div className="hbar" aria-hidden="true"><span style={{ width: `${b.n / maxBucket * 100}%`, background: b.color, opacity: b.min < -1 || b.max > 2 ? 1 : 0.7 }} /></div>
+                    <span className="tnum" style={{ fontSize: 12, color: C.textM, width: 96, textAlign: "right", flexShrink: 0 }}>{b.label}</span>
+                    <div className="hbar" aria-hidden="true"><span style={{ width: `${b.n / maxBucket * 100}%`, background: b.color, opacity: b.strong ? 1 : 0.7 }} /></div>
                     <span className="tnum" style={{ fontSize: 13, width: 28, textAlign: "right" }}>{b.n}</span>
                   </div>
                 ))}

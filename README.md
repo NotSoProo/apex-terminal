@@ -38,7 +38,7 @@ between devices and to keep daily backups.
 
 | Path | What lives there |
 | --- | --- |
-| `src/lib/` | Pure logic, importable from Node for unit tests: charges (`charges.js`), trade maths (`trades.js`), option pricing and the options calculator (`options.js`, `optcalc.js`), accounts and views (`accounts.js`), capital, ledger and prop money (`capital.js`), trade plans (`plans.js`), Kite CSV/positions engine (`kite.js`), MT5 report reader (`mt5.js`), prop programs, rules, the firm's clock and the cockpit (`prop.js`), behaviour flags (`flags.js`), what a review needs and early exits (`review.js`), orders combined into one trade (`groups.js`), the "needs you" list (`needs.js`), sync merge (`merge.js`), cloud client (`cloud.js`), storage, dates, money formatting, periods, chart series |
+| `src/lib/` | Pure logic, importable from Node for unit tests: charges (`charges.js`), trade maths (`trades.js`), option pricing and the options calculator (`options.js`, `optcalc.js`), accounts and views (`accounts.js`), capital, ledger and prop money (`capital.js`), trade plans (`plans.js`), Kite CSV/positions engine (`kite.js`), MT5 report reader (`mt5.js`), prop programs, rules, the firm's clock and the cockpit (`prop.js`), your risk per trade per account and its changes (`risk.js`), behaviour flags (`flags.js`), what a review needs and early exits (`review.js`), orders combined into one trade (`groups.js`), the "needs you" list (`needs.js`), sync merge (`merge.js`), cloud client (`cloud.js`), storage, dates, money formatting, periods, chart series |
 | `src/pages/` | Dashboard, Trades (journal), Calculator, Import |
 | `src/components/` | Quick add, Accounts & capital, plans (card, editor, plan vs actual, planning stats), Settings (cloud, backups), weekly/monthly reviews, the daily review bar and the 🔔 (`Notify.jsx`), recovery screen, restore |
 | `src/ui/` | Design kit, theme, hooks (`useDraft` for text fields over big data) |
@@ -53,7 +53,7 @@ between devices and to keep daily backups.
 | plans (in `trades`) | `{ id: "p_…", source: "plan", status: "Planned" \| "Filled" \| "Cancelled", platform, stockName, market, direction, entry, stopLoss, target, qty, confidence, plannedAt, history: [{ at, …numbers }], tradeId?, cancelReason? }` | Locked from the calculator. Nothing is frozen: every save adds to `history` with its time. Kite positions link themselves (same instrument and direction, entered after the plan, only when unambiguous); other accounts link when you log the entry from the plan |
 | `fills` | `[{ key, sym, side, qty, price, date, time, ts, orderId, exchange, segment, expiry, oc? }]` | One per broker fill, keyed `kite:EXCH:trade_id`, so CSV uploads and daily syncs never double count. Kite positions are **rebuilt** from fills (FIFO per symbol) and inherit review work by id or shared fill. `oc`: Zerodha's exact charges for the fill's order, shared over positions by quantity |
 | `ignored` | `["kite:NFO:…"]` | Fill keys of Kite trades you deleted, so they stay deleted on re-import |
-| `settings` | `{ totalCapital, accounts, ledger, weeklyCeilingPct, defaultRiskPct, maxRiskPct, stopPresets, … }` | `totalCapital` is the **starting** capital of your ₹ accounts. `accounts: { [id]: { name, kind: "broker" \| "prop", cur, size, split, archived, … } }` (the four originals keep their old names as ids); a prop account is one MT5 login with `firm, program, phase (p1 \| p2 \| funded), status, login, start, run, risk, myDaily, commission, tz, rules`. `ledger: { [id]: { date, type: deposit \| withdrawal \| payout \| fee, account, amount (₹), usd? } }`. Maps, so each account and entry merges on its own |
+| `settings` | `{ totalCapital, accounts, ledger, weeklyCeilingPct, defaultRiskPct, maxRiskPct, stopPresets, … }` | `totalCapital` is the **starting** capital of your ₹ accounts. `accounts: { [id]: { name, kind: "broker" \| "prop", cur, size, split, archived, … } }` (the four originals keep their old names as ids); a prop account is one MT5 login with `firm, program, phase (p1 \| p2 \| funded), status, login, start, run, risk, myDaily, commission, tz, rules`; a ₹ account has `startCapital, risk, add` (and `lotFee`). Every account can carry `riskLog: [{ from, risk, add }]`, the days its risk changed (`from: "0000"` for before the first change). `ledger: { [id]: { date, type: deposit \| withdrawal \| payout \| fee, account, amount (₹), usd? } }`. Maps, so each account and entry merges on its own |
 | `reviews` | `{ "2026-09": {…}, "week_2026-10-05": {…} }` | Weekly and monthly reviews |
 | `kiteLive` | `{ syncedAt, positions, missing }` | Last Kite snapshot (floating P&L, never counted in stats) |
 
@@ -100,14 +100,26 @@ calculators on Kite. Delivery equity is never a trade: an equity position is a t
 same day or traded intraday (MIS); a delivery buy, or selling shares you've held, stays out of the journal (its fills
 are kept).
 
-**Risk per trade (Personal).** Always in sight — the sidebar on a computer, a strip under the header on a phone: your
-risk % (Settings) of the capital you have now, halved or quartered in drawdown mode, and what an add risks on top
-(`addRiskPct`, the same % unless set). The capital itself stays hidden until tapped, and in Hide mode it can't be shown.
-A trade's allowed risk grows by the add % for each add (2.5% + 2.5% with one add); prop accounts keep their own risk.
-Prop screens use silver where Personal uses gold.
+**R, your unit** (`trades.js`, `capital.js`). 1R is 1% of the capital behind a trade: its account's capital on the day
+it was entered (Kite and Offline each their own once split), or 1% of a prop account's size. Every trade shows what it
+made in R (net P&L ÷ that 1%, no stop needed) and, when it has a stop, what it risked: "risked 2.5R → +6.0R". Averages,
+the results chart (in steps of what you usually risk), the reviews, plan vs actual and the early-exits card are all in
+it, and *Show amounts as R* is the same unit (so R and % of capital, once two modes, are one). Reward : risk is written
+1:3, so R only ever means your unit.
+
+**Risk per trade** (`risk.js`). Each account has its own: Kite and Offline (and each add on them) next to their capital
+in Accounts & capital, every prop account (one per phase: Phase 1, Phase 2, Funded) in its rules. Settings holds the
+defaults for accounts without their own. A change is dated: "2.5% until 17 Oct · 2% from 18 Oct", and the journal
+judges each trade by the risk of the day it was entered (plus the add % for each add), so an old trade never turns over
+or under its risk because you changed yours. Passing a phase carries your risk into the next one; a funded account
+starts at 1%. Always in sight on Personal — the sidebar on a computer, a strip under the header on a phone: the chip's
+account (on Personal, Kite with any account whose risk differs listed under it), halved or quartered in drawdown mode,
+and what an add risks on top. The calculators start from the account's own %. The capital itself stays hidden until
+tapped, and in Hide mode it can't be shown. Prop screens use silver where Personal uses gold.
 
 **Reviewing trades** (`review.js`). A trade is reviewed once it has a grade, a setup, an answer to *Clear draw on
-liquidity?*, its stop (no stop, no R and no way to see an exit before it) and every behaviour flag answered. Flags are questions: the app says what it saw ("You entered within 30
+liquidity?* and every behaviour flag answered. The stop is always asked for (it shows what you risked, and lets the
+app see an exit before it), but a trade without one can still be finished. Flags are questions: the app says what it saw ("You entered within 30
 minutes of booking a loss") and asks — *Yes, it was* (a mistake) or *No, I had a reason* (kept with the reason). Only
 "no" takes a flag off your adherence: an unanswered flag still counts, so not reviewing never makes the record look
 cleaner. Extra size over your risk per trade is a premium setup only when graded A+ (A was the top grade before A+
@@ -121,9 +133,10 @@ off. The 🔔 in the header collects everything that needs you: the review, posi
 weekly and monthly reviews (on a phone the reviews open from it).
 
 **Early exits.** *Cut before stop* flags a loser closed before 80% of the way to its stop (not when the stop closed it,
-was moved to breakeven or trailed); *Closed early* a winner closed under 60% of the way to its target. Owning one asks
-what price did after you got out. Dashboard → Discipline → *Early exits* adds it up in R and money: holding would have
-given your target's R (2R when no target was recorded), −1R at your stop, or what you got. Open positions show the stop
+was moved to breakeven or trailed); *Closed early* a winner closed under 60% of the way to its target. Both show what
+the trade actually made in your R ("Cut before stop (−1.25R)"), worked out when shown. Owning one asks
+what price did after you got out. Dashboard → Discipline → *Early exits* adds it up in money and R: holding would have
+given the move to your target (twice the risk when no target was recorded), the full loss at your stop, or what you got. Open positions show the stop
 and target with the same evidence ("hold to plan"). The answer that works: the stop and target as orders at entry (a
 GTT OCO on Kite, SL and TP on MT5).
 

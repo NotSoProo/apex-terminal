@@ -163,6 +163,7 @@ with sync_playwright() as p:
     check(acc["FundingPips"].get("status") == "passed" and acc["FundingPips"].get("archived") and len(nxt) == 1 and acc[nxt[0]].get("run") == "FundingPips",
           "passed: archived, and Phase 2 opened in the same challenge")
     check(pg.locator('[aria-label="Account filter"] [aria-pressed="true"]').inner_text().startswith("FundingPips 100K P2"), "the Phase 2 account is selected")
+    check(acc[nxt[0]].get("risk") == 1, f"Phase 2 starts with Phase 1's risk per trade ({acc[nxt[0]].get('risk')})")
     chip(pg, "All prop")
     runs = card(pg, "Challenges").inner_text()
     check("FundingPips 2-Step" in runs and "Phase 1 ✓" in runs and "Phase 2" in runs, f"the challenge with both phases ({runs[:120]!r})")

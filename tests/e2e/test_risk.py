@@ -4,8 +4,9 @@ import datetime as dt, json, re
 from playwright.sync_api import sync_playwright
 from _nsf import BASE, check, finish, launch, nsf, ready, reset
 
-T = dt.date.today()
+T = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=5, minutes=30)).date()   # the app's day is India's
 d = (T - dt.timedelta(days=1)).isoformat()
+TODAY = T.isoformat()
 def tr(i, **k):
     base = dict(id=f"t{i}", date=d, exitDate=d, status="Closed", platform="Kite", market="Stock Futures", stockName=f"SYM{i}", direction="Long",
                 entry="1000", exitPrice="1001", qty="1000", multiplier=1, pnl=0, segment="FO", source="manual", setupTag="", checklist={}, grade="")
@@ -14,6 +15,7 @@ SEED = [
     tr(1, stockName="SINGLE", stopLoss="964"),                                     # 36,000 = 3% of 12L, one entry → over 2.5%
     tr(2, stockName="ADDED", stopLoss="946", entryLegs=[{"qty": 500, "price": 990, "date": d, "time": "10:00"}, {"qty": 500, "price": 1010, "date": d, "time": "11:00"}]),
     # 54,000 = 4.5% with one add → within 2.5% + 2.5%
+    tr(3, stockName="MIDDLE", stopLoss="973.6"),                                   # 26,400 = 2.2%: within 2.5%, over a later 2%
 ]
 SETTINGS = {"totalCapital": 1200000, "inrCapital": 1200000, "accounts": {"FundingPips": {"size": 100000}}}
 
@@ -65,12 +67,47 @@ with sync_playwright() as p:
     added = pg.locator("[data-trade-row]").filter(has_text="ADDED").inner_text()
     check("3.0% risk" in single, "one entry at 3%: over the 2.5% risk per trade")
     check("% risk" not in added, "4.5% with one add: within 2.5% + 2.5%")
+    # R: 1% of the capital behind the trade (₹12L the day before: ₹12K). SINGLE risked ₹36K = 3R; its P&L is tiny
+    row = pg.locator("[data-trade-row]").filter(has_text="SINGLE")
+    check(row.locator("[data-risked]").get_attribute("data-risked") == "3.00" and "risked 3R" in single, f"what it risked, in R ({single!r})")
+    check(row.locator("[data-made]").get_attribute("data-made") not in ("", None), "what it made, in R, without needing anything else")
 
-    # ── Prop untouched: its accounts keep their own 1% ──
+    # ── Each account its own risk, changed from today: older trades keep the risk of their day ──
+    pg.locator("nav.sidebar").get_by_role("button", name="Accounts & capital").click(); pg.wait_for_timeout(300)
+    acc = pg.get_by_role("dialog", name="Accounts & capital")
+    acc.get_by_label("Kite risk per trade (%)").fill("2"); acc.get_by_role("button", name="Save risk").click(); pg.wait_for_timeout(300)
+    kite = nsf(pg, "settings")["accounts"]["Kite"]
+    check(kite["risk"] == 2 and [x["from"] for x in kite["riskLog"]] == ["0000", TODAY] and kite["riskLog"][0]["risk"] == 2.5, f"Kite: 2% from today, 2.5% kept for before ({kite.get('riskLog')})")
+    check("2.5% until" in acc.locator("[data-risk-history=Kite]").inner_text() and "2% from" in acc.locator("[data-risk-history=Kite]").inner_text(), "the change shows with its day")
+    acc.get_by_role("group", name="Account").get_by_role("button", name="Offline").click(); pg.wait_for_timeout(200)
+    acc.get_by_label("Offline risk per trade (%)").fill("1"); acc.get_by_label("Each add on Offline (%)").fill("0")
+    acc.get_by_role("button", name="Save risk").click(); pg.wait_for_timeout(300)
+    off = nsf(pg, "settings")["accounts"]["Offline"]
+    check(off["risk"] == 1 and off["add"] == 0, "Offline: 1% a trade, no adds")
+    pg.keyboard.press("Escape"); pg.wait_for_timeout(200)
+    rs = pg.inner_text("[data-risk=summary]")
+    # the trades' charges took the capital just under ₹12L: 2% ≈ ₹23.9K, 1% ≈ ₹11.9K
+    check(re.search(r"Risk per trade · Kite\n₹2[34]\.\dK\n", rs) and "(2%)" in rs and re.search(r"Offline: ₹1[12]\.\dK \(1%\)", rs), f"sidebar: Kite's 2%, with Offline's own 1% under it ({rs[:160]!r})")
+    middle = pg.locator("[data-trade-row]").filter(has_text="MIDDLE").inner_text()
+    check("% risk" not in middle, "a 2.2% trade from yesterday is still within the 2.5% of its day")
+    pg.locator("nav.sidebar").get_by_role("button", name="Calculator").click(); pg.wait_for_timeout(300)
+    check(pg.get_by_role("button", name="Kite 2%").get_attribute("aria-pressed") == "true" and pg.get_by_text(re.compile(r"Risk per trade · ₹2[34]\.\dK · 2R")).count() == 1, "the calculator sizes at Kite's own 2%")
+    pg.get_by_role("group", name="Account").get_by_role("button", name="Offline").click(); pg.wait_for_timeout(200)
+    check(pg.get_by_role("button", name="Offline 1%").get_attribute("aria-pressed") == "true", "…and at Offline's 1% on Offline")
+
+    # ── Prop: each account (each phase) its own, 1% unless set; a change is dated too ──
     pg.locator('[aria-label="World"]').get_by_role("button", name="Prop", exact=True).click(); pg.wait_for_timeout(300)
     check("Risk per trade" not in side(), "no personal risk card in the Prop world")
     pg.locator("nav").get_by_role("button", name="Calculator").first.click(); pg.wait_for_timeout(300)
     check(pg.get_by_text("Risk per trade · $1.0K").count() == 1, "prop calculator still 1% of the account, not your 2.5%")
+    pg.locator("nav.sidebar").get_by_role("button", name="Accounts & capital").click(); pg.wait_for_timeout(300)
+    acc = pg.get_by_role("dialog", name="Accounts & capital")
+    acc.locator("#acct-FundingPips").get_by_role("button", name="Edit").click(); pg.wait_for_timeout(200)
+    acc.get_by_label("Your risk per trade (%)").fill("2"); acc.get_by_role("button", name="Save account").click(); pg.wait_for_timeout(300)
+    fp = nsf(pg, "settings")["accounts"]["FundingPips"]
+    check(fp["risk"] == 2 and [x["from"] for x in fp["riskLog"]] == ["0000", TODAY] and fp["riskLog"][0]["risk"] == 1, f"an eval at 2% from today, 1% kept for before ({fp.get('riskLog')})")
+    pg.keyboard.press("Escape"); pg.wait_for_timeout(200)
+    check(pg.get_by_text("Risk per trade · $2.0K").count() == 1, "the prop calculator follows the account's new 2%")
 
     # ── Phone: a strip under the header ──
     m = b.new_page(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)

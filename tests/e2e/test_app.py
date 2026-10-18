@@ -105,7 +105,7 @@ with sync_playwright() as p:
         pg.locator('[aria-label="Account filter"]').get_by_role("button", name="All", exact=True).click(); pg.wait_for_timeout(150)
         if not mobile: axe(pg, "dashboard")
         if mobile:
-            for _ in range(3): pg.locator("header .nsf-icon-btn").first.click()
+            for _ in range(2): pg.locator("header .nsf-icon-btn").first.click()   # ₹ → R → Hide
         else:
             pg.get_by_role("button", name="Hide", exact=True).click()
         pg.wait_for_timeout(150)

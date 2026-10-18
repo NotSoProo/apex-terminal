@@ -56,10 +56,11 @@ export function SettingsModal({ cloudCtl, settings, capitalNow, weekCapital, onS
           hint={+s.weeklyCeilingPct > 0 && weekCapital > 0 ? `= ${fmt(weekCapital * s.weeklyCeilingPct / 100)} this week (of your capital on Monday)` : "Leave empty to hide the card"} />
 
         <h3 className="sub-head">Risk per trade</h3>
+        <p className="nsf-hint" style={{ marginTop: -6 }}>Kite, Offline and each prop account (every phase) can have their own risk per trade, changed whenever you like, in Accounts &amp; capital (above). These are the defaults for accounts without their own. 1R = 1% of capital, so 2.5% is 2.5R.</p>
         <div className="g2-fixed" style={{ gap: 14 }}>
-          <Input label="Risk per trade (%)" type="number" value={s.defaultRiskPct} onChange={up("defaultRiskPct")} placeholder="1" aria-invalid={riskBad}
+          <Input label="Default risk per trade (%)" type="number" value={s.defaultRiskPct} onChange={up("defaultRiskPct")} placeholder="1" aria-invalid={riskBad}
             hint={hideMode === "hidden" ? "Of your capital now" : `= ${fmt(capitalNow * per / 100)} of your capital now`} />
-          <Input label={<>Adding to a winner (%) <span className="opt">· optional</span></>} type="number" value={s.addRiskPct} onChange={up("addRiskPct")} placeholder={String(per)}
+          <Input label={<>Default for adding to a winner (%) <span className="opt">· optional</span></>} type="number" value={s.addRiskPct} onChange={up("addRiskPct")} placeholder={String(per)}
             hint={add > 0 ? `Each add risks ${+add.toFixed(2)}% more${hideMode === "hidden" ? "" : ` (${fmt(capitalNow * add / 100)})`}` : "0 = you don't add"} />
           <Input label="Max risk (%)" type="number" value={s.maxRiskPct} onChange={up("maxRiskPct")} placeholder="2.5" aria-invalid={riskBad}
             hint="A single entry over this is flagged red. Each add allows its own share on top." />
@@ -78,7 +79,7 @@ export function SettingsModal({ cloudCtl, settings, capitalNow, weekCapital, onS
         <CloudSection ctl={cloudCtl} backup={backup} />
 
         <h3 className="sub-head">Display</h3>
-        <Group label="Show amounts as" hint="Switches instantly. R uses your average risk per trade; % uses the selected account's capital.">
+        <Group label="Show amounts as" hint="Switches instantly. R is your unit, 1% of the selected account's capital: +₹25K on ₹10L reads +2.5R.">
           <Segmented label="Show amounts as" options={DISPLAY_MODES.map(([k]) => [k, DISPLAY_NAMES[k]])} value={hideMode} onChange={setHideMode} />
         </Group>
 
