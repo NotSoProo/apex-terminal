@@ -175,7 +175,7 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
         <Alert color={C.blue} icon="layers">
           <b>Pick the orders that were one trade.</b> Same account, instrument and direction. {pickedTrades.length ? `${pickedTrades.length} picked.` : ""}
           <div className="row" style={{ gap: 8, marginTop: 10, flexWrap: "wrap" }}>
-            <Btn size="sm" variant="accent" disabled={!combineOk} onClick={() => combine(pickedTrades.flatMap(t => t.parts ? t.parts.map(x => x.id) : [t.id]))}>Combine {pickedTrades.length || ""} into one trade</Btn>
+            <Btn size="sm" variant="accent" disabled={!combineOk} onClick={() => combine(pickedTrades.flatMap(t => t.parts ? t.parts.map(x => x.id) : [t.id]))}>{pickedTrades.length ? `Combine ${pickedTrades.length} into one trade` : "Combine into one trade"}</Btn>
             {pickedTrades.length >= 2 && !combineOk && <span className="nsf-hint" style={{ alignSelf: "center" }}>Only the same account, instrument and direction can be one trade.</span>}
           </div>
         </Alert>
