@@ -73,11 +73,16 @@ with sync_playwright() as p:
     kite["logged_in"] = False
     pg.evaluate("() => {}"); pg.reload(); pg.wait_for_timeout(1500)
     check("api/kite/login" not in pg.url, "expired login doesn't redirect on its own")
-    check(pg.get_by_text("Log in to Zerodha to sync today").count() == 1, "login banner shown")
-    pg.get_by_role("button", name="Not today").click(); pg.wait_for_timeout(200)
-    check(pg.get_by_text("Log in to Zerodha to sync today").count() == 0, "Not today hides the banner")
-    pg.reload(); pg.wait_for_timeout(1500)
-    check(pg.get_by_text("Log in to Zerodha to sync today").count() == 0, "banner stays hidden for the rest of the day")
+    # the banner asks on market days only (Monday to Friday in India)
+    weekday = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=5, minutes=30)).weekday() < 5
+    if weekday:
+        check(pg.get_by_text("Log in to Zerodha to sync today").count() == 1, "login banner shown")
+        pg.get_by_role("button", name="Not today").click(); pg.wait_for_timeout(200)
+        check(pg.get_by_text("Log in to Zerodha to sync today").count() == 0, "Not today hides the banner")
+        pg.reload(); pg.wait_for_timeout(1500)
+        check(pg.get_by_text("Log in to Zerodha to sync today").count() == 0, "banner stays hidden for the rest of the day")
+    else:
+        check(pg.get_by_text("Log in to Zerodha to sync today").count() == 0, "no login banner at the weekend")
     # an old link to /api/kite/login now lands on /#kite=start: the app asks the server for a signed login and goes there
     s0 = kite.get("starts", 0)
     pg.goto(BASE + "api/kite/login"); pg.wait_for_timeout(2500)

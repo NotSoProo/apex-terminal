@@ -6,7 +6,7 @@ export const C = {
   green: "#3ecf8e", red: "#f47272", amber: "#f5b544", blue: "#8ab4f8",
 };
 export const F_MONO = "'Geist Mono', 'SF Mono', ui-monospace, Menlo, monospace";
-export const GRADE_COLORS = { A: C.green, B: C.amber, C: C.red };
+export const GRADE_COLORS = { "A+": "#4fd1c5", A: C.green, B: C.amber, C: C.red };
 export const tone = (n) => n > 0 ? C.green : n < 0 ? C.red : C.textM;
 
 

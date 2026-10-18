@@ -46,7 +46,7 @@ with sync_playwright() as p:
     mid = manual[0]["id"]
     nav(pg, "Trades")
     row = pg.locator("[data-trade-row]").first
-    row.locator(".grade-group").get_by_role("button", name="Grade A").click(); pg.wait_for_timeout(200)
+    row.locator(".grade-group").get_by_role("button", name="Grade A", exact=True).click(); pg.wait_for_timeout(200)
 
     # ── Import the MT5 report ──
     nav(pg, "Import")

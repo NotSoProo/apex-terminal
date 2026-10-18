@@ -2,8 +2,8 @@
 
 | Command | What it checks |
 | --- | --- |
-| `npm run test:unit` | Logic without a browser: charges, CSV parsing, positions, flags, dates, money, drawdown (`lib`), accounts, capital over time, prop money, plans, plan matching and exact charges (`accounts`), Black-76, implied vol and the options calculator (`options`), sync merge (`merge`), the cloud endpoint against an etag-aware in-memory Blob (`sync`), the Kite endpoints against a fake Zerodha (`kite-handlers`, `kite`), CSP and headers (`security`), the MT5 reader (.xlsx and .html), trades from positions, re-import merging, payouts, the firm's clock, the cockpit maths, challenges and the two worlds (`prop`) |
-| `npm run build && npm run test:e2e` | Thirteen browser suites against the built app (starts `vite preview` itself) |
+| `npm run test:unit` | Logic without a browser: charges, CSV parsing, positions, flags, dates, money, drawdown (`lib`), accounts, capital over time, prop money, plans, plan matching and exact charges (`accounts`), Black-76, implied vol and the options calculator (`options`), sync merge (`merge`), the cloud endpoint against an etag-aware in-memory Blob (`sync`), the Kite endpoints against a fake Zerodha (`kite-handlers`, `kite`), CSP and headers (`security`), the MT5 reader (.xlsx and .html), trades from positions, re-import merging, payouts, the firm's clock, the cockpit maths, challenges and the two worlds (`prop`), what a review needs, flags as questions, A+, early exits against what price did next, orders combined into one trade and the daily review's count (`review`) |
+| `npm run build && npm run test:e2e` | Seventeen browser suites against the built app (starts `vite preview` itself) |
 | `npm test` | Lint, build, unit and browser suites — what CI runs on every PR |
 
 The browser suites need Python 3 with `pip install playwright` and `python -m playwright install chromium`
@@ -22,6 +22,7 @@ The browser suites need Python 3 with `pip install playwright` and `python -m pl
 - **test_paste**: pasting the made-up dashboard table (`fixtures/mt5_paste.txt`) on a device in India, desktop and phone: preview, saving, India time vs the firm's day, partial-close exits, the MT5 report upgrading pasted trades in place with the placed stops and kept grades, and pasting again adding nothing. Then FundedNext's table (`fixtures/fn_paste.txt`, days only) and two trades' details (`fixtures/fn_details.txt`): the account picked by the firm, day-only trades, the details filling in the same trades with their times and IDs, and the clock switch.
 - **test_risk**: Personal risk per trade in the sidebar and the phone strip, capital hidden until tapped (and in Hide mode), 2.5% per trade + 2.5% per add, a trade with an add allowed both, and prop accounts keeping their own risk.
 - **test_app**, **test_review**: import → review → quick add (and edit) → calculator → modals on desktop and phone, axe accessibility, Needs-you, currency-aware prices, the weekly ceiling with open positions.
+- **test_journal**: the daily review bar (counts by day, the other world, on every screen, Skip with undo, the weekly review counting skipped trades, turned off and back on), the bell, flags as questions (yes with what price did next, no with a reason), A+, combining lot-split orders from the suggestion and by picking (average entry, summed P&L, flags judged once) and splitting them, the Trades date range, the early-exits card, the review breakdown, hold to plan on open positions, and the phone layout.
 
 Suites run with service workers blocked (so route mocks stay in charge) except `test_offline`. Uploads in tests use
 `nsf_sync_timing` (see `FAST_SYNC` in `_nsf.py`) so they don't wait for the real 10 s pause. In `wait_for_function`,

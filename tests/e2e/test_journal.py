@@ -1,0 +1,252 @@
+"""The journal's review loop: the daily review bar, the bell, A+, flags asked as questions, orders combined into one
+trade (and split again), the Trades date range, early exits measured against what price did next, and the
+draw-on-liquidity breakdown. Made-up trades only."""
+import datetime as dt, re
+from playwright.sync_api import sync_playwright
+from _nsf import BASE, axe, check, finish, launch, nsf, reset
+
+D = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=5, minutes=30)).date()   # the app's day is India's
+d = lambda days=0: (D + dt.timedelta(days=days)).isoformat()
+SINCE = d(-3)
+
+def tr(i, **k):
+    base = dict(id=f"t{i}", date=d(-2), exitDate=d(-2), status="Closed", platform="Offline", market="MCX Gold Mini", stockName="GOLDM",
+                direction="Long", entry="72000", exitPrice="71850", qty="1", multiplier=10, pnl=-1500, source="manual", checklist={},
+                entryTime="10:00", exitTime="10:40")
+    base.update(k); return base
+
+SILVER = [tr(10 + j, date=d(-1), exitDate=d(-1), market="MCX Silver Mini", stockName="SILVERM", direction="Short", entry=str(91000 - 40 * j),
+             exitPrice="90500", multiplier=5, pnl=(91000 - 40 * j - 90500) * 5, entryTime=f"10:0{j * 2 + 1}", exitTime="11:15") for j in range(4)]
+SEED = [
+    tr(1, stopLoss="71700"),                                                                    # a loser cut at 0.5R of its stop
+    *SILVER,                                                                                    # one trade, split by lot limits
+    tr(20, date=d(), exitDate=d(), platform="Kite", market="Nifty 50", stockName="NIFTY", entry="24000", stopLoss="23950", target="24200",
+       exitPrice="24040", qty="65", multiplier=1, pnl=2600, entryTime="09:30", exitTime="09:50"),   # a winner closed at 0.8R of 4R
+    tr(21, date=d(), exitDate=d(), platform="Kite", market="Nifty 50", stockName="NIFTY", entry="24050", exitPrice="24010", qty="65",
+       multiplier=1, pnl=-2600, entryTime="10:05", exitTime="10:20"),
+    tr(22, date=d(), exitDate=d(), platform="Kite", market="Nifty 50", stockName="BANKNIFTY", entry="52000", exitPrice="52100", qty="30",
+       multiplier=1, pnl=3000, entryTime="10:30", exitTime="10:50"),                             # 10 min after booking a loss
+    tr(30, date=d(-20), exitDate=d(-20), stockName="OLDGOLD"),                                 # before the daily review started
+    tr(40, date=d(-1), exitDate=d(-1), platform="FundingPips", market="EUR/USD", stockName="EURUSD", entry="1.08", exitPrice="1.081", qty="1",
+       multiplier=100000, pnl=100, entryTime="12:00", exitTime="12:30"),                         # the other world
+    {**tr(50, date=d(), exitDate=d(), stockName="PASTPNL", pnl=-5000), "direction": "", "entry": "", "exitPrice": ""},  # a P&L only
+    tr(60, date=d(), exitDate="", status="Open", exitPrice="", pnl=0, stockName="CRUDEM", market="MCX Crude Oil", entry="6000",
+       stopLoss="5950", target="6100", multiplier=100),                                         # open, with a plan
+]
+PERSONAL_DUE = 8   # GOLDM, 4 × SILVERM, NIFTY × 2, BANKNIFTY
+
+def bar(pg):
+    loc = pg.locator("[data-review-bar]")
+    return loc.inner_text().replace("\n", " | ") if loc.count() else ""
+def row(pg, name): return pg.locator("[data-trade-row]").filter(has_text=name)
+def by_id(pg): return {t["id"]: t for t in nsf(pg, "trades")}
+def nav(pg, label, mobile=False):
+    (pg.locator("nav.tabbar") if mobile else pg.locator("nav.sidebar")).get_by_role("button", name=label).click(); pg.wait_for_timeout(350)
+def seed(pg, settings=None):
+    pg.goto(BASE); reset(pg)
+    pg.evaluate("""([trades, settings]) => {
+      localStorage.setItem('nsf_trades', JSON.stringify(trades));
+      localStorage.setItem('nsf_settings', JSON.stringify(settings));
+      localStorage.setItem('nsf_period', JSON.stringify('all'));
+    }""", [SEED, settings or {"totalCapital": 1000000, "reviewSince": SINCE, "accounts": {"Offline": {"lotFee": ""}}}])
+    pg.reload(); pg.wait_for_timeout(1000)
+
+with sync_playwright() as p:
+    b = launch(p)
+    pg = b.new_page(viewport={"width": 1440, "height": 1000}); errs = []
+    pg.on("pageerror", lambda e: errs.append(str(e)))
+    seed(pg)
+
+    # ── The daily review: on every screen, with leftovers by day and the other world ──
+    t = bar(pg); print(t)
+    check(f"Review {PERSONAL_DUE} trades" in t, f"bar counts the {PERSONAL_DUE} personal trades closed since the review started")
+    check("today 3" in t and "yesterday 4" in t, "bar splits them by day (today 3 · yesterday 4 · …)")
+    check("1 in Prop" in t, "bar mentions the prop trade waiting")
+    check(pg.locator("nav.sidebar").get_by_role("button", name="Trades").inner_text().strip().endswith(str(PERSONAL_DUE)), "Trades in the menu shows the same count")
+    bell = pg.locator("[data-bell]")
+    check(int(bell.get_attribute("data-bell")) >= 3, "the bell counts the review, the prop review and the missing stops")
+    bell.click(); pg.wait_for_timeout(250)
+    dlg = pg.get_by_role("dialog", name="Notifications")
+    txt = dlg.inner_text()
+    check(f"Review {PERSONAL_DUE} trades" in txt and "1 prop trade to review" in txt and "no stop" in txt, "notifications list the review, the other world and stops")
+    axe(pg, "notifications")
+    pg.keyboard.press("Escape"); pg.wait_for_timeout(200)
+    nav(pg, "Calculator")
+    check(f"Review {PERSONAL_DUE} trades" in bar(pg), "the bar follows you to other screens")
+
+    # flags come from the app's own check (Import → re-check), as after any import
+    nav(pg, "Import")
+    pg.get_by_role("button", name="Re-check behaviour flags").click(); pg.wait_for_timeout(500)
+    T = by_id(pg)
+    check(T["t1"]["behaviourFlags"] == ["Cut before stop (0.5R of 1R)"], f"a loser closed at half its stop is flagged 'Cut before stop' ({T['t1']['behaviourFlags']})")
+    check(all(T[f"t1{j}"]["behaviourFlags"][0].startswith("Overtrading") for j in range(4)), "four separate silver orders read as overtrading")
+    check(T["t20"]["behaviourFlags"] == ["Closed early (0.8R of 4.0R)"] and T["t22"]["behaviourFlags"] == ["Revenge trade"], f"closed early and revenge flagged ({T['t20']['behaviourFlags']}, {T['t22']['behaviourFlags']})")
+
+    pg.locator("[data-review-bar]").get_by_role("button", name="Review").click(); pg.wait_for_timeout(500)
+    main = pg.inner_text("main")
+    check(f"Needs review {PERSONAL_DUE}" in main.replace("\n", " ") and f"{PERSONAL_DUE} trades" in main, "Review opens the journal on exactly those trades")
+    check("OLDGOLD" not in main and "PASTPNL" not in main, "older history and P&L-only entries stay out of it")
+    check(row(pg, "GOLDM").locator(".badge", has_text="Cut before stop?").count() == 1, "an unanswered flag shows as a question (amber, with '?')")
+
+    # ── One trade split by lot limits: combine it from the suggestion ──
+    sug = pg.locator("[data-suggest=groups]")
+    check("SILVERM Short × 4" in sug.inner_text(), "the four silver orders minutes apart are suggested as one trade")
+    sug.get_by_role("button", name="Combine").click(); pg.wait_for_timeout(500)
+    rows = row(pg, "SILVERM")
+    check(rows.count() == 1 and "4 orders" in rows.inner_text(), "they show as one trade with '4 orders'")
+    meta = rows.locator(".row-meta").inner_text()
+    check("4 @ 90,940 → 90,500" in meta, f"entry is the size-weighted average of the four ({meta})")
+    T = by_id(pg)
+    gid = T["t10"].get("groupId")
+    check(gid and all(T[f"t1{j}"].get("groupId") == gid for j in range(4)) and T["t10"].get("groupPrimary"), "orders share a group; the first keeps the review")
+    check(all(not T[f"t1{j}"].get("behaviourFlags") for j in range(4)), "one trade isn't overtrading: the flags are gone")
+    check(f"Review {PERSONAL_DUE - 3} trades" in bar(pg), "the daily review counts it once")
+    rows.locator(".trade-toggle").click(); pg.wait_for_timeout(300)
+    parts = rows.locator("[data-parts]")
+    check(parts.get_attribute("data-parts") == "4", "the combined trade lists its orders")
+    details = rows.inner_text()
+    check("+₹8.8K" in details.replace("\n", " ") or "₹8,800" in details, "P&L is the sum of the orders (gross ₹8.8K)")
+    rows.get_by_role("button", name="Split back into 4 trades").click(); pg.wait_for_timeout(500)
+    check(row(pg, "SILVERM").count() == 4 and not any(t.get("groupId") for t in nsf(pg, "trades")), "split puts the four orders back")
+    check(pg.locator("[data-suggest=groups]").count() == 1, "…and suggests them again")
+
+    # combine by picking, and a pick that can't be one trade
+    pg.get_by_role("button", name="Combine trades").click(); pg.wait_for_timeout(200)
+    row(pg, "GOLDM").locator(".trade-toggle").click()
+    row(pg, "SILVERM").first.locator(".trade-toggle").click(); pg.wait_for_timeout(150)
+    check(pg.get_by_role("button", name=re.compile(r"Combine 2 into one trade")).is_disabled(), "gold and silver can't be one trade")
+    check("Only the same account, instrument and direction" in pg.inner_text("main"), "…and it says why")
+    row(pg, "GOLDM").locator(".trade-toggle").click()
+    for i in range(1, 4): row(pg, "SILVERM").nth(i).locator(".trade-toggle").click()
+    pg.wait_for_timeout(150)
+    pg.get_by_role("button", name="Combine 4 into one trade").click(); pg.wait_for_timeout(500)
+    check(row(pg, "SILVERM").count() == 1, "picking the four orders combines them too")
+
+    # ── A+ ──
+    row(pg, "SILVERM").get_by_role("group", name="Quick grade SILVERM").get_by_role("button", name="Grade A+").click(); pg.wait_for_timeout(200)
+    T = by_id(pg)
+    check(T["t10"].get("grade") == "A+" and "Grade A+" in row(pg, "SILVERM").inner_text(), "A+ grades the combined trade (kept on its first order)")
+
+    # ── Flags as questions; the early exit asks what price did next ──
+    g = row(pg, "GOLDM")
+    g.locator(".trade-toggle").click(); pg.wait_for_timeout(300)
+    status = g.locator("[data-review]")
+    check(status.get_attribute("data-review") == "todo" and "grade · setup · draw on liquidity · 1 flag to answer" in status.inner_text(), f"the review says what's left ({status.inner_text()})")
+    q = g.locator('[data-flag="Cut before stop"]')
+    check("You closed a loser before it reached your stop" in q.inner_text(), "the flag says what the app saw and asks")
+    q.get_by_role("button", name="Yes, it was").click(); pg.wait_for_timeout(200)
+    q.get_by_role("button", name="Hit my target").click(); pg.wait_for_timeout(200)
+    T = by_id(pg)
+    check(T["t1"].get("flagAnswers", {}).get("Cut before stop", {}).get("a") == "yes" and T["t1"].get("afterExit") == "target", "answer and what price did next saved")
+    axe(pg, "trade review with a flag question")
+    g.get_by_label("Setup").select_option("NSS")
+    g.get_by_role("group", name="Clear draw on liquidity?").get_by_role("button", name="Yes").click()
+    g.get_by_role("button", name="A", exact=True).click(); pg.wait_for_timeout(250)
+    check(g.locator("[data-review]").get_attribute("data-review") == "done", "grade, setup, liquidity and the flag answered: reviewed")
+    check(row(pg, "GOLDM").count() == 1, "the trade you just finished stays open in the list")
+    g.locator(".trade-toggle").click(); pg.wait_for_timeout(250)
+    check(row(pg, "GOLDM").count() == 0, "closed, it leaves the review list")
+    check(f"Review {PERSONAL_DUE - 4} trades" in bar(pg), "the bar counts down")
+
+    row(pg, "NIFTY").filter(has_text="Closed early?").locator(".trade-toggle").click(); pg.wait_for_timeout(250)
+    n = pg.locator("[data-trade-row]").filter(has=pg.locator('[data-flag="Closed early"]'))   # answered, its badge goes
+    qn = n.locator('[data-flag="Closed early"]')
+    qn.get_by_role("button", name="No, I had a reason").click(); pg.wait_for_timeout(200)
+    qn.get_by_label("The reason").fill("RBI news in 10 minutes"); qn.get_by_label("The reason").blur(); pg.wait_for_timeout(300)
+    check("(optional)" in qn.inner_text(), "with a reason, what price did next is optional")
+    T = by_id(pg)
+    check(T["t20"]["flagAnswers"]["Closed early"] == {"a": "no", "why": "RBI news in 10 minutes"}, "'No, I had a reason' keeps the reason")
+    n.locator(".trade-toggle").click(); pg.wait_for_timeout(200)
+
+    # ── Dates: today, a custom range, quick ranges ──
+    pg.get_by_role("button", name="Clear").first.click(); pg.wait_for_timeout(250)
+    pg.get_by_role("group", name="Dates").get_by_role("button", name="Today").click(); pg.wait_for_timeout(250)
+    names = [r.split("\n")[0] for r in pg.locator("[data-trade-row] .row-title").all_inner_texts()]
+    check(sorted(names) == ["BANKNIFTY", "NIFTY", "NIFTY", "PASTPNL"], f"Today shows today's closed trades ({names})")
+    pg.get_by_role("group", name="Dates").get_by_role("button", name="Custom").click(); pg.wait_for_timeout(200)
+    rb = pg.get_by_role("group", name="Dates to show")
+    rb.get_by_label("From", exact=True).fill(d(-2)); rb.get_by_label("To", exact=True).fill(d(-2)); pg.wait_for_timeout(250)
+    names = pg.locator("[data-trade-row] .row-title").all_inner_texts()
+    check(names == ["GOLDM"], f"a custom From–To range shows only those days ({names})")
+    pg.locator(".range-quick").get_by_role("button", name="Yesterday").click(); pg.wait_for_timeout(250)
+    names = pg.locator("[data-trade-row] .row-title").all_inner_texts()
+    check(names == ["SILVERM"], f"'Yesterday' shows yesterday's (one combined trade) ({names})")
+    pg.locator(".range-quick").get_by_role("button", name="Last 30 days").click(); pg.wait_for_timeout(250)
+    check("OLDGOLD" in pg.inner_text("main"), "'Last 30 days' reaches back a month")
+    pg.get_by_role("group", name="Dates").get_by_role("button", name="All").click(); pg.wait_for_timeout(200)
+
+    # ── Dashboard: early exits against what price did next, the review's breakdown, hold to plan ──
+    nav(pg, "Dashboard")
+    hold = pg.locator("[data-hold-plan]").inner_text()
+    check("Hold to plan" in hold and "your target 1×" in hold and "cost you 2.5R" in hold, f"open positions say: hold to plan, with your own evidence ({hold})")
+    check("target 6,100" in pg.locator("#open-positions").inner_text(), "the open trade shows its target next to its stop")
+    pg.get_by_role("button", name="Discipline", exact=True).click(); pg.wait_for_timeout(300)
+    card = pg.locator(".nsf-card").filter(has=pg.locator("[data-early-exits]"))
+    ct = card.inner_text().replace("\n", " ")
+    print(ct)
+    check(card.locator("[data-early-exits]").get_attribute("data-early-exits") == "2", "two early exits this period (a cut loser, a winner closed short)")
+    # GOLDM: out at −0.5R, price went on to its target; no target recorded → holding counts as 2R: 2.5R left behind
+    check("−2.5R" in ct and "2.5R more" in ct, "holding to plan would have made 2.5R more")
+    check("no target recorded" in ct, "it says when a missing target was counted as 2R")
+    axe(pg, "discipline with early exits")
+    pg.get_by_role("button", name="Breakdown", exact=True).click(); pg.wait_for_timeout(300)
+    says = pg.locator("[data-review-says]").inner_text().replace("\n", " ")
+    check("Yes, a clear draw" in says and "Grade A+" in says and "Grade A " in says + " ", f"the review's answers are broken down ({says[:120]})")
+    pg.get_by_role("button", name="Overview", exact=True).click(); pg.wait_for_timeout(200)
+
+    # ── Skip: the trades leave the review, counted as skipped; the prop ones still wait ──
+    left = PERSONAL_DUE - 4
+    pg.locator("[data-review-bar]").get_by_role("button", name="Skip").click(); pg.wait_for_timeout(200)
+    check("won't be asked again" in bar(pg), "Skip asks first and says what it does")
+    pg.locator("[data-review-bar]").get_by_role("button", name=f"Skip {left}").click(); pg.wait_for_timeout(300)
+    t = bar(pg)
+    check("1 prop trade to review" in t and "Review " not in t.split("|")[0], f"the personal review is cleared; the prop one remains ({t})")
+    T = by_id(pg)
+    check(sum(1 for x in T.values() if x.get("reviewSkipped")) == left, f"{left} trades marked skipped (not deleted, not reviewed)")
+    pg.get_by_role("button", name="Undo").click(); pg.wait_for_timeout(300)
+    check(f"Review {left} trades" in bar(pg), "Undo brings them back")
+    pg.locator("[data-review-bar]").get_by_role("button", name="Skip").click()
+    pg.locator("[data-review-bar]").get_by_role("button", name=f"Skip {left}").click(); pg.wait_for_timeout(300)
+    pg.locator("nav.sidebar").get_by_role("button", name="Weekly review").click(); pg.wait_for_timeout(300)
+    wk = pg.get_by_role("dialog")
+    found = wk.locator("[data-skipped]").count() > 0
+    if not found:
+        other = [b_ for b_ in ("Last week", "This week") if wk.get_by_role("button", name=b_).get_attribute("aria-pressed") == "false"]
+        if other: wk.get_by_role("button", name=other[0]).click(); pg.wait_for_timeout(200); found = wk.locator("[data-skipped]").count() > 0
+    check(found, "the weekly review counts skipped trades")
+    pg.keyboard.press("Escape"); pg.wait_for_timeout(200)
+
+    # ── Turn it off: no bar, no review on the bell; back on counts from today ──
+    pg.locator("nav.sidebar").get_by_role("button", name="Settings").click(); pg.wait_for_timeout(200)
+    pg.get_by_role("group", name="Daily review reminder").first.get_by_role("button", name="Off").click()
+    pg.get_by_role("button", name="Save settings").click(); pg.wait_for_timeout(300)
+    check(pg.locator("[data-review-bar]").count() == 0, "turned off, the bar is gone")
+    check(nsf(pg, "settings").get("reviewReminder") is False, "the switch is saved")
+    pg.locator("[data-bell]").click(); pg.wait_for_timeout(200)
+    check("to review" not in pg.get_by_role("dialog").inner_text(), "…and the bell stops asking")
+    pg.keyboard.press("Escape"); pg.wait_for_timeout(150)
+    pg.locator("nav.sidebar").get_by_role("button", name="Settings").click(); pg.wait_for_timeout(200)
+    pg.get_by_role("group", name="Daily review reminder").first.get_by_role("button", name="On").click()
+    pg.get_by_role("button", name="Save settings").click(); pg.wait_for_timeout(300)
+    check(nsf(pg, "settings").get("reviewSince") == d(), "back on, it counts from today")
+    check(pg.locator("[data-review-bar]").count() == 0, "…so yesterday's prop trade isn't asked again, and today's were skipped")
+    pg.close()
+
+    # ── Phone: the bar fits, the bell opens notifications, the journal doesn't scroll sideways ──
+    ph = b.new_page(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+    ph.on("pageerror", lambda e: errs.append(str(e)))
+    seed(ph)
+    check(f"Review {PERSONAL_DUE} trades" in bar(ph), "[phone] the bar shows")
+    ph.locator("[data-bell]").click(); ph.wait_for_timeout(200)
+    check(ph.get_by_role("dialog", name="Notifications").count() == 1, "[phone] the bell opens notifications")
+    ph.keyboard.press("Escape"); ph.wait_for_timeout(150)
+    ph.locator("[data-review-bar]").get_by_role("button", name="Review").click(); ph.wait_for_timeout(400)
+    ph.locator("[data-suggest=groups]").get_by_role("button", name="Combine").click(); ph.wait_for_timeout(400)
+    row(ph, "SILVERM").locator(".trade-toggle").click(); ph.wait_for_timeout(300)
+    row(ph, "GOLDM").locator(".trade-toggle").click(); ph.wait_for_timeout(300)
+    ph.get_by_role("group", name="Dates").get_by_role("button", name="Custom").click(); ph.wait_for_timeout(200)
+    ow = ph.evaluate("document.documentElement.scrollWidth - window.innerWidth")
+    check(ow <= 0, f"[phone] no sideways scroll with the bar, a combined trade and the date range open ({ow}px)")
+    ph.close()
+    b.close()
+finish(errs)

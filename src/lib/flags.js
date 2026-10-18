@@ -1,5 +1,6 @@
 
 import { netInr, closedDate } from "./trades.js";
+import { combineGroups } from "./groups.js";
 
 // When a trade's loss was actually booked: its last exit order's time (Kite fills carry it). Unknown → null,
 // and rules that depend on ordering then stay quiet rather than guess.
@@ -12,7 +13,9 @@ const exitTimeOf = (t) => {
 export const detectBehaviourFlags = (newTrades, existingTrades, settings = {}) => {
   // Run on all trades combined (new + existing) to detect cross-trade patterns.
   // Rules are TIGHTENED to minimise false positives — when data is ambiguous, we do NOT flag.
-  const all = [...existingTrades.filter(t => t.status === "Closed"), ...newTrades];
+  // An entry logged as a P&L only (no side, no prices, no times) isn't a trade the rules can judge, and doesn't count
+  // towards a day's trades either
+  const all = [...existingTrades.filter(t => t.status === "Closed"), ...newTrades].filter(t => t.direction);
   // Every rule below only looks at trades from the same day, so index them by day once instead of scanning the
   // whole history for every trade (with years of trades that scan was millions of steps on each re-flag).
   const byClose = new Map(), byEntry = new Map();
@@ -31,6 +34,7 @@ export const detectBehaviourFlags = (newTrades, existingTrades, settings = {}) =
   };
 
   return newTrades.map(trade => {
+    if (!trade.direction) return { ...trade, behaviourFlags: [] };
     const flags = [];
     const tradeDate = trade.date;
     const tradeTime = trade.entryTime || "00:00";
@@ -82,6 +86,16 @@ export const detectBehaviourFlags = (newTrades, existingTrades, settings = {}) =
       }
     }
 
+    // 5b. CUT BEFORE STOP — a loser closed before it reached its stop: out on a doubt, not on the plan. Needs a real
+    //     stop on the right side and prices; a stop that was hit (moved to breakeven or trailed) isn't a cut.
+    if (trade.stopLoss && +trade.stopLoss > 0 && trade.exitPrice && trade.entry && net < 0) {
+      const isLong = trade.direction !== "Short";
+      const entry_ = +trade.entry, sl = +trade.stopLoss, exit_ = +trade.exitPrice;
+      const toStop = isLong ? entry_ - sl : sl - entry_, lost = isLong ? entry_ - exit_ : exit_ - entry_;
+      const stopHit = trade.exitVia === "sl" || ["Stop", "Stopped at BE", "Trailed"].includes(trade.exitType);
+      if (toStop > 0 && lost > 0 && lost < toStop * 0.8 && !stopHit) flags.push(`Cut before stop (${(lost / toStop).toFixed(1)}R of 1R)`);
+    }
+
     // 6. TILT RE-ENTRY (conservative) — flags ONLY aggressive revenge re-entries, not genuine ones.
     //    Conditions ALL required: same instrument, 3rd+ entry on it today, within ~60 min of a prior
     //    loss on the same instrument. User confirms Genuine vs Tilt during review (reentryVerdict).
@@ -102,16 +116,25 @@ export const detectBehaviourFlags = (newTrades, existingTrades, settings = {}) =
 // didn't change are returned as the very same objects (and the same list if nothing changed), so remembered
 // per-trade numbers and unchanged rows on screen stay as they are.
 const sameFlags = (a, b) => { const x = a || [], y = b || []; return x.length === y.length && x.every((f, i) => f === y[i]); };
+// Orders combined into one trade are judged as that one trade (five lot-split orders aren't overtrading): its flags
+// live on the group's primary order (whose id the combined trade has) and the other orders carry none.
 export const reflagAll = (trades, settings) => {
-  const closed = trades.filter(t => t.status === 'Closed' && !t.isPaper);
+  const view = combineGroups(trades), inView = new Set(view);
+  const closed = view.filter(t => t.status === 'Closed' && !t.isPaper);
   const flagged = detectBehaviourFlags(closed, [], settings);
   const byId = new Map(flagged.map(t => [t.id, t]));
   let changed = false;
   const out = trades.map(t => {
     const f = byId.get(t.id);
-    if (!f || sameFlags(f.behaviourFlags, t.behaviourFlags)) return t;
+    if (inView.has(t)) {
+      if (!f || sameFlags(f.behaviourFlags, t.behaviourFlags)) return t;
+      changed = true;
+      return f;
+    }
+    const flags = f ? f.behaviourFlags : []; // in a group: the primary takes the combined trade's flags, the rest none
+    if (sameFlags(flags, t.behaviourFlags)) return t;
     changed = true;
-    return f;
+    return { ...t, behaviourFlags: flags };
   });
   return changed ? out : trades;
 };

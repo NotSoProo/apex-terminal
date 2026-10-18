@@ -26,7 +26,7 @@ def grade(pg, nth, g):
     """Grade the nth trade on the Trades page; returns that trade's id."""
     before = by_id(trades(pg))
     pg.locator("nav").get_by_role("button", name="Trades").click(); pg.wait_for_timeout(200)
-    pg.locator(".grade-group").nth(nth).get_by_role("button", name=f"Grade {g}").click(); pg.wait_for_timeout(100)
+    pg.locator(".grade-group").nth(nth).get_by_role("button", name=f"Grade {g}", exact=True).click(); pg.wait_for_timeout(100)
     after = trades(pg)
     changed = [t["id"] for t in after if before.get(t["id"], {}).get("grade") != t.get("grade")]
     return changed[0] if changed else None

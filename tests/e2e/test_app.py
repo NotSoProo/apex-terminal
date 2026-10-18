@@ -41,7 +41,7 @@ with sync_playwright() as p:
         navto(pg, "Trades")
         rows = pg.locator("[data-trade-row]")
         n0 = rows.count(); check(n0 >= 3, f"[{tag}] trades list shows {n0} rows")
-        rows.first.get_by_role("button", name="Grade A").click(); pg.wait_for_timeout(150)
+        rows.first.get_by_role("button", name="Grade A", exact=True).click(); pg.wait_for_timeout(150)
         check(pg.evaluate("window.__nsf.data().trades.some(t => t.grade === 'A')"), f"[{tag}] quick grade saved")
         rows.first.locator(".trade-toggle").click(); pg.wait_for_timeout(200)
         check(rows.first.locator(".trade-toggle").get_attribute("aria-expanded") == "true", f"[{tag}] row expands with aria-expanded")
@@ -84,7 +84,7 @@ with sync_playwright() as p:
         check(pg.locator("[data-trade-row]").count() == 1, f"[{tag}] Offline filter shows exactly the Offline trade")
         # edit it: fix the exit; the review work on it stays
         row = pg.locator("[data-trade-row]").first
-        row.locator(".grade-group").get_by_role("button", name="Grade A").click(); pg.wait_for_timeout(150)
+        row.locator(".grade-group").get_by_role("button", name="Grade A", exact=True).click(); pg.wait_for_timeout(150)
         row.locator(".trade-toggle").click(); pg.wait_for_timeout(150)
         row.get_by_role("button", name="Edit").click(); pg.wait_for_timeout(200)
         check(pg.get_by_role("dialog", name="Edit trade").count() == 1 and pg.get_by_label("Exit", exact=True).input_value() == "71800", f"[{tag}] edit opens with the saved values")
@@ -146,7 +146,13 @@ with sync_playwright() as p:
         pg.get_by_role("dialog").get_by_role("button", name="Save", exact=True).click(); pg.wait_for_timeout(150)
         check(pg.evaluate("JSON.parse(localStorage.getItem('nsf_settings')).totalCapital") == 1500000, f"[{tag}] starting capital saved")
         pg.get_by_role("button", name="Done").click(); pg.wait_for_timeout(150)
-        pg.get_by_role("button", name="Weekly review").first.click(); pg.wait_for_timeout(150)
+        if mobile:  # on a phone the reviews open from the bell
+            pg.get_by_role("button", name="Notifications", exact=False).first.click(); pg.wait_for_timeout(150)
+            check(pg.get_by_role("dialog", name="Notifications").count() == 1, f"[{tag}] the bell opens notifications")
+            pg.get_by_role("dialog").get_by_role("button", name="Weekly review").click()
+        else:
+            pg.get_by_role("button", name="Weekly review").first.click()
+        pg.wait_for_timeout(150)
         check(pg.get_by_role("dialog").count() == 1, f"[{tag}] weekly review opens")
         if not mobile: axe(pg, "weekly review")
         pg.keyboard.press("Escape"); pg.wait_for_timeout(150)
