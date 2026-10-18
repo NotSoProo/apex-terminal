@@ -107,7 +107,7 @@ A trade's allowed risk grows by the add % for each add (2.5% + 2.5% with one add
 Prop screens use silver where Personal uses gold.
 
 **Reviewing trades** (`review.js`). A trade is reviewed once it has a grade, a setup, an answer to *Clear draw on
-liquidity?* and every behaviour flag answered. Flags are questions: the app says what it saw ("You entered within 30
+liquidity?*, its stop (no stop, no R and no way to see an exit before it) and every behaviour flag answered. Flags are questions: the app says what it saw ("You entered within 30
 minutes of booking a loss") and asks — *Yes, it was* (a mistake) or *No, I had a reason* (kept with the reason). Only
 "no" takes a flag off your adherence: an unanswered flag still counts, so not reviewing never makes the record look
 cleaner. Extra size over your risk per trade is a premium setup only when graded A+ (A was the top grade before A+

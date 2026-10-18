@@ -421,7 +421,7 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, plan, cand
 
 // Where the review stands: what's left, skipped, or done
 function ReviewStatus({ t, gaps, pending, update }) {
-  if (!gaps.length) return <p className="review-status done" data-review="done"><Icon name="check" size={15} />Reviewed{!(+t.stopLoss > 0) && t.direction ? <span className="faint" style={{ fontWeight: 400 }}> · add your stop to see R and catch early exits</span> : null}</p>;
+  if (!gaps.length) return <p className="review-status done" data-review="done"><Icon name="check" size={15} />Reviewed</p>;
   const left = gaps.map(g => g === "flags" ? `${pending} flag${pending !== 1 ? "s" : ""} to answer` : GAP_LABEL[g]).join(" · ");
   if (t.reviewSkipped) return <p className="review-status" data-review="skipped">Skipped in a daily review · still open: {left}. <button type="button" className="link-btn" onClick={() => update(t.id, { reviewSkipped: undefined })}>Back in the review</button></p>;
   return <p className="review-status" data-review="todo">To finish: {left}</p>;

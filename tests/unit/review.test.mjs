@@ -96,6 +96,9 @@ test("orders split by lot limits: one trade with the average entry, summed P&L a
   assert.ok(!canCombine([legs[0], T({ stockName: "GOLDM" })]), "different instruments can't be one trade");
   assert.ok(!canCombine([legs[0], { ...legs[1], direction: "Long" }]), "nor different directions");
   assert.ok(!canCombine([legs[0], { ...legs[1], status: "Open" }]), "nor an open one");
+  const pnlOnly = { direction: "", entry: "", exitPrice: "", pnlOnly: true, entryTime: "00:00" };
+  assert.ok(!canCombine([T({ id: "p1", ...pnlOnly }), T({ id: "p2", ...pnlOnly })]), "nor entries logged as a P&L only");
+  assert.equal(groupSuggestions([T({ id: "p3", ...pnlOnly }), T({ id: "p4", ...pnlOnly })]).length, 0, "…and they're never suggested");
   const grouped = groupTrades([...legs, T({ id: "other" })], legs.map(t => t.id));
   const prim = grouped.find(t => t.id === legs[0].id);
   assert.ok(prim.groupPrimary && prim.groupId, "the first order keeps the review");

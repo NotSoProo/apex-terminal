@@ -1,8 +1,8 @@
 // What reviewing a trade means, and what's still missing on each one.
 //
-// A trade is reviewed when it has a grade, a setup, an answer to "clear draw on liquidity?", every behaviour flag
-// answered ("Yes, it was" or "No, I had a reason"), and for an early exit you owned up to, what price did after you got
-// out. Or when you skipped it in the daily review (counted, never silent).
+// A trade is reviewed when it has a grade, a setup, an answer to "clear draw on liquidity?", its stop, every behaviour
+// flag answered ("Yes, it was" or "No, I had a reason"), and for an early exit you owned up to, what price did after you
+// got out. Or when you skipped it in the daily review (counted, never silent).
 import { activeFlagsOf, allFlagsOf, closedDate, flagLabel, isClosed, riskOf, rMultipleOf } from "./trades.js";
 
 export const GRADES = ["A+", "A", "B", "C"];
@@ -48,6 +48,7 @@ export const reviewGaps = (t) => {
   if (!t.grade) gaps.push("grade");
   if (!t.setupTag) gaps.push("setup");
   if (!t.liquidity) gaps.push("liquidity");
+  if (!(+t.stopLoss > 0)) gaps.push("stop"); // without it there's no R, and no way to see an exit before the stop
   const pending = pendingFlags(t);
   if (pending.length) gaps.push("flags");
   const early = earlyExitFlag(t);
@@ -55,7 +56,7 @@ export const reviewGaps = (t) => {
   return gaps;
 };
 export const isReviewed = (t) => !!t.reviewSkipped || reviewGaps(t).length === 0;
-export const GAP_LABEL = { grade: "grade", setup: "setup", liquidity: "draw on liquidity", flags: "flags to answer", "after exit": "after you got out" };
+export const GAP_LABEL = { grade: "grade", setup: "setup", liquidity: "draw on liquidity", stop: "your stop", flags: "flags to answer", "after exit": "after you got out" };
 
 /** A closed trade with a review still open (trades logged as a P&L only have nothing to review) */
 export const needsReview = (t) => isClosed(t) && !!t.direction && !isReviewed(t);

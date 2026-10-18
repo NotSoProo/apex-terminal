@@ -14,8 +14,8 @@ const r5 = (n) => Math.round(n * 1e5) / 1e5;
 const CHARGE_KEYS = ["brokerage", "stt", "exchange", "sebi", "gst", "stamp", "dp", "totalInr"];
 const order = (a, b) => (a.date || "").localeCompare(b.date || "") || (a.entryTime || "").localeCompare(b.entryTime || "") || String(a.id).localeCompare(String(b.id));
 
-/** Can these trades be one? Same account, instrument and direction, all closed. */
-export const canCombine = (list) => list.length >= 2 && list.every(t => t.status === "Closed" && !isPlan(t)) &&
+/** Can these trades be one? Same account, instrument and direction, all closed (entries logged as a P&L only can't) */
+export const canCombine = (list) => list.length >= 2 && list.every(t => t.status === "Closed" && !isPlan(t) && t.direction) &&
   new Set(list.map(t => `${platformOf(t)}|${t.stockName || t.market}|${t.direction}|${isUsd(t) ? "$" : "₹"}`)).size === 1;
 
 const combine = (members) => {
@@ -89,7 +89,7 @@ export const ungroup = (trades, groupId) => trades.map(t => {
  */
 export const groupSuggestions = (trades, { mins = 15, dismissed = {} } = {}) => {
   const minutes = (x) => { const [h, m] = String(x || "").split(":").map(Number); return isFinite(h) && isFinite(m) && x !== "00:00" ? h * 60 + m : null; };
-  const pool = trades.filter(t => t.status === "Closed" && !isPlan(t) && !t.groupId && !t.parts && t.source !== "kite_import");
+  const pool = trades.filter(t => t.status === "Closed" && t.direction && !isPlan(t) && !t.groupId && !t.parts && t.source !== "kite_import");
   const byKey = new Map();
   for (const t of pool) {
     const k = `${platformOf(t)}|${t.stockName || t.market}|${t.direction}|${t.date}|${closedDate(t)}`;

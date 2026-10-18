@@ -69,7 +69,7 @@ export function SettingsModal({ cloudCtl, settings, capitalNow, weekCapital, onS
 
         <h3 className="sub-head">Daily review</h3>
         <Group label="Daily review reminder" hint={s.reviewReminder === "on"
-          ? `A bar on every screen until each trade is reviewed: grade, setup, draw on liquidity and every flag answered. Counting trades closed since ${fmtDay(init.reviewReminder === "on" ? reviewSinceOf(settings) : today())}.`
+          ? `A bar on every screen until each trade is reviewed: grade, setup, draw on liquidity, your stop and every flag answered. Counting trades closed since ${fmtDay(init.reviewReminder === "on" ? reviewSinceOf(settings) : today())}.`
           : "Off: no bar and no review count on the bell. The Trades page still marks what's left."}>
           <Segmented label="Daily review reminder" options={[["on", "On"], ["off", "Off"]]} value={s.reviewReminder} onChange={(v) => setS({ ...s, reviewReminder: v })} className="seg-auto" />
         </Group>
