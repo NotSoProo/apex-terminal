@@ -43,6 +43,7 @@ export const MISTAKE_TAGS = [
 export const MOODS = [["Calm", "green"], ["Hesitant", "amber"], ["Tilt", "red"], ["Fear-exit", "accent"]];
 // Review-only questions (asked in Trades, never on the quick-add form)
 export const REVIEW_FIELDS = [
+  { key: "liquidity", label: "Clear draw on liquidity?", options: [["Yes", "green"], ["No", "red"]] },
   { key: "riskFollowed", label: "Followed system risk?", options: [["Yes", "green"], ["Took more", "red"], ["Took less", "amber"]] },
   { key: "exitType", label: "Exit reason", options: [["Target", "green"], ["Stop", "red"], ["Trailed", "green"], ["Stopped at BE", "textM"], ["Closed early (fear)", "amber"], ["Closed early (plan changed)", "textM"]] },
   { key: "entryTiming", label: "Entry timing", options: [["On plan", "green"], ["Early", "amber"], ["Late", "amber"]] },

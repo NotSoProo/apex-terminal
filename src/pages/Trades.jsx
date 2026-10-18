@@ -2,13 +2,16 @@ import { memo, useCallback, useMemo, useState, useId } from "react";
 import { TradePlan } from "../components/Plans.jsx";
 import { accountName, accountsOf } from "../lib/accounts.js";
 import { riskLimits, tradeCapital } from "../lib/capital.js";
+import { canCombine, groupSuggestions, groupTrades, ungroup } from "../lib/groups.js";
+import { periodName, periodRange } from "../lib/periods.js";
+import { AFTER_EXIT, EARLY_FLAGS, flagAnswer, flagWhy, GAP_LABEL, GRADES, isPremium, needsReview, pendingFlags, reviewGaps } from "../lib/review.js";
 import { isPlan, openPlans as openPlansOf, planFits } from "../lib/plans.js";
 import { MOODS, REVIEW_FIELDS, JOURNAL_QUESTIONS, MISTAKE_TAGS, SETUP_TAGS } from "../lib/constants.js";
-import { cmp, today, fmtDay, daysBetween } from "../lib/dates.js";
+import { addDays, cmp, today, fmtDay, daysBetween } from "../lib/dates.js";
 import { px, amt } from "../lib/money.js";
-import { chartOf, isUsd, platformOf, curOf, chargesOf, chargesInr, grossOf, netOf, usdCostsOf, riskPctOf, rMultipleOf, nameOf, closedDate, isClosed, isOpen, scalingFlagsOf, activeFlagsOf, flagLabel } from "../lib/trades.js";
+import { chartOf, isUsd, platformOf, curOf, chargesOf, chargesInr, grossOf, netOf, usdCostsOf, riskPctOf, rMultipleOf, nameOf, closedDate, isClosed, isOpen, scalingFlagsOf, activeFlagsOf, allFlagsOf, flagLabel } from "../lib/trades.js";
 
-import { Icon, Btn, Chip, Badge, Card, Stat, Alert, Empty, Input, Select, Textarea, Group } from "../ui/kit.jsx";
+import { Icon, Btn, Chip, Badge, Card, Stat, Alert, Empty, Input, Select, Textarea, Group, Segmented } from "../ui/kit.jsx";
 import { useDraft } from "../ui/hooks.js";
 import { C, GRADE_COLORS, cx, tone } from "../ui/theme.js";
 
@@ -23,7 +26,13 @@ const logEdit = (edits, f, v, now = Date.now()) => {
   return [...list, { at: now, f, v }];
 };
 
-export function Journal({ preset, trades, view, capital, setTrades, reflag, settings, disp, udisp, plans, onDelete, onEdit, onAdd, go }) {
+const DATE_CHOICES = [["all", "All"], ["today", "Today"], ["week", "Week"], ["month", "Month"], ["custom", "Custom"]];
+
+export function Journal({ preset, trades, view, capital, setTrades, reflag, settings, setSettings, disp, udisp, plans, onDelete, onEdit, onAdd, go }) {
+  const [period, setPeriod] = useState("all");
+  const [range, setRange] = useState({ from: "", to: "" });
+  const [selecting, setSelecting] = useState(false);
+  const [picked, setPicked] = useState(() => new Set());
   const [search, setSearch] = useState("");
   const [filterSetup, setFilterSetup] = useState("All");
   const [filterResult, setFilterResult] = useState("All");
@@ -40,6 +49,8 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
   const update = useCallback((id, fields) => setTrades(prev => prev.map(t => t.id === id ? { ...t, ...fields } : t)), [setTrades]);
   const updateAndReflag = useCallback((id, fields) => reflag(prev => prev.map(t => t.id === id ? { ...t, ...fields } : t)), [reflag]);
   const toggle = useCallback((id) => setExpanded(e => e === id ? null : id), []);
+  const pick = useCallback((id) => setPicked(prev => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; }), []);
+  const split = useCallback((groupId) => reflag(prev => ungroup(prev, groupId)), [reflag]);
   const remove = useCallback((t) => { setExpanded(null); onDelete(t); }, [onDelete]);
 
   const closedTrades = trades.filter(t => isClosed(t) && view.has(t));
@@ -65,27 +76,34 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
   const waiting = useMemo(() => openPlansOf(trades), [trades]);
 
   const q = search.trim().toLowerCase();
+  const [from, to] = periodRange(period, range);
   const list = closedTrades.filter(t => {
     if (q && !nameOf(t).toLowerCase().includes(q)) return false;
     if (filterSetup !== "All" && (t.setupTag || "") !== (filterSetup === "None" ? "" : filterSetup)) return false;
     if (filterResult === "Win" && netOf(t) <= 0) return false;
     if (filterResult === "Loss" && netOf(t) >= 0) return false;
     if (filterFlag !== "All" && !activeFlagsOf(t).some(f => flagLabel(f) === filterFlag)) return false;
-    if (reviewOnly && t.grade) return false;
+    if (reviewOnly && !needsReview(t) && t.id !== expanded) return false; // the one you just finished stays until you close it
     if (overRiskOnly && !overDefault(t)) return false;
     if (noStopOnly && +t.stopLoss > 0) return false;
     if (since && closedDate(t) < since) return false;
+    if (closedDate(t) < from || closedDate(t) > to) return false;
     return true;
   }).sort((a, b) => cmp(closedDate(b), closedDate(a)) || cmp(b.entryTime || "", a.entryTime || ""));
 
-  const needsReviewCount = closedTrades.filter(t => !t.grade).length;
-  const overRiskCount = closedTrades.filter(t => overDefault(t) && t.grade !== "A").length;
+  const needsReviewCount = closedTrades.filter(t => needsReview(t) && (!since || closedDate(t) >= since)).length;
+  const overRiskCount = closedTrades.filter(t => overDefault(t) && !isPremium(t)).length;
+  // Orders that look like one trade split by size limits (manual and pasted ones; Kite and MT5 merge their own)
+  const suggestions = useMemo(() => groupSuggestions(trades.filter(t => view.has(t)), { dismissed: settings.groupDismissed || {} }), [trades, view, settings.groupDismissed]);
+  const pickedTrades = closedTrades.filter(t => picked.has(t.id));
+  const combineOk = canCombine(pickedTrades.flatMap(t => t.parts || [t]));
+  const combine = (ids) => { reflag(prev => groupTrades(prev, ids)); setPicked(new Set()); setSelecting(false); };
   const allFlags = [...new Set(closedTrades.flatMap(t => activeFlagsOf(t).map(flagLabel)))].sort();
   const mistakeCounts = {};
   closedTrades.forEach(t => { if (t.mistakeTag) mistakeCounts[t.mistakeTag] = (mistakeCounts[t.mistakeTag] || 0) + 1; });
   const topMistakes = Object.entries(mistakeCounts).sort((a, b) => b[1] - a[1]).slice(0, 3);
-  const filtersOn = q || filterSetup !== "All" || filterResult !== "All" || filterFlag !== "All" || reviewOnly || overRiskOnly || noStopOnly || since;
-  const clearFilters = () => { setSearch(""); setFilterSetup("All"); setFilterResult("All"); setFilterFlag("All"); setReviewOnly(false); setOverRiskOnly(false); setNoStopOnly(false); setSince(""); };
+  const filtersOn = q || filterSetup !== "All" || filterResult !== "All" || filterFlag !== "All" || reviewOnly || overRiskOnly || noStopOnly || since || period !== "all";
+  const clearFilters = () => { setSearch(""); setFilterSetup("All"); setFilterResult("All"); setFilterFlag("All"); setReviewOnly(false); setOverRiskOnly(false); setNoStopOnly(false); setSince(""); setPeriod("all"); };
 
 
   if (closedTrades.length === 0) {
@@ -112,6 +130,54 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
         <Alert color={C.red} icon="alert">
           <span style={{ fontWeight: 650, color: C.red }}>Top mistakes: </span>
           {topMistakes.map(([tag, n], i) => <span key={tag}>{i > 0 && " · "}{tag} <span className="tnum faint">×{n}</span></span>)}
+        </Alert>
+      )}
+
+      {suggestions.length > 0 && !selecting && (
+        <Card title="Looks like one trade?" sub="Same instrument and direction, entered minutes apart: orders split by size limits are one trade.">
+          <div data-suggest="groups">
+            {suggestions.slice(0, 3).map(sg => {
+              const first = sg.trades[0], times = sg.trades.map(t => t.entryTime).filter(x => x && x !== "00:00");
+              return (
+                <div key={sg.key} className="list-row" style={{ flexWrap: "wrap" }}>
+                  <div style={{ minWidth: 0 }}>
+                    <div className="row-title">{nameOf(first)} {first.direction} × {sg.trades.length}</div>
+                    <div className="row-meta tnum">{accountName(settings, platformOf(first))} · {fmtDay(closedDate(first))}{times.length ? ` · ${times[0]}–${times[times.length - 1]}` : ""}</div>
+                  </div>
+                  <div className="row" style={{ gap: 6 }}>
+                    <Btn size="sm" variant="accent" onClick={() => combine(sg.trades.map(t => t.id))}>Combine</Btn>
+                    <Btn size="sm" variant="quiet" onClick={() => setSettings(prev => ({ ...prev, groupDismissed: { ...(prev.groupDismissed || {}), [sg.key]: 1 } }))}>Not one trade</Btn>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </Card>
+      )}
+
+      <div className="row" style={{ gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+        <Segmented label="Dates" options={DATE_CHOICES} value={period} onChange={(p) => { setPeriod(p); setLimit(PAGE_SIZE); }} className="seg-auto" />
+        <Btn size="sm" variant={selecting ? "accent" : "ghost"} icon="layers" aria-pressed={selecting} onClick={() => { setSelecting(!selecting); setPicked(new Set()); setExpanded(null); }}>{selecting ? "Done" : "Combine trades"}</Btn>
+      </div>
+      {period === "custom" && (
+        <div className="range-bar" role="group" aria-label="Dates to show">
+          <Input type="date" label="From" value={range.from} max={range.to || undefined} onChange={e => setRange(r => ({ ...r, from: e.target.value }))} wrapClass="range-field" />
+          <Input type="date" label="To" value={range.to} min={range.from || undefined} onChange={e => setRange(r => ({ ...r, to: e.target.value }))} wrapClass="range-field" />
+          <div className="range-quick">
+            {[["Yesterday", { from: addDays(today(), -1), to: addDays(today(), -1) }], ["Last 7 days", { from: addDays(today(), -6), to: today() }], ["Last 30 days", { from: addDays(today(), -29), to: today() }]].map(([l, v]) => (
+              <Chip key={l} on={range.from === v.from && range.to === v.to} onClick={() => setRange(v)}>{l}</Chip>
+            ))}
+          </div>
+          <span className="nsf-hint" style={{ alignSelf: "center", flexBasis: "100%" }} aria-live="polite">Showing {periodName("custom", range)}</span>
+        </div>
+      )}
+      {selecting && (
+        <Alert color={C.blue} icon="layers">
+          <b>Pick the orders that were one trade.</b> Same account, instrument and direction. {pickedTrades.length ? `${pickedTrades.length} picked.` : ""}
+          <div className="row" style={{ gap: 8, marginTop: 10, flexWrap: "wrap" }}>
+            <Btn size="sm" variant="accent" disabled={!combineOk} onClick={() => combine(pickedTrades.flatMap(t => t.parts ? t.parts.map(x => x.id) : [t.id]))}>{pickedTrades.length ? `Combine ${pickedTrades.length} into one trade` : "Combine into one trade"}</Btn>
+            {pickedTrades.length >= 2 && !combineOk && <span className="nsf-hint" style={{ alignSelf: "center" }}>Only the same account, instrument and direction can be one trade.</span>}
+          </div>
         </Alert>
       )}
 
@@ -147,7 +213,7 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
                 <span style={{ fontWeight: 600 }}>{total(dayList[g.date])}</span>
               </h2>
               {g.items.map(t => (
-                <TradeRow key={t.id} t={t} open={expanded === t.id} onToggle={toggle} riskPct={riskPct.get(t.id) ?? null}
+                <TradeRow key={t.id} t={t} open={expanded === t.id} onToggle={toggle} riskPct={riskPct.get(t.id) ?? null} selecting={selecting} picked={picked.has(t.id)} onPick={pick} onSplit={split}
                   plan={t.planId ? plansById.get(t.planId) || null : null} candidates={expanded === t.id && !t.planId ? waiting.filter(p => planFits(p, t)) : NONE}
                   update={update} updateAndReflag={updateAndReflag} settings={settings} limits={limitsOf(t)} disp={dispOf(t)} onDelete={remove} onEdit={onEdit} plans={plans} />
               ))}
@@ -161,12 +227,18 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
 }
 
 const NO_LIMITS = { def: 1, max: 2.5 };
-const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, plan, candidates, update, updateAndReflag, settings, limits = NO_LIMITS, disp, onDelete, onEdit, plans }) {
+const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, plan, candidates, update, updateAndReflag, settings, limits = NO_LIMITS, disp, onDelete, onEdit, plans, selecting, picked, onPick, onSplit }) {
   const bodyId = useId();
   const net = netOf(t);
   const cur = curOf(t);
   const money = (n, o) => amt(n, disp, { cur, ...o });
-  const flags = activeFlagsOf(t);
+  // Flags are questions: amber until you answer, red once you say it was a mistake, gone when you had a reason
+  const allFlags = allFlagsOf(t);
+  const pending = pendingFlags(t);
+  const confirmed = allFlags.filter(f => flagAnswer(t, f) === "yes");
+  const gaps = reviewGaps(t);
+  const parts = t.parts || null;
+  const premium = isPremium(t);
   const r = rMultipleOf(t);
   const defRisk = +limits.def.toFixed(2), maxRisk = +limits.max.toFixed(2);
   const overMax = riskPct != null && riskPct > maxRisk;
@@ -184,15 +256,18 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, plan, cand
   return (
     <article className={cx("trade", open && "open")} data-trade-row aria-label={`${name}, ${t.direction || "P&L only"}, ${money(net, { signed: true })}`}>
       <div className="trade-head">
-        <button type="button" className="trade-toggle" aria-expanded={open} aria-controls={bodyId} onClick={() => onToggle(t.id)}>
+        <button type="button" className="trade-toggle" {...(selecting ? { "aria-pressed": !!picked, onClick: () => onPick(t.id) } : { "aria-expanded": open, "aria-controls": bodyId, onClick: () => onToggle(t.id) })}>
+          {selecting && <span className={cx("pick-box", picked && "on")} aria-hidden="true">{picked && <Icon name="check" size={14} />}</span>}
           <div style={{ flex: 1, minWidth: 0 }}>
             <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
               <span className="row-title" style={{ marginRight: 2 }}>{name}</span>
               {t.direction ? <Badge color={isLong ? C.green : C.red}>{t.direction}</Badge> : <Badge color={C.textM}>P&amp;L only</Badge>}
               {t.grade && <Badge color={GRADE_COLORS[t.grade]}>Grade {t.grade}</Badge>}
               {t.setupTag && <Badge color={C.textM}>{t.setupTag}</Badge>}
-              {flags.length > 0 && <Badge color={C.red} title={flags.join(", ")}>{flags.length === 1 ? flagLabel(flags[0]) : `${flags.length} flags`}</Badge>}
-              {overDef && <Badge color={overMax ? C.red : C.amber}>{riskPct.toFixed(1)}% risk{t.grade === "A" && !overMax ? " · A" : ""}</Badge>}
+              {parts && <Badge color={C.blue} title="Orders combined into one trade">{parts.length} orders</Badge>}
+              {confirmed.length > 0 && <Badge color={C.red} title={confirmed.join(", ")}>{confirmed.length === 1 ? flagLabel(confirmed[0]) : `${confirmed.length} flags`}</Badge>}
+              {pending.length > 0 && <Badge color={C.amber} title={`To answer: ${pending.join(", ")}`}>{pending.length === 1 ? `${flagLabel(pending[0])}?` : `${pending.length} flags?`}</Badge>}
+              {overDef && <Badge color={overMax ? C.red : C.amber}>{riskPct.toFixed(1)}% risk{premium && !overMax ? ` · ${t.grade}` : ""}</Badge>}
               {scaled && <Badge color={C.blue}>Scaled</Badge>}
               {plan && <Badge color={C.accent} title="Linked to a plan">Planned</Badge>}
               {chart && <Badge color={C.textM} title="Has a chart">Chart</Badge>}
@@ -205,25 +280,26 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, plan, cand
             <div className="tnum" style={{ fontSize: 15, fontWeight: 650, color: tone(net) }}>{money(net, { signed: true })}</div>
             {r != null && <div className="tnum" style={{ fontSize: 12, marginTop: 2, color: r >= 0 ? C.green : C.red }}>{r >= 0 ? "+" : "−"}{Math.abs(r).toFixed(1)}R</div>}
           </div>
-          <Icon name="chevD" size={18} style={{ flexShrink: 0 }} />
+          {!selecting && <Icon name="chevD" size={18} style={{ flexShrink: 0 }} />}
         </button>
-        {!t.grade && !open && (
+        {!t.grade && !open && !selecting && (
           <div className="grade-group" role="group" aria-label={`Quick grade ${name}`}>
             <span className="grade-hint">Grade</span>
-            {["A", "B", "C"].map(g => <button key={g} type="button" className="grade-btn" style={{ "--c": GRADE_COLORS[g] }} aria-pressed={false} aria-label={`Grade ${g}`} onClick={() => update(t.id, { grade: g })}>{g}</button>)}
+            {GRADES.map(g => <button key={g} type="button" className="grade-btn" style={{ "--c": GRADE_COLORS[g] }} aria-pressed={false} aria-label={`Grade ${g}`} onClick={() => update(t.id, { grade: g })}>{g}</button>)}
           </div>
         )}
       </div>
 
-      {open && (
+      {open && !selecting && (
         <div id={bodyId} className="trade-body">
           <h3 className="sub-head">Review</h3>
+          <ReviewStatus t={t} gaps={gaps} pending={pending.length} update={update} />
           <div className="g3" style={{ gap: 12 }}>
             <Select label="Setup" value={t.setupTag || ""} onChange={e => update(t.id, { setupTag: e.target.value })} options={[{ value: "", label: "Pick a setup" }, ...SETUP_TAGS]} />
             <Select label="Mistake" value={t.mistakeTag || ""} onChange={e => update(t.id, { mistakeTag: e.target.value || null })} options={[{ value: "", label: "None" }, ...MISTAKE_TAGS]} />
             <Group label="Grade">
               <div className="row" style={{ gap: 6 }}>
-                {["A", "B", "C"].map(g => <button key={g} type="button" className="grade-btn" style={{ "--c": GRADE_COLORS[g], flex: 1, height: 44 }} aria-pressed={t.grade === g} onClick={() => update(t.id, { grade: t.grade === g ? null : g })}>{g}</button>)}
+                {GRADES.map(g => <button key={g} type="button" className="grade-btn" style={{ "--c": GRADE_COLORS[g], flex: 1, height: 44 }} aria-pressed={t.grade === g} onClick={() => update(t.id, { grade: t.grade === g ? null : g })}>{g}</button>)}
               </div>
             </Group>
           </div>
@@ -236,11 +312,21 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, plan, cand
             {REVIEW_FIELDS.map(rf => (
               <Group key={rf.key} label={rf.label}>
                 <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
-                  {rf.options.map(([opt, colKey]) => { const on = t[rf.key] === opt; return <Chip key={opt} className="square" on={on} color={C[colKey] || C.accent} onClick={() => update(t.id, { [rf.key]: on ? null : opt })}>{opt}</Chip>; })}
+                  {rf.options.map(([opt, colKey]) => { const on = t[rf.key] === opt; return <Chip key={opt} className="square" on={on} color={C[colKey] || C.accent} onClick={() => (rf.key === "exitType" ? updateAndReflag : update)(t.id, { [rf.key]: on ? null : opt })}>{opt}</Chip>; })}
                 </div>
               </Group>
             ))}
           </div>
+
+          {allFlags.length > 0 && (
+            <>
+              <h3 className="sub-head">Flags · was it a mistake?</h3>
+              <div className="stack" style={{ gap: 10 }}>
+                {allFlags.map(f => <FlagQuestion key={f} t={t} f={f} update={update} />)}
+              </div>
+              <p className="nsf-hint" style={{ marginTop: 8 }}>A flag counts against your adherence until you say you had a reason.</p>
+            </>
+          )}
 
           <h3 className="sub-head">Risk</h3>
           {(() => {
@@ -267,46 +353,35 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, plan, cand
                 {overDef && (
                   <Alert color={overMax ? C.red : C.amber}>
                     <b>{overMax ? `Risked ${riskPct.toFixed(1)}% — over your ${maxRisk}% max${limits.adds ? ` with ${limits.adds} add${limits.adds > 1 ? "s" : ""}` : ""}.` : `Risked ${riskPct.toFixed(1)}% — over your ${defRisk}% ${limits.adds ? `(risk per trade + ${limits.adds} add${limits.adds > 1 ? "s" : ""})` : "risk per trade"}.`}</b>{" "}
-                    {t.grade === "A" ? "Graded A, so it counts as a premium setup." : "Was this an A+ setup worth the extra size? If yes, grade it A. If not, it's a discipline leak."}
-                  </Alert>
-                )}
-                {(t.behaviourFlags || []).some(f => f.startsWith("Tilt re-entry")) && (
-                  <Alert color={t.reentryVerdict === "genuine" ? C.green : C.red}>
-                    <b>Possible tilt re-entry.</b> Third or later entry on this instrument soon after a stop. Was it a fresh setup?
-                    <div className="row" style={{ gap: 6, marginTop: 10, flexWrap: "wrap" }}>
-                      <Chip className="square" on={t.reentryVerdict === "genuine"} color={C.green} onClick={() => update(t.id, { reentryVerdict: "genuine" })}>Genuine setup</Chip>
-                      <Chip className="square" on={t.reentryVerdict === "tilt"} color={C.red} onClick={() => update(t.id, { reentryVerdict: "tilt" })}>It was tilt</Chip>
-                    </div>
+                    {premium ? `Graded ${t.grade}, so it counts as a premium setup.` : "Was this an A+ setup worth the extra size? If yes, grade it A+. If not, it's a discipline leak."}
                   </Alert>
                 )}
               </div>
             );
           })()}
 
-          {(t.behaviourFlags || []).length > 0 && (
-            <>
-              <h3 className="sub-head">Behaviour flags</h3>
-              <div>
-                {(t.behaviourFlags || []).map(f => {
-                  const dismissed = (t.dismissedFlags || []).includes(f);
-                  return (
-                    <div key={f} className="list-row">
-                      <span style={{ fontSize: 14, color: dismissed ? C.textD : C.red, textDecoration: dismissed ? "line-through" : "none" }}>{f}</span>
-                      <Btn size="sm" variant={dismissed ? "ghost" : "danger"} icon={dismissed ? "undo" : "x"} onClick={() => {
-                        const dis = t.dismissedFlags || [];
-                        update(t.id, { dismissedFlags: dismissed ? dis.filter(x => x !== f) : [...dis, f] });
-                      }}>{dismissed ? "Restore" : "Not a mistake"}</Btn>
-                    </div>
-                  );
-                })}
-              </div>
-              {(t.dismissedFlags || []).length > 0 && <p className="nsf-hint" style={{ marginTop: 8 }}>Dismissed flags don't count against your adherence.</p>}
-            </>
-          )}
-
           <TradePlan t={t} plan={plan} candidates={candidates} disp={disp} onLink={plans.link} onUnlink={plans.unlink} onEditPlan={plans.edit} />
 
           {scaled && <ScaledLadder t={t} update={update} />}
+
+          {parts && (
+            <>
+              <h3 className="sub-head">One trade · {parts.length} orders</h3>
+              <div className="inset" data-parts={parts.length}>
+                {parts.map(p => (
+                  <div key={p.id} className="between tnum" style={{ fontSize: 13, padding: "4px 0", gap: 10 }}>
+                    <span className="faint" style={{ minWidth: 48 }}>{p.entryTime && p.entryTime !== "00:00" ? p.entryTime : fmtDay(p.date)}</span>
+                    <span style={{ flex: 1, minWidth: 0 }}>{p.qty} @ {px(p.entry, isUsd(t))}{p.exitPrice ? ` → ${px(p.exitPrice, isUsd(t))}` : ""}</span>
+                    <span style={{ color: tone(netOf(p)) }}>{money(netOf(p), { signed: true })}</span>
+                  </div>
+                ))}
+                <div className="between" style={{ marginTop: 10, paddingTop: 10, borderTop: `1px solid ${C.border}`, gap: 10, flexWrap: "wrap" }}>
+                  <span className="nsf-hint">Average entry {px(t.entry, isUsd(t))}{t.exitPrice ? `, exit ${px(t.exitPrice, isUsd(t))}` : ""}. One stop, target and review for all of them.</span>
+                  <Btn size="sm" variant="ghost" icon="undo" onClick={() => onSplit(t.groupId)}>Split back into {parts.length} trades</Btn>
+                </div>
+              </div>
+            </>
+          )}
 
           <h3 className="sub-head">Details</h3>
           <div className="g4" style={{ gap: 8 }}>
@@ -332,9 +407,9 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, plan, cand
           </div>
 
           <div className="between" style={{ marginTop: 20, paddingTop: 16, borderTop: `1px solid ${C.border}` }}>
-            <span className="nsf-hint">{t.source === "kite_import" ? (t.carriedIn ? `Imported from Kite. Opened before your synced history: the entry is Kite's price for the position you carried into ${fmtDay(t.date)}. Upload your tradebook CSV for the exact entry and date. Deleting keeps it out of future imports.` : "Imported from Kite. Deleting keeps it out of future imports.") : t.source === "mt5_import" ? `From the MT5 report${t.positions?.length > 1 ? ` (${t.positions.length} positions)` : ""}. Deleting keeps it out of future imports.` : t.source === "paste" ? `Pasted from the firm's dashboard${t.entryTime ? "" : " (its day only: paste the trade's details for its times)"}; the next MT5 report fills in your original stop. Deleting keeps it out of future pastes.` : "Added manually."}</span>
+            <span className="nsf-hint">{parts ? `Combined from ${parts.length} orders. Deleting removes all ${parts.length}${parts.some(p => p.source !== "manual") ? " and keeps them out of future imports" : ""}.` : t.source === "kite_import" ? (t.carriedIn ? `Imported from Kite. Opened before your synced history: the entry is Kite's price for the position you carried into ${fmtDay(t.date)}. Upload your tradebook CSV for the exact entry and date. Deleting keeps it out of future imports.` : "Imported from Kite. Deleting keeps it out of future imports.") : t.source === "mt5_import" ? `From the MT5 report${t.positions?.length > 1 ? ` (${t.positions.length} positions)` : ""}. Deleting keeps it out of future imports.` : t.source === "paste" ? `Pasted from the firm's dashboard${t.entryTime ? "" : " (its day only: paste the trade's details for its times)"}; the next MT5 report fills in your original stop. Deleting keeps it out of future pastes.` : "Added manually."}</span>
             <div className="row" style={{ gap: 8 }}>
-              {t.source === "manual" && onEdit && <Btn size="sm" variant="ghost" icon="edit" onClick={() => onEdit(t)}>Edit</Btn>}
+              {t.source === "manual" && !parts && onEdit && <Btn size="sm" variant="ghost" icon="edit" onClick={() => onEdit(t)}>Edit</Btn>}
               <Btn size="sm" variant="danger" icon="trash" onClick={() => onDelete(t)}>Delete</Btn>
             </div>
           </div>
@@ -343,6 +418,53 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, plan, cand
     </article>
   );
 });
+
+// Where the review stands: what's left, skipped, or done
+function ReviewStatus({ t, gaps, pending, update }) {
+  if (!gaps.length) return <p className="review-status done" data-review="done"><Icon name="check" size={15} />Reviewed</p>;
+  const left = gaps.map(g => g === "flags" ? `${pending} flag${pending !== 1 ? "s" : ""} to answer` : GAP_LABEL[g]).join(" · ");
+  if (t.reviewSkipped) return <p className="review-status" data-review="skipped">Skipped in a daily review · still open: {left}. <button type="button" className="link-btn" onClick={() => update(t.id, { reviewSkipped: undefined })}>Back in the review</button></p>;
+  return <p className="review-status" data-review="todo">To finish: {left}</p>;
+}
+
+// One behaviour flag, asked: was it a mistake, or did you have a reason? Early exits also ask what price did next.
+function FlagQuestion({ t, f, update }) {
+  const label = flagLabel(f), a = flagAnswer(t, f), early = EARLY_FLAGS.has(label);
+  const save = (patch) => {
+    const answers = { ...(t.flagAnswers || {}) };
+    const next = { ...(a ? { a } : {}), ...(answers[label] || {}), ...patch };
+    if (next.a) answers[label] = next; else delete answers[label];
+    const fields = { flagAnswers: answers };
+    // An old "Not a mistake" (or tilt verdict) becomes this answer
+    if ((t.dismissedFlags || []).some(x => flagLabel(x) === label)) fields.dismissedFlags = t.dismissedFlags.filter(x => flagLabel(x) !== label);
+    if (label === "Tilt re-entry" && "a" in patch) fields.reentryVerdict = patch.a === "yes" ? "tilt" : patch.a === "no" ? "genuine" : undefined;
+    update(t.id, fields);
+  };
+  const why = useDraft(t.flagAnswers?.[label]?.why, v => save({ why: v.trim() }));
+  return (
+    <div className={cx("flag-q", a)} data-flag={label}>
+      <div className="between" style={{ gap: 8, alignItems: "flex-start" }}>
+        <div style={{ minWidth: 0 }}>
+          <div className="flag-q-title">{f}</div>
+          <div className="nsf-hint" style={{ marginTop: 2 }}>{flagWhy(f)}{a ? "" : " Was it a mistake?"}</div>
+        </div>
+        {!a && <Badge color={C.amber}>To answer</Badge>}
+      </div>
+      <div className="row" role="group" aria-label={`${label}: was it a mistake?`} style={{ gap: 6, marginTop: 10, flexWrap: "wrap" }}>
+        <Chip className="square" on={a === "yes"} color={C.red} onClick={() => save({ a: a === "yes" ? null : "yes" })}>Yes, it was</Chip>
+        <Chip className="square" on={a === "no"} color={C.green} onClick={() => save({ a: a === "no" ? null : "no" })}>No, I had a reason</Chip>
+      </div>
+      {a === "no" && <Input label="The reason" className="text" {...why} placeholder="What made it the right call?" wrapStyle={{ marginTop: 10 }} />}
+      {a && early && (
+        <Group label={`After you got out, price…${a === "no" ? " (optional)" : ""}`} style={{ marginTop: 12 }}>
+          <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+            {AFTER_EXIT.map(([k, l]) => <Chip key={k} className="square" on={t.afterExit === k} onClick={() => update(t.id, { afterExit: t.afterExit === k ? undefined : k })}>{l}</Chip>)}
+          </div>
+        </Group>
+      )}
+    </div>
+  );
+}
 
 function DraftTextarea({ value, onCommit, ...rest }) {
   const d = useDraft(value, onCommit);
@@ -357,7 +479,7 @@ function ScaledLadder({ t, update }) {
   const sFlags = scalingFlagsOf(t);
   const scaledIn = eLegs.length > 1;
   const trailed = !!t.pyramidTrailed;
-  const allGood = sFlags.filter(f => !(t.dismissedFlags || []).includes(f)).length === 0;
+  const allGood = sFlags.filter(f => flagAnswer(t, f) !== "no").length === 0;
   const fmtP = (p) => px(p, isUsd(t));
   return (
     <>

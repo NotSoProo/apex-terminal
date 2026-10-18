@@ -42,7 +42,7 @@ const flatCharges = (t, f) => {
   const total = f.perLot * lots * (f.per === "side" ? (closed ? 2 : 1) : 1);
   return { seg: "FLAT", brokerage: total, stt: 0, exchange: 0, sebi: 0, gst: 0, stamp: 0, dp: 0, totalInr: total, flat: true };
 };
-export const chargesOf = (t) => remember(t, "c", () => isUsd(t) ? null : feeOf(t) ? flatCharges(t, feeOf(t)) : calcCharges(t)); // itemised Indian charges (null for USD)
+export const chargesOf = (t) => remember(t, "c", () => isUsd(t) ? null : t.combinedCharges ? t.combinedCharges : feeOf(t) ? flatCharges(t, feeOf(t)) : calcCharges(t)); // itemised Indian charges (null for USD)
 export const chargesInr = (t) => remember(t, "ch", () => chargesOf(t)?.totalInr || 0);
 // In the trade's own currency: ₹ for broker accounts, $ for prop accounts (whose P&L is the firm's, never converted)
 export const grossOf = (t) => remember(t, "go", () => +calcMetrics(t).pnl || 0);
@@ -86,6 +86,7 @@ export const isOpen = (t) => t.status === "Open" && !t.isPaper;
 // Scaling discipline flags from a trade's own entry/exit ladders
 export const scalingFlagsOf = (t) => {
   const flags = [];
+  if (t.parts) return flags; // orders combined into one trade were split by size limits, not scaled in
   const eLegs = t.entryLegs || [];
   const xLegs = t.exitLegs || [];
   const isLong = (t.direction || "Long") === "Long";
@@ -111,13 +112,16 @@ export const scalingFlagsOf = (t) => {
   return flags;
 };
 export const activeFlagsOf = (t) => remember(t, "f", () => activeFlagsUncached(t));
+// A flag you answered "No, I had a reason" (or dismissed before flags were questions) no longer counts
 const activeFlagsUncached = (t) => {
-  const dis = t.dismissedFlags || [];
-  let base = (t.behaviourFlags || []).filter(f => !dis.includes(f));
+  const dis = t.dismissedFlags || [], ans = t.flagAnswers || {};
+  const keep = (f) => !dis.includes(f) && ans[flagLabel(f)]?.a !== "no";
+  let base = (t.behaviourFlags || []).filter(keep);
   if (t.reentryVerdict === "genuine") base = base.filter(f => !f.startsWith("Tilt re-entry"));
-  const scaling = scalingFlagsOf(t).filter(f => !dis.includes(f));
-  return [...base, ...scaling];
+  return [...base, ...scalingFlagsOf(t).filter(keep)];
 };
+/** Every flag on a trade, answered or not: the review asks about each */
+export const allFlagsOf = (t) => [...(t.behaviourFlags || []), ...scalingFlagsOf(t)];
 export const flagLabel = (f) => f.split(" (")[0].trim();
 
 export const calcMetrics = (t) => {

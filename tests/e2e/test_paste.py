@@ -49,7 +49,7 @@ with sync_playwright() as p:
             # ── Grade one, then the MT5 report upgrades them in place ──
             nz = next(t for t in ts if t["stockName"] == "NZDUSD")
             pg.locator("nav").get_by_role("button", name=re.compile("^Trades")).first.click(); pg.wait_for_timeout(300)
-            pg.locator("[data-trade-row]").filter(has_text="NZDUSD").first.locator(".grade-group").get_by_role("button", name="Grade A").click(); pg.wait_for_timeout(200)
+            pg.locator("[data-trade-row]").filter(has_text="NZDUSD").first.locator(".grade-group").get_by_role("button", name="Grade A", exact=True).click(); pg.wait_for_timeout(200)
             row = pg.locator("[data-trade-row]").filter(has_text="NZDUSD").first
             row.locator(".trade-toggle").click(); pg.wait_for_timeout(200)
             check("Pasted from the firm's dashboard" in pg.locator(".trade.open").inner_text(), "the trade says it was pasted")

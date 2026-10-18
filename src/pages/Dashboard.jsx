@@ -3,19 +3,21 @@ import { AreaChart, Area, ResponsiveContainer, XAxis, YAxis, Tooltip, CartesianG
 import { AccountBar } from "../components/AccountBar.jsx";
 import { Cockpit, CockpitMini, RunsCard } from "../components/Cockpit.jsx";
 import { PlanningCard, PlansCard } from "../components/Plans.jsx";
-import { accountName, accountsOf, firmOfAccount, PROP, worldOfTrade } from "../lib/accounts.js";
+import { accountName, accountsOf, firmOfAccount, PROP } from "../lib/accounts.js";
 import { ledgerOf, propMoney } from "../lib/capital.js";
 import { investmentsOf } from "../lib/investments.js";
 import { InvestmentsCard } from "../components/Investments.jsx";
 import { CHARGE_PARTS, segOf } from "../lib/charges.js";
 import { CONTRACT_MULTIPLIERS } from "../lib/constants.js";
-import { cmp, pad2, today, addDays, weekStart, monthStart, shiftMonth, fmtDay, fmtClock, istDayOfMonth, istYmd } from "../lib/dates.js";
+import { cmp, pad2, today, addDays, weekStart, monthStart, shiftMonth, fmtDay, fmtClock } from "../lib/dates.js";
 import { fmt, fmtAbs, px, amt, axisAmt, pct } from "../lib/money.js";
 import { PERIODS, fyRange, periodRange, periodName } from "../lib/periods.js";
 import { maxDrawdown, thinSeries } from "../lib/series.js";
 import { isUsd, platformOf, chargesOf, costsOf, grossOf, netOf, rMultipleOf, nameOf, closedDate, isClosed, isOpen, activeFlagsOf, flagLabel } from "../lib/trades.js";
 import { underlyingOf } from "../lib/kite.js";
 import { isPlan, istStamp } from "../lib/plans.js";
+import { kiteSyncedToday, staleOf } from "../lib/needs.js";
+import { earlyExitStats, GRADES } from "../lib/review.js";
 
 import { useIsMobile, usePersisted } from "../ui/hooks.js";
 import { Icon, Btn, IconBtn, Chip, Segmented, Badge, Card, Stat, Meter, Empty, Input } from "../ui/kit.jsx";
@@ -97,44 +99,14 @@ function AnimatedNumber({ value, format }) {
   return <span>{format(shown)}</span>;
 }
 
-// "Needs you": the few things worth doing next, each one tap away
-// Review nudges cover the current review window (this week + last week). An imported history full of ungraded
-// trades is a backlog for the Trades page, not something that needs you today.
-const reviewWindowStart = () => addDays(weekStart(), -7);
-const needsYouItems = ({ trades, kiteLive, reviews, propStates = [], ledger = [] }) => {
-  const closed = trades.filter(isClosed);
-  const since = reviewWindowStart();
-  const recent = closed.filter(t => closedDate(t) >= since);
-  const items = [];
-  // Prop: limits, a target reached, payouts waiting for the rupees that reached you
-  for (const { acct, st } of propStates) {
-    if (!st) continue;
-    if (st.breached) items.push({ kind: "view", account: acct.id, text: `${acct.name}: a limit was broken by closed trades`, action: "Check", tone: C.red });
-    else if (st.myRoom != null && st.myRoom <= 0) items.push({ kind: "view", account: acct.id, text: `${acct.name}: your daily stop is hit`, action: "View", tone: C.amber });
-    else if (st.ready) items.push({ kind: "view", account: acct.id, text: `${acct.name} reached its target`, action: "Pass it", tone: C.green });
-  }
-  const waiting = ledger.filter(e => e.type === "payout" && !e.amount && e.usd > 0);
-  for (const e of waiting.slice(0, 3)) items.push({ kind: "ledger", text: `Payout of $${e.usd.toLocaleString("en-US")} on ${fmtDay(e.date)}: add the ₹ received`, action: "Add" });
-  const stale = trades.filter(t => staleOf(t, kiteLive)).length;
-  if (stale) items.push({ kind: "close", text: `${stale} position${stale !== 1 ? "s" : ""} need${stale === 1 ? "s" : ""} an exit`, action: "Fix", tone: C.amber });
-  const ungraded = recent.filter(t => !t.grade).length;
-  if (ungraded) items.push({ kind: "grade", since, text: `Grade ${ungraded} recent trade${ungraded !== 1 ? "s" : ""}`, action: "Review" });
-  const noStop = recent.filter(t => !(+t.stopLoss > 0)).length;
-  if (noStop) items.push({ kind: "stops", since, text: `${noStop} recent trade${noStop !== 1 ? "s have" : " has"} no stop`, action: "Add" });
-  const lastWeek = addDays(weekStart(), -7);
-  if (reviews && !reviews["week_" + lastWeek] && !reviews["week_" + weekStart()] && closed.some(t => closedDate(t) >= lastWeek && closedDate(t) < weekStart())) items.push({ kind: "weekly", text: "Last week's review", action: "Start" });
-  const lastMonth = shiftMonth(today().slice(0, 7), -1);
-  if (reviews && istDayOfMonth() <= 10 && !reviews[lastMonth] && closed.some(t => closedDate(t).startsWith(lastMonth))) items.push({ kind: "monthly", text: `${new Date(+lastMonth.slice(0, 4), +lastMonth.slice(5) - 1, 1).toLocaleDateString("en-GB", { month: "long" })} review`, action: "Start" });
-  return items;
-};
 function NeedsYou({ items, onAction }) {
   return (
     <Card title="Needs you" sub={items.length ? null : "All caught up."}>
       {items.length > 0 && (
         <div>
           {items.map(it => (
-            <button key={it.kind} type="button" className="need-row" onClick={() => onAction(it)}>
-              <span className="row" style={{ gap: 10, minWidth: 0 }}><span className="need-dot" style={{ background: it.tone || C.accent }} aria-hidden="true" /><span>{it.text}</span></span>
+            <button key={it.kind + (it.account || "") + it.text} type="button" className="need-row" onClick={() => onAction(it)}>
+              <span className="row" style={{ gap: 10, minWidth: 0 }}><span className="need-dot" style={{ background: C[it.level] || C.accent }} aria-hidden="true" /><span>{it.text}</span></span>
               <span className="need-action">{it.action}<Icon name="chevR" size={15} /></span>
             </button>
           ))}
@@ -148,17 +120,9 @@ function NeedsYou({ items, onAction }) {
 // Charts start at 1×1 until their container is measured (the default −1 logs a warning on every first draw)
 const CHART_START = { width: 1, height: 1 };
 
-// An "open" Kite position that can't really be open: its contract has expired, or today's Kite sync doesn't have it.
 const SEGMENT_NAMES = { OPT: "Options", COM: "MCX commodities", EQ_FUT: "Index / stock futures", EQ_DELIVERY: "Equity · delivery", EQ_INTRADAY: "Equity · intraday", CDS: "Currency" };
-const kiteSyncedToday = (kiteLive) => !!kiteLive?.syncedAt && istYmd(kiteLive.syncedAt) === today();
-const staleOf = (t, kiteLive) => {
-  if (t.status !== "Open" || t.source !== "kite_import") return null;
-  if (t.expiry && t.expiry < today()) return { kind: "expired", label: `Expired ${fmtDay(t.expiry)}`, date: t.expiry };
-  if (kiteSyncedToday(kiteLive) && !(kiteLive.positions || []).some(p => p.sym === t.stockName)) return { kind: "gone", label: "Closed in Kite", date: today() };
-  return null;
-};
 
-function OpenPositions({ trades, settings, disp, onCloseManual, onEditManual, onSettle, kiteLive, onKiteSync, kiteBusy }) {
+function OpenPositions({ trades, settings, disp, onCloseManual, onEditManual, onSettle, kiteLive, onKiteSync, kiteBusy, early }) {
   const open = trades.filter(isOpen);
   const [closing, setClosing] = useState(null);
   const [exitPx, setExitPx] = useState("");
@@ -191,7 +155,7 @@ function OpenPositions({ trades, settings, disp, onCloseManual, onEditManual, on
             <div key={t.id} className="list-row" style={{ flexWrap: "wrap" }}>
               <div style={{ minWidth: 0, flex: "1 1 180px" }}>
                 <div className="row" style={{ gap: 6, flexWrap: "wrap" }}><span className="row-title">{nameOf(t)}</span><Badge color={t.direction === "Long" ? C.green : C.red}>{t.direction}</Badge>{st && <Badge color={C.amber}>{st.label}</Badge>}</div>
-                <div className="row-meta tnum">{accountName(settings, platformOf(t))} · {qtyOpen} @ {px(t.entry, isUsd(t))} · {t.carriedIn ? `held before ${fmtDay(t.date)}` : `since ${fmtDay(t.date)}`}{+t.stopLoss > 0 ? ` · SL ${px(t.stopLoss, isUsd(t))}` : ""}</div>
+                <div className="row-meta tnum">{accountName(settings, platformOf(t))} · {qtyOpen} @ {px(t.entry, isUsd(t))} · {t.carriedIn ? `held before ${fmtDay(t.date)}` : `since ${fmtDay(t.date)}`}{+t.stopLoss > 0 ? ` · SL ${px(t.stopLoss, isUsd(t))}` : ""}{+t.target > 0 ? ` · target ${px(t.target, isUsd(t))}` : ""}</div>
               </div>
               <div className="row" style={{ gap: 10 }}>
                 <div style={{ textAlign: "right" }}>
@@ -222,7 +186,7 @@ function OpenPositions({ trades, settings, disp, onCloseManual, onEditManual, on
           <div style={{ textAlign: "center", paddingTop: 10 }}><Btn size="sm" variant="ghost" onClick={() => setShowAll(true)}>Show all {ordered.length}</Btn></div>
         )}
         {extra.map(p => (
-          <div key={"k-" + p.sym} className="list-row">
+          <div key={"k-" + p.sym} className="list-row" data-kite-extra>
             <div style={{ minWidth: 0 }}>
               <div className="row" style={{ gap: 8 }}><span className="row-title">{p.sym}</span><Badge color={p.qty > 0 ? C.green : C.red}>{p.qty > 0 ? "Long" : "Short"}</Badge></div>
               <div className="row-meta tnum">Kite · {Math.abs(p.qty)} @ {px(p.avg)} · {p.product} · not in your trade history yet</div>
@@ -234,10 +198,82 @@ function OpenPositions({ trades, settings, disp, onCloseManual, onEditManual, on
           </div>
         ))}
       </div>
+      <HoldToPlan early={early} />
     </Card>
   );
 }
 
+
+// While a trade is open is when the doubt hits: the plan, and the evidence for holding to it
+function HoldToPlan({ early }) {
+  const told = early && early.answered > 0;
+  return (
+    <p className="hold-plan" data-hold-plan>
+      <Icon name="target" size={15} />
+      <span><b>Hold to plan:</b> let your stop or your target close it.{told
+        ? ` After your early exits so far, price went on to your target ${early.toTarget}× and to your stop ${early.toStop}×.${early.diffR > 0.05 ? ` Getting out early has cost you ${early.diffR.toFixed(1)}R.` : early.diffR < -0.05 ? ` Getting out early has saved ${(-early.diffR).toFixed(1)}R so far.` : ""}`
+        : " Getting out before either is flagged, and the review asks what price did next."}</span>
+    </p>
+  );
+}
+
+// Your constant leak, measured: early exits against what price did after you got out (lib/review.js)
+function EarlyExitsCard({ st, money, pName, onOpenTrades }) {
+  const cost = st.diffR > 0.05, saved = st.diffR < -0.05;
+  return (
+    <Card title="Early exits" sub={st.n ? `Out before your stop or target · ${pName}` : `None flagged ${pName}`} toneColor={cost ? C.red : undefined}
+      aside={st.answered > 0 && <div className="tnum" style={{ fontSize: 17, fontWeight: 700, color: cost ? C.red : saved ? C.green : C.textM }}>{cost ? "−" : saved ? "+" : ""}{Math.abs(st.diffR).toFixed(1)}R</div>}>
+      <div data-early-exits={st.n}>
+        {!st.n ? <p className="nsf-hint">A trade is flagged here when you close a loser before its stop, or a winner well short of its target. Record your stop on each trade so it can tell.</p> : (
+          <>
+            <div className="g3-fixed" style={{ gap: 8 }}>
+              <Stat size="sm" label="Went to target" value={String(st.toTarget)} color={st.toTarget ? C.red : undefined} sub="the exit cost you" />
+              <Stat size="sm" label="Went to stop" value={String(st.toStop)} color={st.toStop ? C.green : undefined} sub="the exit saved you" />
+              <Stat size="sm" label="Neither" value={String(st.neither)} sub="no difference" />
+            </div>
+            {st.answered > 0 && (
+              <p style={{ margin: "14px 0 0", fontSize: 14, lineHeight: 1.5 }}>
+                {cost ? <>Holding to your plan would have made <b className="tnum" style={{ color: C.red }}>{st.diffR.toFixed(1)}R more ({money(st.diffMoney)})</b> on {st.answered} early exit{st.answered !== 1 ? "s" : ""}.</>
+                  : saved ? <>Your early exits saved <b className="tnum" style={{ color: C.green }}>{(-st.diffR).toFixed(1)}R ({money(-st.diffMoney)})</b> on {st.answered} trade{st.answered !== 1 ? "s" : ""} so far. Keep answering: a handful can be luck.</>
+                  : <>On {st.answered} early exit{st.answered !== 1 ? "s" : ""} it evens out so far.</>}
+              </p>
+            )}
+            {st.unanswered > 0 && <p className="nsf-hint" style={{ marginTop: 8 }}>{st.unanswered} still need{st.unanswered === 1 ? "s" : ""} "After you got out, price…" <button type="button" className="link-btn" onClick={onOpenTrades}>Answer in Trades</button></p>}
+            {st.assumed > 0 && <p className="nsf-hint" style={{ marginTop: 6 }}>{st.assumed} had no target recorded, so holding counts as 2R.</p>}
+            <p className="nsf-hint" style={{ marginTop: 8 }}>{st.cuts} loser{st.cuts !== 1 ? "s" : ""} cut before the stop · {st.winners} winner{st.winners !== 1 ? "s" : ""} closed short. What works: place the stop and target as orders when you enter (a GTT OCO on Kite, SL and TP on MT5), then close the chart.</p>
+          </>
+        )}
+      </div>
+    </Card>
+  );
+}
+
+// What your review answers say about your results: a clear draw on liquidity or not, and each grade
+function ReviewSaysCard({ trades, net, money, pName }) {
+  const group = (keyOf, keys) => keys.map(k => {
+    const list = trades.filter(t => keyOf(t) === k), rs = list.map(rMultipleOf).filter(r => r != null);
+    return { k, n: list.length, w: list.filter(t => net(t) > 0).length, pnl: list.reduce((s, t) => s + net(t), 0), avgR: rs.length ? rs.reduce((a, b) => a + b, 0) / rs.length : null };
+  }).filter(g => g.n);
+  const liq = group(t => t.liquidity, ["Yes", "No"]), grades = group(t => t.grade, GRADES);
+  const row = (label, g) => (
+    <div key={label} className="list-row">
+      <div style={{ minWidth: 0 }}><div className="row-title">{label}</div><div className="row-meta tnum">{g.n} trade{g.n !== 1 ? "s" : ""} · {Math.round(g.w / g.n * 100)}% win{g.avgR != null ? ` · ${g.avgR >= 0 ? "+" : "−"}${Math.abs(g.avgR).toFixed(2)}R avg` : ""} · {money(g.pnl / g.n, { signed: true })}/trade</div></div>
+      <span className="tnum" style={{ fontWeight: 650, color: tone(g.pnl) }}>{money(g.pnl, { signed: true })}</span>
+    </div>
+  );
+  const yes = liq.find(g => g.k === "Yes"), no = liq.find(g => g.k === "No");
+  return (
+    <Card title="What your review says" sub={`Clear draw on liquidity, and each grade · ${pName}`}>
+      <div data-review-says>
+        <div className="nsf-stat-label" style={{ marginBottom: 2 }}>Clear draw on liquidity?</div>
+        {liq.length ? liq.map(g => row(g.k === "Yes" ? "Yes, a clear draw" : "No clear draw", g)) : <p className="nsf-hint" style={{ margin: "4px 0 0" }}>Answer it in each trade's review to see whether it matters for you.</p>}
+        {yes && no && yes.n >= 3 && no.n >= 3 && <p className="nsf-hint" style={{ marginTop: 8 }}>{no.pnl / no.n < yes.pnl / yes.n ? `Without a clear draw you make ${money(no.pnl / no.n, { signed: true })} a trade, against ${money(yes.pnl / yes.n, { signed: true })} with one.${no.pnl < 0 ? " Those are the trades to skip." : ""}` : "So far the trades without a clear draw did as well. Keep answering."}</p>}
+        <div className="nsf-stat-label" style={{ margin: "16px 0 2px" }}>By grade</div>
+        {grades.length ? grades.map(g => row(`Grade ${g.k}`, g)) : <p className="nsf-hint" style={{ margin: "4px 0 0" }}>Grade your trades to compare A+ with the rest.</p>}
+      </div>
+    </Card>
+  );
+}
 
 // What really reached you. Personal view: trading on your own accounts plus prop payouts, less prop fees.
 // Prop views: payouts and fees, and the profit still sitting in each funded account (only your split of it is yours).
@@ -276,7 +312,7 @@ function MoneyCard({ pm, view, totalNet, pName, disp, openAccounts }) {
   );
 }
 
-export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, settings, setSettings, disp, view, capital, allCapital = capital, setAccount, reviews, plans, onCloseManual, onEditManual, onSettle, onNeed, go, onAdd, openAccounts, propStates = [], propActions }) {
+export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, settings, setSettings, disp, view, capital, allCapital = capital, setAccount, needs = [], plans, onCloseManual, onEditManual, onSettle, onNeed, go, onAdd, openAccounts, propStates = [], propActions }) {
   const [period, setPeriod] = usePersisted("nsf_period", "month");
   const [range, setRange] = usePersisted("nsf_range", { from: monthStart(), to: today() });
   const [tab, setTab] = usePersisted("nsf_dash_tab", "overview");
@@ -474,9 +510,6 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
     { label: "Average win", value: avgWin, fmtV: v => v == null ? "—" : money(v), color: avgWin == null ? C.textD : C.green, sub: wins.length ? `${wins.length} trade${wins.length !== 1 ? "s" : ""}` : "—" },
     { label: "Average loss", value: avgLoss == null ? null : -avgLoss, fmtV: v => v == null ? "—" : money(v), color: avgLoss == null ? C.textD : C.red, sub: losses.length ? `${losses.length} trade${losses.length !== 1 ? "s" : ""}` : "—" },
   ];
-  // A to-do list for the world you're in
-  const needs = needsYouItems({ trades: allTrades.filter(t => !isPlan(t) && worldOfTrade(t) === view.world), kiteLive: propWorld ? null : kiteLive, reviews: propWorld ? null : reviews,
-    propStates: propWorld ? propStates : [], ledger: propWorld ? ledgerOf(settings) : [] });
   const single = propWorld && view.kind === "prop" && view.accounts.length === 1 ? propStates.find(x => x.acct.id === view.accounts[0].id) || null : null;
 
   return (
@@ -555,7 +588,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
           <div className={cx("overview-grid", !left && "no-open")}>
             {left && (
               <div className="stack" style={{ gap: 16, minWidth: 0 }}>
-                {hasOpen && <OpenPositions trades={trades} settings={settings} disp={d} onCloseManual={onCloseManual} onEditManual={onEditManual} onSettle={onSettle} kiteLive={kiteLive} onKiteSync={onKiteSync} kiteBusy={kiteBusy} />}
+                {hasOpen && <OpenPositions trades={trades} settings={settings} disp={d} onCloseManual={onCloseManual} onEditManual={onEditManual} onSettle={onSettle} kiteLive={kiteLive} onKiteSync={onKiteSync} kiteBusy={kiteBusy} early={earlyExitStats(closedTrades)} />}
                 <PlansCard plans={openPlans} notTaken={notTaken} settings={settings} onEdit={plans.edit} onEnter={plans.enter} onCancel={plans.cancel} onReopen={plans.reopen} onRemove={plans.remove} />
                 {pm && (!propWorld || pm.any) && <MoneyCard pm={pm} view={view} totalNet={totalNet} pName={pName} disp={disp} openAccounts={openAccounts} />}
                 {inv?.any && <InvestmentsCard inv={inv} disp={disp} onOpen={() => openAccounts("investments")} />}
@@ -683,6 +716,8 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
             )}
           </Card>
 
+          <EarlyExitsCard st={earlyExitStats(filtered)} money={money} pName={pName} onOpenTrades={() => go("trades")} />
+
           <Card title="Fear cost" sub="What your three fear patterns cost you" toneColor={totalFear > 0 ? C.red : undefined}
             aside={totalFear > 0 && <div className="tnum" style={{ fontSize: 17, fontWeight: 700, color: C.red }}>{money(-totalFear)}</div>}>
             <div>
@@ -764,6 +799,8 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
               })}
             </div>
           </Card>
+
+          <ReviewSaysCard trades={filtered} net={net} money={money} pName={pName} />
 
           <Card title="Breakdown" sub={pName.charAt(0).toUpperCase() + pName.slice(1)}>
             <Segmented label="Group by" options={[["instrument", "Instrument"], ["setup", "Setup"], ["segment", "Segment"], ["account", "Account"]]} value={breakdownTab} onChange={setBreakdownTab} />

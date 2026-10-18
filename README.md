@@ -3,7 +3,9 @@
 A trading journal built for one trader, in two worlds behind one switch: **Personal** (Zerodha Kite F&O, MCX and equity,
 offline MCX trades, your own ₹) and **Prop** (FundingPips, FundedNext or any MT5 account, the firms' $). It shows P&L **after** every charge and tax (Zerodha's exact figures for synced days), your capital through
 deposits and withdrawals, what prop firms really paid you, trade plans locked before the entry and compared with what you
-did, discipline flags (revenge trades, overtrading, stops not followed), weekly and monthly reviews, a position-size
+did, discipline flags asked as questions (revenge trades, overtrading, stops not followed, losers cut before the stop),
+a daily review that stays until every trade is reviewed, orders split by lot limits combined into one trade, weekly and
+monthly reviews, a position-size
 calculator, an options calculator built around your futures levels, MT5 history import, a cockpit per prop account
 (room left today and to the max-loss line in losses at your size, target, trading days, payouts, rule checks), and the
 same data on phone and computer.
@@ -36,9 +38,9 @@ between devices and to keep daily backups.
 
 | Path | What lives there |
 | --- | --- |
-| `src/lib/` | Pure logic, importable from Node for unit tests: charges (`charges.js`), trade maths (`trades.js`), option pricing and the options calculator (`options.js`, `optcalc.js`), accounts and views (`accounts.js`), capital, ledger and prop money (`capital.js`), trade plans (`plans.js`), Kite CSV/positions engine (`kite.js`), MT5 report reader (`mt5.js`), prop programs, rules, the firm's clock and the cockpit (`prop.js`), behaviour flags (`flags.js`), sync merge (`merge.js`), cloud client (`cloud.js`), storage, dates, money formatting, periods, chart series |
+| `src/lib/` | Pure logic, importable from Node for unit tests: charges (`charges.js`), trade maths (`trades.js`), option pricing and the options calculator (`options.js`, `optcalc.js`), accounts and views (`accounts.js`), capital, ledger and prop money (`capital.js`), trade plans (`plans.js`), Kite CSV/positions engine (`kite.js`), MT5 report reader (`mt5.js`), prop programs, rules, the firm's clock and the cockpit (`prop.js`), behaviour flags (`flags.js`), what a review needs and early exits (`review.js`), orders combined into one trade (`groups.js`), the "needs you" list (`needs.js`), sync merge (`merge.js`), cloud client (`cloud.js`), storage, dates, money formatting, periods, chart series |
 | `src/pages/` | Dashboard, Trades (journal), Calculator, Import |
-| `src/components/` | Quick add, Accounts & capital, plans (card, editor, plan vs actual, planning stats), Settings (cloud, backups), weekly/monthly reviews, recovery screen, restore |
+| `src/components/` | Quick add, Accounts & capital, plans (card, editor, plan vs actual, planning stats), Settings (cloud, backups), weekly/monthly reviews, the daily review bar and the 🔔 (`Notify.jsx`), recovery screen, restore |
 | `src/ui/` | Design kit, theme, hooks (`useDraft` for text fields over big data) |
 | `api/` | Vercel functions; the logic is in `api/_lib/` with storage, clock and network passed in so it can be tested |
 | `tests/` | Unit tests (`node --test`) and browser suites (Playwright, Python) — see [tests/README.md](tests/README.md) |
@@ -47,7 +49,7 @@ between devices and to keep daily backups.
 
 | Key | Shape | Notes |
 | --- | --- | --- |
-| `trades` | `[{ id, source, platform, market, stockName, direction, entry, exitPrice, qty, multiplier, pnl, status, date, exitDate, entryTime, segment, … review fields }]` | `source: "manual"` (quick add), `"kite_import"` (built from fills) or `"plan"` (below). `platform` is the account id; trades on accounts you add in $ carry `cur: "$"`. Review fields: `grade`, `setupTag`, `mood`, `stopLoss`, `target`, notes, `chart`, `checklist`, `dismissedFlags`, `planId` (+ `edits`: stop/target changes with their time)… |
+| `trades` | `[{ id, source, platform, market, stockName, direction, entry, exitPrice, qty, multiplier, pnl, status, date, exitDate, entryTime, segment, … review fields }]` | `source: "manual"` (quick add), `"kite_import"` (built from fills) or `"plan"` (below). `platform` is the account id; trades on accounts you add in $ carry `cur: "$"`. Review fields: `grade` (A+, A, B, C), `setupTag`, `mood`, `liquidity` (clear draw on liquidity: Yes/No), `stopLoss`, `target`, notes, `chart`, `checklist`, `flagAnswers` (`{ "Revenge trade": { a: "yes" \| "no", why } }`, by flag label; older `dismissedFlags` read as "no"), `afterExit` (after an early exit price hit: `target` \| `stop` \| `neither`), `reviewSkipped`, `planId` (+ `edits`: stop/target changes with their time)… Orders combined into one trade share a `groupId`; the first carries `groupPrimary` and the review |
 | plans (in `trades`) | `{ id: "p_…", source: "plan", status: "Planned" \| "Filled" \| "Cancelled", platform, stockName, market, direction, entry, stopLoss, target, qty, confidence, plannedAt, history: [{ at, …numbers }], tradeId?, cancelReason? }` | Locked from the calculator. Nothing is frozen: every save adds to `history` with its time. Kite positions link themselves (same instrument and direction, entered after the plan, only when unambiguous); other accounts link when you log the entry from the plan |
 | `fills` | `[{ key, sym, side, qty, price, date, time, ts, orderId, exchange, segment, expiry, oc? }]` | One per broker fill, keyed `kite:EXCH:trade_id`, so CSV uploads and daily syncs never double count. Kite positions are **rebuilt** from fills (FIFO per symbol) and inherit review work by id or shared fill. `oc`: Zerodha's exact charges for the fill's order, shared over positions by quantity |
 | `ignored` | `["kite:NFO:…"]` | Fill keys of Kite trades you deleted, so they stay deleted on re-import |
@@ -103,6 +105,34 @@ risk % (Settings) of the capital you have now, halved or quartered in drawdown m
 (`addRiskPct`, the same % unless set). The capital itself stays hidden until tapped, and in Hide mode it can't be shown.
 A trade's allowed risk grows by the add % for each add (2.5% + 2.5% with one add); prop accounts keep their own risk.
 Prop screens use silver where Personal uses gold.
+
+**Reviewing trades** (`review.js`). A trade is reviewed once it has a grade, a setup, an answer to *Clear draw on
+liquidity?*, its stop (no stop, no R and no way to see an exit before it) and every behaviour flag answered. Flags are questions: the app says what it saw ("You entered within 30
+minutes of booking a loss") and asks — *Yes, it was* (a mistake) or *No, I had a reason* (kept with the reason). Only
+"no" takes a flag off your adherence: an unanswered flag still counts, so not reviewing never makes the record look
+cleaner. Extra size over your risk per trade is a premium setup only when graded A+ (A was the top grade before A+
+existed, so trades closed before 19 Oct 2026 keep counting A).
+
+**The daily review.** A bar on every screen counts the trades still to review by the day they closed — leftovers from
+earlier days included — with the other world's count beside it, and stays until they're done. It counts from the day it
+arrived (or from when you last turned it back on), so a history reviewed the old way doesn't nag. *Skip* takes trades
+out of it for good, marked `reviewSkipped`: the weekly review counts them as skipped. Settings → Daily review turns it
+off. The 🔔 in the header collects everything that needs you: the review, positions to close, missing stops, payouts,
+weekly and monthly reviews (on a phone the reviews open from it).
+
+**Early exits.** *Cut before stop* flags a loser closed before 80% of the way to its stop (not when the stop closed it,
+was moved to breakeven or trailed); *Closed early* a winner closed under 60% of the way to its target. Owning one asks
+what price did after you got out. Dashboard → Discipline → *Early exits* adds it up in R and money: holding would have
+given your target's R (2R when no target was recorded), −1R at your stop, or what you got. Open positions show the stop
+and target with the same evidence ("hold to plan"). The answer that works: the stop and target as orders at entry (a
+GTT OCO on Kite, SL and TP on MT5).
+
+**One trade, several orders** (`groups.js`). Orders split by lot or size limits combine into one trade: the journal
+suggests orders on the same account, instrument and direction entered within 15 minutes of each other, or pick them
+with *Combine trades*. The combined trade has the size-weighted average entry and exit, the total size, P&L and costs,
+one stop, target, grade and review, and the flags judge it as one trade (five lot-split orders aren't overtrading). The
+orders stay underneath, so imports keep updating them and *Split back* undoes it. Kite and MT5 orders open together
+are already one trade. The Trades list also filters by date: All, Today, Week, Month or a custom From–To range.
 
 **Prop accounts.** One account per MT5 login; each phase of a challenge gets its own, linked by `run`, so the
 Challenges card can show what each challenge cost and paid. The rules come from the program (FundingPips 2-Step,

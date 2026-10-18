@@ -1,4 +1,4 @@
-"""Review fixes: currency-aware prices, Needs-you limited to the review window, weekly ceiling with open positions."""
+"""Review fixes: currency-aware prices, the daily review in Needs you, weekly ceiling with open positions."""
 import datetime as dt
 from playwright.sync_api import sync_playwright
 from _nsf import BASE, check, finish, launch, reset
@@ -22,29 +22,31 @@ loss = [tr(300, stockName="LOSER", entry="100", exitPrice="95", qty="1000", pnl=
 for t in old + recent + prices + loss:
     if t["id"] not in ("t101", "t300"): t.setdefault("grade", "")
 seed = old + recent + prices + loss
+SINCE = d(mon - dt.timedelta(days=7))   # the daily review counts from here (old history before it never nags)
 
 with sync_playwright() as p:
     b = launch(p)
     pg = b.new_page(viewport={"width": 1440, "height": 1000}); errs = []
     pg.on("pageerror", lambda e: errs.append(str(e)))
     pg.goto(BASE); reset(pg)
-    pg.evaluate("""([trades]) => {
+    pg.evaluate("""([trades, since]) => {
       localStorage.setItem('nsf_trades', JSON.stringify(trades));
-      localStorage.setItem('nsf_settings', JSON.stringify({ totalCapital: 1000000, weeklyCeilingPct: 2 }));
+      localStorage.setItem('nsf_settings', JSON.stringify({ totalCapital: 1000000, weeklyCeilingPct: 2, reviewSince: since }));
       localStorage.setItem('nsf_period', JSON.stringify('all'));
       localStorage.setItem('nsf_kite_live', JSON.stringify({ syncedAt: Date.now(), positions: [{ sym: 'OPENFUT', exchange: 'NFO', product: 'NRML', qty: 500, avg: 1000, last: 976, pnl: -12000, overnight: 0 }], missing: [] }));
-    }""", [seed])
+    }""", [seed, SINCE])
     pg.reload(); pg.wait_for_timeout(1200)
 
-    # ── Needs you: only this week + last week ──
+    # ── Needs you: the daily review, from where it counts ──
     needs = pg.locator(".nsf-card").filter(has_text="Needs you").inner_text()
     print(needs.replace("\n", " | "))
-    # each world has its own to-do list: the Personal one counts only your own accounts' trades
-    ungraded_recent = sum(1 for t in seed if not t.get("grade") and t["exitDate"] >= d(mon - dt.timedelta(days=7)) and t["platform"] in ("Kite", "Offline"))
-    check(f"Grade {ungraded_recent} recent trade" in needs, f"Needs you counts only the review window ({ungraded_recent}), not all {sum(1 for t in seed if not t.get('grade'))}")
-    pg.locator(".need-row").filter(has_text="Grade").click(); pg.wait_for_timeout(700)
+    # each world has its own to-do list: the Personal one counts only your own accounts' trades. None of these is fully
+    # reviewed (grade, setup, draw on liquidity, flags answered), graded or not.
+    due = sum(1 for t in seed if t["exitDate"] >= SINCE and t["platform"] in ("Kite", "Offline"))
+    check(f"Review {due} trades" in needs, f"Needs you counts the daily review ({due}), not all {len(seed)}")
+    pg.locator(".need-row").filter(has_text="Review").click(); pg.wait_for_timeout(700)
     main = pg.inner_text("main")
-    check(f"{ungraded_recent} trade" in main and "OLD" not in main, "Review opens exactly those trades")
+    check(f"{due} trade" in main and "OLD" not in main, "Review opens exactly those trades")
     chip = pg.get_by_role("button", name="Remove filter: closed since", exact=False)
     check(chip.count() == 1, "window shown as a removable 'Since' chip")
     chip.click(); pg.wait_for_timeout(400)

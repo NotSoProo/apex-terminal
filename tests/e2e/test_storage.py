@@ -57,7 +57,7 @@ with sync_playwright() as p:
 
     # 2. An edit survives a reload, even one made the instant before closing
     pg.locator("nav").get_by_role("button", name="Trades").click(); pg.wait_for_timeout(300)
-    pg.locator(".grade-group").first.get_by_role("button", name="Grade A").click(); pg.wait_for_timeout(700)
+    pg.locator(".grade-group").first.get_by_role("button", name="Grade A", exact=True).click(); pg.wait_for_timeout(700)
     pg.reload(); pg.wait_for_timeout(800)
     check(any(t.get("grade") == "A" for t in nsf(pg, "trades")), "a grade survives a reload")
     pg.locator("nav").get_by_role("button", name="Trades").click(); pg.wait_for_timeout(300)

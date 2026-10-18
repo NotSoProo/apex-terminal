@@ -28,14 +28,22 @@ def finish(errors=()):
     for f in fails: print(" -", f)
     sys.exit(1 if fails or errors else 0)
 
+# The app opens the weekly review by itself on Sundays and the monthly one on the 1st. Suites that aren't about that
+# snooze both for the day (a suite can still open them, or clear these keys to test the nudge itself).
+NO_NUDGES = """try { const d = new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10);
+  for (const k of ['nsf_weekly_snooze', 'nsf_monthly_snooze']) if (localStorage.getItem(k) == null) localStorage.setItem(k, JSON.stringify(d)); } catch (e) {}"""
+
 def launch(p):
     """Chromium for the suites. Service workers are off unless a test asks for them (service_workers="allow"):
     the app's offline cache would otherwise sit between the page and the mocked APIs."""
     exe = os.environ.get("NSF_CHROME")
     b = p.chromium.launch(executable_path=exe) if exe else p.chromium.launch()
     new_context, new_page = b.new_context, b.new_page
-    b.new_context = lambda **kw: new_context(**{"service_workers": "block", **kw})
-    b.new_page = lambda **kw: new_page(**{"service_workers": "block", **kw})
+    def ctx(**kw):
+        c = new_context(**{"service_workers": "block", **kw}); c.add_init_script(NO_NUDGES); return c
+    def page(**kw):
+        pg = new_page(**{"service_workers": "block", **kw}); pg.context.add_init_script(NO_NUDGES); return pg
+    b.new_context, b.new_page = ctx, page
     return b
 
 def tmp_path(name):

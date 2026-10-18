@@ -3,6 +3,7 @@ import { today, addDays, weekStart, shiftMonth, fmtDay, istDayOfMonth, istWeekda
 import { riskLimits, tradeCapital } from "../lib/capital.js";
 import { amt, fmt, pct } from "../lib/money.js";
 import { curOf, isUsd, netInr, netOf, riskPctOf, rMultipleOf, nameOf, closedDate, isClosed, activeFlagsOf, flagLabel } from "../lib/trades.js";
+import { isPremium, pendingFlags, reviewGaps } from "../lib/review.js";
 
 import { Icon, Btn, Segmented, Stat, Alert, Empty, Textarea, Modal } from "../ui/kit.jsx";
 import { C, tone } from "../ui/theme.js";
@@ -86,20 +87,24 @@ export function WeeklyReviewModal({ trades, settings, disp, capital, reviews, on
   closed.forEach(t => activeFlagsOf(t).forEach(f => { const b = flagLabel(f); flagCounts[b] = (flagCounts[b] || 0) + 1; }));
   const limitsOf = riskLimits(settings);
   const capOf = tradeCapital(settings, capital);
-  const overRisk = closed.filter(t => { const r = riskPctOf(t, capOf); return r != null && r > limitsOf(t).def + 0.05 && t.grade !== "A"; }).length;
-  if (overRisk > 0) flagCounts["Over default risk (not an A setup)"] = overRisk;
+  const overRisk = closed.filter(t => { const r = riskPctOf(t, capOf); return r != null && r > limitsOf(t).def + 0.05 && !isPremium(t); }).length;
+  if (overRisk > 0) flagCounts["Over default risk (not an A+ setup)"] = overRisk;
   const topFlags = Object.entries(flagCounts).sort((a, b) => b[1] - a[1]).slice(0, 4);
 
   const sorted = [...closed].sort((a, b) => netInr(b) - netInr(a));
   const bestT = sorted[0], worstT = sorted.length > 1 ? sorted[sorted.length - 1] : null;
   const tName = (t) => t ? `${nameOf(t)} ${amt(netOf(t), disp, { signed: true, cur: curOf(t) })}` : "—";
 
+  const gapsOf = new Map(closed.map(t => [t.id, reviewGaps(t)]));
+  // Skipping in the daily review lets a trade go quiet, never disappear: the week still counts it as open
+  const skipped = closed.filter(t => t.reviewSkipped && gapsOf.get(t.id).length).length;
   const progress = [
-    ["Graded", closed.filter(t => t.grade).length],
+    ["Fully reviewed", closed.filter(t => !gapsOf.get(t.id).length).length],
     ["Stops set (unlocks R)", closed.filter(t => +t.stopLoss > 0).length],
+    ["Graded", closed.filter(t => t.grade).length],
     ["Setup tagged", closed.filter(t => t.setupTag).length],
+    ["Flags answered", closed.filter(t => !pendingFlags(t).length).length],
     ["Mood tagged", closed.filter(t => t.mood).length],
-    ["Review questions answered", closed.filter(t => t.takeAgain).length],
   ];
   const allDone = progress.slice(0, 2).every(([, n]) => n >= closed.length);
   const QUESTIONS = [
@@ -132,6 +137,7 @@ export function WeeklyReviewModal({ trades, settings, disp, capital, reviews, on
                 </div>
               );
             })}
+            {skipped > 0 && <p className="nsf-hint" data-skipped={skipped} style={{ margin: "4px 0 6px" }}>{skipped} skipped in the daily review: still open, not forgotten.</p>}
             <div className="between" style={{ padding: "8px 0 0", marginTop: 4, borderTop: `1px solid ${C.border}`, fontSize: 13 }}>
               <span className="muted">Missed setups logged (all time)</span><span className="tnum muted">{+settings.missedSetups || 0}</span>
             </div>
