@@ -114,7 +114,7 @@ export function Import({ world, settings, onImportMt5, onImportPaste, currentAcc
           <p className="nsf-hint" style={{ marginTop: 10 }}>Gross P&L from the tradebook. Charges &amp; taxes (STT, GST, stamp duty, exchange fees, brokerage) come off after import.</p>
         </Card>
       )}
-
+      <Mt5Import personal settings={settings} trades={trades} ignored={ignored} onImport={onImportMt5} currentAccount={currentAccount} notify={notify} disp={disp} />
       </>}
 
       <Card title="Your data" sub="Stored in this browser on this device.">

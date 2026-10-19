@@ -154,7 +154,7 @@ export function Calculator({ settings, setSettings, trades, disp, capital, pledg
           </>
         ) : (
           <Empty icon="calc" title={stopWrongSide ? "Stop is on the wrong side" : qty <= 0 && riskPerLot > 0 ? "Stop too wide for this risk" : "Enter entry and stop"}>
-            {stopWrongSide ? `For a ${direction.toLowerCase()} the stop must be ${isLong ? "below" : "above"} entry.` : qty <= 0 && riskPerLot > 0 ? `One ${lotWord === "shares" ? "share" : "lot"} risks ${m$(riskPerLot)} — more than your ${riskPct}% budget of ${m$(riskBudget)}.` : capAcct > 0 ? `Sizing ${riskPct}% of ${m$(capAcct)} on ${acct.name}${isProp ? "" : " (your capital now)"}.` : <>Set your {isProp ? `${acct.name} account size` : "starting capital"} in <button type="button" className="link-btn" onClick={openAccounts}>Accounts &amp; capital</button> first.</>}
+            {stopWrongSide ? `For a ${direction.toLowerCase()} the stop must be ${isLong ? "below" : "above"} entry.` : qty <= 0 && riskPerLot > 0 ? `One ${lotWord === "shares" ? "share" : "lot"} risks ${m$(riskPerLot)} — more than your ${riskPct}% budget of ${m$(riskBudget)}.` : capAcct > 0 ? `Sizing ${riskPct}% of ${m$(capAcct)} on ${acct.name}${acct.kind === "prop" ? "" : " (its capital now)"}.` : <>Set {acct.kind === "prop" ? `${acct.name}'s account size` : `${acct.name}'s starting capital`} in <button type="button" className="link-btn" onClick={openAccounts}>Accounts &amp; capital</button> first.</>}
           </Empty>
         )}
       </Card>

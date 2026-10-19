@@ -2,7 +2,7 @@ import { useState, useId } from "react";
 import { today, addDays, weekStart, shiftMonth, fmtDay, istDayOfMonth, istWeekday } from "../lib/dates.js";
 import { riskLimits, tradeCapital } from "../lib/capital.js";
 import { amt, fmt, pct } from "../lib/money.js";
-import { curOf, isUsd, netInr, netOf, riskPctOf, rOf, nameOf, closedDate, isClosed, activeFlagsOf, flagLabel } from "../lib/trades.js";
+import { curOf, isOwnUsdTrade, isUsd, netInr, netOf, riskPctOf, rOf, nameOf, closedDate, isClosed, activeFlagsOf, flagLabel } from "../lib/trades.js";
 import { isPremium, pendingFlags, reviewGaps } from "../lib/review.js";
 
 import { Icon, Btn, Segmented, Stat, Alert, Empty, Textarea, Modal } from "../ui/kit.jsx";
@@ -10,7 +10,7 @@ import { C, tone } from "../ui/theme.js";
 
 // Money is your own (every ₹ account; prop P&L shown on its own, in $). Discipline counts every trade.
 const periodStats = (closed, capital, from, to) => {
-  const own = closed.filter(t => !isUsd(t)), prop = closed.filter(isUsd);
+  const own = closed.filter(t => !isUsd(t)), prop = closed.filter(t => isUsd(t) && !isOwnUsdTrade(t)); // Exness ($, yours) in neither
   const net = own.reduce((a, t) => a + netOf(t), 0);
   const propNet = prop.reduce((a, t) => a + netOf(t), 0);
   const wins = closed.filter(t => netOf(t) > 0).length;

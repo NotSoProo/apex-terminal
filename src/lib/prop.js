@@ -13,7 +13,7 @@ import { isClosed, netOf, platformOf } from "./trades.js";
 // MT5 servers run on "New York close" time: UTC+3 while the US is on daylight saving, UTC+2 the rest of the year, so
 // 00:00 server time is 17:00 in New York all year. Daily loss limits reset at 00:00 server time (2:30 AM IST in summer,
 // 3:30 AM IST in winter).
-export const SERVER_TZ = [["ny", "UTC+2, +3 in US summer"], ["3", "UTC+3 all year"], ["2", "UTC+2 all year"]];
+export const SERVER_TZ = [["ny", "UTC+2, +3 in US summer"], ["3", "UTC+3 all year"], ["2", "UTC+2 all year"], ["0", "UTC+0 all year (Exness)"]];
 const HOUR = 3600e3, IST = 5.5 * HOUR;
 const usDst = (ms) => {
   const y = new Date(ms).getUTCFullYear();
@@ -21,7 +21,7 @@ const usDst = (ms) => {
   // 2nd Sunday of March 02:00 EST (07:00 UTC) → 1st Sunday of November 02:00 EDT (06:00 UTC)
   return ms >= Date.UTC(y, 2, sunday(2, 2), 7) && ms < Date.UTC(y, 10, sunday(10, 1), 6);
 };
-export const srvOffset = (tz, ms) => tz === "3" ? 3 : tz === "2" ? 2 : usDst(ms) ? 3 : 2;
+export const srvOffset = (tz, ms) => tz === "3" ? 3 : tz === "2" ? 2 : tz === "0" ? 0 : usDst(ms) ? 3 : 2;
 const isoOf = (ms) => new Date(ms).toISOString().slice(0, 19).replace("T", " "); // "YYYY-MM-DD HH:MM:SS" of a shifted clock
 /** "2026.09.11 10:12:47" or "2026-09-11 10:12:47" (server time) → ms since epoch */
 export const utcOfSrv = (s, tz = "ny") => {

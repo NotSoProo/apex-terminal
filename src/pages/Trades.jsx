@@ -1,6 +1,6 @@
 import { memo, useCallback, useMemo, useState, useId } from "react";
 import { TradePlan } from "../components/Plans.jsx";
-import { accountName, accountsOf } from "../lib/accounts.js";
+import { accountName, accountsOf, isOwnUsd } from "../lib/accounts.js";
 import { riskLimits, tradeCapital } from "../lib/capital.js";
 import { canCombine, groupSuggestions, groupTrades, ungroup } from "../lib/groups.js";
 import { periodName, periodRange } from "../lib/periods.js";
@@ -66,7 +66,7 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
   const overDefault = (t) => { const r = riskPct.get(t.id); return r != null && r > limitsOf(t).def + 0.05; };
   const plansById = useMemo(() => new Map(trades.filter(isPlan).map(p => [p.id, p])), [trades]);
   // Each row in its own currency: ₹ rows as the view shows them, prop rows as % of their own account's size
-  const usdDisps = useMemo(() => new Map(accountsOf(settings).filter(a => a.cur === "$").map(a => [a.id, { ...udisp, cap: a.size || 0 }])), [udisp, settings]);
+  const usdDisps = useMemo(() => new Map(accountsOf(settings).filter(a => a.cur === "$").map(a => [a.id, { ...udisp, cap: isOwnUsd(a) ? capital.of(a.id).now() : a.size || 0 }])), [udisp, settings, capital]);
   const dispOf = (t) => !isUsd(t) || view.cur === "$" ? disp : usdDisps.get(platformOf(t)) || udisp;
   // Totals: one per currency (the "All accounts" list has both)
   const total = (list) => {

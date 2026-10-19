@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { usePersisted } from "../ui/hooks.js";
-import { accountsOf, BUILT_IN } from "../lib/accounts.js";
+import { accountsOf, BUILT_IN, isOwnUsd } from "../lib/accounts.js";
 import { fmtDay } from "../lib/dates.js";
 import { amt, fmt, px } from "../lib/money.js";
 import { buildTrades, mergeMt5, parseReport, readReportFile, reportCheck } from "../lib/mt5.js";
@@ -36,14 +36,15 @@ function TradeTable({ built, m }) {
 const kOf = (size) => size >= 1000 ? `${Math.round(size / 1000)}K` : "";
 
 // MT5 history → trades on the right prop account. Read the file, show exactly what will change, then import.
-export function Mt5Import({ settings, trades, ignored, onImport, onImportPaste, currentAccount, notify, disp }) {
+// personal: the same for Exness, your own $ account in the Personal world (no programs, sizes or payouts).
+export function Mt5Import({ settings, trades, ignored, onImport, onImportPaste, currentAccount, notify, disp, personal = false }) {
   const [drag, setDrag] = useState(false);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState(null); // { tone, text }
   const [rep, setRep] = useState(null);       // { report, fileName }
   const [form, setForm] = useState(null);     // { account, name, program, phase, size }
 
-  const props = accountsOf(settings).filter(a => a.kind === "prop");
+  const props = accountsOf(settings).filter(a => personal ? isOwnUsd(a) && !a.archived : a.kind === "prop");
   const read = async (file) => {
     if (!file) return;
     setBusy(true); setStatus(null);
@@ -52,7 +53,7 @@ export function Mt5Import({ settings, trades, ignored, onImport, onImportPaste, 
       if (!report.positions.length) throw new Error("This report has no closed positions. Pick All History before saving the report.");
       const firm = firmOf(report.company) || firmOf(report.server);
       const linked = props.find(a => a.login === report.login);
-      const cand = props.find(a => !a.login && !a.archived && (!firm || a.firm === firm));
+      const cand = personal ? props[0] : props.find(a => !a.login && !a.archived && (!firm || a.firm === firm));
       const target = linked || cand || null;
       const size = target?.size || report.deposit?.amount || 0;
       const program = target?.login ? target.program : target?.program || defaultProgram(firm);
@@ -71,7 +72,7 @@ export function Mt5Import({ settings, trades, ignored, onImport, onImportPaste, 
 
   // What the import would do, worked out the same way the import itself does it
   const target = form && form.account !== NEW ? props.find(a => a.id === form.account) : null;
-  const linkedAlready = !!target?.login && target.login === rep?.report.login;
+  const linkedAlready = personal ? !!target : !!target?.login && target.login === rep?.report.login;
   const preview = (() => {
     if (!rep || !form) return null;
     const built = buildTrades(rep.report, { account: target ? target.id : NEW, tz: target?.tz || "ny" });
@@ -79,7 +80,8 @@ export function Mt5Import({ settings, trades, ignored, onImport, onImportPaste, 
     return { built, res, check: reportCheck(rep.report) };
   })();
   const up = (patch) => setForm(f => ({ ...f, ...patch }));
-  const choices = [...props.filter(a => !a.archived || a.login === rep?.report.login).map(a => ({ value: a.id, label: `${a.name}${a.login ? ` · #${a.login}` : " · not linked yet"}` })), { value: NEW, label: "A new account" }];
+  const choices = personal ? props.map(a => ({ value: a.id, label: a.name }))
+    : [...props.filter(a => !a.archived || a.login === rep?.report.login).map(a => ({ value: a.id, label: `${a.name}${a.login ? ` · #${a.login}` : " · not linked yet"}` })), { value: NEW, label: "A new account" }];
   const prog = PROGRAMS[form?.program] || PROGRAMS.custom;
 
   const doImport = () => {
@@ -87,7 +89,8 @@ export function Mt5Import({ settings, trades, ignored, onImport, onImportPaste, 
     const startDay = (r.deposit?.t || r.positions[0]?.openT || "").slice(0, 10);
     const size = +form.size || 0;
     let patch;
-    if (linkedAlready) patch = { ...(target.size ? {} : { size }), ...(target.start ? {} : { start: startDay }) };
+    if (personal) patch = {}; // Exness: only its trades come in; its deposits you add in Accounts & capital
+    else if (linkedAlready) patch = { ...(target.size ? {} : { size }), ...(target.start ? {} : { start: startDay }) };
     else {
       patch = { name: form.name.trim() || `${form.firm || "Prop"} ${kOf(size)}`, login: r.login, firm: target?.firm || form.firm, program: form.program, phase: form.phase, size, status: "active",
         ...(target?.start ? {} : { start: startDay }) };
@@ -95,7 +98,7 @@ export function Mt5Import({ settings, trades, ignored, onImport, onImportPaste, 
     }
     const res = onImport({ report: r, account: target ? target.id : null, patch });
     const parts = [res.added && `${res.added} new`, res.updated && `${res.updated} updated`, res.matched && `${res.matched} matched to trades you added`, res.unchanged && `${res.unchanged} already in`].filter(Boolean);
-    setStatus({ tone: "ok", text: `Imported: ${parts.join(", ") || "nothing new"}.${res.payouts ? ` ${res.payouts} payout${res.payouts !== 1 ? "s" : ""} added to Accounts & capital — add the ₹ that reached you.` : ""}` });
+    setStatus({ tone: "ok", text: `Imported: ${parts.join(", ") || "nothing new"}.${personal ? ` On ${target?.name || "Exness"}, in Personal.` : ""}${res.payouts ? ` ${res.payouts} payout${res.payouts !== 1 ? "s" : ""} added to Accounts & capital — add the ₹ that reached you.` : ""}` });
     notify(`MT5 report imported · ${res.added + res.updated + res.matched} trade${res.added + res.updated + res.matched !== 1 ? "s" : ""}`);
     setRep(null); setForm(null);
   };
@@ -104,7 +107,7 @@ export function Mt5Import({ settings, trades, ignored, onImport, onImportPaste, 
   const statusColor = status ? { ok: C.green, warn: C.amber, err: C.red }[status.tone] : null;
   return (
     <>
-      <Card title="MT5 history" sub="FundingPips, FundedNext or any MT5 account. Import the whole history every time: trades already in are updated, never doubled.">
+      <Card title={personal ? `MT5 history · ${props[0]?.name || "Exness"}` : "MT5 history"} sub={personal ? "Your own $ account. Import the whole history every time: trades already in are updated, never doubled." : "FundingPips, FundedNext or any MT5 account. Import the whole history every time: trades already in are updated, never doubled."}>
         <ol style={{ margin: "0 0 16px", paddingLeft: 20, color: C.textM, fontSize: 14, lineHeight: 1.8 }}>
           <li>On your laptop, open MT5 and log in to the account (the read-only investor password is enough)</li>
           <li>Toolbox → History tab → right-click → All History</li>
@@ -124,7 +127,7 @@ export function Mt5Import({ settings, trades, ignored, onImport, onImportPaste, 
 
       {rep && form && preview && (
         <Card title={`Login ${rep.report.login}`} sub={`${rep.report.company || rep.report.server}${rep.report.demo ? " · evaluation/demo server" : ""} · ${rep.fileName}`}
-          aside={<Btn variant="primary" icon="check" onClick={doImport} disabled={!form.account || (!linkedAlready && !(+form.size > 0))}>Import</Btn>}>
+          aside={<Btn variant="primary" icon="check" onClick={doImport} disabled={!form.account || form.account === NEW && personal || (!linkedAlready && !(+form.size > 0))}>Import</Btn>}>
           <div className="stack" style={{ gap: 14 }}>
             <Select label="Which account is this?" value={form.account} onChange={e => {
               const a = props.find(x => x.id === e.target.value);
@@ -148,7 +151,8 @@ export function Mt5Import({ settings, trades, ignored, onImport, onImportPaste, 
             {preview.check.balance != null && (preview.check.matches
               ? <Alert color={C.green} icon="check">Adds up: deposits, withdrawals and every trade come to {fmt(preview.check.balance, "$")}, the balance in the report.</Alert>
               : <Alert color={C.amber}>The trades come to {fmt(preview.check.expected, "$")}, but the report's balance is {fmt(preview.check.balance, "$")}. Something in the report wasn't read; check the trades after importing.</Alert>)}
-            {rep.report.withdrawals.length > 0 && <Alert color={C.blue} icon="info">{rep.report.withdrawals.length} payout{rep.report.withdrawals.length !== 1 ? "s" : ""} found ({rep.report.withdrawals.map(w => fmt(-w.amount, "$")).join(", ")}). They go to Accounts &amp; capital, where you add the ₹ that reached you.</Alert>}
+            {personal && (rep.report.deposit || rep.report.withdrawals.length > 0) && <Alert color={C.blue} icon="info">Deposits and withdrawals in this report don't come in: add them in Accounts &amp; capital → {target?.name || "Exness"}, so 1R follows your capital.</Alert>}
+            {!personal && rep.report.withdrawals.length > 0 && <Alert color={C.blue} icon="info">{rep.report.withdrawals.length} payout{rep.report.withdrawals.length !== 1 ? "s" : ""} found ({rep.report.withdrawals.map(w => fmt(-w.amount, "$")).join(", ")}). They go to Accounts &amp; capital, where you add the ₹ that reached you.</Alert>}
             {rep.report.openCount > 0 && <Alert color={C.blue} icon="info">{rep.report.openCount} position{rep.report.openCount !== 1 ? "s are" : " is"} still open. {rep.report.openCount !== 1 ? "They come" : "It comes"} in with the next report, once closed.</Alert>}
             {preview.res.skipped > 0 && <p className="nsf-hint">{preview.res.skipped} trade{preview.res.skipped !== 1 ? "s" : ""} you deleted stay deleted.</p>}
             <TradeTable built={preview.built} m={m} />
@@ -156,7 +160,7 @@ export function Mt5Import({ settings, trades, ignored, onImport, onImportPaste, 
           </div>
         </Card>
       )}
-      <PasteImport settings={settings} trades={trades} ignored={ignored} onImport={onImportPaste} currentAccount={currentAccount} notify={notify} m={m} />
+      {!personal && <PasteImport settings={settings} trades={trades} ignored={ignored} onImport={onImportPaste} currentAccount={currentAccount} notify={notify} m={m} />}
     </>
   );
 }
