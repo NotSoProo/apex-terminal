@@ -355,7 +355,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
   const net = (t) => netOf(t); // the view's currency: ₹ for your own accounts, $ for prop accounts
   const usdView = view.cur === "$";
   // % of capital: for your own money, the capital at the start of the period (plus money added or taken out during it)
-  const capBase = usdView ? disp.cap : capital.periodBase(rFrom, rTo);
+  const capBase = usdView && view.world === "prop" ? disp.cap : capital.periodBase(rFrom, rTo); // Exness: its own capital
   const d = { ...disp, cap: capBase };
 
   // ── KPIs ──
@@ -557,7 +557,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
             {filtered.length ? <>
               <span>Gross <span className="tnum">{money(totalGross, { signed: true })}</span></span>
               <span>{usdView ? "Commission & swap" : <>Charges &amp; taxes</>} <span className="tnum">{money(-totalCharges)}</span></span>
-              {retPct != null && disp.mode !== "hidden" && <span className="tnum" style={{ color: tone(retPct) }}>{retPct >= 0 ? "+" : "−"}{Math.abs(retPct).toFixed(2)}% of {usdView ? "account size" : "capital"}</span>}
+              {retPct != null && disp.mode !== "hidden" && <span className="tnum" style={{ color: tone(retPct) }}>{retPct >= 0 ? "+" : "−"}{Math.abs(retPct).toFixed(2)}% of {usdView && view.world === "prop" ? "account size" : "capital"}</span>}
             </> : <span>No closed trades {pName}</span>}
           </div>
         </div>

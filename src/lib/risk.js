@@ -10,7 +10,7 @@
 import { today } from "./dates.js";
 
 const num = (v) => v === "" || v == null || !isFinite(+v) ? null : +v;
-const isProp = (a) => a?.kind === "prop" || a?.cur === "$";
+const isProp = (a) => a?.kind === "prop" || (a?.cur === "$" && a?.world !== "personal"); // Exness ($, Personal) is yours
 
 /** Your defaults when an account has no % of its own: personal from Settings (1% unless set), prop 1% */
 export const riskDefaults = (settings, acct) => {

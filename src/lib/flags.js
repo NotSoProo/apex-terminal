@@ -1,5 +1,5 @@
 
-import { netInr, closedDate } from "./trades.js";
+import { netInr, closedDate, isOwnUsdTrade, platformOf } from "./trades.js";
 import { combineGroups } from "./groups.js";
 
 // When a trade's loss was actually booked: its last exit order's time (Kite fills carry it). Unknown → null,
@@ -20,8 +20,11 @@ export const detectBehaviourFlags = (newTrades, existingTrades, settings = {}) =
   // whole history for every trade (with years of trades that scan was millions of steps on each re-flag).
   const byClose = new Map(), byEntry = new Map();
   const add = (map, k, t) => { const a = map.get(k); if (a) a.push(t); else map.set(k, [t]); };
+  // Exness (your own $, a small account for testing ideas) is judged on its own: its trades never count towards your
+  // other accounts' day (overtrading, revenge, adding to a loser), nor theirs towards it
+  const side = (t) => isOwnUsdTrade(t) ? platformOf(t) : "";
   // a position carried in from before your history has no real entry day: it isn't one of that day's trades
-  for (const t of all) { add(byClose, closedDate(t), t); if (!t.carriedIn) add(byEntry, t.date, t); }
+  for (const t of all) { add(byClose, closedDate(t) + side(t), t); if (!t.carriedIn) add(byEntry, t.date + side(t), t); }
 
   const getNet = t => netInr(t);
   const maxPerDay = +settings.maxTradesDay > 0 ? +settings.maxTradesDay : 3;
@@ -41,7 +44,7 @@ export const detectBehaviourFlags = (newTrades, existingTrades, settings = {}) =
     const net = getNet(trade);
     const hasTimes = tradeTime !== "00:00";
     // Losses booked earlier today, before this entry: [{ t, mins }] with minutes between booking and this entry
-    const bookedLossesBefore = hasTimes ? (byClose.get(tradeDate) || []).filter(t => t.id !== trade.id && getNet(t) < 0)
+    const bookedLossesBefore = hasTimes ? (byClose.get(tradeDate + side(trade)) || []).filter(t => t.id !== trade.id && getNet(t) < 0)
       .map(t => ({ t, xt: exitTimeOf(t) })).filter(({ xt }) => xt && xt <= tradeTime)
       .map(({ t, xt }) => ({ t, mins: minsBetween(xt, tradeTime) })) : [];
 
@@ -50,7 +53,7 @@ export const detectBehaviourFlags = (newTrades, existingTrades, settings = {}) =
     if (bookedLossesBefore.some(x => x.mins !== null && x.mins <= 30)) flags.push("Revenge trade");
 
     // 2. OVERTRADING — strictly above the user's max trades/day (default 3).
-    const dayCount = (byEntry.get(tradeDate) || []).length;
+    const dayCount = (byEntry.get(tradeDate + side(trade)) || []).length;
     if (dayCount > maxPerDay && !trade.carriedIn) flags.push(`Overtrading (${dayCount} trades)`);
 
     // 3. ADDING TO LOSER — same symbol re-entered after a loss on it was booked earlier the same day.
@@ -101,7 +104,7 @@ export const detectBehaviourFlags = (newTrades, existingTrades, settings = {}) =
     //    loss on the same instrument. User confirms Genuine vs Tilt during review (reentryVerdict).
     if (hasTimes) {
       const sym = trade.stockName || trade.market;
-      const sameSymToday = (byEntry.get(tradeDate) || []).filter(t => (t.stockName||t.market) === sym);
+      const sameSymToday = (byEntry.get(tradeDate + side(trade)) || []).filter(t => (t.stockName||t.market) === sym);
       const priorSameSym = sameSymToday.filter(t => (t.entryTime||"00:00") < tradeTime && (t.entryTime||"00:00") !== "00:00");
       const entryIndex = priorSameSym.length; // 0 = first, so >=2 means this is the 3rd+ entry
       const recentLoss = bookedLossesBefore.some(x => (x.t.stockName || x.t.market) === sym && x.mins !== null && x.mins <= 60);

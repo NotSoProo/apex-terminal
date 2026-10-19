@@ -11,10 +11,10 @@
 //
 // The ledger lives in settings.ledger as { [id]: { date, type, account, amount, usd?, note? } } so each entry merges
 // on its own between devices.
-import { accountsOf } from "./accounts.js";
+import { accountsOf, isOwnUsd } from "./accounts.js";
 import { riskOn } from "./risk.js";
 import { addDays, cmp, daysBetween, today } from "./dates.js";
-import { closedDate, isClosed, isUsd, netOf, personalCapital, platformOf } from "./trades.js";
+import { closedDate, isClosed, isOwnUsdTrade, isUsd, netOf, personalCapital, platformOf } from "./trades.js";
 
 export const LEDGER_TYPES = [["deposit", "Deposit"], ["withdrawal", "Withdrawal"], ["payout", "Prop payout"], ["fee", "Prop fee"]];
 export const LEDGER_LABEL = Object.fromEntries(LEDGER_TYPES);
@@ -79,17 +79,24 @@ let cache = { trades: null, settings: null, model: null };
 export const capitalModel = (trades, settings) => {
   if (cache.trades === trades && cache.settings === settings) return cache.model;
   const split = capitalSplit(settings), starts = startCapitals(settings);
-  const entries = ledgerOf(settings).filter(e => FLOW[e.type]);
+  // Exness ($, your own) has its own capital: its start and its own deposits, never in the ₹ total
+  const usdStarts = Object.fromEntries(accountsOf(settings).filter(isOwnUsd).map(a => [a.id, +a.startCapital || 0]));
+  const entries = ledgerOf(settings).filter(e => FLOW[e.type] && !(e.account in usdStarts));
+  const usdEntries = ledgerOf(settings).filter(e => FLOW[e.type] && e.account in usdStarts);
   const model = buildModel(trades, split ? Object.values(starts).reduce((a, x) => a + x, 0) : personalCapital(settings), entries, null);
   // One account's own model (Kite, Offline): always available to show; `of` uses it only once capital is split
   const per = new Map();
   model.account = (id) => {
-    if (!(id in starts)) return model;
-    if (!per.has(id)) { const m = buildModel(trades, starts[id], entries.filter(e => flowAccount(e) === id), id); m.account = model.account; m.of = model.of; m.split = split; per.set(id, m); }
+    const usd = id in usdStarts;
+    if (!usd && !(id in starts)) return model;
+    if (!per.has(id)) {
+      const m = usd ? buildModel(trades, usdStarts[id], usdEntries.filter(e => e.account === id), id) : buildModel(trades, starts[id], entries.filter(e => flowAccount(e) === id), id);
+      m.account = model.account; m.of = model.of; m.split = split; m.cur = usd ? "$" : "₹"; per.set(id, m);
+    }
     return per.get(id);
   };
-  /** The capital behind an account: its own once split, else the one personal capital */
-  model.of = (id) => split && id && id in starts ? model.account(id) : model;
+  /** The capital behind an account: its own once split (Exness: always), else the one personal capital */
+  model.of = (id) => id && (id in usdStarts || (split && id in starts)) ? model.account(id) : model;
   model.split = split;
   model.starts = starts;
   cache = { trades, settings, model };
@@ -99,7 +106,7 @@ const buildModel = (trades, opening, entries, account) => {
   const flows = entries.map(e => ({ date: e.date, v: FLOW[e.type] * e.amount }));
   const byDay = new Map();
   for (const t of trades) {
-    if (!isClosed(t) || isUsd(t) || (account && platformOf(t) !== account)) continue;
+    if (!isClosed(t) || (account ? platformOf(t) !== account : isUsd(t))) continue;
     const d = closedDate(t);
     byDay.set(d, (byDay.get(d) || 0) + netOf(t));
   }
@@ -126,7 +133,7 @@ const buildModel = (trades, opening, entries, account) => {
 /** The capital a trade's risk is measured against, in the trade's own currency: personal capital on the day it was
  *  entered for ₹ trades, the account size for prop trades. */
 export const tradeCapital = (settings, model) => (t) => {
-  if (!isUsd(t)) return (model.of ? model.of(platformOf(t)) : model).on(t.date || today());
+  if (!isUsd(t) || isOwnUsdTrade(t)) return (model.of ? model.of(platformOf(t)) : model).on(t.date || today());
   const a = accountsOf(settings).find(x => x.id === platformOf(t));
   return a?.kind === "prop" ? a.size : +settings.usdCapital || 0;
 };
@@ -142,7 +149,7 @@ export const riskLimits = (settings) => {
   const accts = new Map(accountsOf(settings).map(a => [a.id, a]));
   const seen = new Map(); // the same limits object for the same case, so journal rows that didn't change don't redraw
   return (t) => {
-    const usd = isUsd(t), adds = usd ? 0 : Math.max(0, (t.entryLegs || []).length - 1);
+    const usd = isUsd(t) && !isOwnUsdTrade(t), adds = usd ? 0 : Math.max(0, (t.entryLegs || []).length - 1); // usd: prop
     const a = accts.get(platformOf(t)) || { kind: usd ? "prop" : "broker", cur: usd ? "$" : "₹" };
     const { per, add } = riskOn(settings, a, t.date || today());
     const key = `${platformOf(t)}|${per}|${add}|${adds}`;
@@ -169,7 +176,7 @@ export const rUnits = (settings, model) => {
 /** Capital to size a new trade on, in the account's currency: personal capital now, or the prop account's size. */
 export const accountCapital = (settings, model, id) => {
   const a = accountsOf(settings).find(x => x.id === id);
-  if (!a || a.cur === "₹") { const m = model.of ? model.of(id) : model; return { cap: m.now(), dayStart: m.on(today()), cur: "₹" }; }
+  if (!a || a.cur === "₹" || isOwnUsd(a)) { const m = model.of ? model.of(id) : model; return { cap: m.now(), dayStart: m.on(today()), cur: a?.cur || "₹" }; }
   const cap = a.kind === "prop" ? a.size : +settings.usdCapital || 0;
   return { cap, dayStart: cap, cur: "$" };
 };

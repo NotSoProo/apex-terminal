@@ -9,7 +9,7 @@ import { MonthlyReviewModal, WeeklyReviewModal } from "./components/Reviews.jsx"
 import { Bell, NotificationsModal, ReviewBar } from "./components/Notify.jsx";
 import { SettingsModal } from "./components/Settings.jsx";
 import { autoAllowance, cloudCall, cloudError, coreOf, deviceName, PUSH_DEBOUNCE_MS, PULL_MIN_GAP_MS, sameCore, startKiteLogin, syncCore, SYNC_LABELS, SYNC_TIMING } from "./lib/cloud.js";
-import { accountById, accountFees, accountsOf, newAccountId, PERSONAL, PROP, viewOf, worldOfTrade, WORLDS } from "./lib/accounts.js";
+import { accountById, accountFees, accountsOf, isOwnUsd, newAccountId, ownUsdIds, PERSONAL, PROP, viewOf, worldOfTrade, WORLDS } from "./lib/accounts.js";
 import { capitalModel, ledgerOf, rUnits } from "./lib/capital.js";
 import { riskOn } from "./lib/risk.js";
 import { DISPLAY_MODES, DISPLAY_NAMES, DEFAULT_SETTINGS } from "./lib/constants.js";
@@ -26,7 +26,7 @@ import { accountState, srvToday } from "./lib/prop.js";
 import { amt, pct } from "./lib/money.js";
 import { autoLinkPlans, cancelPlan, editPlan, isPlan, linkPlan, newPlan, reopenPlan, unlinkPlan } from "./lib/plans.js";
 import { store, saveBig, saveSyncBase, storageMode, SYNC_BASE_KEY } from "./lib/storage.js";
-import { isUsd, netOf, nameOf, closedDate, isClosed, isOpen, activeFlagsOf, setAccountFees, setRUnit } from "./lib/trades.js";
+import { isUsd, netOf, nameOf, closedDate, isClosed, isOpen, activeFlagsOf, setAccountFees, setOwnUsdAccounts, setRUnit } from "./lib/trades.js";
 import { Calculator } from "./pages/Calculator.jsx";
 import { PropCalc } from "./pages/PropCalc.jsx";
 import { Dashboard } from "./pages/Dashboard.jsx";
@@ -46,7 +46,7 @@ const PAGES = {
 // big = { nsf_trades, nsf_fills, nsf_ignored } read from IndexedDB before the first render (see main.jsx)
 const loadInitial = (big = {}) => {
   const settings = { ...DEFAULT_SETTINGS, ...store.get("nsf_settings", {}) };
-  setAccountFees(accountFees(settings));
+  setAccountFees(accountFees(settings)); setOwnUsdAccounts(ownUsdIds(settings));
   // Stored data is checked on the way in: one damaged record must never take the app down
   const arr = (v) => Array.isArray(v) ? v : [];
   let fills = arr(big.nsf_fills).filter(f => f && typeof f === "object" && f.key);
@@ -82,6 +82,7 @@ export default function App({ big }) {
   const [page, setPage] = usePersisted("nsf_page", "dashboard");
   const [settings, setSettings] = useState(init.settings);
   setAccountFees(accountFees(settings)); // before anything below prices a trade (a no-op unless the fees changed)
+  setOwnUsdAccounts(ownUsdIds(settings)); // Exness: your own $ (Personal), not a prop firm's
   const [fills, setFills] = useState(init.fills);
   const [ignored, setIgnored] = useState(init.ignored);
   const [trades, setTrades] = useState(init.trades);
@@ -210,7 +211,7 @@ export default function App({ big }) {
     const cur = latest.current.data;
     const m = mergeData(base, cur, remote.data || {}, { keepLocal: keepLocalOnce.current });
     const s = { ...DEFAULT_SETTINGS, ...m.settings };
-    setAccountFees(accountFees(s));
+    setAccountFees(accountFees(s)); setOwnUsdAccounts(ownUsdIds(s));
     const norm = normalizeKiteData(m, s);
     // Kite positions are rebuilt from the combined fills, carrying over grades and notes from either side
     const mergedTrades = hasKiteFills(norm.fills) ? rebuildKite(norm.trades, norm.fills, norm.ignored, s) : reflagAll(norm.trades, s);
@@ -615,9 +616,11 @@ export default function App({ big }) {
   // journal redraws only the row that changed.
   const personalTrades = useMemo(() => tview.filter(t => !isPlan(t) && !isUsd(t)), [tview]);
   const capNow = capital.now();
-  // One ₹ account (Kite, Offline) once each has its own capital; else, and for Personal, every ₹ account together
-  const viewCapital = useMemo(() => view.cur === "₹" && view.id !== PERSONAL && view.accounts.length === 1 ? capital.of(view.id) : capital, [capital, view]);
-  const viewCap = view.cur === "₹" ? viewCapital.now() : view.accounts.filter(a => a.kind === "prop" && (!a.archived || view.accounts.length === 1)).reduce((s, a) => s + (a.size || 0), 0);
+  // One ₹ account (Kite, Offline) once each has its own capital; else, and for Personal, every ₹ account together.
+  // Exness ($, your own) always has its own, apart from your ₹ capital.
+  const ownUsdView = world === "personal" && view.id !== PERSONAL && view.accounts.length === 1 && isOwnUsd(view.accounts[0]);
+  const viewCapital = useMemo(() => (view.cur === "₹" || ownUsdView) && view.id !== PERSONAL && view.accounts.length === 1 ? capital.of(view.id) : capital, [capital, view, ownUsdView]);
+  const viewCap = view.cur === "₹" || ownUsdView ? viewCapital.now() : view.accounts.filter(a => a.kind === "prop" && (!a.archived || view.accounts.length === 1)).reduce((s, a) => s + (a.size || 0), 0);
   const disp = useMemo(() => ({ mode: hideMode, cur: view.cur, cap: viewCap }), [hideMode, view.cur, viewCap]);
   // The header and sidebar always speak about your own money
   const pdisp = useMemo(() => ({ mode: hideMode, cur: "₹", cap: capNow }), [hideMode, capNow]);
@@ -664,12 +667,17 @@ export default function App({ big }) {
       const pledged = a.id === "Kite" ? pledgedNow : 0, cap = capital.of(a.id).now() + pledged;
       return { id: a.id, name: a.name, base: per, pct: per * scale, add: add * scale, amount: cap * per * scale / 100, addAmount: cap * add * scale / 100 };
     });
+    if (ownUsdView) {
+      const a = view.accounts[0], { per, add } = riskOn(settings, a), cap = viewCapital.now();
+      return { id: a.id, name: a.name, base: per, pct: per, add, amount: cap * per / 100, addAmount: cap * add / 100, cur: "$", drawdown: false, others: [], account: a.name,
+        capital: cap, pledged: 0, allTime: viewCapital.pnl };
+    }
     const single = view.id !== PERSONAL ? lines.find(l => l.id === view.id) : null;
     const main = single || lines.find(l => l.id === "Kite") || lines[0];
     const others = single ? [] : lines.filter(l => l !== main && (l.pct !== main.pct || l.add !== main.add || Math.abs(l.amount - main.amount) >= 1));
     return { ...main, drawdown: scale < 1, others, account: single ? view.label : others.length ? main.name : null, capital: viewCapital.now(),
       pledged: view.id === PERSONAL || view.id === "Kite" ? pledgedNow : 0, allTime: viewCapital !== capital ? viewCapital.pnl : null };
-  }, [settings, shell.ddScale, viewCapital, capital, view.label, view.id, kiteLive]);
+  }, [settings, shell.ddScale, viewCapital, capital, view.label, view.id, view.accounts, ownUsdView, kiteLive]);
   // The prop accounts together, on each firm's clock; today for what you're looking at (all prop, a firm, an account)
   const propShell = useMemo(() => {
     const live = propStates.filter(x => x.st);
@@ -734,15 +742,16 @@ export default function App({ big }) {
     const tz = patch.tz || accountById(cur.settings, id)?.tz || "ny";
     const built = buildTrades(report, { account: id, tz });
     const res = mergeMt5(cur.trades, built, { account: id, ignored: cur.ignored });
-    const payouts = payoutsFrom(report, id, cur.settings, tz);
+    const own = isOwnUsd(accountById(cur.settings, id)); // Exness: your own money, Personal; no prop payouts
+    const payouts = own ? {} : payoutsFrom(report, id, cur.settings, tz);
     setSettings(prev => ({
       ...prev,
       accounts: { ...(prev.accounts || {}), [id]: { ...(prev.accounts?.[id] || {}), ...patch } },
       ...(Object.keys(payouts).length ? { ledger: { ...(prev.ledger || {}), ...payouts } } : {}),
     }));
     if (res.trades !== cur.trades) reflag(res.trades);
-    setViews(v => ({ ...(v && typeof v === "object" ? v : {}), prop: id }));
-    setWorld("prop");
+    setViews(v => ({ ...(v && typeof v === "object" ? v : {}), [own ? "personal" : "prop"]: id }));
+    setWorld(own ? "personal" : "prop");
     return { ...res, payouts: Object.keys(payouts).length, account: id };
   };
   // Trades pasted from the firm's dashboard (lib/paste.js), already built for their account
@@ -868,7 +877,15 @@ export default function App({ big }) {
                   <div className="k">Today · {view.id === PROP ? "prop" : view.label}{propShell.todayCount ? ` · ${propShell.todayCount} closed` : ""}</div>
                   <div className="v tnum" style={{ color: tone(propShell.today) }}>{propShell.todayCount ? amt(propShell.today, propDisp, { signed: true }) : "—"}</div>
                 </div>
-              ) : (
+              ) : ownUsdView ? (() => {
+                const td = viewTrades.filter(x => isClosed(x) && x.exitDate === today()), net = td.reduce((a, x) => a + netOf(x), 0);
+                return (
+                  <div className="header-kpi">
+                    <div className="k">Today · {view.label}{td.length ? ` · ${td.length} closed` : ""}</div>
+                    <div className="v tnum" style={{ color: tone(net) }}>{td.length ? amt(net, disp, { signed: true }) : "—"}</div>
+                  </div>
+                );
+              })() : (
                 <div className="header-kpi">
                   <div className="k">Today · net{shell.todayCount ? ` · ${shell.todayCount} closed` : ""}</div>
                   <div className="v tnum" style={{ color: tone(shell.todayNet) }}>{shell.todayCount ? amt(shell.todayNet, pdisp, { signed: true }) : "—"}</div>

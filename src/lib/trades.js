@@ -6,6 +6,11 @@ import { USD_INR } from "./money.js";
 // carry their currency (cur: "$") since the account list lives in settings.
 export const isUsd = (t) => t.cur === "$" || (!t.cur && USD_PLATFORMS.includes(t.platform));
 export const platformOf = (t) => !t.platform || t.platform === "AB" ? "Kite" : t.platform; // legacy "AB" → Kite
+// $ accounts that hold your own money (Exness, in the Personal world) rather than a prop firm's. The account list
+// lives in settings, so the app hands their ids in (accounts.js ownUsdIds), the way it does the fees.
+let ownUsd = new Set();
+export const setOwnUsdAccounts = (ids) => { ownUsd = new Set(ids || []); };
+export const isOwnUsdTrade = (t) => isUsd(t) && ownUsd.has(platformOf(t));
 export const fxOf = (t) => isUsd(t) ? USD_INR : 1;
 export const curOf = (t) => isUsd(t) ? "$" : "₹";
 

@@ -9,11 +9,13 @@
 // date, run (the challenge it belongs to), and your own settings for it (risk per trade, daily stop, commission, rule
 // overrides, server clock). Every account has its own risk per trade, with the days it changed (risk.js).
 //
-// The app is two worlds: Personal (your own money, ₹) and Prop (the firms' money, $). Every account lives in one.
+// The app is two worlds: Personal (your own money) and Prop (the firms' money, $). Every account lives in one. Your
+// own accounts are in ₹, except Exness: your own money in $, a small account for testing ideas (world: "personal").
+// It has its own capital and R, and never counts in your ₹ totals.
 import { cmp } from "./dates.js";
 import { defaultProgram, firmOf, FIRMS, PROGRAMS } from "./prop.js";
 import { cleanRiskLog } from "./risk.js";
-import { isUsd, platformOf } from "./trades.js";
+import { isOwnUsdTrade, isUsd, platformOf } from "./trades.js";
 
 const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 
@@ -22,7 +24,8 @@ export const BUILT_IN = {
   Offline: { name: "Offline", kind: "broker", cur: "₹", order: 1, lotFee: 5000 }, // a flat ₹5,000 a lot, on everything
   FundingPips: { name: "FundingPips", kind: "prop", cur: "$", order: 2 },
   FundedNext: { name: "FundedNext", kind: "prop", cur: "$", order: 3 },
-  Exness: { name: "Exness", kind: "broker", cur: "$", order: 90, archived: true }, // older trades only
+  ExnessUSD: { name: "Exness", kind: "broker", cur: "$", world: "personal", order: 1.5, risk: 1, tz: "0" }, // your own $, Personal; MT5 on GMT
+  Exness: { name: "Exness (old)", kind: "broker", cur: "$", order: 90, archived: true }, // older trades only (Prop world)
 };
 export const DEFAULT_SPLIT = 80;
 
@@ -47,13 +50,15 @@ const clean = (id, raw, sizes) => {
     out.login = String(a.login ?? "").trim();
     out.start = isDay(a.start) ? a.start : "";
     out.run = typeof a.run === "string" && a.run ? a.run : id;
-    out.tz = ["ny", "3", "2"].includes(a.tz) ? a.tz : "ny";
+    out.tz = ["ny", "3", "2", "0"].includes(a.tz) ? a.tz : "ny";
     out.risk = optNum(a.risk); out.myDaily = optNum(a.myDaily); out.commission = optNum(a.commission);
     const r = isObj(a.rules) ? a.rules : {};
     out.rules = { target: optNum(r.target), daily: optNum(r.daily), max: optNum(r.max), minDays: optNum(r.minDays), payoutDays: optNum(r.payoutDays) };
   }
-  if (kind === "broker" && out.cur === "₹") {
-    out.startCapital = optNum(a.startCapital); // its own starting capital, once split
+  out.world = kind === "prop" ? "prop" : out.cur === "$" && a.world !== "personal" ? "prop" : "personal";
+  if (kind === "broker" && (out.cur === "₹" || out.world === "personal")) {
+    out.startCapital = optNum(a.startCapital); // its own starting capital (₹ accounts: once split)
+    if (out.cur === "$") out.tz = ["ny", "3", "2", "0"].includes(a.tz) ? a.tz : "0"; // its MT5 server clock (Exness: GMT)
     out.risk = optNum(a.risk); out.add = optNum(a.add); // its own risk per trade and per add (risk.js); empty = your default
   }
   out.riskLog = cleanRiskLog(a.riskLog); // when its risk changed (risk.js)
@@ -84,8 +89,11 @@ export const accountName = (settings, id) => accountById(settings, id)?.name || 
 export const activeAccounts = (settings) => accountsOf(settings).filter(a => !a.archived);
 export const isPropAccount = (settings, id) => accountById(settings, id)?.kind === "prop";
 /** Which world an account lives in: Personal (₹, your money) or Prop ($, the firms' money) */
-export const worldOfAccount = (a) => a && (a.kind === "prop" || a.cur === "$") ? "prop" : "personal";
-export const worldOfTrade = (t) => isUsd(t) ? "prop" : "personal";
+export const worldOfAccount = (a) => !a ? "personal" : a.kind === "prop" ? "prop" : a.world === "personal" ? "personal" : a.cur === "$" ? "prop" : "personal";
+export const worldOfTrade = (t) => isUsd(t) && !isOwnUsdTrade(t) ? "prop" : "personal";
+/** Your own money in $ (Exness): Personal world, its own capital, never in your ₹ totals */
+export const isOwnUsd = (a) => !!a && a.cur === "$" && worldOfAccount(a) === "personal";
+export const ownUsdIds = (settings) => accountsOf(settings).filter(isOwnUsd).map(a => a.id);
 /** Accounts to pick from in a world (adding a trade, the calculator) */
 export const worldAccounts = (settings, world) => activeAccounts(settings).filter(a => worldOfAccount(a) === world);
 export const newAccountId = () => "a_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);

@@ -117,6 +117,14 @@ account (on Personal, Kite with any account whose risk differs listed under it),
 and what an add risks on top. The calculators start from the account's own %. The capital itself stays hidden until
 tapped, and in Hide mode it can't be shown. Prop screens use silver where Personal uses gold.
 
+**Exness** (`accounts.js` `ExnessUSD`). Your own money in $, in the Personal world: a small account for trying ideas,
+judged in R. It has its own chip, starting capital, deposits and withdrawals (in $) and risk per trade (1% to start), so
+1R is 1% of *its* capital on the day of each trade: add money as a deposit and earlier trades keep their R. It never
+counts in your ₹ capital, risk per trade, weekly ceiling or the Personal overview, and its trades are flagged among
+themselves (they don't make your Kite day overtrading). Personal → Import takes its MT5 report (server clock GMT); the
+report's deposits and withdrawals aren't imported, you add those. The old archived Exness account, "Exness (old)",
+keeps the older $ trades in the Prop world.
+
 **Reviewing trades** (`review.js`). A trade is reviewed once it has a grade, a setup, an answer to *Clear draw on
 liquidity?* and every behaviour flag answered. The stop is always asked for (it shows what you risked, and lets the
 app see an exit before it), but a trade without one can still be finished. Flags are questions: the app says what it saw ("You entered within 30
