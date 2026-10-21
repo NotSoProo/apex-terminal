@@ -39,7 +39,7 @@ def kite_handler(route, request):
         body["positions"] = body["positions"] + [{"sym": "INFY", "exchange": "NSE", "product": "CNC", "qty": 50, "avg": 1500, "last": 1510, "pnl": 500, "overnight": 0}]
         body["holdings"] = [{"sym": "RELIANCE", "exchange": "NSE", "qty": 100, "avg": 2400, "last": 2500, "close": 2480, "pnl": 10000, "dayChange": 20, "pledged": 100},
                             {"sym": "ITC", "exchange": "NSE", "qty": 200, "avg": 450, "last": 440, "close": 445, "pnl": -2000, "dayChange": -5, "pledged": 0}]
-        body["margins"] = {"cash": 50000, "collateral": 200000, "span": 120000, "exposure": 40000, "stockCollateralUsed": 80000, "used": 160000}
+        body["margins"] = {"cash": 0, "collateral": 200000, "span": 120000, "exposure": 40000, "stockCollateralUsed": 110000, "used": 160000}
     return route.fulfill(json=body)
 def start_handler(route, request):
     kite["starts"] = kite.get("starts", 0) + 1
@@ -106,7 +106,7 @@ with sync_playwright() as p:
     check("INFY" not in pg.locator("#open-positions").inner_text(), "the delivery buy isn't an open trading position")
     inv = pg.locator("[data-investments=card]")
     check(inv.count() == 1 and "₹2.00L" in pg.inner_text("main"), "Investments card: holdings worth ₹3.38L, pledged margin ₹2.00L")
-    check("short of the 50% cash rule" in inv.inner_text(), "F&O margin ₹1.6L needs ₹80K cash, Kite shows ₹50K: interest warning")
+    check("₹30.0K needs to be in cash" in inv.inner_text(), "pledged stocks fund ₹1.1L of ₹1.6L F&O margin: ₹30K over the half, interest warning")
     rs = pg.inner_text("nav.sidebar [data-risk=summary]")
     check("Includes ₹2.00L pledged margin" in rs and re.search(r"₹10\.[01]K", rs), f"risk per trade: 1% of (₹8L + the day's trading P&L) + ₹2L pledged ≈ ₹10.1K ({rs[:90]!r})")
     pg.locator("[data-investments=card]").get_by_role("button", name="Holdings").click(); pg.wait_for_timeout(300)

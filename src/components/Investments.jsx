@@ -6,12 +6,13 @@ import { C, tone } from "../ui/theme.js";
 // Long-term holdings from Kite and what pledging them gives you (lib/investments.js). Never trading P&L.
 const signed = (n, f) => `${n > 0 ? "+" : n < 0 ? "−" : ""}${f(Math.abs(n))}`;
 
-// Exchanges want half the F&O margin in cash; short of it, the shortfall pays interest every day
+// Exchanges want at least half the F&O margin in cash; pledged stocks may fund the rest. Only when they fund more than
+// half is there a shortfall, which pays interest every day. Nothing pledged in use: nothing to say.
 function CashRule({ inv, m }) {
-  if (!inv.hasMargins || !(inv.fo > 0)) return null;
+  if (!inv.hasMargins || !(inv.fo > 0) || !(inv.collateralUsed > 0)) return null;
   return inv.shortfall > 0
-    ? <Alert color={C.amber} role="status">F&amp;O margin in use {m(inv.fo)} needs {m(inv.cashNeeded)} in cash; Kite shows {m(inv.cash)}. <b>{m(inv.shortfall)} short</b> of the 50% cash rule: about {m(inv.interestPerDay)} a day in interest (0.035% + GST) until you add cash.</Alert>
-    : <p className="nsf-hint" style={{ margin: 0 }}>✓ Cash covers half your F&amp;O margin ({m(inv.cashNeeded)} of {m(inv.fo)}), so pledged margin carries no interest.</p>;
+    ? <Alert color={C.amber} role="status">Pledged stocks fund {m(inv.collateralUsed)} of your {m(inv.fo)} F&amp;O margin, more than the half they're allowed. <b>{m(inv.shortfall)} needs to be in cash:</b> about {m(inv.interestPerDay)} a day in interest (0.035% + GST) until you add it.</Alert>
+    : <p className="nsf-hint" style={{ margin: 0 }}>✓ Cash covers at least half your F&amp;O margin (pledged stocks fund {m(inv.collateralUsed)} of {m(inv.fo)}), so pledged margin carries no interest.</p>;
 }
 
 /** Accounts & capital → Investments */

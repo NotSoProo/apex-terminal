@@ -94,7 +94,9 @@ trades you don't have (past trades known by P&L alone: `pnlOnly`, no prices, sho
 `/portfolio/holdings` (quantity incl. T+1, average, last price, day change, `collateral_quantity` pledged) and
 `/user/margins` (`available.collateral`: the margin pledged stocks give after the haircut; SPAN + exposure in use; cash).
 Accounts & capital → Personal → Investments and a dashboard card (Personal and Kite) show value, P&L, today, what's
-pledged and its margin, and the exchanges' 50% cash rule for F&O margin (a shortfall pays 0.035% a day + GST). The
+pledged and its margin, and the exchanges' 50% cash rule for F&O margin: pledged stocks may fund at most half of it
+(`utilised.stock_collateral` against SPAN + exposure), and only what they fund beyond that is a shortfall (0.035% a day
++ GST). Kite's `cash` field (the day's opening balance) isn't used for it; with nothing pledged in use there's no check. The
 pledged margin counts in risk per trade on Kite and Personal (₹80 capital + ₹20 pledged → 1% = ₹1), and in the
 calculators on Kite. Delivery equity is never a trade: an equity position is a trade only when opened and closed the
 same day or traded intraday (MIS); a delivery buy, or selling shares you've held, stays out of the journal (its fills
