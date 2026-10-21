@@ -13,7 +13,8 @@ concurrency:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    # Pinned: ubuntu-latest moved to Ubuntu 26 (Oct 2026), where Playwright 1.56 can't install Chromium's system packages
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
       TZ: Asia/Kolkata
