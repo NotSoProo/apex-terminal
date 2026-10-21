@@ -367,11 +367,15 @@ test("investments: delivery equity stays out of the journal; holdings and pledge
   assert.equal(ts.find(t => t.stockName === "TATAMOTORS").status, "Open", "an open intraday (MIS) position stays a trade");
   // holdings and what pledging them gives
   const live = { syncedAt: 1, holdings: [{ sym: "INFY", qty: 50, avg: 1500, last: 1600, dayChange: 10, pledged: 30 }, { sym: "ITC", qty: 100, avg: 400, last: 380, dayChange: -2, pledged: 0 }],
-    margins: { cash: 20000, collateral: 40000, span: 40000, exposure: 20000, stockCollateralUsed: 25000 } };
+    margins: { cash: 0, collateral: 40000, span: 40000, exposure: 20000, stockCollateralUsed: 40000 } };
   const inv = investmentsOf(live);
   assert.equal(inv.value, 80000 + 38000); assert.equal(inv.invested, 75000 + 40000); assert.equal(inv.pnl, 3000); assert.equal(inv.today, 500 - 200);
   assert.equal(inv.pledgedValue, 30 * 1600); assert.equal(inv.pledgedMargin, 40000); assert.equal(pledgedMarginOf(live), 40000);
-  assert.equal(inv.cashNeeded, 30000); assert.equal(inv.shortfall, 10000, "half of ₹60,000 F&O margin in cash; ₹20,000 there");
+  assert.equal(inv.cashNeeded, 30000); assert.equal(inv.shortfall, 10000, "pledged stocks fund ₹40,000 of ₹60,000 F&O margin: ₹10,000 over the half they may");
   assert.ok(Math.abs(inv.interestPerDay - 10000 * 0.00035 * 1.18) < 1e-9);
+  // the margin funded by your own money: no shortfall, whatever Kite's "cash" field (the opening balance) says
+  const funded = investmentsOf({ ...live, margins: { cash: 0, collateral: 0, span: 500000, exposure: 177000, stockCollateralUsed: 0 } });
+  assert.equal(funded.shortfall, 0, "nothing pledged in use: nothing to pay"); assert.equal(funded.collateralUsed, 0);
+  assert.equal(investmentsOf({ ...live, margins: { cash: 0, collateral: 300000, span: 500000, exposure: 177000, stockCollateralUsed: 300000 } }).shortfall, 0, "pledged stocks within half: fine");
   assert.equal(investmentsOf(null).any, false);
 });
