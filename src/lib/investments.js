@@ -2,7 +2,7 @@
 // record. Never part of trading P&L or stats; the margin from pledged holdings counts in risk per trade (Kite and
 // Personal), the way you size.
 //
-// kiteLive.holdings: [{ sym, exchange, qty, avg, last, close, pnl, dayChange, pledged }]
+// kiteLive.holdings: [{ sym, exchange, qty (incl. pledged, T+1 and MTF), avg, last, close, pnl, dayChange, pledged, mtf? }]
 // kiteLive.margins:  { cash, collateral (margin from pledged stocks, after the haircut), span, exposure, stockCollateralUsed, … }
 export const DPC_PER_DAY = 0.00035;   // delayed payment charge on a cash shortfall: 0.035% a day (12.775% a year)
 export const GST = 0.18;

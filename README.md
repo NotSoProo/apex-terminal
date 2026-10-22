@@ -91,7 +91,8 @@ their payouts and fees. A file of `{ "nsf": "add-trades", "trades": [...] }` giv
 trades you don't have (past trades known by P&L alone: `pnlOnly`, no prices, shown "P&L only").
 
 **Investments and pledged margin.** Your demat holdings are long-term investments, not trades. Each Kite sync also reads
-`/portfolio/holdings` (quantity incl. T+1, average, last price, day change, `collateral_quantity` pledged) and
+`/portfolio/holdings` (quantity incl. T+1, pledged and MTF shares, which Kite leaves out of `quantity`: a fully pledged
+stock comes as quantity 0 with its `collateral_quantity`; average, last price, day change) and
 `/user/margins` (`available.collateral`: the margin pledged stocks give after the haircut; SPAN + exposure in use; cash).
 Accounts & capital → Personal → Investments and a dashboard card (Personal and Kite) show value, P&L, today, what's
 pledged and its margin, and the exchanges' 50% cash rule for F&O margin: pledged stocks may fund at most half of it

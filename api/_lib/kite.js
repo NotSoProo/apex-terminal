@@ -88,14 +88,18 @@ export const carriedPositions = (positions) => (positions?.net || []).filter(p =
 }).filter(c => c.qty > 0 && c.price > 0);
 
 // Your demat holdings (long-term investments) as of the sync: what you hold, at what average, worth what, and how much of
-// each is pledged as collateral. Quantities include shares bought yesterday that haven't reached the demat yet (T+1).
-export const holdingsOf = (rows) => (rows || []).filter(h => h && h.tradingsymbol && (+h.quantity || 0) + (+h.t1_quantity || 0) > 0).map(h => {
-  const qty = (+h.quantity || 0) + (+h.t1_quantity || 0);
+// each is pledged as collateral. Kite's `quantity` leaves out what's pledged (Kite shows a pledged stock as quantity 0
+// with its pledged quantity beside it), shares bought yesterday that haven't reached the demat (T+1) and shares bought
+// on MTF; all of them are yours, so the quantity held is the four together.
+const heldQty = (h) => (+h.quantity || 0) + (+h.t1_quantity || 0) + (+h.collateral_quantity || 0) + (+h.mtf?.quantity || 0);
+export const holdingsOf = (rows) => (rows || []).filter(h => h && h.tradingsymbol && heldQty(h) > 0).map(h => {
+  const qty = heldQty(h);
   const last = +h.last_price || +h.close_price || 0;
   return {
     sym: h.tradingsymbol, exchange: String(h.exchange || "").toUpperCase(), isin: h.isin || "", qty, avg: +h.average_price || 0, last, close: +h.close_price || 0,
     pnl: h.pnl != null ? +h.pnl : (last - (+h.average_price || 0)) * qty, dayChange: +h.day_change || 0, dayChangePct: +h.day_change_percentage || 0,
     pledged: +h.collateral_quantity || 0, ...(h.collateral_type ? { pledgeType: String(h.collateral_type) } : {}), t1: +h.t1_quantity || 0,
+    ...(+h.mtf?.quantity > 0 ? { mtf: +h.mtf.quantity } : {}),
   };
 });
 // Funds and margins (equity): cash, the margin your pledged holdings give (after the haircut), and what's in use. F&O
