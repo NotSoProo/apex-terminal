@@ -38,7 +38,7 @@ def kite_handler(route, request):
             {"key": "kite:NSE:9021", "source": "kite", "sym": "HDFCBANK", "side": "sell", "qty": 20, "price": 1700, "date": TODAY, "time": "11:00", "ts": f"{TODAY}T11:00:00", "orderId": "o21", "exchange": "NSE", "segment": "EQ", "product": "CNC"}]
         body["positions"] = body["positions"] + [{"sym": "INFY", "exchange": "NSE", "product": "CNC", "qty": 50, "avg": 1500, "last": 1510, "pnl": 500, "overnight": 0}]
         body["holdings"] = [{"sym": "RELIANCE", "exchange": "NSE", "qty": 100, "avg": 2400, "last": 2500, "close": 2480, "pnl": 10000, "dayChange": 20, "pledged": 100},
-                            {"sym": "ITC", "exchange": "NSE", "qty": 200, "avg": 450, "last": 440, "close": 445, "pnl": -2000, "dayChange": -5, "pledged": 0}]
+                            {"sym": "ITC", "exchange": "NSE", "qty": 200, "avg": 450, "last": 440, "close": 445, "pnl": -2000, "dayChange": -5, "pledged": 0, "mtf": 200}]
         body["margins"] = {"cash": 0, "collateral": 200000, "span": 120000, "exposure": 40000, "stockCollateralUsed": 110000, "used": 160000}
     return route.fulfill(json=body)
 def start_handler(route, request):
@@ -112,5 +112,7 @@ with sync_playwright() as p:
     pg.locator("[data-investments=card]").get_by_role("button", name="Holdings").click(); pg.wait_for_timeout(300)
     panel = pg.locator("[data-investments=panel]").inner_text()
     check("RELIANCE" in panel and "Pledged" in panel and "ITC" in panel and "₹3.38L" in panel, "Accounts & capital opens on Investments: the holdings, what's pledged")
+    itc = pg.locator("[data-investments=panel] [data-holding=ITC]").inner_text()
+    check("MTF" in itc and "200 ×" in itc, f"a stock bought on MTF shows with its full quantity and an MTF tag ({itc[:60]!r})")
     b.close()
 finish(errs)

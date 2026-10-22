@@ -26,12 +26,17 @@ assert.equal(cr.length, 3);
 assert.deepEqual(cr[0], { sym: "GOLDM26NOVFUT", exchange: "MCX", segment: "COM", product: "NRML", side: "buy", qty: 50, price: 146000, from: "traded" }, "the long's traded price, not today's sale");
 assert.equal(cr[1].side, "sell"); assert.equal(cr[1].qty, 200); assert.equal(cr[1].price, 6400, "the carried short: (1,926,000 − 646,000) / (2 × 100)");
 assert.equal(cr[2].price, 1500); assert.equal(cr[2].from, "average");
-// Holdings: today's T+1 shares count, the pledged quantity comes along; empty rows are left out
+// Holdings: Kite's quantity leaves out pledged, T+1 and MTF shares; all count. Empty rows are left out.
 const hs = holdingsOf([
   { tradingsymbol: "INFY", exchange: "NSE", isin: "INE009A01021", quantity: 40, t1_quantity: 10, average_price: 1500, last_price: 1600, close_price: 1590, pnl: 5000, day_change: 10, day_change_percentage: 0.63, collateral_quantity: 30, collateral_type: "collateral" },
   { tradingsymbol: "TCS", exchange: "NSE", quantity: 0, t1_quantity: 0 },
+  { tradingsymbol: "VGUARD", exchange: "NSE", quantity: 0, t1_quantity: 0, collateral_quantity: 1750, collateral_type: "collateral", average_price: 290, last_price: 282 }, // all of it pledged
+  { tradingsymbol: "BLS", exchange: "NSE", quantity: 0, t1_quantity: 0, mtf: { quantity: 2000, used_quantity: 0 }, average_price: 229, last_price: 221 }, // bought on MTF
 ]);
-assert.equal(hs.length, 1); assert.equal(hs[0].qty, 50); assert.equal(hs[0].pledged, 30); assert.equal(hs[0].t1, 10); assert.equal(hs[0].dayChange, 10);
+assert.deepEqual(hs.map(h => h.sym), ["INFY", "VGUARD", "BLS"], "a fully pledged stock and an MTF one are still holdings");
+assert.equal(hs[0].qty, 80); assert.equal(hs[0].pledged, 30); assert.equal(hs[0].t1, 10); assert.equal(hs[0].dayChange, 10);
+assert.equal(hs[1].qty, 1750); assert.equal(hs[1].pledged, 1750);
+assert.equal(hs[2].qty, 2000); assert.equal(hs[2].mtf, 2000);
 const mg = marginsOf({ equity: { net: 250000, available: { cash: 100000, collateral: 150000, opening_balance: 100000, live_balance: 90000 }, utilised: { debits: 60000, span: 40000, exposure: 20000, stock_collateral: 30000 } } });
 assert.deepEqual([mg.cash, mg.collateral, mg.span + mg.exposure, mg.stockCollateralUsed], [100000, 150000, 60000, 30000], "the margin pledged stocks give, and F&O margin in use");
 assert.equal(marginsOf({}), null);

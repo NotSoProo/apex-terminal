@@ -38,7 +38,7 @@ export function InvestmentsPanel({ inv }) {
         {inv.holdings.map(h => (
           <div key={h.sym} className="list-row" data-holding={h.sym}>
             <div style={{ minWidth: 0 }}>
-              <div className="row" style={{ gap: 6, flexWrap: "wrap" }}><span className="row-title">{h.sym}</span>{+h.pledged > 0 && <Badge color={C.blue}>{+h.pledged >= +h.qty ? "Pledged" : `${h.pledged} pledged`}</Badge>}</div>
+              <div className="row" style={{ gap: 6, flexWrap: "wrap" }}><span className="row-title">{h.sym}</span>{+h.pledged > 0 && <Badge color={C.blue}>{+h.pledged >= +h.qty ? "Pledged" : `${h.pledged} pledged`}</Badge>}{+h.mtf > 0 && <Badge color={C.amber}>{+h.mtf >= +h.qty ? "MTF" : `${h.mtf} on MTF`}</Badge>}</div>
               <div className="row-meta tnum">{h.qty} × {px(h.avg)} → {px(h.last)}</div>
             </div>
             <div style={{ textAlign: "right" }}>
