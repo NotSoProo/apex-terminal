@@ -166,15 +166,17 @@ account. Days are the firm's: MT5 servers run on UTC+2, +3 during US daylight sa
 Everything is from closed trades (the firms also count open ones).
 
 **Views and the sidebar (Prop).** Chips: All prop, then your active accounts, next to the others from their firm.
-Passed phases, failed challenges and old history get a chip only while you're looking at them (from the sidebar or the
-Challenges card). A firm with more than one account opens from its sidebar line, showing its phases together with
-their cockpits and its challenges; its chip then reads "All <firm>", never the same as an account named after the firm.
-A new account takes its firm and program from its name ("FundedNext 200K") until you pick them. The sidebar follows the chip: All prop shows prop P&L (all time, after commission and
-swap) with a line per firm and account, each opening its view; a firm or an account shows its own P&L and where it
-stands (phase, % of target, unpaid profit when funded). Below that, what reached you in ₹ (payouts less fees) once
-there is any. Adherence (closed trades with no behaviour flag) and the clean streak count what the chip shows, never
-the other world; the header's Today and Last results follow the chip too. Prop's Accounts & capital shows prop money
-(payouts less fees); your personal capital lives only in the Personal world.
+Passed phases, failed challenges and old history get a chip only while you're looking at them (from the Challenges
+card). A new account takes its firm and program from its name ("FundedNext 200K") until you pick them. The sidebar
+card leads with real money: **prop money, all time**, payouts less challenge fees, always in ₹ (also in R mode; a
+challenge's P&L isn't money until it's paid out, so the sidebar doesn't show it), with how much of the fees has been
+earned back and, apart, the share still pending in funded accounts (your split of unpaid profit at $1 = ₹100; it counts
+once paid). Then one row per **active** account (passed and failed ones stay in Trades and the Challenges card): a
+challenge shows % to target with a bar and the room to its max-loss line; a funded account its pending share and when
+the next payout opens. A row opens that account; one account open shows its own money and row. Adherence (closed trades
+with no behaviour flag) and the clean streak count what the chip shows, never the other world; the header's Today and
+Last results follow the chip too. The Challenges card folds failed runs away (their fees still count in its numbers).
+Prop's Accounts & capital shows prop money (payouts less fees); your personal capital lives only in the Personal world.
 
 **MT5 import.** MT5 desktop → History → Report → Open XML or HTML. `mt5.js` reads both (the .xlsx with the browser's
 own DecompressionStream; MT5 writes its XML as UTF-16), takes the stop and target each order was placed with, and

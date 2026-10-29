@@ -1,7 +1,7 @@
-import { firmOfAccount, FIRM_VIEW, PROP } from "../lib/accounts.js";
+import { useState } from "react";
 import { propMoney } from "../lib/capital.js";
 import { fmtDay } from "../lib/dates.js";
-import { amt, fmt } from "../lib/money.js";
+import { amt, fmt, USD_INR } from "../lib/money.js";
 import { nextPhase, phaseName, PHASE_LABEL, programOf, runsOf, srvOffset } from "../lib/prop.js";
 import { Alert, Badge, Btn, Card, Meter } from "../ui/kit.jsx";
 import { platformOf } from "../lib/trades.js";
@@ -159,16 +159,20 @@ export function CockpitMini({ acct, st, disp, onOpen }) {
 }
 
 // Every challenge you've bought: what it cost, how far it got, what it paid
+// Failed runs fold away (their cost still counts in the numbers at the top).
 export function RunsCard({ accounts, ledger, disp, onView, openAccounts }) {
+  const [showFailed, setShowFailed] = useState(false);
   const r = runsOf(accounts, ledger);
   if (!r.runs.length) return null;
+  const failedN = r.runs.filter(x => x.status === "failed").length;
+  const shown = showFailed ? r.runs : r.runs.filter(x => x.status !== "failed");
   const rs = { ...disp, cur: "₹" };
   const m = (n, o) => amt(n, rs, { cur: "₹", ...o });
   const net = r.payouts - r.fees;
   return (
     <Card title="Challenges" sub={`${plural(r.runs.length, "run")}${r.passRate != null ? ` · ${Math.round(r.passRate)}% reached funded` : ""}${r.costPerFunded != null ? ` · ${m(r.costPerFunded)} per funded account` : ""}`}
       aside={(r.fees || r.payouts) ? <div className="tnum" style={{ fontSize: 15, fontWeight: 700, color: tone(net) }}>{m(net, { signed: true })}</div> : null}>
-      {r.runs.map(run => (
+      {shown.map(run => (
         <div key={run.id} className="run-row">
           <div style={{ minWidth: 0 }}>
             <div className="row-title">{run.firm || run.last.name} {run.program.name}{run.size ? ` · ${fmt(run.size, "$")}` : ""}</div>
@@ -180,66 +184,75 @@ export function RunsCard({ accounts, ledger, disp, onView, openAccounts }) {
           </div>
         </div>
       ))}
+      {failedN > 0 && <Btn size="sm" variant="quiet" style={{ marginTop: 8 }} onClick={() => setShowFailed(v => !v)} aria-expanded={showFailed}>{showFailed ? "Hide failed" : `Show ${failedN} failed`}</Btn>}
       {!r.fees && <p className="nsf-hint" style={{ marginTop: 10 }}>Add each challenge's fee in <button type="button" className="link-btn" onClick={() => openAccounts()}>Accounts &amp; capital</button> to see what prop trading really costs and pays.</p>}
     </Card>
   );
 }
 
-// The Prop world's sidebar card, for whatever the dashboard is showing (all prop, a firm or one account): its P&L, a
-// line per firm and account that opens it, what actually reached you, and how clean the trading was.
+// The Prop world's sidebar card. Real money first: what the firms paid you less what the challenges cost, in ₹ (a
+// challenge's P&L isn't money until it's paid out, so it isn't here). Then your active accounts only (passed and
+// failed phases stay in Trades and the Challenges card): how far each is from its target and from its max-loss line,
+// or, funded, your share of the profit waiting to be paid out (pending, at $1 = ₹100) and when the next payout opens.
+// Then how clean the trading was. One account open: that account's money and line, whatever its status.
+const SHORT = { "Phase 1": "P1", "Phase 2": "P2" };
 export function PropSide({ settings, trades, view, propStates, disp, onView, adherence, streak }) {
   const used = new Set(trades.map(platformOf));
   const mine = view.accounts.filter(a => a.kind === "prop");
   const pm = propMoney(settings, trades, { ids: mine.map(a => a.id) });
   const byId = new Map(pm.accounts.map(a => [a.id, a]));
-  const pnlOf = (list) => list.reduce((s, a) => s + (byId.get(a.id)?.pnl || 0), 0);
-  const sizeOf = (list) => list.filter(a => !a.archived).reduce((s, a) => s + (a.size || 0), 0) || list.reduce((s, a) => s + (a.size || 0), 0);
-  const d$ = { ...disp, cur: "$" };
-  const m = (n, list) => amt(n, d$, { cur: "$", signed: true, cap: sizeOf(list) || undefined });
   const stOf = (id) => propStates.find(x => x.acct.id === id)?.st || null;
-  // Where an account stands: "Phase 1 · 59% of target"; short for the rows: "100K · P1 · 59% to target"
-  const SHORT = { "Phase 1": "P1", "Phase 2": "P2" };
-  const meta = (a, short) => {
-    const st = stOf(a.id), s = statusOf(a, st), label = short ? SHORT[s.label] || s.label : s.label;
-    const k = short && a.size >= 1000 ? `${Math.round(a.size / 1000)}K · ` : "";
-    if (a.status === "active" && a.phase !== "funded" && st?.tgtAmt) return `${k}${label} · ${Math.max(0, Math.round(st.progress * 100))}% ${short ? "to" : "of"} target`;
-    const unpaid = byId.get(a.id)?.unpaid || 0;
-    if (a.status === "active" && a.phase === "funded" && unpaid > 0) return `${k}${label} · ${amt(unpaid, d$, { cur: "$" })} unpaid`;
-    return k + label;
-  };
-  const listed = mine.filter(a => used.has(a.id) || (!a.archived && a.size > 0)); // set up or traded
   const one = mine.length === 1 ? mine[0] : null;
-  const total = pnlOf(mine);
-  const row = (key, id, name, sub, value, list, child) => (
-    <button key={key} type="button" className={cx("side-row", child && "child", id === view.id && "on")} onClick={() => onView(id)} aria-label={`${name}: ${value === null ? "no trades" : amt(value, d$, { cur: "$", signed: true })}. Open it.`}>
-      <span style={{ minWidth: 0 }}><span className="side-row-name">{name}</span>{sub && <span className="side-row-sub">{sub}</span>}</span>
-      <span className="tnum" style={{ color: value ? tone(value) : C.textD, fontWeight: 650, whiteSpace: "nowrap" }}>{value === null ? "—" : m(value, list)}</span>
-    </button>
-  );
-  let rows = null;
-  if (!one) {
-    const firms = [...new Set(listed.map(firmOfAccount))];
-    rows = view.firm ? listed.map(a => row(a.id, a.id, a.name, meta(a, true), used.has(a.id) ? byId.get(a.id)?.pnl || 0 : null, [a], false))
-      : firms.flatMap(f => {
-        const accts = listed.filter(a => firmOfAccount(a) === f);
-        if (accts.length === 1) return [row(f, accts[0].id, f === "Other" ? accts[0].name : f, meta(accts[0], true), used.has(accts[0].id) ? pnlOf(accts) : null, accts, false)];
-        return [row(f, FIRM_VIEW + f, f === "Other" ? "Other firms" : f, null, pnlOf(accts), accts, false), ...accts.map(a => row(a.id, a.id, a.name, meta(a, true), used.has(a.id) ? byId.get(a.id)?.pnl || 0 : null, [a], true))];
-      });
-  }
-  const st = one ? stOf(one.id) : null;
-  const rs = { ...disp, cur: "₹" };
+  const active = one ? [one] : mine.filter(a => !a.archived && a.status === "active" && (a.size > 0 || used.has(a.id)));
+  // Money that reached your bank is rupees, whatever the amounts are shown as elsewhere (hidden stays hidden)
+  const rs = { ...disp, mode: disp.mode === "hidden" ? "hidden" : "numbers", cur: "₹" };
+  const r = (n, o) => amt(n, rs, { cur: "₹", ...o });
+  const shareOf = (a) => a.phase === "funded" ? byId.get(a.id)?.share || 0 : 0;
+  const pending = active.reduce((s, a) => s + shareOf(a), 0) * USD_INR;
+  const back = pm.fees > 0 ? Math.max(0, pm.payouts / pm.fees) : null;
+  const line = (a) => {
+    const st = stOf(a.id), d = { ...disp, cur: "$", cap: a.size };
+    const m = (n) => amt(n, d, { cur: "$" });
+    if (a.status === "failed") return { left: "Failed", right: "", bar: null };
+    if (a.status === "passed") return { left: "Passed", right: "", bar: null };
+    if (!a.size || !st) return { left: "Account size not set", right: "", bar: null };
+    if (a.phase === "funded") {
+      const share = shareOf(a);
+      const when = st.nextPayout ? (st.nextPayout <= st.today ? "payout open now" : `payout from ${day(st.nextPayout)}`) : "";
+      return { left: share > 0 ? `${r(share * USD_INR)} pending` : "Nothing to pay out yet", right: when, bar: null };
+    }
+    const p = st.tgtAmt ? Math.max(0, st.progress) : null;
+    return { left: p != null ? `${Math.round(p * 100)}% to target` : "", right: `${m(Math.max(0, st.roomMax))} to max loss`, bar: p };
+  };
   return (
     <div data-prop="side">
-      <div className="nsf-stat-label" title="Closed trades, after commission and swap">{view.id === PROP ? "Prop P&L" : view.label} · all time</div>
-      <div className="tnum" style={{ fontSize: 22, fontWeight: 700, marginTop: 4, color: total ? tone(total) : C.text }}>{m(total, mine)}</div>
-      {one && <div className="nsf-hint" style={{ marginTop: 2 }}>{meta(one)}{st && st.todayCount ? <> · today <span className="tnum" style={{ color: tone(st.todayPnl) }}>{amt(st.todayPnl, d$, { cur: "$", signed: true, cap: one.size })}</span></> : ""}</div>}
-      {rows && rows.length > 0 && <div className="side-rows" role="group" aria-label="P&L by firm and account">{rows}</div>}
-      {(pm.payouts > 0 || pm.fees > 0) && (
-        <div className="nsf-hint" style={{ marginTop: 10 }}>
-          Reached you <b className="tnum" style={{ color: tone(pm.net) }}>{amt(pm.net, rs, { cur: "₹", signed: true })}</b>
-          <span style={{ display: "block" }}>{amt(pm.payouts, rs, { cur: "₹" })} paid out · {amt(pm.fees, rs, { cur: "₹" })} in fees</span>
+      <div className="nsf-stat-label" title="Payouts less challenge fees, in rupees: what reached your bank">{one ? `${one.name} · ` : ""}Prop money · all time</div>
+      <div className="tnum" style={{ fontSize: 22, fontWeight: 700, marginTop: 4, color: pm.any ? tone(pm.net) : C.textD }}>{pm.any ? r(pm.net, { signed: true }) : "—"}</div>
+      <div className="nsf-hint" style={{ marginTop: 2 }}>{pm.any ? `${r(pm.payouts)} paid out · ${r(pm.fees)} in fees` : "Payouts less fees, once you record them"}</div>
+      {back != null && (
+        <div style={{ marginTop: 8 }} data-prop="back">
+          <Meter value={Math.min(100, back * 100)} color={back >= 1 ? C.green : "var(--accent)"} label="Fees earned back" />
+          <div className="nsf-hint" style={{ marginTop: 4 }}>{back >= 1 ? "Fees earned back ✓" : `${Math.floor(back * 100)}% of fees earned back`}</div>
         </div>
       )}
+      {pending > 0 && <div className="nsf-hint" style={{ marginTop: 6 }} data-prop="pending">Pending in funded <b className="tnum" style={{ color: C.text }}>{r(pending)}</b> · counts once paid</div>}
+
+      <div className="nsf-stat-label" style={{ marginTop: 14 }}>{one ? "This account" : "Active accounts"}</div>
+      {active.length ? (
+        <div className="prop-rows" role="group" aria-label="Active prop accounts">
+          {active.map(a => {
+            const st = stOf(a.id), s = statusOf(a, st), l = line(a);
+            return (
+              <button key={a.id} type="button" className={cx("prop-row", a.id === view.id && "on")} onClick={() => onView(a.id)} aria-label={`${a.name}: ${s.label}${l.left ? `, ${l.left}` : ""}${l.right ? `, ${l.right}` : ""}. Open it.`} data-account={a.id}>
+                <span className="prop-row-head"><span className="side-row-name">{a.name}</span><span className="prop-row-tag" style={{ color: s.color }}>{SHORT[s.label] || s.label}</span></span>
+                {l.bar != null && <Meter value={l.bar * 100} color={l.bar >= 1 ? C.green : "var(--accent)"} label={`${a.name}: target reached`} />}
+                <span className="prop-row-sub"><span>{l.left}</span>{l.right && <span>{l.right}</span>}</span>
+              </button>
+            );
+          })}
+        </div>
+      ) : <p className="nsf-hint" style={{ margin: "6px 0 0" }}>No active accounts. Add one in Accounts &amp; capital.</p>}
+
       <div className="g2-fixed" style={{ marginTop: 12, gap: 8 }}>
         <div><div className="nsf-stat-label">Adherence</div><div className="tnum" style={{ fontSize: 16, fontWeight: 650, marginTop: 4, color: adherence == null ? C.textD : adherence >= 80 ? C.green : adherence >= 60 ? C.amber : C.red }}>{adherence == null ? "—" : `${Math.round(adherence)}%`}</div></div>
         <div><div className="nsf-stat-label">Clean streak</div><div className="tnum" style={{ fontSize: 16, fontWeight: 650, marginTop: 4, color: streak >= 5 ? C.green : C.text }}>{streak}</div></div>

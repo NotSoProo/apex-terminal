@@ -79,7 +79,7 @@ with sync_playwright() as p:
     kite = nsf(pg, "settings")["accounts"]["Kite"]
     check(kite["risk"] == 2 and [x["from"] for x in kite["riskLog"]] == ["0000", TODAY] and kite["riskLog"][0]["risk"] == 2.5, f"Kite: 2% from today, 2.5% kept for before ({kite.get('riskLog')})")
     check("2.5% until" in acc.locator("[data-risk-history=Kite]").inner_text() and "2% from" in acc.locator("[data-risk-history=Kite]").inner_text(), "the change shows with its day")
-    acc.get_by_role("group", name="Account").get_by_role("button", name="Offline").click(); pg.wait_for_timeout(200)
+    acc.get_by_role("group", name="Account", exact=True).get_by_role("button", name="Offline").click(); pg.wait_for_timeout(200)
     acc.get_by_label("Offline risk per trade (%)").fill("1"); acc.get_by_label("Each add on Offline (%)").fill("0")
     acc.get_by_role("button", name="Save risk").click(); pg.wait_for_timeout(300)
     off = nsf(pg, "settings")["accounts"]["Offline"]
@@ -92,7 +92,7 @@ with sync_playwright() as p:
     check("% risk" not in middle, "a 2.2% trade from yesterday is still within the 2.5% of its day")
     pg.locator("nav.sidebar").get_by_role("button", name="Calculator").click(); pg.wait_for_timeout(300)
     check(pg.get_by_role("button", name="Kite 2%").get_attribute("aria-pressed") == "true" and pg.get_by_text(re.compile(r"Risk per trade · ₹2[34]\.\dK · 2R")).count() == 1, "the calculator sizes at Kite's own 2%")
-    pg.get_by_role("group", name="Account").get_by_role("button", name="Offline").click(); pg.wait_for_timeout(200)
+    pg.get_by_role("group", name="Account", exact=True).get_by_role("button", name="Offline").click(); pg.wait_for_timeout(200)
     check(pg.get_by_role("button", name="Offline 1%").get_attribute("aria-pressed") == "true", "…and at Offline's 1% on Offline")
 
     # ── Prop: each account (each phase) its own, 1% unless set; a change is dated too ──
