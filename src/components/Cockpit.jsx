@@ -148,9 +148,9 @@ export function CockpitMini({ acct, st, disp, onOpen }) {
       <div className="between" style={{ gap: 8 }}><span className="row-title">{acct.name}</span><Badge color={status.color}>{status.label}</Badge></div>
       {!st ? <span className="nsf-hint">Account size not set</span> : <>
         {st.tgtAmt != null && <div><div className="between nsf-hint"><span>Target {st.rules.target}%</span><span className="tnum">{Math.max(0, Math.round(st.progress * 100))}%</span></div><Meter value={Math.max(0, st.progress * 100)} color={st.progress >= 1 ? C.green : "var(--accent)"} label="Target reached" /></div>}
-        <div className="between tnum" style={{ fontSize: 13 }}>
-          <span>Today <b style={{ color: st.lossesToday === 0 ? C.red : C.text }}>{st.roomToday == null ? "—" : m(Math.max(0, st.roomToday))}</b></span>
-          <span>Max <b style={{ color: st.lossesMax < 3 ? C.red : C.text }}>{m(Math.max(0, st.roomMax))}</b></span>
+        <div className="between" style={{ fontSize: 13 }}>
+          <span><span className="faint">Today</span> <b className="tnum" style={{ color: st.lossesToday === 0 ? C.red : C.text }}>{st.roomToday == null ? "—" : m(Math.max(0, st.roomToday))}</b></span>
+          <span><span className="faint">Max</span> <b className="tnum" style={{ color: st.lossesMax < 3 ? C.red : C.text }}>{m(Math.max(0, st.roomMax))}</b></span>
         </div>
         <span className="nsf-hint">{st.lossesToday == null ? "" : `${plural(st.lossesToday, "loss")} left today · `}{plural(st.lossesMax, "loss")} to the max line</span>
       </>}

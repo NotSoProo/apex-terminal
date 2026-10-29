@@ -130,10 +130,40 @@ const buildModel = (trades, opening, entries, account) => {
     flows: flows.reduce((a, f) => a + f.v, 0), pnl: pnl.upTo("9999", true) };
 };
 
+// ── Pledged margin (Kite) ──
+// Your pledged holdings give margin, and since 16 Oct 2026 risk per trade on Kite counts it (2.5% of capital + pledged
+// margin). The trade's risk and R are measured on the same base, so a trade sized at 2.5% shows 2.5R and isn't called
+// over risk. The margin a day had comes from the Kite sync: settings.pledgedLog { [day]: amount }, written when it
+// changes (App); before the first record, from 16 Oct, the first one counts.
+export const PLEDGED_FROM = "2026-10-16";
+const pledgedDays = (settings) => {
+  const log = settings?.pledgedLog;
+  return log && typeof log === "object" && !Array.isArray(log) ? Object.keys(log).filter(isDay).sort(cmp) : [];
+};
+export const pledgedOn = (settings, day) => {
+  if (!day || day < PLEDGED_FROM) return 0;
+  const days = pledgedDays(settings);
+  if (!days.length) return 0;
+  let v = +settings.pledgedLog[days[0]] || 0;
+  for (const d of days) { if (d > day) break; v = +settings.pledgedLog[d] || 0; }
+  return Math.max(0, v);
+};
+/** settings with today's pledged margin recorded, or the same settings when it hasn't changed */
+export const withPledgedLog = (settings, day, amount) => {
+  const v = Math.max(0, Math.round(+amount || 0)), days = pledgedDays(settings);
+  if (days.length && Math.round(+settings.pledgedLog[days[days.length - 1]] || 0) === v) return settings;
+  if (!days.length && !v) return settings;
+  return { ...settings, pledgedLog: { ...(settings.pledgedLog || {}), [days.length ? day : PLEDGED_FROM]: v } };
+};
+
 /** The capital a trade's risk is measured against, in the trade's own currency: personal capital on the day it was
- *  entered for ₹ trades, the account size for prop trades. */
+ *  entered for ₹ trades (Kite: plus that day's pledged margin, as its risk per trade is sized), the account size for
+ *  prop trades. R is 1% of it. */
 export const tradeCapital = (settings, model) => (t) => {
-  if (!isUsd(t) || isOwnUsdTrade(t)) return (model.of ? model.of(platformOf(t)) : model).on(t.date || today());
+  if (!isUsd(t) || isOwnUsdTrade(t)) {
+    const day = t.date || today();
+    return (model.of ? model.of(platformOf(t)) : model).on(day) + (!isUsd(t) && platformOf(t) === "Kite" ? pledgedOn(settings, day) : 0);
+  }
   const a = accountsOf(settings).find(x => x.id === platformOf(t));
   return a?.kind === "prop" ? a.size : +settings.usdCapital || 0;
 };

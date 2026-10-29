@@ -157,7 +157,7 @@ function OpenPositions({ trades, settings, disp, onCloseManual, onEditManual, on
                 <div className="row" style={{ gap: 6, flexWrap: "wrap" }}><span className="row-title">{nameOf(t)}</span><Badge color={t.direction === "Long" ? C.green : C.red}>{t.direction}</Badge>{st && <Badge color={C.amber}>{st.label}</Badge>}</div>
                 <div className="row-meta tnum">{accountName(settings, platformOf(t))} · {qtyOpen} @ {px(t.entry, isUsd(t))} · {t.carriedIn ? `held before ${fmtDay(t.date)}` : `since ${fmtDay(t.date)}`}{+t.stopLoss > 0 ? ` · SL ${px(t.stopLoss, isUsd(t))}` : ""}{+t.target > 0 ? ` · target ${px(t.target, isUsd(t))}` : ""}</div>
               </div>
-              <div className="row" style={{ gap: 10 }}>
+              <div className="row" style={{ gap: 10, marginLeft: "auto" }}>
                 <div style={{ textAlign: "right" }}>
                   <div className="tnum" style={{ fontSize: 14, fontWeight: 650, color: fl == null ? C.textD : tone(fl) }}>{fl == null ? "—" : amt(fl, disp, { signed: true, cur: lp ? "₹" : isUsd(t) ? "$" : "₹" })}</div>
                   <div className="row-meta">{lp ? `LTP ${px(lp.last)} · ${syncedLabel}` : st ? "exit missing" : t.source === "manual" ? "manual" : "from import"}</div>
@@ -288,6 +288,7 @@ const propMoneyFor = (view, settings, allTrades, from, to) => {
 function MoneyCard({ pm, view, totalNet, pName, disp, openAccounts }) {
   const rs = { ...disp, cur: "₹" };
   const m = (n, o) => amt(n, rs, o);
+  const u = (n) => disp.mode === "hidden" ? "•••" : fmt(n, "$");
   const unpaid = pm.accounts.filter(a => a.unpaid > 0);
   const total = view.kind === "personal" ? totalNet + pm.net : pm.net;
   const line = (label, value, color, sub) => (
@@ -304,7 +305,7 @@ function MoneyCard({ pm, view, totalNet, pName, disp, openAccounts }) {
       {line("Prop fees", pm.fees ? m(-pm.fees) : "—", pm.fees ? C.red : C.textD, "Challenges and resets")}
       {unpaid.length > 0 && (
         <p className="nsf-hint" style={{ marginTop: 10 }}>
-          Still in the account{unpaid.length > 1 ? "s" : ""}: {unpaid.map(a => `${a.name} ${fmt(a.unpaid, "$")} profit (your ${a.split}% ≈ ${fmt(a.share, "$")})`).join(" · ")}. It counts once it's paid out.
+          Still in the account{unpaid.length > 1 ? "s" : ""}: {unpaid.map(a => `${a.name} ${u(a.unpaid)} profit (your ${a.split}% ≈ ${u(a.share)})`).join(" · ")}. It counts once it's paid out.
         </p>
       )}
       {!pm.any && <p className="nsf-hint" style={{ marginTop: 10 }}>Record payouts and challenge fees in <button type="button" className="link-btn" onClick={openAccounts}>Accounts &amp; capital</button> to see what prop trading really made you.</p>}
@@ -595,7 +596,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
             {left && (
               <div className="stack" style={{ gap: 16, minWidth: 0 }}>
                 {hasOpen && <OpenPositions trades={trades} settings={settings} disp={d} onCloseManual={onCloseManual} onEditManual={onEditManual} onSettle={onSettle} kiteLive={kiteLive} onKiteSync={onKiteSync} kiteBusy={kiteBusy} early={earlyExitStats(closedTrades)} />}
-                <PlansCard plans={openPlans} notTaken={notTaken} settings={settings} onEdit={plans.edit} onEnter={plans.enter} onCancel={plans.cancel} onReopen={plans.reopen} onRemove={plans.remove} />
+                <PlansCard plans={openPlans} notTaken={notTaken} settings={settings} hidden={disp.mode === "hidden"} onEdit={plans.edit} onEnter={plans.enter} onCancel={plans.cancel} onReopen={plans.reopen} onRemove={plans.remove} />
                 {pm && (!propWorld || pm.any) && <MoneyCard pm={pm} view={view} totalNet={totalNet} pName={pName} disp={disp} openAccounts={openAccounts} />}
                 {inv?.any && <InvestmentsCard inv={inv} disp={disp} onOpen={() => openAccounts("investments")} />}
                 {runs && <RunsCard accounts={accountsOf(settings).filter(a => !view.firm || firmOfAccount(a) === view.firm)} ledger={ledgerOf(settings)} disp={disp} onView={setAccount} openAccounts={openAccounts} />}
@@ -618,7 +619,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
             {equityData.length > 1 ? (
               <div style={{ height: 220, marginLeft: -6 }} role="img" aria-label={`Equity curve from ${fmtDay(equityData[0].date)} to ${fmtDay(equityData[equityData.length - 1].date)}, ending at ${money(running, { signed: true })}`}>
                 <ResponsiveContainer width="100%" height="100%" initialDimension={CHART_START}>
-                  <AreaChart data={equityChart} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
+                  <AreaChart data={equityChart} margin={{ top: 8, right: 26, bottom: 0, left: 0 }}>{/* room for the last date label */}
                     <defs>
                       <linearGradient id="eqFill" x1="0" y1="0" x2="0" y2="1">
                         <stop offset="0%" stopColor={running >= 0 ? C.green : C.red} stopOpacity={0.28} />

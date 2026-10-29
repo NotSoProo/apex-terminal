@@ -99,7 +99,11 @@ pledged and its margin, and the exchanges' 50% cash rule for F&O margin: pledged
 (`utilised.stock_collateral` against SPAN + exposure), and only what they fund beyond that is a shortfall (0.035% a day
 + GST). Kite's `cash` field (the day's opening balance) isn't used for it; with nothing pledged in use there's no check. The
 pledged margin counts in risk per trade on Kite and Personal (₹80 capital + ₹20 pledged → 1% = ₹1), and in the
-calculators on Kite. Delivery equity is never a trade: an equity position is a trade only when opened and closed the
+calculators on Kite. A Kite trade's risk and R are measured on that same base (its day's capital plus that day's pledged
+margin, from 16 Oct 2026 when pledged margin started counting), so a trade sized at 2.5% shows 2.5R risked and isn't
+called over risk. Each Kite sync records the pledged margin when it changes (`settings.pledgedLog`, by day); R in the
+Personal and Kite views (and the header) is 1% of capital plus today's pledged margin. Returns ("% of capital") stay on
+your own capital. Delivery equity is never a trade: an equity position is a trade only when opened and closed the
 same day or traded intraday (MIS); a delivery buy, or selling shares you've held, stays out of the journal (its fills
 are kept).
 
@@ -154,8 +158,10 @@ week's; any other day, this week's. *Same as last week* copies what this week ha
 without the contract or broker suffix (CRUDEOIL26NOVFUT → CRUDEOIL, XAUUSD.r → XAUUSD), so every trade on one finds
 its bias. Saved as you pick, apart from the review's written answers.
 
-**The daily review.** A bar on every screen counts the trades still to review by the day they closed — leftovers from
-earlier days included — with the other world's count beside it, and stays until they're done. It counts from the day it
+**The daily review.** A bar on every screen counts the trades still to review by the day they closed — the two newest
+days, then the rest together ("today 3 · yesterday 4 · 5 older"), leftovers from earlier days included — with the other
+world's count beside it, and stays until they're done. Once a trade's review is done, *Next to review* opens the next
+one still waiting. It counts from the day it
 arrived (or from when you last turned it back on), so a history reviewed the old way doesn't nag. *Skip* takes trades
 out of it for good, marked `reviewSkipped`: the weekly review counts them as skipped. Settings → Daily review turns it
 off. The 🔔 in the header collects everything that needs you: the review, positions to close, missing stops, payouts,

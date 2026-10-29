@@ -107,7 +107,7 @@ export function Import({ world, settings, onImportMt5, onImportPaste, currentAcc
                   <div className="row-meta tnum">{fmtDay(p.date)} · {p.qty} @ {px(p.entry)}{p.exitPrice ? ` → ${px(p.exitPrice)}` : ""}</div>
                 </div>
                 {p.status === "Open" ? <Badge color={C.accent}>Open</Badge>
-                  : <span className="tnum" style={{ fontWeight: 650, color: tone(p.pnl || 0) }}>{(p.pnl || 0) >= 0 ? "+" : ""}{fmt(p.pnl || 0)}</span>}
+                  : <span className="tnum" style={{ fontWeight: 650, color: tone(p.pnl || 0) }}>{disp?.mode === "hidden" ? "•••" : `${(p.pnl || 0) >= 0 ? "+" : ""}${fmt(p.pnl || 0)}`}</span>}
               </div>
             ))}
           </div>
