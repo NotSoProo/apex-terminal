@@ -46,21 +46,21 @@ test("views: two worlds — Personal is every ₹ trade, Prop every prop trade; 
   assert.deepEqual(viewChoices(s, "personal").map(v => v.id), ["All", "Kite", "Offline", "ExnessUSD", "a_g"]);
   assert.deepEqual(viewChoices(s, "prop").map(v => v.id), ["Prop", "FundingPips", "FundedNext", "a_p"]);
   assert.ok(viewChoices(s, "prop", "Exness").some(v => v.id === "Exness"), "an archived account has a chip while it's open");
-  assert.ok(viewChoices(s, "prop", null, trades).some(v => v.id === "Exness"), "the old Exness history keeps its chip while it has trades");
-  assert.ok(!viewChoices(s, "prop", null, []).some(v => v.id === "Exness"), "and goes once it has none");
+  assert.ok(!viewChoices(s, "prop", null).some(v => v.id === "Exness"), "archived: no chip unless it's the one you're looking at");
   assert.ok(isUsd(trades[4]) && !isUsd(trades[2]), "currency follows the account");
 });
 
-test("firm views: a firm gets its own chip once it has two accounts (a live one and a phase you traded)", () => {
+test("firm views: a firm's accounts together; its chip only while you look at it, as \"All <firm>\"", () => {
   const s = { accounts: {
     FundingPips: { name: "FP 100K", kind: "prop", firm: "FundingPips", size: 100000, status: "passed", archived: true, order: 2 },
     a_p2: { name: "FP 100K P2", kind: "prop", firm: "FundingPips", size: 100000, phase: "p2", order: 10 },
     a_c: { name: "Tradeify", kind: "prop", firm: "", order: 11 },
   } };
   const trades = [T("p1", { platform: "FundingPips", cur: "$" }), T("p2", { platform: "a_p2", cur: "$" }), T("fn", { platform: "FundedNext", cur: "$" })];
-  assert.deepEqual(viewChoices(s, "prop", null, trades).map(v => v.id), ["Prop", "firm:FundingPips", "a_p2", "FundedNext", "a_c"],
-    "FundingPips: its phases together, then the live account; one-account firms keep just the account");
-  assert.deepEqual(viewChoices(s, "prop", null, []).map(v => v.id), ["Prop", "FundedNext", "a_p2", "a_c"], "a passed phase with no trades doesn't make a firm chip");
+  assert.deepEqual(viewChoices(s, "prop", null).map(v => v.id), ["Prop", "FundedNext", "a_p2", "a_c"], "active accounts only: no firm chips, no passed phase");
+  const open = viewChoices(s, "prop", "firm:FundingPips");
+  assert.deepEqual(open.map(v => v.id), ["Prop", "firm:FundingPips", "FundedNext", "a_p2", "a_c"], "the firm's chip while it's open (from the sidebar)");
+  assert.equal(open[1].label, "All FundingPips", "never the same label as an account named after the firm");
   const fp = viewOf(s, "firm:FundingPips", "prop");
   assert.equal(fp.label, "FundingPips"); assert.equal(fp.firm, "FundingPips");
   assert.deepEqual(fp.accounts.map(a => a.id), ["FundingPips", "a_p2"]);

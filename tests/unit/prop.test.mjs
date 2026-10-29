@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { accountsOf, viewChoices, viewOf } from "../../src/lib/accounts.js";
 import { ledgerOf } from "../../src/lib/capital.js";
 import { buildTrades, mergeMt5, parseReport, payoutsFrom, readHtml, readReportFile, reportCheck } from "../../src/lib/mt5.js";
-import { accountState, canonSymbol, firmCloseDay, pointValue, rulesOf, runsOf, srvOffset, srvToday, utcOfSrv } from "../../src/lib/prop.js";
+import { accountState, canonSymbol, firmCloseDay, firmOf, pointValue, rulesOf, runsOf, srvOffset, srvToday, utcOfSrv } from "../../src/lib/prop.js";
 import { autoLinkPlans, newPlan } from "../../src/lib/plans.js";
 import { netOf } from "../../src/lib/trades.js";
 
@@ -160,8 +160,10 @@ test("two worlds: views and chips", () => {
   assert.equal(viewOf(settings, "acc", "personal").id, "All", "a prop account asked for in Personal → Personal");
   assert.equal(viewOf(settings, "Kite", "prop").id, "Prop", "Kite asked for in Prop → All prop");
   assert.deepEqual(viewChoices(settings, "personal").map(c => c.id), ["All", "Kite", "Offline", "ExnessUSD"]);
-  assert.deepEqual(viewChoices(settings, "prop").map(c => c.id), ["Prop", "FundingPips", "acc", "FundedNext"], "grouped by firm; an empty built-in account doesn't make a firm chip");
-  assert.deepEqual(viewChoices({ accounts: { ...settings.accounts, FundingPips: { size: 50000 } } }, "prop").map(c => c.id), ["Prop", "firm:FundingPips", "FundingPips", "acc", "FundedNext"], "two set-up FundingPips accounts: a firm chip");
+  assert.deepEqual(viewChoices(settings, "prop").map(c => c.id), ["Prop", "FundingPips", "acc", "FundedNext"], "grouped by firm");
+  assert.deepEqual(viewChoices({ accounts: { ...settings.accounts, FundingPips: { size: 50000 } } }, "prop").map(c => c.id), ["Prop", "FundingPips", "acc", "FundedNext"], "two FundingPips accounts: still just the accounts, no firm chip");
+  // A FundedNext account named "FundedNXT 200K" is FundedNext's, not FundingPips'
+  assert.equal(firmOf("FundedNXT 200K"), "FundedNext"); assert.equal(firmOf("FundedNext 100K"), "FundedNext"); assert.equal(firmOf("FundingPips 100K"), "FundingPips");
   assert.ok(viewChoices(settings, "prop", "old").some(c => c.id === "old"), "an archived account shows while you look at it");
   assert.ok(viewOf(settings, "Prop", "prop").has({ platform: "acc", cur: "$" }));
   // the old phase "challenge" reads as Phase 1

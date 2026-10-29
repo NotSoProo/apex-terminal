@@ -108,7 +108,7 @@ export const PROGRAMS = {
   custom: { firm: "", name: "Custom rules", phases: ["p1", "p2", "funded"], target: { p1: 8, p2: 5 }, daily: 5, dailyBase: "dayStart", max: 10, minDays: 0, payoutDays: 14, split: 80 },
 };
 export const FIRMS = ["FundingPips", "FundedNext"];
-export const firmOf = (s) => /funding\s*pips/i.test(s || "") ? "FundingPips" : /funded\s*next|growth\s*next/i.test(s || "") ? "FundedNext" : "";
+export const firmOf = (s) => /funding\s*pips/i.test(s || "") ? "FundingPips" : /funded\s*n(?:e)?xt|growth\s*next/i.test(s || "") ? "FundedNext" : "";
 export const defaultProgram = (firm) => firm === "FundingPips" ? "fp-2step" : firm === "FundedNext" ? "fn-lite" : "custom";
 export const programsFor = (firm) => Object.entries(PROGRAMS).filter(([, p]) => !firm || !p.firm || p.firm === firm || !FIRMS.includes(firm));
 export const programOf = (acct) => PROGRAMS[acct?.program] || PROGRAMS[defaultProgram(acct?.firm)];

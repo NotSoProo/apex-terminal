@@ -328,7 +328,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
   if (propWorld && !trades.length && !openPlans.length && !propStates.some(x => x.st)) {
     return (
       <div className="stack" style={{ gap: 16 }}>
-        <AccountBar account={view.id} setAccount={setAccount} settings={settings} world="prop" trades={allTrades} />
+        <AccountBar account={view.id} setAccount={setAccount} settings={settings} world="prop" />
         <Card>
           <Empty icon="layers" title="Your prop accounts" action={<>
             <Btn variant="primary" icon="upload" onClick={() => go("import")}>Import an MT5 report</Btn>
@@ -521,7 +521,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
   return (
     <div className="stack" style={{ gap: 16 }}>
       <div className="toolbar">
-        <AccountBar account={view.id} setAccount={setAccount} settings={settings} world={view.world} trades={allTrades} />
+        <AccountBar account={view.id} setAccount={setAccount} settings={settings} world={view.world} />
         <Segmented label="Period" options={PERIODS} value={period} onChange={setPeriod} className="seg-auto" />
       </div>
       {period === "custom" && (() => {
