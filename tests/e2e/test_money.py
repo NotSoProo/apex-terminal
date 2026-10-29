@@ -95,6 +95,9 @@ with sync_playwright() as p:
     check(dlg.get_by_label(re.compile("^Challenge fee")).input_value() == "9000", "the fee shows when editing again")
     dlg.get_by_role("button", name="Cancel").click()
     dlg.get_by_role("button", name="Add a prop account").click()
+    dlg.get_by_label("Name").fill("FundedNXT 200K")
+    check(dlg.get_by_label("Firm", exact=True).input_value() == "FundedNext" and "Stellar 2-Step" in dlg.get_by_label("Program").inner_text(),
+          "a new account named FundedNXT… is set to FundedNext, not left on FundingPips")
     dlg.get_by_label("Name").fill("Tradeify 50K"); dlg.get_by_label("Firm", exact=True).select_option(label="Another firm"); dlg.get_by_label("Account size ($)").fill("50000")
     dlg.get_by_role("button", name="Add account").click(); pg.wait_for_timeout(200)
     accts = data(pg)["settings"]["accounts"]

@@ -165,9 +165,11 @@ account. Days are the firm's: MT5 servers run on UTC+2, +3 during US daylight sa
 2:30 / 3:30 AM IST. FundingPips' daily limit is a % of the day's starting balance; FundedNext's a % of the account size.
 Everything is from closed trades (the firms also count open ones).
 
-**Views and the sidebar (Prop).** Chips: All prop, then accounts grouped by firm; a firm with more than one account
-(set up or traded: a passed phase and the next one, say) gets its own chip, showing its phases together with their
-cockpits and its challenges. The sidebar follows the chip: All prop shows prop P&L (all time, after commission and
+**Views and the sidebar (Prop).** Chips: All prop, then your active accounts, next to the others from their firm.
+Passed phases, failed challenges and old history get a chip only while you're looking at them (from the sidebar or the
+Challenges card). A firm with more than one account opens from its sidebar line, showing its phases together with
+their cockpits and its challenges; its chip then reads "All <firm>", never the same as an account named after the firm.
+A new account takes its firm and program from its name ("FundedNext 200K") until you pick them. The sidebar follows the chip: All prop shows prop P&L (all time, after commission and
 swap) with a line per firm and account, each opening its view; a firm or an account shows its own P&L and where it
 stands (phase, % of target, unpaid profit when funded). Below that, what reached you in ₹ (payouts less fees) once
 there is any. Adherence (closed trades with no behaviour flag) and the clean streak count what the chip shows, never

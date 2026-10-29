@@ -5,7 +5,7 @@ import { addDays, fmtDay, today } from "../lib/dates.js";
 import { riskChange, riskDefaults, riskHistory, riskOn } from "../lib/risk.js";
 import { fmt, fmt as fmtMoney } from "../lib/money.js";
 import { platformOf } from "../lib/trades.js";
-import { FIRMS, nextPhase, PHASE_LABEL, phaseName, programOf, PROGRAMS, programsFor, rulesOf, SERVER_TZ, STATUSES } from "../lib/prop.js";
+import { firmOf, FIRMS, nextPhase, PHASE_LABEL, phaseName, programOf, PROGRAMS, programsFor, rulesOf, SERVER_TZ, STATUSES } from "../lib/prop.js";
 import { investmentsOf, pledgedMarginOf } from "../lib/investments.js";
 import { Alert, Badge, Btn, IconBtn, Input, Modal, Segmented, Select } from "../ui/kit.jsx";
 import { InvestmentsPanel } from "./Investments.jsx";
@@ -334,6 +334,14 @@ const BUILT_IN_IDS = { Kite: 1, Offline: 1, ExnessUSD: 1, FundingPips: 1, Funded
 
 function AccountForm({ initial, lockKind, nameTaken, onSave, onCancel, riskHistory: riskHist = "" }) {
   const [v, setV] = useState(initial);
+  // A new prop account takes its firm from its name ("FundedNext 200K") until you pick the firm or program yourself
+  const [firmPicked, setFirmPicked] = useState(!!lockKind);
+  const firmFromName = (name) => {
+    const f = firmOf(name);
+    if (firmPicked || v.kind !== "prop" || !f || f === v.firm) return {};
+    const p = programsFor(f)[0][0];
+    return { firm: f, program: p, phase: PROGRAMS[p].phases.includes(v.phase) ? v.phase : PROGRAMS[p].phases[0] };
+  };
   const [err, setErr] = useState("");
   const up = (patch) => { setV(prev => ({ ...prev, ...patch })); setErr(""); };
   const upRule = (k, x) => setV(prev => ({ ...prev, rules: { ...(prev.rules || {}), [k]: x } }));
@@ -361,10 +369,10 @@ function AccountForm({ initial, lockKind, nameTaken, onSave, onCancel, riskHisto
         <Segmented label="Account type" options={[["prop", "Prop firm ($)"], ["broker", "Broker (₹)"]]} value={v.kind} onChange={(k) => up({ kind: k })} />
       )}
       <div className="g2" style={{ gap: 12 }}>
-        <Input label="Name" className="text" value={v.name} onChange={e => up({ name: e.target.value })} placeholder={v.kind === "prop" ? "e.g. FundingPips 100K" : "e.g. Groww"} autoFocus />
+        <Input label="Name" className="text" value={v.name} onChange={e => up({ name: e.target.value, ...firmFromName(e.target.value) })} placeholder={v.kind === "prop" ? "e.g. FundingPips 100K" : "e.g. Groww"} autoFocus />
         {v.kind === "prop" && <>
-          <Select label="Firm" value={v.firm} onChange={e => { const f = e.target.value; const keep = PROGRAMS[v.program] && (!PROGRAMS[v.program].firm || PROGRAMS[v.program].firm === f); up({ firm: f, ...(keep ? {} : { program: programsFor(f)[0][0] }) }); }} options={firmOpts} />
-          <Select label="Program" value={v.program} onChange={e => { const p = PROGRAMS[e.target.value]; up({ program: e.target.value, phase: p.phases.includes(v.phase) ? v.phase : p.phases[0] }); }}
+          <Select label="Firm" value={v.firm} onChange={e => { setFirmPicked(true); const f = e.target.value; const keep = PROGRAMS[v.program] && (!PROGRAMS[v.program].firm || PROGRAMS[v.program].firm === f); up({ firm: f, ...(keep ? {} : { program: programsFor(f)[0][0] }) }); }} options={firmOpts} />
+          <Select label="Program" value={v.program} onChange={e => { setFirmPicked(true); const p = PROGRAMS[e.target.value]; up({ program: e.target.value, phase: p.phases.includes(v.phase) ? v.phase : p.phases[0] }); }}
             options={programsFor(v.firm).map(([id, p]) => ({ value: id, label: p.name }))} />
           <div className="nsf-field"><div className="nsf-label">Phase</div><Segmented label="Phase" options={prog.phases.map(ph => [ph, PHASE_LABEL[ph]])} value={v.phase} onChange={(p) => up({ phase: p })} /></div>
           <div className="nsf-field"><div className="nsf-label">Status</div><Segmented label="Status" options={STATUSES} value={v.status} onChange={(x) => up({ status: x })} /></div>
