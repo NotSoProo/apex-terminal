@@ -1,11 +1,13 @@
 import { useState, useId } from "react";
+import { BIASES, biasFor, biasInstruments, biasWeekToSet, copyLastWeek, withBias } from "../lib/bias.js";
+import { useDraft } from "../ui/hooks.js";
 import { today, addDays, weekStart, shiftMonth, fmtDay, istDayOfMonth, istWeekday } from "../lib/dates.js";
 import { riskLimits, tradeCapital } from "../lib/capital.js";
 import { amt, fmt, pct } from "../lib/money.js";
 import { curOf, isOwnUsdTrade, isUsd, netInr, netOf, riskPctOf, rOf, nameOf, closedDate, isClosed, activeFlagsOf, flagLabel } from "../lib/trades.js";
 import { isPremium, pendingFlags, reviewGaps } from "../lib/review.js";
 
-import { Icon, Btn, Segmented, Stat, Alert, Empty, Textarea, Modal } from "../ui/kit.jsx";
+import { Icon, Btn, Segmented, Stat, Alert, Empty, Textarea, Modal, Toggle, Input } from "../ui/kit.jsx";
 import { C, tone } from "../ui/theme.js";
 
 // Money is your own (every ₹ account; prop P&L shown on its own, in $). Discipline counts every trade.
@@ -74,7 +76,60 @@ export function MonthlyReviewModal({ trades, disp, capital, reviews, onSave, onC
   );
 }
 
-export function WeeklyReviewModal({ trades, settings, disp, capital, reviews, onSave, onClose, onOpenTrades }) {
+// Your bias for the week ahead, per instrument: macro (the bigger story, carried forward until you change it) and
+// weekly. Every trade on it that week shows them in its review. Saved as you pick, apart from the review's answers.
+const BIAS_OPTS = BIASES.map(([v, l]) => [v, v === "Bullish" ? "green" : v === "Bearish" ? "red" : "textM", l]);
+// carried: a macro set in an earlier week and still standing (it shows, greyed, until you change or restate it)
+function BiasField({ label, value, carried, note, onPick, onNote, placeholder }) {
+  const d = useDraft(note, v => onNote(v.trim()));
+  return (
+    <div className="bias-field" data-carried={carried ? carried.macroWeek : undefined}>
+      <span className="bias-label">{label}</span>
+      <Toggle label={label} value={value} options={BIAS_OPTS} onChange={onPick} />
+      <input className="nsf-input text bias-input" type="text" aria-label={`${label} in one line`} placeholder={carried ? `${carried.macroNote ? carried.macroNote + " · " : ""}from ${fmtDay(carried.macroWeek)}` : placeholder} {...d} />
+    </div>
+  );
+}
+function BiasWeek({ settings, setSettings, trades, wk }) {
+  const [extra, setExtra] = useState([]);
+  const [adding, setAdding] = useState("");
+  const syms = [...new Set([...biasInstruments(settings, trades, wk), ...extra])];
+  const set = (sym, patch) => setSettings(s => withBias(s, wk, sym, patch));
+  const hasLast = Object.keys(settings?.bias?.[addDays(wk, -7)] || {}).length > 0;
+  const done = syms.filter(s => { const b = biasFor(settings, s, wk); return b?.macro && b?.weekly; }).length;
+  const add = (e) => { e.preventDefault(); const s = adding.trim().toUpperCase(); if (s) setExtra(x => [...x, s]); setAdding(""); };
+  return (
+    <section className="inset bias-week" aria-label="Bias for the week" data-bias-week={wk} style={{ marginBottom: 16, padding: "14px 16px" }}>
+      <div className="between" style={{ gap: 10, flexWrap: "wrap", marginBottom: 8 }}>
+        <div><div className="nsf-card-title">Bias for the week of {fmtDay(wk)}</div><div className="nsf-hint">Set once. Every trade on these shows it in its review.</div></div>
+        <div className="row" style={{ gap: 10 }}>
+          <span className="tnum muted" style={{ fontSize: 13 }}>{done}/{syms.length} set</span>
+          {hasLast && <Btn size="sm" variant="ghost" onClick={() => setSettings(s => copyLastWeek(s, wk))}>Same as last week</Btn>}
+        </div>
+      </div>
+      {syms.length === 0 && <p className="nsf-hint" style={{ margin: "4px 0 10px" }}>Instruments you trade show here. Add one to start.</p>}
+      {syms.map(sym => {
+        const b = biasFor(settings, sym, wk), own = settings?.bias?.[wk]?.[sym] || {};
+        return (
+          <div key={sym} className="bias-sym" data-bias-sym={sym}>
+            <div className="bias-sym-name">{sym}</div>
+            <div className="stack" style={{ gap: 8, minWidth: 0, flex: 1 }}>
+              <BiasField label="Macro" value={b?.macro} carried={!own.macro && b?.macro ? b : null} note={own.macro ? own.macroNote || "" : ""} onPick={v => set(sym, { macro: v })}
+                onNote={v => set(sym, own.macro || !b?.macro ? { macroNote: v } : { macro: b.macro, macroNote: v })} placeholder="The bigger story, in one line" />
+              <BiasField label="Weekly" value={b?.weekly} note={own.weeklyNote || ""} onPick={v => set(sym, { weekly: v })} onNote={v => set(sym, { weeklyNote: v })} placeholder="Where the week is drawing to" />
+            </div>
+          </div>
+        );
+      })}
+      <form className="row" style={{ gap: 8, marginTop: 10 }} onSubmit={add}>
+        <Input value={adding} onChange={e => setAdding(e.target.value)} placeholder="Add an instrument, e.g. XAUUSD" aria-label="Add an instrument" wrapStyle={{ flex: 1 }} className="text" />
+        <Btn type="submit" size="sm" variant="ghost" disabled={!adding.trim()}>Add</Btn>
+      </form>
+    </section>
+  );
+}
+
+export function WeeklyReviewModal({ trades, settings, setSettings, disp, capital, reviews, onSave, onClose, onOpenTrades }) {
   const formId = useId();
   const thisWeek = weekStart();
   const [ws, setWs] = useState(istWeekday() === 1 ? addDays(thisWeek, -7) : thisWeek);
@@ -154,6 +209,7 @@ export function WeeklyReviewModal({ trades, settings, disp, capital, reviews, on
           )}
         </>
       )}
+      {setSettings && <BiasWeek settings={settings} setSettings={setSettings} trades={trades} wk={biasWeekToSet(today(), istWeekday())} />}
       <ReviewForm key={ws} id={formId} questions={QUESTIONS} initial={reviews[key]} onSave={(form) => { onSave(key, form); onClose(); }} />
     </Modal>
   );

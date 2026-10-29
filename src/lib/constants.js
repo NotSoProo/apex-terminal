@@ -41,19 +41,27 @@ export const MISTAKE_TAGS = [
   "Traded outside my trading windows",
 ];
 export const MOODS = [["Calm", "green"], ["Hesitant", "amber"], ["Tilt", "red"], ["Fear-exit", "accent"]];
-// Review-only questions (asked in Trades, never on the quick-add form)
-export const REVIEW_FIELDS = [
-  { key: "liquidity", label: "Clear draw on liquidity?", options: [["Yes", "green"], ["No", "red"]] },
-  { key: "riskFollowed", label: "Followed system risk?", options: [["Yes", "green"], ["Took more", "red"], ["Took less", "amber"]] },
-  { key: "exitType", label: "Exit reason", options: [["Target", "green"], ["Stop", "red"], ["Trailed", "green"], ["Stopped at BE", "textM"], ["Closed early (fear)", "amber"], ["Closed early (plan changed)", "textM"]] },
-  { key: "entryTiming", label: "Entry timing", options: [["On plan", "green"], ["Early", "amber"], ["Late", "amber"]] },
-  { key: "takeAgain", label: "Would I take it again?", options: [["Yes", "green"], ["No", "red"]] },
+// Review-only questions (asked in Trades, never on the quick-add form). The execution checklist, one Yes/No-style
+// toggle a line, in order. win / loss: asked on winning or losing trades only.
+const YES_NO = [["Yes", "green"], ["No", "red"]];
+export const CHECKS = [
+  { key: "liquidity", label: "Clear draw on liquidity?", options: YES_NO },
+  { key: "planVsImpulse", label: "Traded my plan, or impulse?", options: [["Plan", "green"], ["Impulse", "red"]] },
+  { key: "filterBroken", label: "Broke a no-trade / low-probability filter?", options: [["Yes", "red"], ["No", "green"]] },
+  { key: "filterAvoid", label: "Would the filter have kept me out?", options: [["Yes", "amber"], ["No", "textM"]], loss: true },
+  { key: "managed", label: "Managed the position well?", options: YES_NO },
+  { key: "profitsOk", label: "Happy with how I took profits?", options: YES_NO, win: true },
+  { key: "takeAgain", label: "Would I take it again?", options: YES_NO },
 ];
-export const JOURNAL_QUESTIONS = [
-  { key: "whyEntered", label: "Why did you enter?", placeholder: "Setup, trigger, bias…" },
-  { key: "whatWentWrong", label: "What went wrong or right?", placeholder: "Execution, timing, size…" },
-  { key: "whatLearned", label: "Key lesson", placeholder: "What would you do differently?" },
-];
+export const EXIT_TYPES = [["Target", "green"], ["Stop", "red"], ["Trailed", "green"], ["Stopped at BE", "textM"], ["Closed early (fear)", "amber"], ["Closed early (plan changed)", "textM"]];
+// What failed in the analysis (top-down, as the weekly review and the trade's own bias name it)
+export const FAILED_PARTS = ["Macro", "Weekly", "Daily", "LTF"];
+export const NOTHING_FAILED = "None";
+// Every review field a trade carries, for copying a review onto combined orders. The ones no longer asked stay on
+// older trades: whyEntered and whatWentWrong show there as earlier notes; riskFollowed and entryTiming are only kept.
+export const REVIEW_KEYS = ["liquidity", "exitType", "dailyBias", "dailyNote", "ltfBias", "ltfNote", "failed", "plannedTarget", "whatLearned",
+  ...CHECKS.map(c => c.key), "riskFollowed", "entryTiming", "whyEntered", "whatWentWrong"];
+export const OLD_NOTES = [["whyEntered", "Why did you enter?"], ["whatWentWrong", "What went wrong or right?"]];
 
 // Kite & Offline are INR accounts; prop firms report in USD, converted at a fixed ₹100.
 export const PLATFORMS = ["Kite", "Offline", "FundingPips", "FundedNext"];

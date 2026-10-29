@@ -6,12 +6,13 @@ import { canCombine, groupSuggestions, groupTrades, ungroup } from "../lib/group
 import { periodName, periodRange } from "../lib/periods.js";
 import { AFTER_EXIT, EARLY_FLAGS, flagAnswer, flagWhy, GAP_LABEL, GRADES, isPremium, needsReview, pendingFlags, reviewGaps } from "../lib/review.js";
 import { isPlan, openPlans as openPlansOf, planFits } from "../lib/plans.js";
-import { MOODS, REVIEW_FIELDS, JOURNAL_QUESTIONS, MISTAKE_TAGS, SETUP_TAGS } from "../lib/constants.js";
-import { addDays, cmp, today, fmtDay, daysBetween } from "../lib/dates.js";
+import { CHECKS, EXIT_TYPES, FAILED_PARTS, MOODS, MISTAKE_TAGS, NOTHING_FAILED, OLD_NOTES, SETUP_TAGS } from "../lib/constants.js";
+import { BIASES, biasFor, instrumentOf, sidesWith } from "../lib/bias.js";
+import { addDays, cmp, today, fmtDay, daysBetween, weekStart as weekOf } from "../lib/dates.js";
 import { px, amt } from "../lib/money.js";
 import { chartOf, isUsd, platformOf, curOf, chargesOf, chargesInr, grossOf, netOf, usdCostsOf, riskPctOf, rOf, fmtR, nameOf, closedDate, isClosed, isOpen, scalingFlagsOf, activeFlagsOf, allFlagsOf, flagLabel, flagText } from "../lib/trades.js";
 
-import { Icon, Btn, Chip, Badge, Card, Stat, Alert, Empty, Input, Select, Textarea, Group, Segmented } from "../ui/kit.jsx";
+import { Icon, Btn, Chip, Badge, Card, Stat, Alert, Empty, Input, Select, Textarea, Group, Segmented, Toggle } from "../ui/kit.jsx";
 import { useDraft } from "../ui/hooks.js";
 import { C, GRADE_COLORS, cx, tone } from "../ui/theme.js";
 
@@ -28,7 +29,7 @@ const logEdit = (edits, f, v, now = Date.now()) => {
 
 const DATE_CHOICES = [["all", "All"], ["today", "Today"], ["week", "Week"], ["month", "Month"], ["custom", "Custom"]];
 
-export function Journal({ preset, trades, view, capital, setTrades, reflag, settings, setSettings, disp, udisp, plans, onDelete, onEdit, onAdd, go }) {
+export function Journal({ preset, trades, view, capital, setTrades, reflag, settings, setSettings, disp, udisp, plans, onDelete, onEdit, onAdd, onWeekly, go }) {
   const [period, setPeriod] = useState("all");
   const [range, setRange] = useState({ from: "", to: "" });
   const [selecting, setSelecting] = useState(false);
@@ -217,7 +218,7 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
               {g.items.map(t => (
                 <TradeRow key={t.id} t={t} open={expanded === t.id} onToggle={toggle} riskPct={riskPct.get(t.id) ?? null} made={made.get(t.id) ?? null} selecting={selecting} picked={picked.has(t.id)} onPick={pick} onSplit={split}
                   plan={t.planId ? plansById.get(t.planId) || null : null} candidates={expanded === t.id && !t.planId ? waiting.filter(p => planFits(p, t)) : NONE}
-                  update={update} updateAndReflag={updateAndReflag} settings={settings} limits={limitsOf(t)} disp={dispOf(t)} onDelete={remove} onEdit={onEdit} plans={plans} />
+                  update={update} updateAndReflag={updateAndReflag} settings={settings} limits={limitsOf(t)} disp={dispOf(t)} onDelete={remove} onEdit={onEdit} onWeekly={onWeekly} plans={plans} />
               ))}
             </div>
           ))}
@@ -229,7 +230,7 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
 }
 
 const NO_LIMITS = { def: 1, max: 2.5 };
-const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, made = null, plan, candidates, update, updateAndReflag, settings, limits = NO_LIMITS, disp, onDelete, onEdit, plans, selecting, picked, onPick, onSplit }) {
+const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, made = null, plan, candidates, update, updateAndReflag, settings, limits = NO_LIMITS, disp, onDelete, onEdit, onWeekly, plans, selecting, picked, onPick, onSplit }) {
   const bodyId = useId();
   const net = netOf(t);
   const cur = curOf(t);
@@ -253,8 +254,20 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, made = nul
   const logged = (f, v) => t.planId ? { [f]: v, edits: logEdit(t.edits, f, v) } : { [f]: v };
   const stopDraft = useDraft(t.stopLoss, v => updateAndReflag(t.id, logged("stopLoss", v)));
   const targetDraft = useDraft(t.target, v => updateAndReflag(t.id, logged("target", v)));
-  const chartDraft = useDraft(t.chart, v => update(t.id, { chart: v.trim() }));
+  const plannedDraft = useDraft(t.plannedTarget, v => update(t.id, { plannedTarget: v }));
   const chart = chartOf(t.chart);
+  // Reward:risk of a price from the entry, against the stop: "1:3" (null without a stop)
+  const rrOf = (price) => {
+    const e = +t.entry, s = +t.stopLoss, p = +price;
+    if (!(e > 0 && s > 0 && p > 0) || e === s) return null;
+    const rr = (isLong ? p - e : e - p) / Math.abs(e - s);
+    return rr > 0 ? `1:${+rr.toFixed(rr >= 10 ? 0 : 1)}` : null;
+  };
+  // A TradingView (or any https) link pasted into the key lesson becomes the trade's chart, not part of the text
+  const onLessonPaste = (e) => {
+    const text = (e.clipboardData?.getData("text") || "").trim();
+    if (/^https:\/\/\S+$/.test(text) && chartOf(text)) { e.preventDefault(); update(t.id, { chart: text }); }
+  };
 
   return (
     <article className={cx("trade", open && "open")} data-trade-row aria-label={`${name}, ${t.direction || "P&L only"}, ${money(net, { signed: true })}`}>
@@ -301,28 +314,52 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, made = nul
         <div id={bodyId} className="trade-body">
           <h3 className="sub-head">Review</h3>
           <ReviewStatus t={t} gaps={gaps} pending={pending.length} update={update} />
-          <div className="g3" style={{ gap: 12 }}>
-            <Select label="Setup" value={t.setupTag || ""} onChange={e => update(t.id, { setupTag: e.target.value })} options={[{ value: "", label: "Pick a setup" }, ...SETUP_TAGS]} />
-            <Select label="Mistake" value={t.mistakeTag || ""} onChange={e => update(t.id, { mistakeTag: e.target.value || null })} options={[{ value: "", label: "None" }, ...MISTAKE_TAGS]} />
-            <Group label="Grade">
-              <div className="row" style={{ gap: 6 }}>
-                {GRADES.map(g => <button key={g} type="button" className="grade-btn" style={{ "--c": GRADE_COLORS[g], flex: 1, height: 44 }} aria-pressed={t.grade === g} onClick={() => update(t.id, { grade: t.grade === g ? null : g })}>{g}</button>)}
-              </div>
-            </Group>
-          </div>
-          <Group label="How I felt" style={{ marginTop: 16 }}>
-            <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
-              {MOODS.map(([m, col]) => <Chip key={m} className="square" on={t.mood === m} color={C[col]} onClick={() => update(t.id, { mood: t.mood === m ? null : m })}>{m}</Chip>)}
-            </div>
-          </Group>
-          <div className="g2" style={{ gap: 16, marginTop: 16 }}>
-            {REVIEW_FIELDS.map(rf => (
-              <Group key={rf.key} label={rf.label}>
-                <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
-                  {rf.options.map(([opt, colKey]) => { const on = t[rf.key] === opt; return <Chip key={opt} className="square" on={on} color={C[colKey] || C.accent} onClick={() => (rf.key === "exitType" ? updateAndReflag : update)(t.id, { [rf.key]: on ? null : opt })}>{opt}</Chip>; })}
+          <div className="review-grid">
+            <div className="stack" style={{ gap: 18, minWidth: 0 }}>
+              <Group label={<Need on={gaps.includes("grade")}>Grade</Need>}>
+                <div className="row" style={{ gap: 6 }}>
+                  {GRADES.map(g => <button key={g} type="button" className="grade-btn" style={{ "--c": GRADE_COLORS[g], flex: 1, height: 44 }} aria-pressed={t.grade === g} onClick={() => update(t.id, { grade: t.grade === g ? null : g })}>{g}</button>)}
                 </div>
               </Group>
-            ))}
+              <Group label={<Need on={gaps.includes("setup")}>Setup</Need>}>
+                <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
+                  {SETUP_TAGS.map(s => <Chip key={s} className="square fill" on={t.setupTag === s} color={C.blue} onClick={() => update(t.id, { setupTag: t.setupTag === s ? "" : s })}>{s}</Chip>)}
+                </div>
+              </Group>
+              <Select label="Mistake" value={t.mistakeTag || ""} onChange={e => update(t.id, { mistakeTag: e.target.value || null })} options={[{ value: "", label: "None" }, ...MISTAKE_TAGS]} />
+              {t.direction && <BiasBlock t={t} settings={settings} update={update} onWeekly={onWeekly} />}
+              {t.direction && (
+                <Group label={<>What failed? <span className="opt">· tap all that did</span></>}>
+                  <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
+                    {FAILED_PARTS.map(f => { const on = (t.failed || []).includes(f); return <Chip key={f} className="square" on={on} color={C.red} onClick={() => update(t.id, { failed: on ? (t.failed || []).filter(x => x !== f) : [...(t.failed || []).filter(x => x !== NOTHING_FAILED), f] })}>{f}</Chip>; })}
+                    {(() => { const on = (t.failed || []).includes(NOTHING_FAILED); return <Chip className="square" on={on} color={C.green} onClick={() => update(t.id, { failed: on ? [] : [NOTHING_FAILED] })}>Nothing failed</Chip>; })()}
+                  </div>
+                </Group>
+              )}
+            </div>
+            <div className="stack" style={{ gap: 18, minWidth: 0 }}>
+              <div role="group" aria-label="Execution">
+                <div className="nsf-label" style={{ marginBottom: 6 }}>Execution</div>
+                <div className="check-list">
+                  {CHECKS.filter(q => (!q.loss || net < 0) && (!q.win || net > 0)).map(q => (
+                    <div key={q.key} className="check-row" data-check={q.key}>
+                      <span className="check-q"><Need on={q.key === "liquidity" && gaps.includes("liquidity")}>{q.label}</Need></span>
+                      <Toggle label={q.label} value={t[q.key]} options={q.options} onChange={v => update(t.id, { [q.key]: v })} />
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <Group label="How I felt">
+                <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
+                  {MOODS.map(([m, col]) => <Chip key={m} className="square" on={t.mood === m} color={C[col]} onClick={() => update(t.id, { mood: t.mood === m ? null : m })}>{m}</Chip>)}
+                </div>
+              </Group>
+              <Group label="Exit reason">
+                <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
+                  {EXIT_TYPES.map(([opt, col]) => { const on = t.exitType === opt; return <Chip key={opt} className="square" on={on} color={C[col] || C.accent} onClick={() => updateAndReflag(t.id, { exitType: on ? null : opt })}>{opt}</Chip>; })}
+                </div>
+              </Group>
+            </div>
           </div>
 
           {allFlags.length > 0 && (
@@ -343,11 +380,13 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, made = nul
             const stopFor = (p) => Math.round((isLong ? entry * (1 - p / 100) : entry * (1 + p / 100)) * 100) / 100;
             return (
               <div className="stack" style={{ gap: 12 }}>
-                <div className="g2-fixed" style={{ gap: 12 }}>
+                <div className="g3" style={{ gap: 12 }}>
                   <Input label="Stop loss" type="number" {...stopDraft} placeholder="Your stop"
                     hint={curPct != null ? `${curPct.toFixed(2)}% from entry${riskPct != null ? ` · risked ${fmtR(riskPct, false)} (${riskPct.toFixed(2)}% of capital)` : ""}` : "Shows what you risked, in R"} />
-                  <Input label="Planned target" type="number" {...targetDraft} placeholder="Your target"
-                    hint={r != null ? `Made ${fmtR(r)} (1R = 1% of capital)` : "Used to spot early exits"} />
+                  <Input label="Target" type="number" {...targetDraft} placeholder="Your target"
+                    hint={rrOf(t.target) ? `${rrOf(t.target)}${r != null ? ` · made ${fmtR(r)}` : ""}` : r != null ? `Made ${fmtR(r)} (1R = 1% of capital)` : "Used to spot early exits"} />
+                  <Input label="Planned target" type="number" {...plannedDraft} placeholder="Where you meant to take it"
+                    hint={rrOf(t.plannedTarget) ? `${rrOf(t.plannedTarget)} planned` : "Reward:risk once the stop is in"} />
                 </div>
                 {entry > 0 && (
                   <Group label="Quick stop">
@@ -403,14 +442,19 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, made = nul
 
           <h3 className="sub-head">Notes</h3>
           <div className="stack" style={{ gap: 12 }}>
-            {JOURNAL_QUESTIONS.map(jq => <DraftTextarea key={jq.key} label={jq.label} value={t[jq.key]} onCommit={v => update(t.id, { [jq.key]: v })} rows={2} placeholder={jq.placeholder} />)}
-            <Input label={<>Chart link <span className="opt">· optional</span></>} type="url" className="text" {...chartDraft} placeholder="https://www.tradingview.com/x/…"
-              hint={t.chart && !chart ? "Paste a full https:// link" : "A TradingView snapshot link shows the chart right here"} />
+            <DraftTextarea label="Key lesson" value={t.whatLearned} onCommit={v => update(t.id, { whatLearned: v })} rows={2} placeholder="One thing to do differently" onPaste={onLessonPaste}
+              hint={chart ? null : "Paste a TradingView link here to attach the chart"} />
             {chart && (
-              <a href={chart.href} target="_blank" rel="noopener noreferrer" className="chart-link">
-                {chart.img ? <img src={chart.img} alt={`Chart for ${name}`} loading="lazy" referrerPolicy="no-referrer" /> : <span className="row" style={{ gap: 6 }}><Icon name="link" size={15} />Open chart</span>}
-              </a>
+              <div className="stack" style={{ gap: 6 }} data-chart>
+                <a href={chart.href} target="_blank" rel="noopener noreferrer" className="chart-link">
+                  {chart.img ? <img src={chart.img} alt={`Chart for ${name}`} loading="lazy" referrerPolicy="no-referrer" /> : <span className="row" style={{ gap: 6 }}><Icon name="link" size={15} />Open chart</span>}
+                </a>
+                <Btn size="sm" variant="quiet" icon="x" style={{ alignSelf: "flex-start" }} onClick={() => update(t.id, { chart: "" })}>Remove chart</Btn>
+              </div>
             )}
+            {OLD_NOTES.filter(([k]) => t[k]).map(([k, label]) => (
+              <div key={k} className="inset" data-old-note={k}><div className="nsf-stat-label">{label} · earlier note</div><p style={{ margin: "4px 0 0", fontSize: 14, whiteSpace: "pre-wrap" }}>{t[k]}</p></div>
+            ))}
           </div>
 
           <div className="between" style={{ marginTop: 20, paddingTop: 16, borderTop: `1px solid ${C.border}` }}>
@@ -434,6 +478,46 @@ function ReviewStatus({ t, gaps, pending, update }) {
   const left = gaps.map(g => g === "flags" ? `${pending} flag${pending !== 1 ? "s" : ""} to answer` : GAP_LABEL[g]).join(" · ");
   if (t.reviewSkipped) return <><p className="review-status" data-review="skipped">Skipped in a daily review · still open: {left}. <button type="button" className="link-btn" onClick={() => update(t.id, { reviewSkipped: undefined })}>Back in the review</button></p>{ask}</>;
   return <><p className="review-status" data-review="todo">To finish: {left}</p>{ask}</>;
+}
+
+// A label with an amber dot while it's still needed to finish the review
+const Need = ({ on, children }) => <>{children}{on && <><span className="need-dot" aria-hidden="true" /><span className="sr-only"> (needed)</span></>}</>;
+
+// Your bias, top down. Macro and weekly come from the weekly review (set once for the instrument, Sundays); daily and
+// LTF are this trade's, with a line each. Each says whether it sided with the trade.
+const BIAS_OPTS = BIASES.map(([v, l]) => [v, v === "Bullish" ? "green" : v === "Bearish" ? "red" : "textM", l]);
+function BiasBlock({ t, settings, update, onWeekly }) {
+  const sym = instrumentOf(t), b = biasFor(settings, sym, t.date);
+  return (
+    <div role="group" aria-label="Bias" data-bias={sym}>
+      <div className="between" style={{ marginBottom: 6, gap: 8 }}>
+        <span className="nsf-label">Bias</span>
+        {onWeekly && <button type="button" className="link-btn" style={{ fontSize: 12 }} onClick={onWeekly}>Macro &amp; weekly: set in the weekly review</button>}
+      </div>
+      <div className="check-list">
+        <BiasLine label="Macro" value={b?.macro} note={b?.macroNote} direction={t.direction} locked empty={`Not set for ${sym || "this instrument"}`} />
+        <BiasLine label="Weekly" value={b?.weekly} note={b?.weeklyNote} direction={t.direction} locked empty={`Not set for the week of ${fmtDay(t.date ? weekOf(t.date) : today())}`} />
+        <BiasLine label="Daily" value={t.dailyBias} note={t.dailyNote} direction={t.direction} onPick={v => update(t.id, { dailyBias: v })} onNote={v => update(t.id, { dailyNote: v })} placeholder="Daily in one line" />
+        <BiasLine label="LTF" value={t.ltfBias} note={t.ltfNote} direction={t.direction} onPick={v => update(t.id, { ltfBias: v })} onNote={v => update(t.id, { ltfNote: v })} placeholder="LTF in one line" />
+      </div>
+    </div>
+  );
+}
+function BiasLine({ label, value, note, direction, locked, empty, onPick, onNote, placeholder }) {
+  const d = useDraft(note, v => onNote?.(v.trim()));
+  const side = sidesWith(value, direction);
+  const col = value === "Bullish" ? C.green : value === "Bearish" ? C.red : C.textM;
+  return (
+    <div className="check-row bias-row" data-bias-row={label}>
+      <div className="bias-head">
+        <span className="bias-label">{label}</span>
+        {locked ? (value ? <Badge color={col}>{value}</Badge> : <span className="nsf-hint">{empty}</span>) : <Toggle label={`${label} bias`} value={value} options={BIAS_OPTS} onChange={onPick} />}
+        {side != null && <span className="bias-side" style={{ color: side ? C.green : C.amber }}>{side ? "✓ with the trade" : "against the trade"}</span>}
+      </div>
+      {locked ? (note ? <span className="bias-note">{note}</span> : null)
+        : <input className="nsf-input text bias-input" type="text" aria-label={`${label} in one line`} placeholder={placeholder} {...d} />}
+    </div>
+  );
 }
 
 // One behaviour flag, asked: was it a mistake, or did you have a reason? Early exits also ask what price did next.

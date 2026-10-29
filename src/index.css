@@ -177,6 +177,10 @@ h1, h2, h3, p { margin: 0; }
 .nsf-seg > button[aria-pressed="true"] { background: var(--surface-3); color: var(--text); box-shadow: 0 1px 0 rgba(255,255,255,.04) inset, 0 1px 2px rgba(0,0,0,.4); }
 .nsf-seg.accent > button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
 .nsf-seg.inline { display: inline-flex; }
+/* A coloured toggle (review checklist, bias): compact, the picked one in its colour */
+.nsf-seg.tone { display: inline-flex; flex: none; background: var(--surface); }
+.nsf-seg.tone > button { flex: 0 0 auto; min-width: 52px; min-height: 32px; padding: 0 11px; font-size: 12.5px; font-weight: 600; color: var(--text-3); }
+.nsf-seg.tone > button[aria-pressed="true"] { background: color-mix(in srgb, var(--c) 16%, transparent); color: var(--c); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 45%, transparent); }
 
 /* ── Form fields ── */
 .nsf-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
@@ -386,6 +390,27 @@ input[type=number] { -moz-appearance: textfield; }
 .grade-btn { width: 32px; height: 32px; border-radius: 8px; border: 1px solid var(--border-strong); background: transparent; color: var(--text-3); font-size: 13px; font-weight: 700; }
 .grade-btn:hover { color: var(--text); border-color: #44444d; }
 .grade-btn[aria-pressed="true"] { color: var(--c); border-color: var(--c); background: color-mix(in srgb, var(--c) 15%, transparent); }
+/* Trade review: two columns on a wide screen; the execution checklist and the bias, a line each */
+.review-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 18px 28px; align-items: start; margin-top: 4px; }
+.check-list { background: var(--surface-2); border-radius: var(--radius-sm); padding: 2px 12px; }
+.check-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+.check-row:last-child { border-bottom: 0; }
+.check-row > .nsf-seg.tone { margin-left: auto; }
+.check-q { flex: 1 1 180px; min-width: 0; font-size: 14px; display: flex; align-items: center; gap: 6px; }
+.need-dot { display: inline-block; flex: none; width: 6px; height: 6px; margin-left: 6px; border-radius: 3px; background: var(--amber); vertical-align: middle; }
+.bias-row { display: grid; gap: 6px; justify-content: stretch; }
+.bias-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; }
+.bias-label { width: 52px; flex: none; font-size: 13px; font-weight: 600; }
+.bias-side { font-size: 12px; font-weight: 600; }
+.bias-note { font-size: 13px; color: var(--text-3); padding-left: 62px; }
+.bias-input { min-height: 38px; padding: 7px 10px; font-size: 14px; }
+.bias-row .bias-input { margin-left: 62px; width: calc(100% - 62px); }
+@media (max-width: 480px) { .bias-note { padding-left: 0; } .bias-row .bias-input { margin-left: 0; width: 100%; } }
+/* Weekly review: bias for the week, per instrument */
+.bias-sym { display: flex; flex-wrap: wrap; gap: 8px 14px; padding: 10px 0; border-top: 1px solid var(--border); }
+.bias-sym-name { width: 92px; flex: none; font-weight: 700; font-size: 14px; padding-top: 6px; }
+.bias-field { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; }
+.bias-field .bias-input { flex: 1 1 160px; min-width: 0; width: auto; }
 .sub-head { font-size: 12px; font-weight: 650; color: var(--text-3); text-transform: uppercase; letter-spacing: .06em; margin: 20px 0 10px; }
 /* Selecting orders to combine */
 .pick-box { display: inline-grid; place-items: center; width: 22px; height: 22px; flex-shrink: 0; border-radius: 6px; border: 1.5px solid var(--border-strong); color: var(--accent-ink); }

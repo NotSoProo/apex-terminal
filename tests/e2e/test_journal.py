@@ -139,7 +139,7 @@ with sync_playwright() as p:
     T = by_id(pg)
     check(T["t1"].get("flagAnswers", {}).get("Cut before stop", {}).get("a") == "yes" and T["t1"].get("afterExit") == "target", "answer and what price did next saved")
     axe(pg, "trade review with a flag question")
-    g.get_by_label("Setup").select_option("NSS")
+    g.get_by_role("group", name="Setup").get_by_role("button", name="NSS", exact=True).click()
     g.get_by_role("group", name="Clear draw on liquidity?").get_by_role("button", name="Yes").click()
     g.get_by_role("button", name="A", exact=True).click(); pg.wait_for_timeout(250)
     check(g.locator("[data-review]").get_attribute("data-review") == "done", "grade, setup, liquidity and the flag answered: reviewed")

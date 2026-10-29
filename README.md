@@ -49,11 +49,11 @@ between devices and to keep daily backups.
 
 | Key | Shape | Notes |
 | --- | --- | --- |
-| `trades` | `[{ id, source, platform, market, stockName, direction, entry, exitPrice, qty, multiplier, pnl, status, date, exitDate, entryTime, segment, … review fields }]` | `source: "manual"` (quick add), `"kite_import"` (built from fills) or `"plan"` (below). `platform` is the account id; trades on accounts you add in $ carry `cur: "$"`. Review fields: `grade` (A+, A, B, C), `setupTag`, `mood`, `liquidity` (clear draw on liquidity: Yes/No), `stopLoss`, `target`, notes, `chart`, `checklist`, `flagAnswers` (`{ "Revenge trade": { a: "yes" \| "no", why } }`, by flag label; older `dismissedFlags` read as "no"), `afterExit` (after an early exit price hit: `target` \| `stop` \| `neither`), `reviewSkipped`, `planId` (+ `edits`: stop/target changes with their time)… Orders combined into one trade share a `groupId`; the first carries `groupPrimary` and the review |
+| `trades` | `[{ id, source, platform, market, stockName, direction, entry, exitPrice, qty, multiplier, pnl, status, date, exitDate, entryTime, segment, … review fields }]` | `source: "manual"` (quick add), `"kite_import"` (built from fills) or `"plan"` (below). `platform` is the account id; trades on accounts you add in $ carry `cur: "$"`. Review fields: `grade` (A+, A, B, C), `setupTag`, `mistakeTag`, `mood`, `exitType`, `liquidity` (clear draw on liquidity: Yes/No), `dailyBias`/`ltfBias` (Bullish \| Bearish \| Neutral) with `dailyNote`/`ltfNote`, `failed` (`["Macro", "Weekly", "Daily", "LTF"]` or `["None"]`), the checklist `planVsImpulse` (Plan \| Impulse), `filterBroken`, `filterAvoid` (losers), `managed`, `profitsOk` (winners), `takeAgain` (Yes \| No), `stopLoss`, `target`, `plannedTarget`, `whatLearned` (key lesson), `chart`; older trades may also carry `whyEntered`, `whatWentWrong`, `riskFollowed`, `entryTiming` (no longer asked; the two notes still show), `checklist`, `flagAnswers` (`{ "Revenge trade": { a: "yes" \| "no", why } }`, by flag label; older `dismissedFlags` read as "no"), `afterExit` (after an early exit price hit: `target` \| `stop` \| `neither`), `reviewSkipped`, `planId` (+ `edits`: stop/target changes with their time)… Orders combined into one trade share a `groupId`; the first carries `groupPrimary` and the review |
 | plans (in `trades`) | `{ id: "p_…", source: "plan", status: "Planned" \| "Filled" \| "Cancelled", platform, stockName, market, direction, entry, stopLoss, target, qty, confidence, plannedAt, history: [{ at, …numbers }], tradeId?, cancelReason? }` | Locked from the calculator. Nothing is frozen: every save adds to `history` with its time. Kite positions link themselves (same instrument and direction, entered after the plan, only when unambiguous); other accounts link when you log the entry from the plan |
 | `fills` | `[{ key, sym, side, qty, price, date, time, ts, orderId, exchange, segment, expiry, oc? }]` | One per broker fill, keyed `kite:EXCH:trade_id`, so CSV uploads and daily syncs never double count. Kite positions are **rebuilt** from fills (FIFO per symbol) and inherit review work by id or shared fill. `oc`: Zerodha's exact charges for the fill's order, shared over positions by quantity |
 | `ignored` | `["kite:NFO:…"]` | Fill keys of Kite trades you deleted, so they stay deleted on re-import |
-| `settings` | `{ totalCapital, accounts, ledger, weeklyCeilingPct, defaultRiskPct, maxRiskPct, stopPresets, … }` | `totalCapital` is the **starting** capital of your ₹ accounts. `accounts: { [id]: { name, kind: "broker" \| "prop", cur, size, split, archived, … } }` (the four originals keep their old names as ids); a prop account is one MT5 login with `firm, program, phase (p1 \| p2 \| funded), status, login, start, run, risk, myDaily, commission, tz, rules`; a ₹ account has `startCapital, risk, add` (and `lotFee`). Every account can carry `riskLog: [{ from, risk, add }]`, the days its risk changed (`from: "0000"` for before the first change). `ledger: { [id]: { date, type: deposit \| withdrawal \| payout \| fee, account, amount (₹), usd? } }`. Maps, so each account and entry merges on its own |
+| `settings` | `{ totalCapital, accounts, ledger, weeklyCeilingPct, defaultRiskPct, maxRiskPct, stopPresets, … }` | `totalCapital` is the **starting** capital of your ₹ accounts. `accounts: { [id]: { name, kind: "broker" \| "prop", cur, size, split, archived, … } }` (the four originals keep their old names as ids); a prop account is one MT5 login with `firm, program, phase (p1 \| p2 \| funded), status, login, start, run, risk, myDaily, commission, tz, rules`; a ₹ account has `startCapital, risk, add` (and `lotFee`). Every account can carry `riskLog: [{ from, risk, add }]`, the days its risk changed (`from: "0000"` for before the first change). `ledger: { [id]: { date, type: deposit \| withdrawal \| payout \| fee, account, amount (₹), usd? } }`. `bias: { [Monday]: { [instrument]: { macro, macroNote, weekly, weeklyNote } } }` (the weekly bias, below). Maps, so each account, entry and bias merges on its own |
 | `reviews` | `{ "2026-09": {…}, "week_2026-10-05": {…} }` | Weekly and monthly reviews |
 | `kiteLive` | `{ syncedAt, positions, missing }` | Last Kite snapshot (floating P&L, never counted in stats) |
 
@@ -135,6 +135,24 @@ minutes of booking a loss") and asks — *Yes, it was* (a mistake) or *No, I had
 "no" takes a flag off your adherence: an unanswered flag still counts, so not reviewing never makes the record look
 cleaner. Extra size over your risk per trade is a premium setup only when graded A+ (A was the top grade before A+
 existed, so trades closed before 19 Oct 2026 keep counting A).
+
+**The review, laid out** (a mentor's trade journal protocol, kept short). Two columns on a wide screen, one on a phone.
+Left: grade and setup (one tap each), mistake, then the **bias**, top down: macro and weekly come from the weekly
+review (read-only here, each saying whether it sided with the trade), daily and LTF are picked for this trade
+(Bull / Bear / Neutral and a line each). Then *What failed?* — tap Macro, Weekly, Daily, LTF, or Nothing failed.
+Right: the execution checklist, a toggle a line (tap the picked one to clear it): draw on liquidity (needed), plan or
+impulse, broke a no-trade / low-probability filter, *would the filter have kept me out?* (losing trades), managed it
+well, happy with how I took profits (winning trades), would I take it again; then mood and exit reason. Risk has stop,
+target and planned target, each target with its reward:risk against the stop (1:3). Notes: the key lesson; a link
+pasted into it becomes the trade's chart (only https links that `chartOf` accepts). Only grade, setup, liquidity and
+flags are needed to finish; everything new is optional, and an amber dot marks what's still needed.
+
+**The weekly bias** (`bias.js`). In the weekly review, per instrument (what you set last week, then what you traded in
+the four weeks before, most traded first; or added by hand): **macro**, the bigger story, carried forward until you
+change it, and **weekly**, that week only, each a Bull / Bear / Neutral pick and a line. Sunday's review sets next
+week's; any other day, this week's. *Same as last week* copies what this week hasn't set. Instruments are named
+without the contract or broker suffix (CRUDEOIL26NOVFUT → CRUDEOIL, XAUUSD.r → XAUUSD), so every trade on one finds
+its bias. Saved as you pick, apart from the review's written answers.
 
 **The daily review.** A bar on every screen counts the trades still to review by the day they closed — leftovers from
 earlier days included — with the other world's count beside it, and stays until they're done. It counts from the day it
