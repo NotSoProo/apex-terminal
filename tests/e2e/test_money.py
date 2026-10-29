@@ -105,7 +105,7 @@ with sync_playwright() as p:
     check(accts["FundingPips"]["size"] == 50000 and len(custom) == 1 and accts[custom[0]]["kind"] == "prop", "account size edited and a prop account added")
     dlg.get_by_role("button", name="Done").click(); pg.wait_for_timeout(500)
     sd = side()
-    check("Prop P&L · all time" in sd and "Tradeify 50K" in sd and "Reached you +₹31.0K" in sd, f"the Prop world's sidebar: P&L in $, a line per firm, ₹31K payouts less fees ({sd[:240]!r})")
+    check("Prop money · all time" in sd and "Tradeify 50K" in sd and "+₹31.0K" in sd, f"the Prop world's sidebar: ₹31K payouts less fees, then the active accounts ({sd[:240]!r})")
     world(pg, "Personal")
     check("₹11.65L" in side(), "sidebar capital follows deposits and withdrawals")
     # weekly ceiling: 2% of the capital on Monday = (10L + 20K + 2L − 50K) × 2% = 23.4K
@@ -152,7 +152,7 @@ with sync_playwright() as p:
     # ── Plans: lock in the calculator, edit, the Kite fill links itself ──
     world(pg, "Personal")
     nav(pg, "Calculator")
-    pg.get_by_role("group", name="Account").get_by_role("button", name="Kite", exact=True).click()
+    pg.get_by_role("group", name="Account", exact=True).get_by_role("button", name="Kite", exact=True).click()
     pg.get_by_label("Market").select_option("MCX Gold Mini")
     pg.get_by_label("Entry", exact=True).fill("72000"); pg.get_by_label("Stop loss", exact=True).fill("71800"); pg.get_by_label("Target · optional, sets reward : risk").fill("72800")
     pg.wait_for_timeout(200)
@@ -213,7 +213,7 @@ with sync_playwright() as p:
 
     # ── A plan on a manual account: Entered → quick add from the plan → linked ──
     nav(pg, "Calculator")
-    pg.get_by_role("group", name="Account").get_by_role("button", name="Offline", exact=True).click()
+    pg.get_by_role("group", name="Account", exact=True).get_by_role("button", name="Offline", exact=True).click()
     pg.get_by_label("Market").select_option("MCX Silver Mini")
     pg.get_by_label("Entry", exact=True).fill("88000"); pg.get_by_label("Stop loss", exact=True).fill("87500"); pg.get_by_label("Target · optional, sets reward : risk").fill("89500")
     pg.wait_for_timeout(200)

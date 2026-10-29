@@ -90,7 +90,8 @@ with sync_playwright() as p:
     c = ck.inner_text()
     check("Phase 1 · Student" in c and "#9900123" in c, "cockpit names the program, phase and login")
     sd = side(pg)
-    check("FundingPips 100K · all time" in sd and "+$6.7K" in sd and "Phase 1 · 59% of target" in sd, f"sidebar: this account's P&L (every trade; the target counts the $2K payout out) and where it stands ({sd[:160]!r})")
+    check("FundingPips 100K · Prop money · all time" in sd and "This account" in sd and "59% to target" in sd and "to max loss" in sd, f"sidebar: this account's money and where it stands (the target counts the $2K payout out) ({sd[:200]!r})")
+    check("+$6.7K" not in sd, "no challenge P&L in the sidebar: it isn't money until it's paid out")
     check("Today · FundingPips 100K" in pg.inner_text(".topbar"), "the header's today follows the chip")
     tgt = ck.locator('[data-row="target"]').inner_text()
     check("Target · 8%" in tgt and "59%" in tgt and "$3.2K to go" in tgt, f"target progress: 4,722.51 of 8,000 ({tgt!r})")
@@ -145,7 +146,7 @@ with sync_playwright() as p:
     # ── Prop calculator ──
     nav(pg, "Calculator")
     check(pg.get_by_role("button", name="Options", exact=True).count() == 0, "no options tab in the Prop world")
-    pg.get_by_role("group", name="Account").get_by_role("button", name="FundingPips 100K").click()
+    pg.get_by_role("group", name="Account", exact=True).get_by_role("button", name="FundingPips 100K").click()
     pg.get_by_role("group", name="Instrument").get_by_role("button", name="XAUUSD", exact=True).click()
     pg.get_by_role("group", name="Direction").get_by_role("button", name="Long", exact=True).click()
     pg.get_by_label("Entry", exact=True).fill("2500"); pg.get_by_label("Stop loss").fill("2490"); pg.wait_for_timeout(200)
@@ -168,18 +169,16 @@ with sync_playwright() as p:
     runs = card(pg, "Challenges").inner_text()
     check("FundingPips 2-Step" in runs and "Phase 1 ✓" in runs and "Phase 2" in runs, f"the challenge with both phases ({runs[:120]!r})")
     sd = side(pg)
-    check("Prop P&L · all time" in sd and "+$6.5K" in sd and "FundingPips" in sd and "Reached you +₹1.60L" in sd, f"sidebar on All prop: P&L, by firm ({sd[:200]!r})")
-    # ── The chips are your active accounts only; a firm with two accounts opens from the sidebar ──
+    check("Prop money · all time" in sd and "+₹1.60L" in sd and "+$6.5K" not in sd, f"sidebar on All prop: what reached you in ₹, not challenge P&L ({sd[:200]!r})")
+    rows = [pg.locator(".prop-row").nth(i).get_attribute("data-account") for i in range(pg.locator(".prop-row").count())]
+    check(nxt[0] in rows and "FundingPips" not in rows, f"active accounts only: Phase 2 listed, the passed Phase 1 isn't ({rows})")
+    # ── The chips are your active accounts only ──
     chips = pg.locator('[aria-label="Account filter"]')
     labels = chips.get_by_role("button").all_inner_texts()
     check("FundingPips" not in labels and "FundingPips 100K" not in labels and "FundingPips 100K P2" in labels, f"no firm chip, no passed phase: active accounts only ({labels})")
-    pg.locator(".side-row").filter(has_text=re.compile("^FundingPips")).first.click(); pg.wait_for_timeout(400)
-    check(chips.locator('[aria-pressed="true"]').inner_text() == "All FundingPips", "the sidebar's firm line opens the firm, its chip reads All FundingPips")
-    sd = side(pg)
-    check("FundingPips · all time" in sd and "+$6.5K" in sd and "Passed" in sd and "P2 · 0% to target" in sd, f"the firm: its P&L, a line per phase ({sd[:240]!r})")
-    check(pg.locator(".cockpit-mini").count() == 1 and card(pg, "Challenges").count() == 1, "the firm's live account and its challenge")
-    pg.locator(".side-row").filter(has_text="FundingPips 100K P2").click(); pg.wait_for_timeout(400)
-    check(chips.locator('[aria-pressed="true"]').inner_text().startswith("FundingPips 100K P2"), "an account line opens the account")
+    check(pg.locator(".cockpit-mini").filter(has_text="FundingPips 100K P2").count() == 1 and pg.locator(".cockpit-mini").filter(has_text=re.compile("^FundingPips 100K\\n")).count() == 0 and card(pg, "Challenges").count() == 1, "cockpits for live accounts only, and the challenge")
+    pg.locator(f'.prop-row[data-account="{nxt[0]}"]').click(); pg.wait_for_timeout(400)
+    check(chips.locator('[aria-pressed="true"]').inner_text().startswith("FundingPips 100K P2"), "an account line in the sidebar opens the account")
 
     # ── Stays where you left it; Personal untouched ──
     pg.reload(); ready(pg); pg.wait_for_timeout(500)
