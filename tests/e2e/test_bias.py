@@ -71,7 +71,7 @@ with sync_playwright() as p:
     check((t.get("planVsImpulse"), t.get("filterBroken"), t.get("filterAvoid")) == ("Impulse", "Yes", "Yes"), "execution answers saved")
     status = loss.locator("[data-review]").inner_text()
     check("grade · setup · draw on liquidity" in status, f"still needed: grade, setup and liquidity, nothing new ({status!r})")
-    check(loss.locator(".need-dot").count() == 3, "an amber dot on each needed question")
+    check(loss.locator(".review-need").count() == 3, "an amber dot on each needed question")
     for gone in ["Why did you enter?", "What went wrong or right?", "Entry timing", "Followed system risk?", "Entry model", "LTF confirmation"]:
         check(loss.get_by_text(gone, exact=True).count() == 0, f"no longer asked: {gone}")
 
@@ -79,7 +79,15 @@ with sync_playwright() as p:
     pt = loss.get_by_label("Planned target"); pt.fill("1.09400"); pt.blur(); pg.wait_for_timeout(400)
     check(T(pg)["loss"].get("plannedTarget") == "1.09400" and "1:3 planned" in loss.inner_text(), "planned target 90 pips against a 30-pip stop: 1:3")
     axe(pg, "the new trade review")
-    loss.locator(".trade-toggle").click(); pg.wait_for_timeout(200)
+    # Reviewing in a row: once it's done, "Next to review" opens the next one waiting
+    check(loss.locator("[data-next-review]").count() == 0, "no Next button while the review is still open")
+    loss.get_by_role("button", name="A", exact=True).click(); loss.get_by_role("group", name="Setup").get_by_role("button", name="NSS", exact=True).click()
+    loss.get_by_role("group", name="Clear draw on liquidity?").get_by_role("button", name="Yes").click(); pg.wait_for_timeout(300)
+    check(loss.locator("[data-review]").get_attribute("data-review") == "done" and loss.locator("[data-next-review]").count() == 1, "reviewed: a Next to review button")
+    loss.locator("[data-next-review]").click(); pg.wait_for_timeout(500)
+    opened = [rows.nth(i) for i in range(rows.count()) if rows.nth(i).locator(".trade-toggle").get_attribute("aria-expanded") == "true"]
+    check(len(opened) == 1 and opened[0].get_attribute("data-trade-id") != "loss", "it opens the next trade still to review, and closes this one")
+    opened[0].locator(".trade-toggle").click(); pg.wait_for_timeout(200)
 
     # ── The winning trade: the profits question, its older note kept ──
     win.locator(".trade-toggle").click(); pg.wait_for_timeout(400)

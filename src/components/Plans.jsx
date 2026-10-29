@@ -67,7 +67,8 @@ export function PlanEditor({ plan, account, onSave, onClose }) {
 }
 
 // Open plans on the dashboard: waiting for an entry until you enter them or say they weren't taken
-export function PlansCard({ plans, notTaken, settings, onEdit, onEnter, onCancel, onReopen, onRemove }) {
+// hidden: amounts hidden (Hide mode), so a plan's risk shows as •••
+export function PlansCard({ plans, notTaken, settings, hidden = false, onEdit, onEnter, onCancel, onReopen, onRemove }) {
   const [cancelling, setCancelling] = useState(null);
   const [showOld, setShowOld] = useState(false);
   if (!plans.length && !notTaken.length) return null;
@@ -86,9 +87,9 @@ export function PlansCard({ plans, notTaken, settings, onEdit, onEnter, onCancel
                 </div>
                 <div className="row-meta tnum">{accountName(settings, p.platform)} · {p.qty || "—"} @ {px(p.entry, usd)}{+p.stopLoss ? ` · SL ${px(p.stopLoss, usd)}` : ""}{+p.target ? ` · T ${px(p.target, usd)}` : ""}{rr ? ` · 1:${+rr.toFixed(1)}` : ""}</div>
                 <UnderLine p={p} />
-                <div className="row-meta">Locked {fmtStamp(p.plannedAt)}{(p.history || []).length > 1 ? ` · changed ${(p.history.length - 1)}×` : ""}{r != null ? ` · risk ${usd ? "$" : "₹"}${Math.round(r).toLocaleString(usd ? "en-US" : "en-IN")}` : ""}</div>
+                <div className="row-meta">Locked {fmtStamp(p.plannedAt)}{(p.history || []).length > 1 ? ` · changed ${(p.history.length - 1)}×` : ""}{r != null ? ` · risk ${hidden ? "•••" : `${usd ? "$" : "₹"}${Math.round(r).toLocaleString(usd ? "en-US" : "en-IN")}`}` : ""}</div>
               </div>
-              <div className="row" style={{ gap: 6 }}>
+              <div className="row" style={{ gap: 6, marginLeft: "auto" }}>
                 <IconBtn icon="edit" className="sm" label={`Edit plan ${nameOf(p)}`} onClick={() => onEdit(p.id)} />
                 {!kite && <Btn size="sm" variant="accent" onClick={() => onEnter(p)}>Entered</Btn>}
                 {cancelling !== p.id && <Btn size="sm" variant="quiet" onClick={() => setCancelling(p.id)}>Not taken</Btn>}

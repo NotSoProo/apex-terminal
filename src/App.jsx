@@ -10,7 +10,7 @@ import { Bell, NotificationsModal, ReviewBar } from "./components/Notify.jsx";
 import { SettingsModal } from "./components/Settings.jsx";
 import { autoAllowance, cloudCall, cloudError, coreOf, deviceName, PUSH_DEBOUNCE_MS, PULL_MIN_GAP_MS, sameCore, startKiteLogin, syncCore, SYNC_LABELS, SYNC_TIMING } from "./lib/cloud.js";
 import { accountById, accountFees, accountsOf, isOwnUsd, newAccountId, ownUsdIds, PERSONAL, PROP, viewOf, worldOfTrade, WORLDS } from "./lib/accounts.js";
-import { capitalModel, ledgerOf, rUnits } from "./lib/capital.js";
+import { capitalModel, ledgerOf, pledgedOn, rUnits, withPledgedLog } from "./lib/capital.js";
 import { riskOn } from "./lib/risk.js";
 import { DISPLAY_MODES, DISPLAY_NAMES, DEFAULT_SETTINGS } from "./lib/constants.js";
 import { cmp, today, weekStart, monthStart, shiftMonth, fmtClock, fmtToday, istDayOfMonth, istWeekday } from "./lib/dates.js";
@@ -492,6 +492,13 @@ export default function App({ big }) {
     if (!auto || added) notify(added ? `Kite synced · ${added} new fill${added !== 1 ? "s" : ""}` : "Kite synced · nothing new");
   };
   useEffect(() => { syncFns.current = { push, pull, kiteSync, kiteLogin, notify }; });
+  // Record the pledged margin each Kite sync reports (when it changes), by day: risk and R on Kite trades use the margin
+  // their day had (capital.js pledgedOn)
+  useEffect(() => {
+    if (!kiteLive?.margins) return;
+    // a persisted record that follows an outside snapshot; unchanged margin returns the same settings (no re-render)
+    setSettings(s => withPledgedLog(s, today(), pledgedMarginOf(kiteLive))); // eslint-disable-line react-hooks/set-state-in-effect
+  }, [kiteLive]);
   const editTrade = useCallback((t) => setQuickAdd({ prefill: null, editing: t }), []);
   const openWeekly = useCallback(() => setModal("weekly"), []);
   // ── Plans (lib/plans.js): made in the calculator, kept with your trades, every change timestamped ──
@@ -621,10 +628,13 @@ export default function App({ big }) {
   // Exness ($, your own) always has its own, apart from your ₹ capital.
   const ownUsdView = world === "personal" && view.id !== PERSONAL && view.accounts.length === 1 && isOwnUsd(view.accounts[0]);
   const viewCapital = useMemo(() => (view.cur === "₹" || ownUsdView) && view.id !== PERSONAL && view.accounts.length === 1 ? capital.of(view.id) : capital, [capital, view, ownUsdView]);
-  const viewCap = view.cur === "₹" || ownUsdView ? viewCapital.now() : view.accounts.filter(a => a.kind === "prop" && (!a.archived || view.accounts.length === 1)).reduce((s, a) => s + (a.size || 0), 0);
+  // R in the Personal and Kite views is 1% of capital plus today's pledged margin, the base Kite's risk is sized on
+  const pledgedToday = pledgedOn(settings, today());
+  const viewCap = ownUsdView ? viewCapital.now() : view.cur === "₹" ? viewCapital.now() + (view.id === PERSONAL || view.id === "Kite" ? pledgedToday : 0)
+    : view.accounts.filter(a => a.kind === "prop" && (!a.archived || view.accounts.length === 1)).reduce((s, a) => s + (a.size || 0), 0);
   const disp = useMemo(() => ({ mode: hideMode, cur: view.cur, cap: viewCap }), [hideMode, view.cur, viewCap]);
   // The header and sidebar always speak about your own money
-  const pdisp = useMemo(() => ({ mode: hideMode, cur: "₹", cap: capNow }), [hideMode, capNow]);
+  const pdisp = useMemo(() => ({ mode: hideMode, cur: "₹", cap: capNow + pledgedToday }), [hideMode, capNow, pledgedToday]);
   // Prop trades in the journal's lists: R of each one's account size (set per account in the journal)
   const udisp = useMemo(() => ({ mode: hideMode, cur: "$", cap: 0 }), [hideMode]);
   const cycleDisplay = () => setHideMode(m => DISPLAY_MODES[(DISPLAY_MODES.findIndex(([k]) => k === m) + 1) % DISPLAY_MODES.length][0]);

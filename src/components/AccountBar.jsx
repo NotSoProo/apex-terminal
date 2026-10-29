@@ -4,7 +4,7 @@ import { viewChoices } from "../lib/accounts.js";
 // The world's overview (All / All prop) and its accounts
 export function AccountBar({ account, setAccount, settings, world }) {
   return (
-    <div className="scroll-x" role="group" aria-label="Account filter" style={{ marginBottom: 16 }}>
+    <div className="scroll-x acct-bar" role="group" aria-label="Account filter" style={{ marginBottom: 16 }}>
       {viewChoices(settings, world, account).map(v => <Chip key={v.id} on={account === v.id} onClick={() => setAccount(v.id)}>{v.label}</Chip>)}
     </div>
   );

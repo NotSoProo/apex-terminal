@@ -120,6 +120,17 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
     );
   }
 
+  // Reviewing in a row: once the open trade is done, "Next to review" opens the next one still waiting (further down the
+  // list, else from the top), showing more of the list if it's beyond what's shown
+  const openIdx = expanded ? list.findIndex(t => t.id === expanded) : -1;
+  const nextId = openIdx < 0 ? null : (list.slice(openIdx + 1).find(needsReview) || list.slice(0, openIdx).find(needsReview))?.id || null;
+  const openNext = () => {
+    const i = list.findIndex(t => t.id === nextId);
+    if (i < 0) return;
+    if (i >= limit) setLimit(i + 1);
+    setExpanded(nextId);
+    requestAnimationFrame(() => document.querySelector(`[data-trade-id="${nextId}"]`)?.scrollIntoView({ block: "start", behavior: "smooth" }));
+  };
   // Group the visible slice by close date
   const shown = list.slice(0, limit);
   const groups = [];
@@ -218,7 +229,8 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
               {g.items.map(t => (
                 <TradeRow key={t.id} t={t} open={expanded === t.id} onToggle={toggle} riskPct={riskPct.get(t.id) ?? null} made={made.get(t.id) ?? null} selecting={selecting} picked={picked.has(t.id)} onPick={pick} onSplit={split}
                   plan={t.planId ? plansById.get(t.planId) || null : null} candidates={expanded === t.id && !t.planId ? waiting.filter(p => planFits(p, t)) : NONE}
-                  update={update} updateAndReflag={updateAndReflag} settings={settings} limits={limitsOf(t)} disp={dispOf(t)} onDelete={remove} onEdit={onEdit} onWeekly={onWeekly} plans={plans} />
+                  update={update} updateAndReflag={updateAndReflag} settings={settings} limits={limitsOf(t)} disp={dispOf(t)} onDelete={remove} onEdit={onEdit} onWeekly={onWeekly} plans={plans}
+                  onNext={expanded === t.id && nextId ? openNext : null} />
               ))}
             </div>
           ))}
@@ -230,7 +242,7 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
 }
 
 const NO_LIMITS = { def: 1, max: 2.5 };
-const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, made = null, plan, candidates, update, updateAndReflag, settings, limits = NO_LIMITS, disp, onDelete, onEdit, onWeekly, plans, selecting, picked, onPick, onSplit }) {
+const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, made = null, plan, candidates, update, updateAndReflag, settings, limits = NO_LIMITS, disp, onDelete, onEdit, onWeekly, onNext = null, plans, selecting, picked, onPick, onSplit }) {
   const bodyId = useId();
   const net = netOf(t);
   const cur = curOf(t);
@@ -270,7 +282,7 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, made = nul
   };
 
   return (
-    <article className={cx("trade", open && "open")} data-trade-row aria-label={`${name}, ${t.direction || "P&L only"}, ${money(net, { signed: true })}`}>
+    <article className={cx("trade", open && "open")} data-trade-row data-trade-id={t.id} aria-label={`${name}, ${t.direction || "P&L only"}, ${money(net, { signed: true })}`}>
       <div className="trade-head">
         <button type="button" className="trade-toggle" {...(selecting ? { "aria-pressed": !!picked, onClick: () => onPick(t.id) } : { "aria-expanded": open, "aria-controls": bodyId, onClick: () => onToggle(t.id) })}>
           {selecting && <span className={cx("pick-box", picked && "on")} aria-hidden="true">{picked && <Icon name="check" size={14} />}</span>}
@@ -296,7 +308,7 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, made = nul
             <div className="tnum" style={{ fontSize: 15, fontWeight: 650, color: tone(net) }} data-made={r == null ? "" : r.toFixed(2)}>{inR && r != null ? fmtR(r) : money(net, { signed: true })}</div>
             {(riskPct != null || (r != null && !inR)) && disp?.mode !== "hidden" && (
               <div className="tnum" style={{ fontSize: 12, marginTop: 2, color: C.textM }} data-risked={riskPct == null ? "" : riskPct.toFixed(2)}>
-                {riskPct != null && <>risked {fmtR(riskPct, false)}{r != null && !inR ? " → " : ""}</>}{r != null && !inR && <span style={{ color: r >= 0 ? C.green : C.red }}>{fmtR(r)}</span>}
+                {riskPct != null && <span className="risked-part">risked {fmtR(riskPct, false)}{r != null && !inR ? " → " : ""}</span>}{r != null && !inR && <span style={{ color: r >= 0 ? C.green : C.red }}>{fmtR(r)}</span>}
               </div>
             )}
           </div>
@@ -313,7 +325,7 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, made = nul
       {open && !selecting && (
         <div id={bodyId} className="trade-body">
           <h3 className="sub-head">Review</h3>
-          <ReviewStatus t={t} gaps={gaps} pending={pending.length} update={update} />
+          <ReviewStatus t={t} gaps={gaps} pending={pending.length} update={update} onNext={onNext} />
           <div className="review-grid">
             <div className="stack" style={{ gap: 18, minWidth: 0 }}>
               <Group label={<Need on={gaps.includes("grade")}>Grade</Need>}>
@@ -380,12 +392,12 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, made = nul
             const stopFor = (p) => Math.round((isLong ? entry * (1 - p / 100) : entry * (1 + p / 100)) * 100) / 100;
             return (
               <div className="stack" style={{ gap: 12 }}>
-                <div className="g3" style={{ gap: 12 }}>
+                <div className="risk-fields">
                   <Input label="Stop loss" type="number" {...stopDraft} placeholder="Your stop"
                     hint={curPct != null ? `${curPct.toFixed(2)}% from entry${riskPct != null ? ` · risked ${fmtR(riskPct, false)} (${riskPct.toFixed(2)}% of capital)` : ""}` : "Shows what you risked, in R"} />
                   <Input label="Target" type="number" {...targetDraft} placeholder="Your target"
                     hint={rrOf(t.target) ? `${rrOf(t.target)}${r != null ? ` · made ${fmtR(r)}` : ""}` : r != null ? `Made ${fmtR(r)} (1R = 1% of capital)` : "Used to spot early exits"} />
-                  <Input label="Planned target" type="number" {...plannedDraft} placeholder="Where you meant to take it"
+                  <Input label="Planned target" type="number" {...plannedDraft} placeholder="Your plan"
                     hint={rrOf(t.plannedTarget) ? `${rrOf(t.plannedTarget)} planned` : "Reward:risk once the stop is in"} />
                 </div>
                 {entry > 0 && (
@@ -471,17 +483,17 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, made = nul
 });
 
 // Where the review stands: what's left, skipped, or done
-function ReviewStatus({ t, gaps, pending, update }) {
+function ReviewStatus({ t, gaps, pending, update, onNext }) {
   // The stop is always asked for (it's what you risked) but never holds a review open
   const ask = t.direction && !(+t.stopLoss > 0) ? <p className="nsf-hint" data-review-ask="stop" style={{ margin: "-8px 0 14px" }}>No stop yet: add it under Risk to see how many R you risked for what you made.</p> : null;
-  if (!gaps.length) return <><p className="review-status done" data-review="done"><Icon name="check" size={15} />Reviewed</p>{ask}</>;
+  if (!gaps.length) return <><div className="between review-done-row"><p className="review-status done" data-review="done"><Icon name="check" size={15} />Reviewed</p>{onNext && <Btn size="sm" variant="accent" onClick={onNext} data-next-review>Next to review<Icon name="chevR" size={15} /></Btn>}</div>{ask}</>;
   const left = gaps.map(g => g === "flags" ? `${pending} flag${pending !== 1 ? "s" : ""} to answer` : GAP_LABEL[g]).join(" · ");
   if (t.reviewSkipped) return <><p className="review-status" data-review="skipped">Skipped in a daily review · still open: {left}. <button type="button" className="link-btn" onClick={() => update(t.id, { reviewSkipped: undefined })}>Back in the review</button></p>{ask}</>;
   return <><p className="review-status" data-review="todo">To finish: {left}</p>{ask}</>;
 }
 
 // A label with an amber dot while it's still needed to finish the review
-const Need = ({ on, children }) => <>{children}{on && <><span className="need-dot" aria-hidden="true" /><span className="sr-only"> (needed)</span></>}</>;
+const Need = ({ on, children }) => <>{children}{on && <><span className="review-need" aria-hidden="true" /><span className="sr-only"> (needed)</span></>}</>;
 
 // Your bias, top down. Macro and weekly come from the weekly review (set once for the instrument, Sundays); daily and
 // LTF are this trade's, with a line each. Each says whether it sided with the trade.

@@ -60,9 +60,9 @@ export function InvestmentsCard({ inv, disp, onOpen }) {
     <Card title="Investments" sub={`Kite holdings${inv.syncedAt ? ` · synced ${fmtClock(inv.syncedAt)}` : ""} · never in your trading P&L`}
       aside={<div className="tnum" style={{ fontSize: 15, fontWeight: 700 }}>{m(inv.value)}</div>}>
       <div className="stack" style={{ gap: 8 }} data-investments="card">
-        <div className="between tnum" style={{ fontSize: 14 }}><span className="faint">Today</span><span style={{ color: tone(inv.today), fontWeight: 650 }}>{m(inv.today, { signed: true })}</span></div>
-        <div className="between tnum" style={{ fontSize: 14 }}><span className="faint">P&amp;L on {m(inv.invested)} invested</span><span style={{ color: tone(inv.pnl), fontWeight: 650 }}>{m(inv.pnl, { signed: true })}</span></div>
-        {inv.pledgedMargin > 0 && <div className="between tnum" style={{ fontSize: 14 }}><span className="faint">Pledged margin{inv.collateralUsed > 0 ? ` · ${m(inv.collateralUsed)} in use` : ""}</span><span style={{ fontWeight: 650 }}>{m(inv.pledgedMargin)}</span></div>}
+        <div className="between" style={{ fontSize: 14 }}><span className="faint">Today</span><span className="tnum" style={{ color: tone(inv.today), fontWeight: 650 }}>{m(inv.today, { signed: true })}</span></div>
+        <div className="between" style={{ fontSize: 14 }}><span className="faint">P&amp;L on <span className="tnum">{m(inv.invested)}</span> invested</span><span className="tnum" style={{ color: tone(inv.pnl), fontWeight: 650 }}>{m(inv.pnl, { signed: true })}</span></div>
+        {inv.pledgedMargin > 0 && <div className="between" style={{ fontSize: 14 }}><span className="faint">Pledged margin{inv.collateralUsed > 0 ? <> · <span className="tnum">{m(inv.collateralUsed)}</span> in use</> : ""}</span><span className="tnum" style={{ fontWeight: 650 }}>{m(inv.pledgedMargin)}</span></div>}
         <CashRule inv={inv} m={(n) => m(n)} />
         <Btn size="sm" variant="ghost" onClick={onOpen} style={{ alignSelf: "flex-start" }}>Holdings</Btn>
       </div>

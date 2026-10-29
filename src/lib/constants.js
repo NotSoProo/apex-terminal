@@ -67,6 +67,7 @@ export const OLD_NOTES = [["whyEntered", "Why did you enter?"], ["whatWentWrong"
 export const PLATFORMS = ["Kite", "Offline", "FundingPips", "FundedNext"];
 export const PROP_PLATFORMS = ["FundingPips", "FundedNext"];
 export const USD_PLATFORMS = ["FundingPips", "FundedNext", "Exness"]; // Exness kept only for legacy trades
-// R is your unit, 1% of capital: an amount in R is the same number as its % of capital
+// R is your unit, 1% of capital (Kite: capital plus pledged margin, the base its risk is sized on): an amount in R is
+// the same number as its % of that capital
 export const DISPLAY_MODES = [["numbers", "₹"], ["R", "R"], ["hidden", "Hide"]];
 export const DISPLAY_NAMES = { numbers: "Rupees", R: "R (1% of capital)", hidden: "Hidden" };

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { dayName } from "../lib/needs.js";
+import { reviewDaysText } from "../lib/needs.js";
 import { today } from "../lib/dates.js";
 import { Btn, Empty, Icon, Modal } from "../ui/kit.jsx";
 import { C } from "../ui/theme.js";
@@ -25,7 +25,7 @@ export function ReviewBar({ here, other, world, onReview, onSkip, onTurnOff }) {
           {here ? (
             <>
               <b>Review {plural(here.count, "trade")}</b>
-              <span className="faint"> · {here.days.map(([d, n]) => `${dayName(d)} ${n}`).join(" · ")}</span>
+              <span className="faint"> · {reviewDaysText(here.days)}</span>
               {other > 0 && <> · <button type="button" className="link-btn" onClick={() => onReview(otherWorld)}>{other} in {WORLD_NAME[otherWorld]}</button></>}
             </>
           ) : <b>{plural(other, `${WORLD_NAME[otherWorld].toLowerCase()} trade`)} to review</b>}

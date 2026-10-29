@@ -20,10 +20,14 @@ const same = (a, b) => PLAN_FIELDS.every(k => String(a[k] ?? "") === String(b[k]
 const conf = (v) => { const n = Math.round(+v); return n >= 1 && n <= 5 ? n : ""; };
 const omit = (o, keys) => Object.fromEntries(Object.entries(o).filter(([k]) => !keys.includes(k)));
 
-// IST wall-clock stamp "YYYY-MM-DDTHH:MM", comparable with trade dates and entry times as strings
-export const istStamp = (ms) => new Date(ms + 5.5 * 3600e3).toISOString().slice(0, 16);
+// IST wall-clock stamp "YYYY-MM-DDTHH:MM", comparable with trade dates and entry times as strings. A time that isn't
+// one (a damaged or hand-edited record) gives "" rather than throwing: one bad plan must never take the app down.
+export const istStamp = (ms) => {
+  const n = typeof ms === "number" ? ms : typeof ms === "string" && ms ? Date.parse(ms) : NaN;
+  return Number.isFinite(n) ? new Date(n + 5.5 * 3600e3).toISOString().slice(0, 16) : "";
+};
 // "13 Oct, 10:42" in Indian time
-export const fmtStamp = (ms) => { const s = istStamp(ms); return `${fmtDay(s.slice(0, 10))}, ${s.slice(11, 16)}`; };
+export const fmtStamp = (ms) => { const s = istStamp(ms); return s ? `${fmtDay(s.slice(0, 10))}, ${s.slice(11, 16)}` : "—"; };
 const entryStamp = (t) => `${t.date || ""}T${t.entryTime && t.entryTime !== "00:00" ? t.entryTime.slice(0, 5) : "00:00"}`;
 const hasTime = (t) => !!t.entryTime && t.entryTime !== "00:00";
 

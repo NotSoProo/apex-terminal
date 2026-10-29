@@ -44,6 +44,8 @@ button:disabled { cursor: not-allowed; }
 h1, h2, h3, p { margin: 0; }
 :focus { outline: none; }
 :focus-visible { outline: none; box-shadow: var(--focus); }
+/* Headings and panels the app moves focus to (so screen readers start there) get no ring: they aren't controls */
+[tabindex="-1"]:focus, [tabindex="-1"]:focus-visible { outline: none; box-shadow: none; }
 ::selection { background: color-mix(in srgb, var(--accent) 35%, transparent); }
 
 /* Scrollbars */
@@ -81,6 +83,10 @@ h1, h2, h3, p { margin: 0; }
 }
 .scroll-x { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
 .scroll-x::-webkit-scrollbar { display: none; }
+/* Account chips: wrap on a wide screen (never hidden behind the period picker); on a phone they scroll, the last one
+   fading out so it's clear there are more */
+@media (min-width: 900px) { .acct-bar { flex-wrap: wrap; overflow: visible; } }
+@media (max-width: 899px) { .acct-bar { padding-right: 28px; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); } }
 
 /* ── Cards ── */
 .nsf-card {
@@ -98,6 +104,7 @@ h1, h2, h3, p { margin: 0; }
 }
 .nsf-card > * { position: relative; }
 .nsf-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.nsf-card-head > :not(:first-child) { flex: none; white-space: nowrap; }
 .nsf-card-title { font-size: 13px; font-weight: 600; color: var(--text); letter-spacing: 0.01em; }
 .nsf-card-sub { font-size: 12px; color: var(--text-3); margin-top: 2px; line-height: 1.45; }
 @media (max-width: 899px) { .nsf-card { padding: 16px; } }
@@ -399,8 +406,8 @@ input[type=number] { -moz-appearance: textfield; }
 .check-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 8px 0; border-bottom: 1px solid var(--border); }
 .check-row:last-child { border-bottom: 0; }
 .check-row > .nsf-seg.tone { margin-left: auto; }
-.check-q { flex: 1 1 180px; min-width: 0; font-size: 14px; display: flex; align-items: center; gap: 6px; }
-.need-dot { display: inline-block; flex: none; width: 6px; height: 6px; margin-left: 6px; border-radius: 3px; background: var(--amber); vertical-align: middle; }
+.check-q { flex: 1 1 130px; min-width: 0; font-size: 14px; display: flex; align-items: center; gap: 6px; }
+.review-need { display: inline-block; flex: none; width: 6px; height: 6px; margin-left: 6px; border-radius: 3px; background: var(--amber); vertical-align: middle; }
 .bias-row { display: grid; gap: 6px; justify-content: stretch; }
 .bias-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; }
 .bias-label { width: 52px; flex: none; font-size: 13px; font-weight: 600; }
@@ -422,6 +429,7 @@ input[type=number] { -moz-appearance: textfield; }
 /* Review status and flag questions */
 .review-status { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: -2px 0 14px; font-size: 13px; color: var(--amber); }
 .review-status.done { color: var(--green); font-weight: 600; }
+.review-done-row { gap: 10px; flex-wrap: wrap; margin: -2px 0 14px; } .review-done-row > .review-status { margin: 0; }
 .link-btn { background: none; border: 0; padding: 0; color: var(--accent); text-decoration: underline; font: inherit; cursor: pointer; }
 .flag-q { --c: var(--amber); padding: 12px 14px; border-radius: var(--radius-sm); background: var(--surface-2); border-left: 3px solid var(--c); }
 .flag-q.yes { --c: var(--red); }
@@ -559,9 +567,8 @@ kbd { font-family: var(--font-mono); font-size: 11px; padding: 1px 6px; border-r
 /* Brand mark */
 .brand-mark svg { display: block; }
 .brand-mark.svg { background: none; width: auto; height: auto; }
-.overview-grid { align-items: stretch; }
-.overview-grid > .nsf-card { height: 100%; }
-.side-stack > :last-child { flex: 1; }
+.overview-grid { align-items: start; }
+@media (min-width: 1100px) { .overview-grid > .side-stack { position: sticky; top: 96px; } }
 @media (max-width: 899px) { .toolbar > .nsf-seg { flex: 1 1 100%; } }
 @media (max-width: 479px) { .toolbar > .nsf-seg > button { padding: 0 4px; font-size: 12.5px; flex: 1 1 auto; } }
 .range-bar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; padding: 12px 14px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
@@ -642,6 +649,7 @@ kbd { font-family: var(--font-mono); font-size: 11px; padding: 1px 6px; border-r
 .run-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; padding: 10px 0; border-top: 1px solid var(--border); }
 .run-row:first-of-type { border-top: 0; }
 .run-phases { display: flex; flex-wrap: wrap; gap: 6px; grid-column: 1 / -1; }
+.run-row .row-title { white-space: normal; } /* a challenge's name and size in full, on two lines if need be */
 .import-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .import-table td, .import-table th { padding: 7px 6px; border-top: 1px solid var(--border); text-align: left; }
 .import-table th { font-weight: 600; color: var(--text-3); font-size: 12px; border-top: 0; }
@@ -665,3 +673,9 @@ kbd { font-family: var(--font-mono); font-size: 11px; padding: 1px 6px; border-r
 .risk-strip > .cap-toggle { margin-left: auto; }
 @media (max-width: 899px) { .topbar.has-strip { flex-wrap: wrap; row-gap: 8px; } }
 @media (max-width: 359px) { .risk-strip .hide-xs { display: none; } }
+
+/* Phones: a trade row keeps its symbol and details on one line; what it risked shows in the trade itself (Risk) */
+@media (max-width: 480px) { .risked-part { display: none; } }
+/* Stop, target and planned target: one row on a wide screen; on a phone stop and target side by side, the plan below */
+.risk-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 640px) { .risk-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); } .risk-fields > :nth-child(3) { grid-column: 1 / -1; } }

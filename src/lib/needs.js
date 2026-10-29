@@ -22,6 +22,11 @@ export const reviewDays = (list) => {
   return [...by.entries()].sort((a, b) => b[0].localeCompare(a[0]));
 };
 export const dayName = (d) => d === today() ? "today" : d === addDays(today(), -1) ? "yesterday" : fmtDay(d);
+/** "today 3 · yesterday 4 · 5 older": the two newest days, then the rest together (a long list of dates said little) */
+export const reviewDaysText = (days) => {
+  const rest = days.slice(2).reduce((s, [, n]) => s + n, 0);
+  return [...days.slice(0, 2).map(([d, n]) => `${dayName(d)} ${n}`), ...(rest ? [`${rest} older`] : [])].join(" · ");
+};
 
 /**
  * The to-do list for one world. `reviewSince` is where the daily review counts from (null: the reminder is off).
@@ -48,7 +53,7 @@ export const needsYouItems = ({ trades, kiteLive, reviews, propStates = [], ledg
     if (due.length) {
       const days = reviewDays(due);
       items.push({ kind: "review", since: reviewSince, count: due.length, days, level: days.some(([d]) => d < today()) ? "amber" : undefined,
-        text: `Review ${due.length} trade${due.length !== 1 ? "s" : ""}${days.length > 1 || days[0][0] !== today() ? ` · ${days.map(([d, n]) => `${dayName(d)} ${n}`).join(" · ")}` : " from today"}`, action: "Review" });
+        text: `Review ${due.length} trade${due.length !== 1 ? "s" : ""}${days.length > 1 || days[0][0] !== today() ? ` · ${reviewDaysText(days)}` : " from today"}`, action: "Review" });
     }
   }
   const noStop = recent.filter(t => t.direction && !(+t.stopLoss > 0)).length;
