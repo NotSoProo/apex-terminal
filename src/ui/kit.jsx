@@ -67,6 +67,13 @@ export const Segmented = ({ options, value, onChange, label, variant, className 
     {options.map(([v, l]) => <button type="button" key={v} aria-pressed={value === v} onClick={() => onChange(v)}>{l}</button>)}
   </div>
 );
+// A small coloured choice (Yes / No, Plan / Impulse, Bull / Bear / Neutral): one tap picks, tapping the picked one
+// clears it. options: [[value, colour (a C key or a colour), label?]]
+export const Toggle = ({ label, value, options, onChange }) => (
+  <div className="nsf-seg tone" role="group" aria-label={label}>
+    {options.map(([v, col, l]) => <button key={v} type="button" aria-pressed={value === v} style={{ "--c": C[col] || col }} onClick={() => onChange(value === v ? null : v)}>{l || v}</button>)}
+  </div>
+);
 export const Badge = ({ color = C.textM, children, title }) => <span className="badge" style={{ "--c": color }} title={title}>{children}</span>;
 
 export const Card = ({ title, sub, aside, toneColor, className, style, children, id }) => {

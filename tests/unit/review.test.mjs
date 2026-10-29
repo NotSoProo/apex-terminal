@@ -98,7 +98,8 @@ test("early exits against what price did next", () => {
 
 test("orders split by lot limits: one trade with the average entry, summed P&L and costs, one review", () => {
   const legs = [[91000, 1], [90960, 2], [90920, 1]].map(([p, q], i) => T({ platform: "Kite", market: "MCX Silver Mini", stockName: "SILVERM", segment: "COM",
-    direction: "Short", entry: String(p), exitPrice: "90500", qty: String(q), multiplier: 5, entryTime: `10:0${i}`, exitTime: "11:00", ...(i === 2 ? { grade: "A+", stopLoss: "91300" } : {}) }));
+    direction: "Short", entry: String(p), exitPrice: "90500", qty: String(q), multiplier: 5, entryTime: `10:0${i}`, exitTime: "11:00",
+    ...(i === 2 ? { grade: "A+", stopLoss: "91300", failed: ["LTF"], planVsImpulse: "Plan", plannedTarget: "90000", dailyBias: "Bearish" } : {}) }));
   assert.ok(canCombine(legs));
   assert.ok(!canCombine([legs[0], T({ stockName: "GOLDM" })]), "different instruments can't be one trade");
   assert.ok(!canCombine([legs[0], { ...legs[1], direction: "Long" }]), "nor different directions");
@@ -111,6 +112,7 @@ test("orders split by lot limits: one trade with the average entry, summed P&L a
   assert.ok(prim.groupPrimary && prim.groupId, "the first order keeps the review");
   assert.equal(prim.grade, "A+", "a grade already given to any order carries over");
   assert.equal(prim.stopLoss, "91300");
+  assert.deepEqual([prim.failed, prim.planVsImpulse, prim.plannedTarget, prim.dailyBias], [["LTF"], "Plan", "90000", "Bearish"], "so do the new review answers");
   const others = grouped.filter(t => t.groupId === prim.groupId && t !== prim);
   assert.ok(others.length === 2 && others.every(t => !t.groupPrimary), "the others join the group (keeping their own notes for a split)");
   const view = combineGroups(grouped);

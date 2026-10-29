@@ -5,7 +5,7 @@
 //
 // Members carry { groupId, groupPrimary? }. combineGroups(trades) is the view of the list with each group as one trade.
 import { chargesOf, closedDate, grossOf, isUsd, platformOf } from "./trades.js";
-import { JOURNAL_QUESTIONS, REVIEW_FIELDS } from "./constants.js";
+import { REVIEW_KEYS } from "./constants.js";
 
 const isPlan = (t) => t.source === "plan"; // (plans.js; not imported, to keep flags → groups free of cycles)
 
@@ -63,7 +63,7 @@ export const combineGroups = (trades) => {
 };
 
 // What the combined trade keeps from its orders: the first answer any of them already had
-const REVIEW = ["grade", "setupTag", "mistakeTag", "mood", "stopLoss", "target", "chart", "planId", "afterExit", ...REVIEW_FIELDS.map(f => f.key), ...JOURNAL_QUESTIONS.map(q => q.key)];
+const REVIEW = [...new Set(["grade", "setupTag", "mistakeTag", "mood", "stopLoss", "target", "chart", "planId", "afterExit", ...REVIEW_KEYS])];
 export const newGroupId = () => "g_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
 /** Trades with these ids made one: the earliest keeps the review (any grade or stop already on another is kept too) */
 export const groupTrades = (trades, ids) => {

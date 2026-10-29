@@ -203,13 +203,19 @@ with sync_playwright() as p:
     kt = [t for t in trades(pg) if t.get("source") == "kite_import"][0]
     check(kt["stopLoss"] == "71700" and kt.get("edits", [{}])[-1].get("f") == "stopLoss", "a moved stop is logged with its time")
     check("Stop moved wider" in row.inner_text(), "trade card says the stop moved wider")
-    # chart link: a TradingView snapshot shows its picture (CSP allows it); anything but https is ignored
-    row.get_by_label("Chart link · optional").fill("javascript:alert(1)"); row.get_by_label("Chart link · optional").blur(); pg.wait_for_timeout(200)
+    # chart link: pasted into the key lesson, a TradingView snapshot becomes the trade's chart and shows its picture
+    # (CSP allows it); anything but https stays text and is never shown as a link
+    paste = """(el, text) => { const dt = new DataTransfer(); dt.setData('text/plain', text); el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); }"""
+    lesson = row.get_by_label("Key lesson")
+    lesson.evaluate(paste, "javascript:alert(1)"); pg.wait_for_timeout(200)
     check(row.locator(".chart-link").count() == 0, "a non-https link isn't shown")
-    row.get_by_label("Chart link · optional").fill("https://www.tradingview.com/x/AbCdEf12/"); row.get_by_label("Chart link · optional").blur(); pg.wait_for_timeout(600)
+    lesson.evaluate(paste, "https://www.tradingview.com/x/AbCdEf12/"); pg.wait_for_timeout(600)
+    check(lesson.input_value() == "", "the pasted link doesn't land in the lesson text")
     img = row.locator(".chart-link img")
     check(img.count() == 1 and img.get_attribute("src") == "https://s3.tradingview.com/snapshots/a/AbCdEf12.png", "snapshot picture linked")
     check(pg.evaluate("(el) => el.complete && el.naturalWidth > 0", img.element_handle()), "the picture loads under the content security policy")
+    row.get_by_role("button", name="Remove chart").click(); pg.wait_for_timeout(300)
+    check(row.locator(".chart-link").count() == 0 and not [t for t in trades(pg) if t.get("source") == "kite_import"][0].get("chart"), "the chart comes off with one tap")
 
     # ── A plan on a manual account: Entered → quick add from the plan → linked ──
     nav(pg, "Calculator")
