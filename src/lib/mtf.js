@@ -44,38 +44,51 @@ export const withMtfLog = (settings, day, list) => {
   return { ...settings, mtfLog: { ...(settings.mtfLog || {}), [day]: snap } };
 };
 
-/** Interest on MTF, worked out day by day: { start, total, month, today, days, bySym: { [sym]: { bought, start } } }
- *  (₹). `fills`: your Kite fills, for when each holding was bought. */
+/** Interest on MTF, worked out day by day (₹): { start, total, month, today, days, bySym }. bySym[sym]: { bought, start,
+ *  paid, month, today } for its current holding (since it was last bought), and `all` for every time it was held.
+ *  `fills`: your Kite fills, for when each holding was bought. */
 export const mtfInterest = (settings, fills = [], upTo = today()) => {
   const days = logDays(settings);
   const none = { start: null, total: 0, month: 0, today: 0, days: 0, bySym: {} };
   if (!days.length) return none;
   const log = settings.mtfLog;
-  // each holding's first record, and from when it counts before that
-  const first = new Map();
-  days.forEach((d, i) => Object.keys(log[d]).forEach(s => { if (!first.has(s)) first.set(s, { day: d, amt: +log[d][s] || 0, prev: i > 0 ? days[i - 1] : "" }); }));
+  // Each holding's runs: from a record that has it (after one that didn't) on. A run counts from the day after it was
+  // bought: the date you set (for the run it falls in) or its MTF buy in your fills, else from its first record.
+  const runs = new Map();
+  days.forEach((d, i) => {
+    const prev = i > 0 ? days[i - 1] : "";
+    for (const s of Object.keys(log[d])) if (!(i > 0 && log[prev][s] != null)) {
+      if (!runs.has(s)) runs.set(s, []);
+      runs.get(s).push({ day: d, prev, amt: +log[d][s] || 0 });
+    }
+  });
   const buys = (Array.isArray(fills) ? fills : []).filter(f => f && f.source === "kite" && f.side === "buy" && String(f.product || "").toUpperCase() === "MTF" && isDay(f.date));
-  for (const [s, f] of first) {
+  for (const [s, list] of runs) for (const r of list) {
     const since = settings?.mtf?.[s]?.since;
-    const bought = isDay(since) ? since : buys.filter(b => b.sym === s && b.date <= f.day && b.date > f.prev).map(b => b.date).sort(cmp)[0];
-    f.bought = bought || null; f.start = bought ? interestFrom(bought) : f.day;
+    const bought = isDay(since) && since <= r.day && since > r.prev ? since : buys.filter(b => b.sym === s && b.date <= r.day && b.date > r.prev).map(b => b.date).sort(cmp)[0];
+    r.bought = bought || null; r.start = bought ? interestFrom(bought) : r.day;
   }
-  const starts = [...first.values()].map(f => f.start).sort(cmp);
-  const start = starts[0] < days[0] ? starts[0] : days[0];
+  const all = [...runs.values()].flat();
+  const start = [days[0], ...all.map(r => r.start)].sort(cmp)[0];
   const month = upTo.slice(0, 7);
+  const by = new Map([...runs.keys()].map(s => [s, { paid: 0, month: 0, today: 0, all: 0 }]));
   let total = 0, inMonth = 0, last = 0, n = 0, rec = -1;
   for (let d = start; d <= upTo; d = addDays(d, 1)) {
     while (rec + 1 < days.length && days[rec + 1] <= d) rec++;
-    let amt = 0;
-    for (const [s, f] of first) {
-      if (d < f.day) { if (d >= f.start) amt += f.amt; }
-      else amt += +(rec >= 0 ? log[days[rec]][s] : 0) || 0;
+    let dayTotal = 0;
+    for (const [s, list] of runs) {
+      const next = list.find(r => d < r.day), cur = list.filter(r => r.day <= d).pop();
+      const run = next && d >= next.start ? next : cur; // before a run's first record: at that amount, from the day after the buy
+      const amt = run === next ? next.amt : cur && d >= cur.start && rec >= 0 ? +log[days[rec]][s] || 0 : 0;
+      if (!amt) continue;
+      const i = amt * MTF_RATE, b = by.get(s), current = run === list[list.length - 1];
+      dayTotal += i; b.all += i;
+      if (current) { b.paid += i; if (d.slice(0, 7) === month) b.month += i; if (d === upTo) b.today = i; }
     }
-    const i = amt * MTF_RATE;
-    total += i; if (d.slice(0, 7) === month) inMonth += i;
-    last = i; n++;
+    total += dayTotal; if (d.slice(0, 7) === month) inMonth += dayTotal;
+    last = dayTotal; n++;
     if (n > 3660) break; // ten years: a damaged record never loops for long
   }
-  const bySym = Object.fromEntries([...first].map(([s, f]) => [s, { bought: f.bought, start: f.start }]));
+  const bySym = Object.fromEntries([...runs].map(([s, list]) => { const r = list[list.length - 1]; return [s, { bought: r.bought, start: r.start, ...by.get(s) }]; }));
   return { start, total, month: inMonth, today: last, days: n, bySym };
 };

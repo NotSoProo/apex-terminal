@@ -32,12 +32,26 @@ export const investmentsOf = (kiteLive, { settings = null, fills = [] } = {}) =>
   };
 };
 
-// What's on MTF: borrowed from Zerodha, the interest it costs a day, and what it has cost so far (lib/mtf.js)
+// What's on MTF (lib/mtf.js), per holding and together. On your money: P&L over the margin you put up, which is what
+// leverage multiplies. After interest: P&L less the interest this holding has cost. Breakeven: the price that pays the
+// interest so far. Margin gone: the price where the loss equals your margin (Zerodha collects losses from your cash
+// each day well before that; past it, the loan is bigger than the shares).
 const mtfOf = (kiteLive, settings, fills) => {
-  const list = mtfHoldings(kiteLive, settings);
-  const known = list.filter(p => p.borrowed != null);
-  return { list, any: list.length > 0, unknown: list.length - known.length, borrowed: known.reduce((s, p) => s + p.borrowed, 0),
-    perDay: known.reduce((s, p) => s + p.perDay, 0), paid: mtfInterest(settings, fills) };
+  const paid = mtfInterest(settings, fills);
+  const list = mtfHoldings(kiteLive, settings).map(p => {
+    const last = p.qty > 0 ? p.value / p.qty : 0, pnl = p.value - p.cost, i = paid.bySym[p.sym] || null, cost = i ? i.paid : 0;
+    const on = (x) => p.margin > 0 ? x / p.margin * 100 : null;
+    const goneAt = p.margin != null && p.qty > 0 ? p.avg - p.margin / p.qty : null;
+    return { ...p, last, pnl, pnlPct: on(pnl), paid: cost, paidMonth: i ? i.month : 0, bought: i?.bought || null, from: i?.start || null,
+      net: pnl - cost, netPct: on(pnl - cost), breakeven: p.qty > 0 ? p.avg + cost / p.qty : null,
+      goneAt, goneFromHere: goneAt != null && last > 0 ? (goneAt - last) / last * 100 : null };
+  });
+  const known = list.filter(p => p.borrowed != null), sum = (xs, k) => xs.reduce((s, p) => s + (+p[k] || 0), 0);
+  const margin = sum(known, "margin"), pnl = sum(known, "pnl"), paidNow = sum(known, "paid"), perDay = sum(known, "perDay");
+  return { list, any: list.length > 0, unknown: list.length - known.length,
+    value: sum(list, "value"), cost: sum(known, "cost"), margin, borrowed: sum(known, "borrowed"), lev: margin > 0 ? sum(known, "cost") / margin : null,
+    pnl, pnlPct: margin > 0 ? pnl / margin * 100 : null, perDay, perYear: perDay * 365, yearPct: margin > 0 ? perDay * 365 / margin * 100 : null,
+    paidNow, net: pnl - paidNow, netPct: margin > 0 ? (pnl - paidNow) / margin * 100 : null, paid };
 };
 
 // Zerodha (from 1 Apr 2026): while the cash shortfall is over ₹5L, each F&O order costs ₹20 more.
