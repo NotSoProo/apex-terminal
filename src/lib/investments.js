@@ -3,7 +3,8 @@
 // Personal), the way you size.
 //
 // kiteLive.holdings: [{ sym, exchange, qty (incl. pledged, T+1 and MTF), avg, last, close, pnl, dayChange, pledged, mtf? }]
-// kiteLive.margins:  { cash, collateral (margin from pledged stocks, after the haircut), span, exposure, stockCollateralUsed, … }
+// kiteLive.margins:  { cash, collateral (margin from pledged stocks and funds, after the haircut), span, exposure, premium,
+//                      liquidCollateral (the part of it from liquid funds), mcx?: { cash, span, exposure, premium }, … }
 export const DPC_PER_DAY = 0.00035;   // delayed payment charge on a cash shortfall: 0.035% a day (12.775% a year)
 export const GST = 0.18;
 
@@ -17,18 +18,33 @@ export const investmentsOf = (kiteLive) => {
   const value = sum("value"), invested = sum("cost"), today = sum("today");
   const m = kiteLive?.margins || null;
   const pledgedValue = hs.reduce((s, h) => s + Math.min(+h.pledged || 0, +h.qty) * (+h.last || +h.close || 0), 0);
-  // Exchanges want at least half of the F&O margin in cash (liquid funds count as cash); pledged stocks may fund the
-  // rest. Only what pledged stocks fund beyond that half is a shortfall, and it pays interest every day. Worked out from
-  // what Kite says pledged stocks are funding right now, never from its "cash" field: that is the day's opening balance,
-  // 0 on plenty of accounts that hold their money in other ways. No pledged stocks in use: nothing to check.
-  const fo = m ? (+m.span || 0) + (+m.exposure || 0) : 0;
-  const collateralUsed = m ? Math.max(0, +m.stockCollateralUsed || 0) : 0;
-  const cashNeeded = fo / 2, cash = m ? +m.cash || 0 : 0;
-  const shortfall = Math.max(0, collateralUsed - cashNeeded);
+  const cr = cashRule(m);
   return {
     holdings: hs, value, invested, pnl: value - invested, pnlPct: invested > 0 ? (value - invested) / invested * 100 : null, today,
-    pledgedValue, pledgedCount: hs.filter(h => +h.pledged > 0).length, pledgedMargin: pledgedMarginOf(kiteLive), collateralUsed,
-    fo, cash, cashNeeded, shortfall, interestPerDay: shortfall * DPC_PER_DAY * (1 + GST), hasMargins: !!m,
+    pledgedValue, pledgedCount: hs.filter(h => +h.pledged > 0).length, pledgedMargin: pledgedMarginOf(kiteLive), ...cr,
+    interestPerDay: cr.shortfall * DPC_PER_DAY * (1 + GST), extraPerOrder: cr.shortfall > EXTRA_ORDER_ABOVE ? EXTRA_ORDER_FEE : 0, hasMargins: !!m,
     syncedAt: kiteLive?.syncedAt || null, any: hs.length > 0 || pledgedMarginOf(kiteLive) > 0,
   };
+};
+
+// Zerodha (from 1 Apr 2026): while the cash shortfall is over ₹5L, each F&O order costs ₹20 more.
+export const EXTRA_ORDER_ABOVE = 500000, EXTRA_ORDER_FEE = 20;
+
+// The 50:50 rule. Exchanges want at least half of the F&O margin in use (SPAN + exposure, equity and MCX) in cash or
+// liquid funds; pledged stocks may fund the rest. Your money pays first, pledged stocks fund what it doesn't cover,
+// and only what they fund beyond the half is a shortfall, paying interest for each night it's held. Never more than
+// half the margin. Kite's stock_collateral field is the pledged margin itself, not what's in use, so it isn't read
+// here. A commodity segment that only repeats the equity one (one ledger) is counted once.
+export const cashRule = (m) => {
+  const z = { fo: 0, cash: 0, ownCash: 0, liquid: 0, stockMargin: 0, collateralUsed: 0, cashNeeded: 0, shortfall: 0 };
+  if (!m || typeof m !== "object") return z;
+  const n = (v) => Math.max(0, +v || 0), same = (a, b) => Math.abs(a - b) < 1;
+  const eqFo = n(m.span) + n(m.exposure), x = m.mcx && typeof m.mcx === "object" ? m.mcx : null;
+  const mcxFo = x ? n(x.span) + n(x.exposure) : 0;
+  const fo = eqFo + (x && !(same(n(x.span), n(m.span)) && same(n(x.exposure), n(m.exposure))) ? mcxFo : 0);
+  const ownCash = n(n(m.cash) - n(m.premium)) + (x && !same(n(x.cash), n(m.cash)) ? n(n(x.cash) - n(x.premium)) : 0);
+  const pledged = n(m.collateral), liquid = Math.min(pledged, n(m.liquidCollateral ?? m.liquidCollateralUsed));
+  const stockMargin = pledged - liquid, cash = ownCash + liquid;
+  const collateralUsed = Math.min(stockMargin, n(fo - cash)), cashNeeded = fo / 2;
+  return { fo, cash, ownCash, liquid, stockMargin, collateralUsed, cashNeeded, shortfall: n(collateralUsed - cashNeeded) };
 };
