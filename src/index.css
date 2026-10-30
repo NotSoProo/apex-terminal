@@ -358,6 +358,12 @@ input[type=number] { -moz-appearance: textfield; }
   box-shadow: 0 12px 32px rgba(0,0,0,.5); font-size: 14px; font-weight: 500; animation: toastIn .18s ease-out;
 }
 .toast > svg { color: var(--green); flex-shrink: 0; }
+/* MTF holdings in Investments: name and amounts, then when bought (and leverage while Kite hasn't said the margin) */
+.mtf-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 14px; padding-top: 10px; border-top: 1px solid var(--border); }
+/* A newer version is live: offered from a tab left open (App.jsx) */
+.update-bar { position: fixed; top: calc(12px + env(safe-area-inset-top, 0px)); left: 50%; transform: translateX(-50%); z-index: 310;
+  display: flex; align-items: center; gap: 10px; max-width: calc(100vw - 32px); padding: 8px 8px 8px 14px; border-radius: 12px;
+  background: var(--surface-3); border: 1px solid var(--border-strong); box-shadow: 0 12px 32px rgba(0,0,0,.5); font-size: 14px; font-weight: 500; }
 @media (max-width: 899px) { .toast { bottom: calc(var(--tabbar-h) + 14px + env(safe-area-inset-bottom, 0px)); } }
 
 @keyframes fade { from { opacity: 0; } }

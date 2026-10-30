@@ -99,7 +99,8 @@ export const holdingsOf = (rows) => (rows || []).filter(h => h && h.tradingsymbo
     sym: h.tradingsymbol, exchange: String(h.exchange || "").toUpperCase(), isin: h.isin || "", qty, avg: +h.average_price || 0, last, close: +h.close_price || 0,
     pnl: h.pnl != null ? +h.pnl : (last - (+h.average_price || 0)) * qty, dayChange: +h.day_change || 0, dayChangePct: +h.day_change_percentage || 0,
     pledged: +h.collateral_quantity || 0, ...(h.collateral_type ? { pledgeType: String(h.collateral_type) } : {}), t1: +h.t1_quantity || 0,
-    ...(+h.mtf?.quantity > 0 ? { mtf: +h.mtf.quantity } : {}),
+    // MTF: bought partly with Zerodha's money. Its average and the margin you put up give what's borrowed (lib/mtf.js)
+    ...(+h.mtf?.quantity > 0 ? { mtf: +h.mtf.quantity, mtfAvg: +h.mtf.average_price || 0, mtfMargin: +h.mtf.initial_margin || 0 } : {}),
   };
 });
 // Funds and margins: cash, the margin your pledged holdings give (after the haircut), and the F&O margin in use

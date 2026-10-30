@@ -17,6 +17,7 @@ import { cmp, today, weekStart, monthStart, shiftMonth, fmtClock, fmtToday, istD
 import { reflagAll } from "./lib/flags.js";
 import { carryFills, ENGINE_VERSION, hasKiteFills, rebuildKite, normalizeKiteData } from "./lib/kite.js";
 import { pledgedMarginOf } from "./lib/investments.js";
+import { mtfHoldings, withMtfLog } from "./lib/mtf.js";
 import { combineGroups } from "./lib/groups.js";
 import { needsYouItems } from "./lib/needs.js";
 import { foldTwin, loggedTwins } from "./lib/twins.js";
@@ -77,6 +78,33 @@ const loadInitial = (big = {}) => {
   return { settings, fills, ignored, trades, reviews, modal, hideMode };
 };
 
+// A tab left open keeps running the version it loaded. When you come back to it (and every half hour while it's open),
+// look for a newer deploy: the page's script is named by its content, so another name means a new version, offered
+// with a Reload. The query skips the offline copy the service worker keeps of the page.
+const NEW_VERSION_EVERY_MS = 30 * 60e3;
+function useNewVersion() {
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    if (!import.meta.env.PROD) return;
+    const mine = document.querySelector('script[type="module"][src*="/assets/"]')?.getAttribute("src");
+    if (!mine) return;
+    let busy = false, last = 0;
+    const look = async () => {
+      if (busy || document.visibilityState === "hidden" || Date.now() - last < 60e3) return;
+      busy = true; last = Date.now();
+      try {
+        const html = await (await fetch(`/?v=${Date.now()}`, { cache: "no-store" })).text();
+        const theirs = /<script[^>]*type="module"[^>]*src="(\/assets\/[^"]+)"/.exec(html)?.[1];
+        if (theirs && theirs !== mine) setReady(true);
+      } catch { /* offline: next time */ } finally { busy = false; }
+    };
+    const t = setInterval(look, NEW_VERSION_EVERY_MS);
+    document.addEventListener("visibilitychange", look); window.addEventListener("focus", look);
+    return () => { clearInterval(t); document.removeEventListener("visibilitychange", look); window.removeEventListener("focus", look); };
+  }, []);
+  return { ready, later: () => setReady(false) };
+}
+
 export default function App({ big }) {
   const [init] = useState(() => loadInitial(big));
   const isMobile = useIsMobile();
@@ -100,6 +128,7 @@ export default function App({ big }) {
   const [modal, setModal] = useState(init.modal); // null | "settings" | "weekly" | "monthly" | "accounts" | "notifications"
   const [quickAdd, setQuickAdd] = useState(() => window.location.hash === "#add" ? { prefill: null } : null);
   const [toast, setToast] = useState(null);
+  const update = useNewVersion();
   const toastTimer = useRef(null);
   const [kiteLive, setKiteLive] = usePersisted("nsf_kite_live", null); // { syncedAt, positions, missing } — last Kite snapshot
   const [kiteBusy, setKiteBusy] = useState(false);
@@ -495,11 +524,20 @@ export default function App({ big }) {
   useEffect(() => { syncFns.current = { push, pull, kiteSync, kiteLogin, notify }; });
   // Record the pledged margin each Kite sync reports (when it changes), by day: risk and R on Kite trades use the margin
   // their day had (capital.js pledgedOn)
+  // ...and what's borrowed on MTF (lib/mtf.js), for the interest it costs day by day. Only from a sync that read the
+  // holdings: one that couldn't isn't read as everything sold.
+  const mtfSet = settings.mtf;
   useEffect(() => {
-    if (!kiteLive?.margins) return;
-    // a persisted record that follows an outside snapshot; unchanged margin returns the same settings (no re-render)
-    setSettings(s => withPledgedLog(s, today(), pledgedMarginOf(kiteLive))); // eslint-disable-line react-hooks/set-state-in-effect
-  }, [kiteLive]);
+    const margins = !!kiteLive?.margins, holdings = Array.isArray(kiteLive?.holdings);
+    if (!margins && !holdings) return;
+    // a persisted record that follows an outside snapshot; unchanged amounts return the same settings (no re-render)
+    setSettings(s => { // eslint-disable-line react-hooks/set-state-in-effect
+      const p = margins ? withPledgedLog(s, today(), pledgedMarginOf(kiteLive)) : s;
+      return holdings ? withMtfLog(p, today(), mtfHoldings(kiteLive, p)) : p;
+    });
+  }, [kiteLive, mtfSet]);
+  // Your MTF buys, for when each MTF holding started paying interest
+  const mtfBuys = useMemo(() => fills.filter(f => f.side === "buy" && String(f.product || "").toUpperCase() === "MTF"), [fills]);
   const editTrade = useCallback((t) => setQuickAdd({ prefill: null, editing: t }), []);
   const openWeekly = useCallback(() => setModal("weekly"), []);
   // ── Plans (lib/plans.js): made in the calculator, kept with your trades, every change timestamped ──
@@ -965,7 +1003,7 @@ export default function App({ big }) {
           )}
           {reviewing && <ReviewBar here={reviewItem} other={otherReview} world={world} onReview={(w) => onNeed({ kind: "review", world: w, since: reviewSince })} onSkip={skipReview} onTurnOff={turnOffReview} />}
           {page === "trades" && <AccountBar account={view.id} setAccount={setAccount} settings={settings} world={world} />}
-          {page === "dashboard" && <Dashboard kiteLive={view.id === "All" || view.id === "Kite" ? kiteLive : null} onKiteSync={cloud.enabled ? kiteSync : null} kiteBusy={kiteBusy} trades={viewTrades} allTrades={tview} settings={settings} setSettings={setSettings} disp={disp} view={view} capital={viewCapital} allCapital={capital} setAccount={setAccount} needs={needs} plans={plans} onCloseManual={closeManualTrade} onEditManual={editTrade} onSettle={settleKitePosition} twins={twins.filter(p => !p.sure)} onFoldLogged={(p) => foldLogged([p])} onDeleteTrade={deleteTrade} onNeed={onNeed} go={go} onAdd={() => setQuickAdd({ prefill: null })} openAccounts={openAccounts} propStates={propStates} propActions={propActions} />}
+          {page === "dashboard" && <Dashboard kiteLive={view.id === "All" || view.id === "Kite" ? kiteLive : null} onKiteSync={cloud.enabled ? kiteSync : null} kiteBusy={kiteBusy} trades={viewTrades} allTrades={tview} settings={settings} setSettings={setSettings} disp={disp} view={view} capital={viewCapital} allCapital={capital} setAccount={setAccount} needs={needs} plans={plans} onCloseManual={closeManualTrade} onEditManual={editTrade} onSettle={settleKitePosition} twins={twins.filter(p => !p.sure)} onFoldLogged={(p) => foldLogged([p])} onDeleteTrade={deleteTrade} mtfBuys={mtfBuys} onNeed={onNeed} go={go} onAdd={() => setQuickAdd({ prefill: null })} openAccounts={openAccounts} propStates={propStates} propActions={propActions} />}
           {page === "trades" && <Journal key={journalPreset?.at || "j"} preset={journalPreset} trades={tview} view={view} capital={capital} setTrades={setTrades} reflag={reflag} settings={settings} setSettings={setSettings} disp={disp} udisp={udisp} plans={plans} onDelete={deleteTrade} onEdit={editTrade} onAdd={() => setQuickAdd({ prefill: null })} onWeekly={openWeekly} go={go} />}
           {page === "import" && <Import world={world} settings={settings} onImportMt5={importMt5} onImportPaste={importPaste} currentAccount={views?.prop} disp={propDisp} kite={{ live: kiteLive, busy: kiteBusy, sync: kiteSync, cloudOn: cloud.enabled }} openSettings={() => setModal("settings")} trades={trades} fills={fills} ignored={ignored} onImportFills={applyKiteFills} onReflag={() => { reflag(trades); notify("Behaviour flags re-analysed"); }} onRestore={restoreDeletedKite} onClearKite={clearKite} onClearAll={clearAll} onExport={exportData} backup={backup} notify={notify} />}
           {page === "calculator" && world === "prop" && <PropCalc settings={settings} propStates={propStates} trades={tview} disp={propDisp} isMobile={isMobile} onLogTrade={(pf) => setQuickAdd({ prefill: pf })} onLockPlan={plans.lock} openAccounts={openAccounts} go={go} />}
@@ -998,11 +1036,18 @@ export default function App({ big }) {
         setSettings(prev => ({ ...prev, ...patch }));
         notify("Settings saved");
       }} hideMode={hideMode} setHideMode={setHideMode} onClose={() => setModal(null)} onExport={exportData} backup={backup} notify={notify} openAccounts={openAccounts} />}
-      {modal === "accounts" && <AccountsModal focus={accFocus} world={world} settings={settings} trades={tview} capital={capital} kiteLive={kiteLive} propActions={propActions} onChange={(fn) => setSettings(prev => fn(prev))} onClose={() => { setModal(null); setAccFocus(null); }} notify={notify} />}
+      {modal === "accounts" && <AccountsModal focus={accFocus} world={world} settings={settings} trades={tview} capital={capital} kiteLive={kiteLive} mtfBuys={mtfBuys} propActions={propActions} onChange={(fn) => setSettings(prev => fn(prev))} onClose={() => { setModal(null); setAccFocus(null); }} notify={notify} />}
       {editingPlan && <PlanEditor key={editingPlan.id} plan={editingPlan} account={accountById(settings, editingPlan.platform)} onSave={savePlanEdit} onClose={() => setPlanEditing(null)} />}
       {modal === "monthly" && <MonthlyReviewModal trades={tview} settings={settings} disp={pdisp} capital={capital} reviews={reviews} onSave={(key, form) => { setReviews({ ...reviews, [key]: { ...form, completedAt: new Date().toISOString() } }); notify("Monthly review saved"); }} onClose={() => { setSettings(s => ({ ...s, reviewShownDate: today() })); setModal(null); }} />}
       {modal === "notifications" && <NotificationsModal items={bellItems} onAction={onNeed} onClose={() => setModal(null)} onOpen={(m) => setModal(m)} />}
       {modal === "weekly" && <WeeklyReviewModal trades={tview} settings={settings} setSettings={setSettings} disp={pdisp} capital={capital} reviews={reviews} onSave={(key, form) => { setReviews({ ...reviews, [key]: { ...form, completedAt: new Date().toISOString() } }); notify("Weekly review saved"); }} onClose={() => { store.set("nsf_weekly_snooze", today()); setModal(null); }} onOpenTrades={() => { setModal(null); go("trades"); }} />}
+      {update.ready && (
+        <div className="update-bar" role="status" data-update>
+          <span>A new version is ready</span>
+          <Btn size="sm" variant="primary" onClick={() => window.location.reload()}>Reload</Btn>
+          <IconBtn icon="x" label="Later" className="sm" onClick={update.later} />
+        </div>
+      )}
       <div className="sr-only" role="status" aria-live="polite">{toast?.msg || ""}</div>
       {toast && (
         <div className="toast" key={toast.key}>

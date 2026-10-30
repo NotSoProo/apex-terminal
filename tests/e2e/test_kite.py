@@ -38,7 +38,7 @@ def kite_handler(route, request):
             {"key": "kite:NSE:9021", "source": "kite", "sym": "HDFCBANK", "side": "sell", "qty": 20, "price": 1700, "date": TODAY, "time": "11:00", "ts": f"{TODAY}T11:00:00", "orderId": "o21", "exchange": "NSE", "segment": "EQ", "product": "CNC"}]
         body["positions"] = body["positions"] + [{"sym": "INFY", "exchange": "NSE", "product": "CNC", "qty": 50, "avg": 1500, "last": 1510, "pnl": 500, "overnight": 0}]
         body["holdings"] = [{"sym": "RELIANCE", "exchange": "NSE", "qty": 100, "avg": 2400, "last": 2500, "close": 2480, "pnl": 10000, "dayChange": 20, "pledged": 100},
-                            {"sym": "ITC", "exchange": "NSE", "qty": 200, "avg": 450, "last": 440, "close": 445, "pnl": -2000, "dayChange": -5, "pledged": 0, "mtf": 200}]
+                            {"sym": "ITC", "exchange": "NSE", "qty": 200, "avg": 450, "last": 440, "close": 445, "pnl": -2000, "dayChange": -5, "pledged": 0, "mtf": 200, "mtfAvg": 450, "mtfMargin": 22500}]
         body["margins"] = {"cash": 50000, "collateral": 200000, "span": 120000, "exposure": 40000, "stockCollateral": 200000, "liquidCollateral": 0, "used": 160000}
     return route.fulfill(json=body)
 def start_handler(route, request):
@@ -116,5 +116,21 @@ with sync_playwright() as p:
     check("RELIANCE" in panel and "Pledged" in panel and "ITC" in panel and "₹3.38L" in panel, "Accounts & capital opens on Investments: the holdings, what's pledged")
     itc = pg.locator("[data-investments=panel] [data-holding=ITC]").inner_text()
     check("MTF" in itc and "200 ×" in itc, f"a stock bought on MTF shows with its full quantity and an MTF tag ({itc[:60]!r})")
+    # MTF: ₹90K of ITC, ₹22.5K yours (4×), ₹67.5K borrowed at 0.04% a day = ₹27
+    mtf = pg.locator("[data-mtf=panel]").inner_text()
+    check("₹67.5K" in mtf and "₹27 a day" in mtf and "4.0×" in mtf, f"MTF: what's borrowed and what it costs a day ({mtf[:160]!r})")
+    check("set when you bought it" in mtf, "asks when it was bought, to count the interest before today")
+    own = pg.locator("[data-mtf=own]").inner_text()
+    check("after ₹67.5K borrowed" in own, f"your own money: the holdings' value less what's borrowed ({own!r})")
+    log = pg.evaluate("window.__nsf.data().settings.mtfLog") or {}
+    check(any(v.get("ITC") == 67500 for v in log.values()), f"the sync recorded what's borrowed ({log})")
+    before = pg.evaluate("window.__nsf.data().settings")
+    bought = (dt.date.today() - dt.timedelta(days=10)).isoformat()
+    pg.locator("[data-mtf-row=ITC]").get_by_label("Bought on").fill(bought); pg.wait_for_timeout(400)
+    mtf = pg.locator("[data-mtf=panel]").inner_text()
+    check(pg.evaluate("window.__nsf.data().settings.mtf.ITC.since") == bought and "Paid so far" in mtf and "since" in mtf, f"bought 10 days ago: the interest since then adds up ({mtf[:220]!r})")
+    pg.keyboard.press("Escape"); pg.wait_for_timeout(300)
+    card = pg.locator("[data-mtf=card]").inner_text()
+    check("₹67.5K borrowed" in card and "₹27 a day" in card and "this month" in card, f"dashboard card: borrowed, a day, this month ({card!r})")
     b.close()
 finish(errs)
