@@ -14,7 +14,7 @@ import { C, tone } from "../ui/theme.js";
 // Accounts & capital, for the world you're in. Personal: your own money, one tab per ₹ account (Kite, Offline…) with
 // its own starting capital and money in and out. Prop: what the firms paid you, your prop accounts (with what each
 // challenge cost) and their payouts and fees. Changes apply straight away (each one is its own synced record).
-export function AccountsModal({ settings, trades, capital, kiteLive = null, onChange, onClose, notify, focus = null, world = "personal", propActions }) {
+export function AccountsModal({ settings, trades, capital, kiteLive = null, mtfBuys = [], onChange, onClose, notify, focus = null, world = "personal", propActions }) {
   const accounts = accountsOf(settings);
   const ledger = ledgerOf(settings);
   const used = new Set(trades.map(platformOf));
@@ -32,7 +32,7 @@ export function AccountsModal({ settings, trades, capital, kiteLive = null, onCh
           <AccountsSection accounts={accounts} used={used} ledger={ledger} settings={settings} trades={trades} setAccount={setAccount} setEntry={setEntry} onChange={onChange} notify={notify} focus={focus} world={world} propActions={propActions} />
           <LedgerSection accounts={accounts} ledger={ledger} setEntry={setEntry} notify={notify} world={world} focus={focus} />
         </> : <>
-          <PersonalSection settings={settings} accounts={accounts} used={used} ledger={ledger} capital={capital} kiteLive={kiteLive} focus={focus} setEntry={setEntry} onChange={onChange} notify={notify} />
+          <PersonalSection settings={settings} accounts={accounts} used={used} ledger={ledger} capital={capital} kiteLive={kiteLive} mtfBuys={mtfBuys} focus={focus} setEntry={setEntry} onChange={onChange} notify={notify} />
           <AccountsSection accounts={accounts} used={used} ledger={ledger} settings={settings} trades={trades} setAccount={setAccount} setEntry={setEntry} onChange={onChange} notify={notify} focus={focus} world={world} propActions={propActions} />
         </>}
       </div>
@@ -59,7 +59,7 @@ function PropMoneySection({ settings, trades }) {
 
 // Personal: your capital, every ₹ account together, then one tab per account with its own, and your investments
 const INV = "__investments";
-function PersonalSection({ settings, accounts, used, ledger, capital, kiteLive, focus, setEntry, onChange, notify }) {
+function PersonalSection({ settings, accounts, used, ledger, capital, kiteLive, mtfBuys, focus, setEntry, onChange, notify }) {
   const keep = (a) => !a.archived || used.has(a.id) || ledger.some(e => e.account === a.id);
   const own = accounts.filter(a => a.kind === "broker" && a.cur === "₹" && keep(a));
   const usd = accounts.filter(a => isOwnUsd(a) && keep(a)); // Exness: your own $, apart from the ₹ total
@@ -76,7 +76,8 @@ function PersonalSection({ settings, accounts, used, ledger, capital, kiteLive, 
       </div>
       {!capital.split && <p className="nsf-hint" style={{ margin: 0 }}>Your starting capital is all Kite's for now. Give each account its own below and each is tracked apart: its capital, risk per trade and returns.</p>}
       <Segmented label="Account" options={[...tabs.map(x => [x.id, x.name]), [INV, "Investments"]]} value={a?.id || INV} onChange={setSeg} />
-      {!a && <InvestmentsPanel inv={investmentsOf(kiteLive)} />}
+      {!a && <InvestmentsPanel inv={investmentsOf(kiteLive, { settings, fills: mtfBuys })} settings={settings}
+        onMtf={(sym, patch) => onChange(s => ({ ...s, mtf: { ...(s.mtf || {}), [sym]: { ...(s.mtf?.[sym] || {}), ...patch } } }))} />}
       {a && isOwnUsd(a) && <p className="nsf-hint" style={{ margin: 0 }} data-own-usd={a.id}>Your own money in $, kept apart: it never counts in your ₹ capital, risk per trade or weekly ceiling. 1R is 1% of its own capital on the day of each trade, so add deposits below (not by changing the starting capital) and your R stays comparable.</p>}
       {a && <AccountCapital key={a.id} account={a} model={capital.account(a.id)} start={isOwnUsd(a) ? +a.startCapital || 0 : capital.starts[a.id] || 0} onChange={onChange} notify={notify} />}
       {a && <AccountRisk key={"r" + a.id} settings={settings} account={a} capitalNow={capital.of(a.id).now() + (a.id === "Kite" ? pledgedMarginOf(kiteLive) : 0)} onChange={onChange} notify={notify} />}

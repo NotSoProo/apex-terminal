@@ -333,7 +333,7 @@ function MoneyCard({ pm, view, totalNet, pName, disp, openAccounts }) {
   );
 }
 
-export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, settings, setSettings, disp, view, capital, allCapital = capital, setAccount, needs = [], plans, onCloseManual, onEditManual, onSettle, onNeed, go, onAdd, openAccounts, propStates = [], propActions, twins, onFoldLogged, onDeleteTrade }) {
+export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, settings, setSettings, disp, view, capital, allCapital = capital, setAccount, needs = [], plans, onCloseManual, onEditManual, onSettle, onNeed, go, onAdd, openAccounts, propStates = [], propActions, twins, onFoldLogged, onDeleteTrade, mtfBuys = [] }) {
   const [period, setPeriod] = usePersisted("nsf_period", "month");
   const [range, setRange] = usePersisted("nsf_range", { from: monthStart(), to: today() });
   const [tab, setTab] = usePersisted("nsf_dash_tab", "overview");
@@ -609,7 +609,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
       {(() => {
         const runs = propWorld && overview;
         // Your Kite holdings on Personal and Kite (kiteLive only comes for those)
-        const inv = !propWorld && kiteLive ? investmentsOf(kiteLive) : null;
+        const inv = !propWorld && kiteLive ? investmentsOf(kiteLive, { settings, fills: mtfBuys }) : null;
         const left = hasOpen || openPlans.length > 0 || notTaken.length > 0 || (!!pm && (!propWorld || pm.any)) || runs || !!inv?.any;
         return (
           <div className={cx("overview-grid", !left && "no-open")}>

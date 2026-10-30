@@ -19,6 +19,8 @@ Live: <https://apex-terminal-chi.vercel.app> · deploys from `main` on Vercel (H
    ├─ IndexedDB ........ trades, fills, ignored fills, sync base      (src/lib/storage.js)
    ├─ localStorage ..... settings, reviews, UI state, cloud config, and a mirror of the trade data while it fits
    └─ service worker ... the app itself, for offline opens            (src/sw.js)
+                         a tab left open checks for a newer deploy when you return to it (and
+                         every half hour) and offers Reload (App.jsx useNewVersion)
         │  fetch with x-nsf-passcode
         ▼
  Vercel Functions (api/)
@@ -111,6 +113,23 @@ Personal and Kite views (and the header) is 1% of capital plus today's pledged m
 your own capital. Delivery equity is never a trade: an equity position is a trade only when opened and closed the
 same day or traded intraday (MIS); a delivery buy, or selling shares you've held, stays out of the journal (its fills
 are kept).
+
+**MTF** (`lib/mtf.js`). A holding bought on MTF is partly Zerodha's money: you put up the margin, Zerodha lends the
+rest and charges 0.04% a day on it (₹40 a lakh), every day from the day after you buy (T+1) until you sell. Each sync
+keeps Kite's MTF quantity, average price and the margin you put up (`mtf.initial_margin`), so borrowed = quantity ×
+average − margin (until Kite says the margin, from a leverage you set: `settings.mtf[sym].lev`). Kite doesn't report the
+interest charged, so it's added up here: each sync records the borrowed amounts when they change (`settings.mtfLog`, by
+day; a sync that couldn't read the holdings records nothing) and every day counts at the amount last recorded. Before a
+holding's first record it counts from the day after you bought it: the MTF buy in your Kite fills, or the date you set
+(`settings.mtf[sym].since`, "Bought on"); not the buy day itself (T+1). Each holding's interest is for the current
+holding: a stock sold and bought again starts afresh (the total keeps both).
+
+Investments opens on an **MTF** tab when you hold any (All holdings beside it). Together: value, your money (the margin
+you put up), borrowed, leverage, P&L (and on your money, which is what leverage multiplies), interest a day and a year
+(and as a share of your money), interest paid and this month, and P&L after interest. Each holding: the same, plus its
+breakeven with the interest so far and the price where the loss would equal your margin ("Margin gone at"), prices to
+the paisa. The dashboard card shows borrowed, a day, this month, and MTF after interest. Like the rest of Investments,
+never part of trading P&L.
 
 **R, your unit** (`trades.js`, `capital.js`). 1R is 1% of the capital behind a trade: its account's capital on the day
 it was entered (Kite and Offline each their own once split), or 1% of a prop account's size. Every trade shows what it

@@ -2,15 +2,18 @@
 // record. Never part of trading P&L or stats; the margin from pledged holdings counts in risk per trade (Kite and
 // Personal), the way you size.
 //
-// kiteLive.holdings: [{ sym, exchange, qty (incl. pledged, T+1 and MTF), avg, last, close, pnl, dayChange, pledged, mtf? }]
+// kiteLive.holdings: [{ sym, exchange, qty (incl. pledged, T+1 and MTF), avg, last, close, pnl, dayChange, pledged,
+//                      mtf?, mtfAvg?, mtfMargin? (MTF quantity, its average, the margin you put up: lib/mtf.js) }]
 // kiteLive.margins:  { cash, collateral (margin from pledged stocks and funds, after the haircut), span, exposure, premium,
 //                      liquidCollateral (the part of it from liquid funds), mcx?: { cash, span, exposure, premium }, … }
+import { mtfHoldings, mtfInterest } from "./mtf.js";
+
 export const DPC_PER_DAY = 0.00035;   // delayed payment charge on a cash shortfall: 0.035% a day (12.775% a year)
 export const GST = 0.18;
 
 export const pledgedMarginOf = (kiteLive) => Math.max(0, +kiteLive?.margins?.collateral || 0);
 
-export const investmentsOf = (kiteLive) => {
+export const investmentsOf = (kiteLive, { settings = null, fills = [] } = {}) => {
   const hs = (Array.isArray(kiteLive?.holdings) ? kiteLive.holdings : []).filter(h => h && h.sym && +h.qty > 0)
     .map(h => ({ ...h, value: +h.qty * (+h.last || +h.close || 0), cost: +h.qty * (+h.avg || 0), today: +h.qty * (+h.dayChange || 0) }))
     .sort((a, b) => b.value - a.value);
@@ -19,12 +22,36 @@ export const investmentsOf = (kiteLive) => {
   const m = kiteLive?.margins || null;
   const pledgedValue = hs.reduce((s, h) => s + Math.min(+h.pledged || 0, +h.qty) * (+h.last || +h.close || 0), 0);
   const cr = cashRule(m);
+  const mtf = mtfOf(kiteLive, settings, fills);
   return {
     holdings: hs, value, invested, pnl: value - invested, pnlPct: invested > 0 ? (value - invested) / invested * 100 : null, today,
     pledgedValue, pledgedCount: hs.filter(h => +h.pledged > 0).length, pledgedMargin: pledgedMarginOf(kiteLive), ...cr,
     interestPerDay: cr.shortfall * DPC_PER_DAY * (1 + GST), extraPerOrder: cr.shortfall > EXTRA_ORDER_ABOVE ? EXTRA_ORDER_FEE : 0, hasMargins: !!m,
+    mtf, own: value - mtf.borrowed,
     syncedAt: kiteLive?.syncedAt || null, any: hs.length > 0 || pledgedMarginOf(kiteLive) > 0,
   };
+};
+
+// What's on MTF (lib/mtf.js), per holding and together. On your money: P&L over the margin you put up, which is what
+// leverage multiplies. After interest: P&L less the interest this holding has cost. Breakeven: the price that pays the
+// interest so far. Margin gone: the price where the loss equals your margin (Zerodha collects losses from your cash
+// each day well before that; past it, the loan is bigger than the shares).
+const mtfOf = (kiteLive, settings, fills) => {
+  const paid = mtfInterest(settings, fills);
+  const list = mtfHoldings(kiteLive, settings).map(p => {
+    const last = p.qty > 0 ? p.value / p.qty : 0, pnl = p.value - p.cost, i = paid.bySym[p.sym] || null, cost = i ? i.paid : 0;
+    const on = (x) => p.margin > 0 ? x / p.margin * 100 : null;
+    const goneAt = p.margin != null && p.qty > 0 ? p.avg - p.margin / p.qty : null;
+    return { ...p, last, pnl, pnlPct: on(pnl), paid: cost, paidMonth: i ? i.month : 0, bought: i?.bought || null, from: i?.start || null,
+      net: pnl - cost, netPct: on(pnl - cost), breakeven: p.qty > 0 ? p.avg + cost / p.qty : null,
+      goneAt, goneFromHere: goneAt != null && last > 0 ? (goneAt - last) / last * 100 : null };
+  });
+  const known = list.filter(p => p.borrowed != null), sum = (xs, k) => xs.reduce((s, p) => s + (+p[k] || 0), 0);
+  const margin = sum(known, "margin"), pnl = sum(known, "pnl"), paidNow = sum(known, "paid"), perDay = sum(known, "perDay");
+  return { list, any: list.length > 0, unknown: list.length - known.length,
+    value: sum(list, "value"), cost: sum(known, "cost"), margin, borrowed: sum(known, "borrowed"), lev: margin > 0 ? sum(known, "cost") / margin : null,
+    pnl, pnlPct: margin > 0 ? pnl / margin * 100 : null, perDay, perYear: perDay * 365, yearPct: margin > 0 ? perDay * 365 / margin * 100 : null,
+    paidNow, net: pnl - paidNow, netPct: margin > 0 ? (pnl - paidNow) / margin * 100 : null, paid };
 };
 
 // Zerodha (from 1 Apr 2026): while the cash shortfall is over ₹5L, each F&O order costs ₹20 more.

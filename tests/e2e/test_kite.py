@@ -38,7 +38,7 @@ def kite_handler(route, request):
             {"key": "kite:NSE:9021", "source": "kite", "sym": "HDFCBANK", "side": "sell", "qty": 20, "price": 1700, "date": TODAY, "time": "11:00", "ts": f"{TODAY}T11:00:00", "orderId": "o21", "exchange": "NSE", "segment": "EQ", "product": "CNC"}]
         body["positions"] = body["positions"] + [{"sym": "INFY", "exchange": "NSE", "product": "CNC", "qty": 50, "avg": 1500, "last": 1510, "pnl": 500, "overnight": 0}]
         body["holdings"] = [{"sym": "RELIANCE", "exchange": "NSE", "qty": 100, "avg": 2400, "last": 2500, "close": 2480, "pnl": 10000, "dayChange": 20, "pledged": 100},
-                            {"sym": "ITC", "exchange": "NSE", "qty": 200, "avg": 450, "last": 440, "close": 445, "pnl": -2000, "dayChange": -5, "pledged": 0, "mtf": 200}]
+                            {"sym": "ITC", "exchange": "NSE", "qty": 200, "avg": 450, "last": 440, "close": 445, "pnl": -2000, "dayChange": -5, "pledged": 0, "mtf": 200, "mtfAvg": 450, "mtfMargin": 22500}]
         body["margins"] = {"cash": 50000, "collateral": 200000, "span": 120000, "exposure": 40000, "stockCollateral": 200000, "liquidCollateral": 0, "used": 160000}
     return route.fulfill(json=body)
 def start_handler(route, request):
@@ -112,9 +112,35 @@ with sync_playwright() as p:
     rs = pg.inner_text("nav.sidebar [data-risk=summary]")
     check("Includes ₹2.00L pledged margin" in rs and re.search(r"₹10\.[01]K", rs), f"risk per trade: 1% of (₹8L + the day's trading P&L) + ₹2L pledged ≈ ₹10.1K ({rs[:90]!r})")
     pg.locator("[data-investments=card]").get_by_role("button", name="Holdings").click(); pg.wait_for_timeout(300)
+    # MTF first (you hold some): ₹90K of ITC, ₹22.5K yours (4×), ₹67.5K borrowed at 0.04% a day = ₹27
+    mtf = pg.locator("[data-mtf=panel]").inner_text()
+    check("₹67.5K" in mtf and "₹27 a day" in mtf and "4.0×" in mtf and "₹22.5K" in mtf, f"MTF tab first: your money, what's borrowed, what it costs a day ({mtf[:200]!r})")
+    row = pg.locator("[data-mtf-row=ITC]").inner_text()
+    check("−8.9% on your money" in row and "−₹2.0K" in row, f"P&L on your money: what leverage multiplies ({row[:240]!r})")
+    gone = pg.locator("[data-mtf-row=ITC] [data-mtf=gone]").inner_text()
+    check("337.50" in gone and "−23.3% from here" in gone, f"where the loss equals your margin: ₹450 − ₹22.5K/200 ({gone!r})")
+    check("set when you bought it" in row.lower(), "asks when it was bought, to count the interest before it was synced")
+    log = pg.evaluate("window.__nsf.data().settings.mtfLog") or {}
+    check(any(v.get("ITC") == 67500 for v in log.values()), f"the sync recorded what's borrowed ({log})")
+    bought = (dt.date.today() - dt.timedelta(days=10))
+    start = bought + dt.timedelta(days=1)
+    while start.weekday() >= 5: start += dt.timedelta(days=1)
+    days = (dt.date.today() - start).days + 1
+    pg.locator("[data-mtf-row=ITC]").get_by_label("Bought on").fill(bought.isoformat()); pg.wait_for_timeout(400)
+    row = pg.locator("[data-mtf-row=ITC]").inner_text()
+    check(pg.evaluate("window.__nsf.data().settings.mtf.ITC.since") == bought.isoformat() and f"₹{days * 27}" in row and "Interest from" in row,
+          f"bought 10 days ago: {days} days of interest at ₹27 ({row[:260]!r})")
+    pg.get_by_role("group", name="Investments view").get_by_role("button", name="All holdings").click(); pg.wait_for_timeout(300)
     panel = pg.locator("[data-investments=panel]").inner_text()
-    check("RELIANCE" in panel and "Pledged" in panel and "ITC" in panel and "₹3.38L" in panel, "Accounts & capital opens on Investments: the holdings, what's pledged")
+    check("RELIANCE" in panel and "Pledged" in panel and "ITC" in panel and "₹3.38L" in panel, "All holdings: what you hold, what's pledged")
     itc = pg.locator("[data-investments=panel] [data-holding=ITC]").inner_text()
     check("MTF" in itc and "200 ×" in itc, f"a stock bought on MTF shows with its full quantity and an MTF tag ({itc[:60]!r})")
+    own = pg.locator("[data-mtf=own]").inner_text()
+    check("after ₹67.5K borrowed" in own, f"your own money: the holdings' value less what's borrowed ({own!r})")
+    pg.keyboard.press("Escape"); pg.wait_for_timeout(300)
+    card = pg.locator("[data-mtf=card]").inner_text()
+    check("₹67.5K borrowed" in card and "₹27 a day" in card and "this month" in card, f"dashboard card: borrowed, a day, this month ({card!r})")
+    net = pg.locator("[data-mtf=card-net]").inner_text()
+    check("after interest" in net and "on your money" in net, f"dashboard card: MTF after interest ({net!r})")
     b.close()
 finish(errs)
