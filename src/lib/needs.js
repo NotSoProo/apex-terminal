@@ -3,7 +3,10 @@ import { addDays, fmtDay, istDayOfMonth, istYmd, shiftMonth, today, weekStart } 
 import { closedDate, isClosed } from "./trades.js";
 import { toReview } from "./review.js";
 
-export const kiteSyncedToday = (kiteLive) => !!kiteLive?.syncedAt && istYmd(kiteLive.syncedAt) === today();
+export const kiteSyncedToday = (kiteLive) => {
+  const at = kiteLive?.syncedAt, ms = typeof at === "number" ? at : Date.parse(at); // a time stamp, or older data's ISO text
+  return ms > 0 && istYmd(ms) === today();
+};
 // An "open" Kite position that can't really be open: its contract has expired, or today's Kite sync doesn't have it
 export const staleOf = (t, kiteLive) => {
   if (t.status !== "Open" || t.source !== "kite_import") return null;

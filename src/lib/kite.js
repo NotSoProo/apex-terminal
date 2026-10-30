@@ -20,7 +20,36 @@ export const rebuildKite = (trades, fills, ignored, settings) => {
   const real = fills.filter(f => f.source === "kite" && !skip.has(f.key));
   const carries = fills.filter(f => f.source === CARRY && !skip.has(f.key) && f.product !== "CNC");
   const byKey = new Map(real.map(f => [f.key, f]));
-  return reflagAll(mergeKitePositions(base, buildKitePositions(withCarries(real, carries)).filter(p => !isInvestment(p, byKey))), settings);
+  return reflagAll(mergeKitePositions(base, buildKitePositions(trimStandIns(withCarries(real, carries))).filter(p => !isInvestment(p, byKey))), settings);
+};
+
+// ── Exits added by hand ──
+// An exit Kite never sent, added to a Kite position by hand: an expiry settlement or a close outside the synced days
+// (the Open positions row), or the exit of the same trade you logged yourself (twins.js). Real fills win: once an
+// upload brings the fill that closes the position, the stand-in steps aside (or keeps only the part still open), so a
+// position is never closed twice and the second exit never opens a phantom one. A stand-in closes only a position
+// that was open by its time; one opened later is left alone.
+export const isStandInExit = (f) => f.via === "settlement" || f.via === "logged" || /^(settle|logged):/.test(f.key || "");
+export const trimStandIns = (fills) => {
+  const stand = fills.filter(isStandInExit);
+  if (!stand.length) return fills;
+  const open = buildKitePositions(fills.filter(f => !isStandInExit(f))).filter(p => p.status === "Open")
+    .sort((a, b) => cmp(`${a.date}T${a.entryTime || "00:00"}`, `${b.date}T${b.entryTime || "00:00"}`));
+  const room = new Map(open.map(p => [p, +p.openQty || +p.qty || 0]));
+  const keep = new Map();
+  for (const s of [...stand].sort((a, b) => cmp(a.ts || a.date, b.ts || b.date))) {
+    const dir = s.side === "buy" ? "Short" : "Long", at = s.ts || s.date;
+    let left = +s.qty || 0;
+    for (const p of open) {
+      if (left <= 1e-7) break;
+      if (p.stockName !== s.sym || p.direction !== dir || `${p.date}T${p.entryTime || "00:00"}` > at) continue;
+      const q = Math.min(left, room.get(p));
+      if (q > 1e-7) { room.set(p, room.get(p) - q); left -= q; }
+    }
+    const used = (+s.qty || 0) - left;
+    if (used > 1e-7) keep.set(s.key, used);
+  }
+  return fills.flatMap(f => !isStandInExit(f) ? [f] : !keep.has(f.key) ? [] : Math.abs(keep.get(f.key) - f.qty) < 1e-7 ? [f] : [{ ...f, qty: keep.get(f.key) }]);
 };
 
 // ── Investments aren't trades ──

@@ -367,15 +367,43 @@ test("investments: delivery equity stays out of the journal; holdings and pledge
   assert.equal(ts.find(t => t.stockName === "TATAMOTORS").status, "Open", "an open intraday (MIS) position stays a trade");
   // holdings and what pledging them gives
   const live = { syncedAt: 1, holdings: [{ sym: "INFY", qty: 50, avg: 1500, last: 1600, dayChange: 10, pledged: 30 }, { sym: "ITC", qty: 100, avg: 400, last: 380, dayChange: -2, pledged: 0 }],
-    margins: { cash: 0, collateral: 40000, span: 40000, exposure: 20000, stockCollateralUsed: 40000 } };
+    margins: { cash: 20000, collateral: 40000, span: 40000, exposure: 20000, stockCollateral: 40000 } };
   const inv = investmentsOf(live);
   assert.equal(inv.value, 80000 + 38000); assert.equal(inv.invested, 75000 + 40000); assert.equal(inv.pnl, 3000); assert.equal(inv.today, 500 - 200);
   assert.equal(inv.pledgedValue, 30 * 1600); assert.equal(inv.pledgedMargin, 40000); assert.equal(pledgedMarginOf(live), 40000);
-  assert.equal(inv.cashNeeded, 30000); assert.equal(inv.shortfall, 10000, "pledged stocks fund ₹40,000 of ₹60,000 F&O margin: ₹10,000 over the half they may");
+  assert.equal(inv.cashNeeded, 30000); assert.equal(inv.collateralUsed, 40000, "₹20,000 cash pays first; pledged stocks fund the other ₹40,000");
+  assert.equal(inv.shortfall, 10000, "pledged stocks fund ₹40,000 of ₹60,000 F&O margin: ₹10,000 over the half they may");
   assert.ok(Math.abs(inv.interestPerDay - 10000 * 0.00035 * 1.18) < 1e-9);
-  // the margin funded by your own money: no shortfall, whatever Kite's "cash" field (the opening balance) says
-  const funded = investmentsOf({ ...live, margins: { cash: 0, collateral: 0, span: 500000, exposure: 177000, stockCollateralUsed: 0 } });
+  // nothing pledged: nothing to pay, whatever the cash
+  const funded = investmentsOf({ ...live, margins: { cash: 0, collateral: 0, span: 500000, exposure: 177000, stockCollateral: 0 } });
   assert.equal(funded.shortfall, 0, "nothing pledged in use: nothing to pay"); assert.equal(funded.collateralUsed, 0);
-  assert.equal(investmentsOf({ ...live, margins: { cash: 0, collateral: 300000, span: 500000, exposure: 177000, stockCollateralUsed: 300000 } }).shortfall, 0, "pledged stocks within half: fine");
+  assert.equal(investmentsOf({ ...live, margins: { cash: 377000, collateral: 300000, span: 500000, exposure: 177000, stockCollateral: 300000 } }).shortfall, 0, "pledged stocks within half: fine");
   assert.equal(investmentsOf(null).any, false);
+});
+
+test("the 50:50 cash rule: what pledged stocks really fund, never more than half the margin", async () => {
+  const { cashRule, investmentsOf, EXTRA_ORDER_FEE } = await import("../../src/lib/investments.js");
+  // Kite reports stock_collateral as the whole pledged margin (₹12L), even with only ₹6.4L of margin in use
+  const kite = (cash, more = {}) => ({ cash, collateral: 1200000, stockCollateral: 1200000, liquidCollateral: 0, span: 500000, exposure: 140000, premium: 0, ...more });
+  const ok = cashRule(kite(400000));
+  assert.equal(ok.fo, 640000); assert.equal(ok.collateralUsed, 240000, "cash pays first, pledged stocks fund the rest");
+  assert.equal(ok.shortfall, 0, "₹4L cash covers more than half of ₹6.4L: no interest, not a shortfall bigger than the margin");
+  const none = cashRule(kite(0));
+  assert.equal(none.collateralUsed, 640000, "no cash: pledged stocks fund all of the margin, not ₹12L of it");
+  assert.equal(none.shortfall, 320000, "short by half the margin, at most");
+  assert.equal(cashRule(kite(0, { stockCollateral: 0 })).shortfall, none.shortfall, "Kite's stock_collateral figure doesn't move the answer");
+  assert.equal(cashRule(kite(300000, { liquidCollateral: 200000 })).shortfall, 0, "pledged liquid funds count as cash");
+  assert.equal(cashRule(kite(330000, { premium: 100000 })).shortfall, 90000, "cash spent on option premium doesn't count");
+  // MCX: its margin counts (pledged margin funds it too); a commodity segment repeating the equity one counts once
+  const mcx = cashRule(kite(400000, { mcx: { cash: 0, span: 300000, exposure: 60000, premium: 0 } }));
+  assert.equal(mcx.fo, 1000000); assert.equal(mcx.shortfall, 100000);
+  const mirror = cashRule(kite(400000, { mcx: { cash: 400000, span: 500000, exposure: 140000, premium: 0 } }));
+  assert.deepEqual([mirror.fo, mirror.cash], [640000, 400000], "one ledger shown twice: not doubled");
+  // what it costs
+  const inv = investmentsOf({ holdings: [], margins: kite(0, { span: 1400000, exposure: 0, collateral: 1500000 }) });
+  assert.equal(inv.shortfall, 700000); assert.equal(inv.extraPerOrder, EXTRA_ORDER_FEE, "over ₹5L short: ₹20 more per F&O order");
+  assert.equal(investmentsOf({ holdings: [], margins: kite(0) }).extraPerOrder, 0);
+  for (const bad of [null, {}, { span: "x", cash: "y", mcx: "z" }]) assert.equal(cashRule(bad).shortfall, 0);
+  // an older sync (field named …Used) still reads
+  assert.equal(cashRule({ cash: 300000, collateral: 1200000, liquidCollateralUsed: 200000, span: 640000, exposure: 0 }).shortfall, 0);
 });

@@ -122,7 +122,24 @@ const CHART_START = { width: 1, height: 1 };
 
 const SEGMENT_NAMES = { OPT: "Options", COM: "MCX commodities", EQ_FUT: "Index / stock futures", EQ_DELIVERY: "Equity · delivery", EQ_INTRADAY: "Equity · intraday", CDS: "Currency" };
 
-function OpenPositions({ trades, settings, disp, onCloseManual, onEditManual, onSettle, kiteLive, onKiteSync, kiteBusy, early }) {
+// A position Kite no longer has, and a trade you logged by hand that looks like it but isn't certain (your entry isn't
+// Kite's): you choose. Merging keeps Kite's record with your exit and review; or keep only yours.
+function LoggedTwin({ pair, onFold, onDelete }) {
+  const { kite: k, logged: m } = pair;
+  const lots = +m.multiplier > 1 ? ` (${m.qty} lot${+m.qty !== 1 ? "s" : ""})` : "";
+  return (
+    <div className="inset stack" style={{ flexBasis: "100%", gap: 8, marginTop: 6 }} data-logged-twin={k.id}>
+      <div style={{ fontSize: 14 }}>You logged this trade by hand: {m.direction} <span className="tnum">{(+m.qty || 0) * (+m.multiplier || 1)}</span>{lots} @ <span className="tnum">{px(m.entry)} → {px(m.exitPrice)}</span>, closed {fmtDay(closedDate(m))}.</div>
+      <div className="nsf-hint">Kite has the entry at <span className="tnum">{px(k.entry)}</span>{k.carriedIn ? " (its price for the position carried in)" : ""}. Merge to keep one trade: Kite's entry, your exit and review.</div>
+      <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+        <Btn size="sm" variant="primary" onClick={() => onFold?.(pair)}>Merge</Btn>
+        <Btn size="sm" variant="ghost" onClick={() => onDelete?.(k)}>Keep only mine</Btn>
+      </div>
+    </div>
+  );
+}
+
+function OpenPositions({ trades, settings, disp, onCloseManual, onEditManual, onSettle, kiteLive, onKiteSync, kiteBusy, early, twins = [], onFoldLogged, onDeleteTrade }) {
   const open = trades.filter(isOpen);
   const [closing, setClosing] = useState(null);
   const [exitPx, setExitPx] = useState("");
@@ -150,7 +167,8 @@ function OpenPositions({ trades, settings, disp, onCloseManual, onEditManual, on
           const lp = platformOf(t) === "Kite" ? liveBySym.get(t.stockName) : null;
           const fl = lp ? lp.pnl : t.floatingPnl != null ? +t.floatingPnl : null;
           const st = staleOf(t, kiteLive);
-          const canClose = t.source === "manual" || !!st;
+          const tw = st ? twins.find(p => p.kite.id === t.id) : null; // the same trade, logged by hand (lib/twins.js)
+          const canClose = (t.source === "manual" || !!st) && !tw;
           return (
             <div key={t.id} className="list-row" style={{ flexWrap: "wrap" }}>
               <div style={{ minWidth: 0, flex: "1 1 180px" }}>
@@ -165,10 +183,12 @@ function OpenPositions({ trades, settings, disp, onCloseManual, onEditManual, on
                 {t.source === "manual" && onEditManual && closing !== t.id && <IconBtn icon="edit" label={`Edit ${nameOf(t)}`} className="sm" onClick={() => onEditManual(t)} />}
                 {canClose && closing !== t.id && <Btn size="sm" variant={st ? "accent" : "ghost"} onClick={() => { setClosing(t.id); setExitPx(""); setExitDt(st?.date || today()); }}>Close</Btn>}
               </div>
+              {tw && <LoggedTwin pair={tw} onFold={onFoldLogged} onDelete={onDeleteTrade} />}
               {closing === t.id && (
                 <form className="stack" style={{ flexBasis: "100%", gap: 8, marginTop: 4 }}
                   onSubmit={(e) => { e.preventDefault(); if (!exitPx) return; if (st) onSettle(t, exitPx, exitDt); else onCloseManual(t, exitPx, exitDt); setClosing(null); }}>
-                  {st && <p className="nsf-hint">{st.kind === "expired" ? "Enter the final settlement price from your contract note or Console P&L. " : "If you closed it with a normal trade, uploading the tradebook CSV up to today fixes it exactly. Otherwise enter your exit here. "}This adds the missing exit.</p>}
+                  {st && <p className="nsf-hint">{st.kind === "expired" ? "Enter the final settlement price from your contract note or Console P&L. " : "If you closed it with a normal trade, uploading the tradebook CSV up to today fixes it exactly. Otherwise enter your exit here. "}This adds the missing exit.
+                    {st.kind === "gone" && onDeleteTrade && <> Already logged it by hand? <button type="button" className="link-btn" onClick={() => { setClosing(null); onDeleteTrade(t); }}>Delete this copy</button></>}</p>}
                   <div className="row" style={{ flexWrap: "wrap", alignItems: "flex-end", gap: 8 }}>
                     <Input label={st?.kind === "expired" ? "Settlement price" : "Exit price"} type="number" value={exitPx} onChange={e => setExitPx(e.target.value)} placeholder="0.00" wrapStyle={{ flex: "1 1 120px" }} autoFocus />
                     <Input label="Exit date" type="date" value={exitDt} onChange={e => setExitDt(e.target.value)} wrapStyle={{ flex: "1 1 140px" }} />
@@ -313,7 +333,7 @@ function MoneyCard({ pm, view, totalNet, pName, disp, openAccounts }) {
   );
 }
 
-export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, settings, setSettings, disp, view, capital, allCapital = capital, setAccount, needs = [], plans, onCloseManual, onEditManual, onSettle, onNeed, go, onAdd, openAccounts, propStates = [], propActions }) {
+export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, settings, setSettings, disp, view, capital, allCapital = capital, setAccount, needs = [], plans, onCloseManual, onEditManual, onSettle, onNeed, go, onAdd, openAccounts, propStates = [], propActions, twins, onFoldLogged, onDeleteTrade }) {
   const [period, setPeriod] = usePersisted("nsf_period", "month");
   const [range, setRange] = usePersisted("nsf_range", { from: monthStart(), to: today() });
   const [tab, setTab] = usePersisted("nsf_dash_tab", "overview");
@@ -595,7 +615,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
           <div className={cx("overview-grid", !left && "no-open")}>
             {left && (
               <div className="stack" style={{ gap: 16, minWidth: 0 }}>
-                {hasOpen && <OpenPositions trades={trades} settings={settings} disp={d} onCloseManual={onCloseManual} onEditManual={onEditManual} onSettle={onSettle} kiteLive={kiteLive} onKiteSync={onKiteSync} kiteBusy={kiteBusy} early={earlyExitStats(closedTrades)} />}
+                {hasOpen && <OpenPositions trades={trades} settings={settings} disp={d} onCloseManual={onCloseManual} onEditManual={onEditManual} onSettle={onSettle} kiteLive={kiteLive} onKiteSync={onKiteSync} kiteBusy={kiteBusy} early={earlyExitStats(closedTrades)} twins={twins} onFoldLogged={onFoldLogged} onDeleteTrade={onDeleteTrade} />}
                 <PlansCard plans={openPlans} notTaken={notTaken} settings={settings} hidden={disp.mode === "hidden"} onEdit={plans.edit} onEnter={plans.enter} onCancel={plans.cancel} onReopen={plans.reopen} onRemove={plans.remove} />
                 {pm && (!propWorld || pm.any) && <MoneyCard pm={pm} view={view} totalNet={totalNet} pName={pName} disp={disp} openAccounts={openAccounts} />}
                 {inv?.any && <InvestmentsCard inv={inv} disp={disp} onOpen={() => openAccounts("investments")} />}

@@ -19,6 +19,7 @@ import { carryFills, ENGINE_VERSION, hasKiteFills, rebuildKite, normalizeKiteDat
 import { pledgedMarginOf } from "./lib/investments.js";
 import { combineGroups } from "./lib/groups.js";
 import { needsYouItems } from "./lib/needs.js";
+import { foldTwin, loggedTwins } from "./lib/twins.js";
 import { reviewOn, reviewSinceOf, toReview } from "./lib/review.js";
 import { mergeData } from "./lib/merge.js";
 import { buildTrades, ignoreKey, mergeMt5, pasteIgnoreKey, payoutsFrom } from "./lib/mt5.js";
@@ -546,6 +547,29 @@ export default function App({ big }) {
     applyKiteFills([f]);
     notify(`${nameOf(t)} closed at ${price}`);
   };
+  // A Kite trade you also logged by hand (lib/twins.js): Kite's record stays with your review (and, for a position Kite
+  // no longer has, your exit); your copy goes. Sure pairs fold by themselves. "Keep both" puts things back and marks
+  // your copy as a different trade, so it isn't folded again.
+  const foldLogged = useCallback((pairs) => {
+    const { trades: prevTrades, fills: prevFills, ignored: ign } = latest.current.data;
+    let next = prevTrades; const add = [];
+    for (const p of pairs) { const r = foldTwin(next, p); next = r.trades; if (r.fill) add.push(r.fill); }
+    const have = new Set(prevFills.map(f => f.key));
+    const all = add.some(f => !have.has(f.key)) ? [...prevFills, ...add.filter(f => !have.has(f.key))] : prevFills;
+    if (all !== prevFills) setFills(all);
+    setTrades(hasKiteFills(all) ? rebuildKite(next, all, ign, settingsRef.current) : reflagAll(next, settingsRef.current));
+    const one = pairs[0];
+    const text = pairs.length > 1 ? `${pairs.length} trades were in Kite and logged by hand: kept once each, with your review`
+      : one.kite.status === "Open" ? `${nameOf(one.kite)} closed at ${one.logged.exitPrice}, the exit you logged: kept as one trade`
+      : `${nameOf(one.kite)} was in Kite and logged by hand: kept as one, with your review`;
+    const mine = new Set(pairs.map(p => p.logged.id));
+    syncFns.current.notify(text, { label: "Keep both", fn: () => { setFills(prevFills); setTrades(prevTrades.map(t => mine.has(t.id) ? { ...t, notTwin: true } : t)); } });
+  }, []);
+  const twins = useMemo(() => loggedTwins(trades, kiteLive), [trades, kiteLive]);
+  useEffect(() => {
+    const sure = twins.filter(p => p.sure);
+    if (sure.length) foldLogged(sure);
+  }, [twins, foldLogged]);
   const closeManualTrade = (t, exitPx, exitDt) => {
     const mult = +t.multiplier || 1;
     const pnl = (t.direction === "Long" ? +exitPx - +t.entry : +t.entry - +exitPx) * (+t.qty || 0) * mult;
@@ -941,7 +965,7 @@ export default function App({ big }) {
           )}
           {reviewing && <ReviewBar here={reviewItem} other={otherReview} world={world} onReview={(w) => onNeed({ kind: "review", world: w, since: reviewSince })} onSkip={skipReview} onTurnOff={turnOffReview} />}
           {page === "trades" && <AccountBar account={view.id} setAccount={setAccount} settings={settings} world={world} />}
-          {page === "dashboard" && <Dashboard kiteLive={view.id === "All" || view.id === "Kite" ? kiteLive : null} onKiteSync={cloud.enabled ? kiteSync : null} kiteBusy={kiteBusy} trades={viewTrades} allTrades={tview} settings={settings} setSettings={setSettings} disp={disp} view={view} capital={viewCapital} allCapital={capital} setAccount={setAccount} needs={needs} plans={plans} onCloseManual={closeManualTrade} onEditManual={editTrade} onSettle={settleKitePosition} onNeed={onNeed} go={go} onAdd={() => setQuickAdd({ prefill: null })} openAccounts={openAccounts} propStates={propStates} propActions={propActions} />}
+          {page === "dashboard" && <Dashboard kiteLive={view.id === "All" || view.id === "Kite" ? kiteLive : null} onKiteSync={cloud.enabled ? kiteSync : null} kiteBusy={kiteBusy} trades={viewTrades} allTrades={tview} settings={settings} setSettings={setSettings} disp={disp} view={view} capital={viewCapital} allCapital={capital} setAccount={setAccount} needs={needs} plans={plans} onCloseManual={closeManualTrade} onEditManual={editTrade} onSettle={settleKitePosition} twins={twins.filter(p => !p.sure)} onFoldLogged={(p) => foldLogged([p])} onDeleteTrade={deleteTrade} onNeed={onNeed} go={go} onAdd={() => setQuickAdd({ prefill: null })} openAccounts={openAccounts} propStates={propStates} propActions={propActions} />}
           {page === "trades" && <Journal key={journalPreset?.at || "j"} preset={journalPreset} trades={tview} view={view} capital={capital} setTrades={setTrades} reflag={reflag} settings={settings} setSettings={setSettings} disp={disp} udisp={udisp} plans={plans} onDelete={deleteTrade} onEdit={editTrade} onAdd={() => setQuickAdd({ prefill: null })} onWeekly={openWeekly} go={go} />}
           {page === "import" && <Import world={world} settings={settings} onImportMt5={importMt5} onImportPaste={importPaste} currentAccount={views?.prop} disp={propDisp} kite={{ live: kiteLive, busy: kiteBusy, sync: kiteSync, cloudOn: cloud.enabled }} openSettings={() => setModal("settings")} trades={trades} fills={fills} ignored={ignored} onImportFills={applyKiteFills} onReflag={() => { reflag(trades); notify("Behaviour flags re-analysed"); }} onRestore={restoreDeletedKite} onClearKite={clearKite} onClearAll={clearAll} onExport={exportData} backup={backup} notify={notify} />}
           {page === "calculator" && world === "prop" && <PropCalc settings={settings} propStates={propStates} trades={tview} disp={propDisp} isMobile={isMobile} onLogTrade={(pf) => setQuickAdd({ prefill: pf })} onLockPlan={plans.lock} openAccounts={openAccounts} go={go} />}

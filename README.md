@@ -93,11 +93,16 @@ trades you don't have (past trades known by P&L alone: `pnlOnly`, no prices, sho
 **Investments and pledged margin.** Your demat holdings are long-term investments, not trades. Each Kite sync also reads
 `/portfolio/holdings` (quantity incl. T+1, pledged and MTF shares, which Kite leaves out of `quantity`: a fully pledged
 stock comes as quantity 0 with its `collateral_quantity`; average, last price, day change) and
-`/user/margins` (`available.collateral`: the margin pledged stocks give after the haircut; SPAN + exposure in use; cash).
-Accounts & capital → Personal → Investments and a dashboard card (Personal and Kite) show value, P&L, today, what's
-pledged and its margin, and the exchanges' 50% cash rule for F&O margin: pledged stocks may fund at most half of it
-(`utilised.stock_collateral` against SPAN + exposure), and only what they fund beyond that is a shortfall (0.035% a day
-+ GST). Kite's `cash` field (the day's opening balance) isn't used for it; with nothing pledged in use there's no check. The
+`/user/margins`, both segments (equity and commodity: since Zerodha's single ledger one pool of money and pledged margin
+funds equity and MCX F&O alike). Accounts & capital → Personal → Investments and a dashboard card (Personal and Kite)
+show value, P&L, today, what's pledged and its margin, and the exchanges' 50:50 rule: at least half the F&O margin in use
+(SPAN + exposure, equity and MCX) must be cash or liquid funds; pledged stocks may fund the rest. Your money pays first
+(`available.cash` less option premium, plus pledged liquid funds), pledged stocks fund what it doesn't cover, and only
+what they fund beyond the half is a shortfall: 0.035% a day + GST on what's held overnight, and ₹20 more per F&O order
+while it's over ₹5L (Zerodha, from April 2026). The card shows its working (margin in use, cash) to check against
+Kite's Funds page. Kite's `utilised.stock_collateral` / `liquid_collateral` are the pledged margin split by kind, not
+what's in use (they read the full amount with nothing open), so only the liquid part is read. A commodity segment that
+merely repeats the equity one is counted once. The
 pledged margin counts in risk per trade on Kite and Personal (₹80 capital + ₹20 pledged → 1% = ₹1), and in the
 calculators on Kite. A Kite trade's risk and R are measured on that same base (its day's capital plus that day's pledged
 margin, from 16 Oct 2026 when pledged margin started counting), so a trade sized at 2.5% shows 2.5R risked and isn't
@@ -281,7 +286,21 @@ selling it would read as opening a short. Each sync also records what Kite says 
 (`overnight_quantity`, priced at its traded value: buy value less today's buys, over the quantity carried) as a
 `kite_carry` record. Where the fills before that day don't account for it, the gap becomes the trade's entry, dated the
 day it was seen carried and marked "held before" (`carriedIn`). A tradebook CSV with the real opening fill replaces it
-on the next rebuild. A missing exit is never guessed: Kite's snapshot only flags it ("Closed in Kite").
+on the next rebuild. A missing exit is never guessed: Kite's snapshot only flags it ("Closed in Kite"), and the
+Open positions row takes the exit (Close) or deletes the copy ("Already logged it by hand? Delete this copy").
+
+Exits added by hand (an expiry settlement, a close outside the synced days, or the exit of the trade you logged
+yourself) are stand-ins (`via: "settlement" | "logged"`). Real fills win: once an upload brings the fill that closes the
+position, the stand-in steps aside (or keeps only the part still open), so a position is never closed twice and the
+second exit never opens a phantom one. A stand-in only closes a position that was open by its time.
+
+**Logged by hand and in Kite** (`lib/twins.js`). A Kite trade you also logged yourself would be in the journal twice.
+The same trade: Kite account, same contract (or its instrument, when you logged only that), same side, same size in
+units (lots × lot size), the same entry day (on or before it for a position carried in) and, for a closed one, the same
+exit day; just the one match each way. Kite's record wins and your review (stop, target, grade, notes, plan…) moves onto
+it; a position Kite no longer has also takes your logged exit. Sure pairs fold by themselves (a closed one; or a position
+without an exit when your entry is Kite's), with a notice and "Keep both" (which marks yours `notTwin`). Otherwise the
+Open positions row shows both and asks: Merge, or keep only yours.
 
 ## Security
 

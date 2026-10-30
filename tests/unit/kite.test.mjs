@@ -38,7 +38,13 @@ assert.equal(hs[0].qty, 80); assert.equal(hs[0].pledged, 30); assert.equal(hs[0]
 assert.equal(hs[1].qty, 1750); assert.equal(hs[1].pledged, 1750);
 assert.equal(hs[2].qty, 2000); assert.equal(hs[2].mtf, 2000);
 const mg = marginsOf({ equity: { net: 250000, available: { cash: 100000, collateral: 150000, opening_balance: 100000, live_balance: 90000 }, utilised: { debits: 60000, span: 40000, exposure: 20000, stock_collateral: 30000 } } });
-assert.deepEqual([mg.cash, mg.collateral, mg.span + mg.exposure, mg.stockCollateralUsed], [100000, 150000, 60000, 30000], "the margin pledged stocks give, and F&O margin in use");
+assert.deepEqual([mg.cash, mg.collateral, mg.span + mg.exposure, mg.stockCollateral], [100000, 150000, 60000, 30000], "the margin pledged stocks give, and F&O margin in use");
+assert.equal(mg.mcx, undefined, "no commodity segment: none kept");
+const mg2 = marginsOf({ equity: { available: { cash: 50000, collateral: 100000 }, utilised: { span: 10000, exposure: 5000, liquid_collateral: 20000 } },
+  commodity: { enabled: true, net: 9000, available: { cash: 9000 }, utilised: { span: 70000, exposure: 7000, option_premium: 0 } } });
+assert.deepEqual(mg2.mcx, { cash: 9000, net: 9000, span: 70000, exposure: 7000, premium: 0 }, "MCX margin is kept: pledged margin funds it too");
+assert.equal(mg2.liquidCollateral, 20000);
+assert.equal(marginsOf({ equity: { available: {}, utilised: {} }, commodity: { enabled: false, utilised: { span: 1 } } }).mcx, undefined, "a segment that's off: left out");
 assert.equal(marginsOf({}), null);
 // Fills keep the product (CNC delivery, MIS intraday, NRML)
 assert.equal(tradesToFills([{ ...t[0], product: "cnc" }], posLots)[0].product, "CNC");

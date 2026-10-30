@@ -102,15 +102,21 @@ export const holdingsOf = (rows) => (rows || []).filter(h => h && h.tradingsymbo
     ...(+h.mtf?.quantity > 0 ? { mtf: +h.mtf.quantity } : {}),
   };
 });
-// Funds and margins (equity): cash, the margin your pledged holdings give (after the haircut), and what's in use. F&O
-// margin = SPAN + exposure; exchanges want half of it in cash, else the shortfall pays interest.
+// Funds and margins: cash, the margin your pledged holdings give (after the haircut), and the F&O margin in use
+// (SPAN + exposure). Exchanges want half of that margin in cash or liquid funds; pledged stocks may fund the rest.
+// Kite's utilised.stock_collateral / liquid_collateral are the pledged margin split by kind, not what's in use: they
+// read the full amount with no position open. The commodity segment (MCX) is kept too: since Zerodha's single ledger
+// one pool of money and pledged margin funds both, and the cash rule covers commodity F&O as well.
 export const marginsOf = (m) => {
   const e = m?.equity;
   if (!e || typeof e !== "object") return null;
   const a = e.available || {}, u = e.utilised || {};
   const n = (v) => Math.round((+v || 0) * 100) / 100;
+  const c = m.commodity && typeof m.commodity === "object" && m.commodity.enabled !== false ? m.commodity : null;
+  const ca = c?.available || {}, cu = c?.utilised || {};
   return { cash: n(a.cash), opening: n(a.opening_balance), live: n(a.live_balance), collateral: n(a.collateral), net: n(e.net),
-    used: n(u.debits), span: n(u.span), exposure: n(u.exposure), premium: n(u.option_premium), stockCollateralUsed: n(u.stock_collateral), liquidCollateralUsed: n(u.liquid_collateral) };
+    used: n(u.debits), span: n(u.span), exposure: n(u.exposure), premium: n(u.option_premium), stockCollateral: n(u.stock_collateral), liquidCollateral: n(u.liquid_collateral),
+    ...(c ? { mcx: { cash: n(ca.cash), net: n(c.net), span: n(cu.span), exposure: n(cu.exposure), premium: n(cu.option_premium) } } : {}) };
 };
 
 // ── exact charges (Kite's "virtual contract note": POST /charges/orders) ──
