@@ -87,6 +87,8 @@ export function Calculator({ settings, setSettings, trades, disp, capital, pledg
   const ready = qty > 0 && riskPerLot > 0 && !stopWrongSide;
   const actualRisk = qty * riskPerLot;
   const actualRiskPct = capAcct > 0 ? actualRisk / capAcct * 100 : 0;
+  // An account you own part of (Offline): the whole position is sized at your risk; your share of it is what you lose
+  const share = acct.kind === "broker" && +acct.share > 0 && +acct.share < 100 ? +acct.share / 100 : 1;
   const defRisk = yours, maxRisk = settings.maxRiskPct || 2.5;
   const riskColor = actualRiskPct > maxRisk ? C.red : actualRiskPct > defRisk + 0.05 ? C.amber : C.green;
 
@@ -148,20 +150,21 @@ export function Calculator({ settings, setSettings, trades, disp, capital, pledg
                 <div className="nsf-stat-label">Risk</div>
                 <div className="tnum" style={{ fontSize: 24, fontWeight: 700, color: riskColor }}>{m$(actualRisk)}</div>
                 <div className="tnum" style={{ fontSize: 13, color: riskColor }}>{actualRiskPct.toFixed(2)}% <span className="faint">of {m$(capAcct)}</span></div>
+                {share < 1 && <div style={{ fontSize: 12, marginTop: 2 }} className="faint" data-share-risk>your {Math.round(share * 100)}%: <span className="tnum">{m$(actualRisk * share)}</span></div>}
               </div>
             </div>
             {actualRiskPct > maxRisk && <Alert color={C.red} style={{ marginTop: 14 }}><b>Over your {maxRisk}% max.</b> Cut the size before you enter.</Alert>}
           </>
         ) : (
           <Empty icon="calc" title={stopWrongSide ? "Stop is on the wrong side" : qty <= 0 && riskPerLot > 0 ? "Stop too wide for this risk" : "Enter entry and stop"}>
-            {stopWrongSide ? `For a ${direction.toLowerCase()} the stop must be ${isLong ? "below" : "above"} entry.` : qty <= 0 && riskPerLot > 0 ? `One ${lotWord === "shares" ? "share" : "lot"} risks ${m$(riskPerLot)} — more than your ${riskPct}% budget of ${m$(riskBudget)}.` : capAcct > 0 ? `Sizing ${riskPct}% of ${m$(capAcct)} on ${acct.name}${acct.kind === "prop" ? "" : capAcct > own ? ` (its capital ${m$(own)} + ${m$(capAcct - own)} pledged margin)` : " (its capital now)"}.` : <>Set {acct.kind === "prop" ? `${acct.name}'s account size` : `${acct.name}'s starting capital`} in <button type="button" className="link-btn" onClick={openAccounts}>Accounts &amp; capital</button> first.</>}
+            {stopWrongSide ? `For a ${direction.toLowerCase()} the stop must be ${isLong ? "below" : "above"} entry.` : qty <= 0 && riskPerLot > 0 ? `One ${lotWord === "shares" ? "share" : "lot"} risks ${m$(riskPerLot)} — more than your ${riskPct}% budget of ${m$(riskBudget)}.` : capAcct > 0 ? `Sizing ${riskPct}% of ${m$(capAcct)} on ${acct.name}${acct.kind === "prop" ? "" : capAcct > own ? ` (its capital ${m$(own)} + ${m$(capAcct - own)} pledged margin)` : " (its capital now)"}.${share < 1 ? ` The whole position; ${Math.round(share * 100)}% of it is yours.` : ""}` : <>Set {acct.kind === "prop" ? `${acct.name}'s account size` : `${acct.name}'s starting capital`} in <button type="button" className="link-btn" onClick={openAccounts}>Accounts &amp; capital</button> first.</>}
           </Empty>
         )}
       </Card>
 
       {ready && (
         <div className="g2-fixed" style={{ gap: 8 }}>
-          <div className="inset"><Stat size="sm" label="Target profit" value={calcTarget > 0 ? m$(actualRisk * effectiveRR, { signed: true }) : "—"} color={C.green} sub={calcTarget > 0 ? `@ ${px(calcTarget, isProp)} · 1:${+effectiveRR.toFixed(1)}${capAcct > 0 ? ` · +${+(actualRisk * effectiveRR / capAcct * 100).toFixed(1)}R` : ""}` : null} /></div>
+          <div className="inset"><Stat size="sm" label="Target profit" value={calcTarget > 0 ? m$(actualRisk * effectiveRR, { signed: true }) : "—"} color={C.green} sub={calcTarget > 0 ? `@ ${px(calcTarget, isProp)} · 1:${+effectiveRR.toFixed(1)}${capAcct > 0 ? ` · +${+(actualRisk * effectiveRR / capAcct * 100).toFixed(1)}R` : ""}${share < 1 ? ` · your ${Math.round(share * 100)}% ${m$(actualRisk * effectiveRR * share)}` : ""}` : null} /></div>
           <div className="inset"><Stat size="sm" label={isProp ? "Notional" : "Capital needed"} value={m$(capitalReq)} sub={leverage ? `${leverage.toFixed(1)}× leverage` : isProp ? "prop leverage applies" : "add margin per lot for leverage"} /></div>
           <div className="inset"><Stat size="sm" label="1R level" value={oneR > 0 ? px(oneR, isProp) : "—"} color={C.green} sub="Move stop to breakeven here" /></div>
           <div className="inset"><Stat size="sm" label="60% partial" value={partial > 0 ? px(partial, isProp) : "—"} color={C.amber} sub="First scale-out level" /></div>
