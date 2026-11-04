@@ -21,7 +21,7 @@ const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 
 export const BUILT_IN = {
   Kite: { name: "Kite", kind: "broker", cur: "₹", order: 0 },
-  Offline: { name: "Offline", kind: "broker", cur: "₹", order: 1, lotFee: 5000 }, // a flat ₹5,000 a lot, on everything
+  Offline: { name: "Offline", kind: "broker", cur: "₹", order: 1, lotFee: 5000, share: 50 }, // a flat ₹5,000 a lot, on everything; half a friend's
   FundingPips: { name: "FundingPips", kind: "prop", cur: "$", order: 2 },
   FundedNext: { name: "FundedNext", kind: "prop", cur: "$", order: 3 },
   ExnessUSD: { name: "Exness", kind: "broker", cur: "$", world: "personal", order: 1.5, risk: 1, tz: "0" }, // your own $, Personal; MT5 on GMT
@@ -60,6 +60,7 @@ const clean = (id, raw, sizes) => {
     out.startCapital = optNum(a.startCapital); // its own starting capital (₹ accounts: once split)
     if (out.cur === "$") out.tz = ["ny", "3", "2", "0"].includes(a.tz) ? a.tz : "0"; // its MT5 server clock (Exness: GMT)
     out.risk = optNum(a.risk); out.add = optNum(a.add); // its own risk per trade and per add (risk.js); empty = your default
+    out.share = +a.share > 0 && +a.share < 100 ? +a.share : 100; // your share of the account, % (the rest is a partner's)
   }
   out.riskLog = cleanRiskLog(a.riskLog); // when its risk changed (risk.js)
   if (kind === "broker" && out.cur === "₹" && id !== "Kite") {
@@ -83,6 +84,8 @@ export const accountsOf = (settings) => {
 };
 /** The accounts charging a flat commission per lot: { [id]: { perLot, per } } (trades.js setAccountFees) */
 export const accountFees = (settings) => Object.fromEntries(accountsOf(settings).filter(a => +a.lotFee > 0).map(a => [a.id, { perLot: +a.lotFee, per: a.lotFeePer }]));
+/** Accounts you own only part of: { [id]: your share, 0–1 } (trades.js setAccountShares) */
+export const accountShares = (settings) => Object.fromEntries(accountsOf(settings).filter(a => a.kind === "broker" && a.share > 0 && a.share < 100).map(a => [a.id, a.share / 100]));
 export const accountById = (settings, id) => accountsOf(settings).find(a => a.id === id) || null;
 export const accountName = (settings, id) => accountById(settings, id)?.name || id || "Kite";
 /** Accounts to pick from when adding a trade or a plan. */

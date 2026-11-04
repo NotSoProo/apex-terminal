@@ -10,7 +10,7 @@ import { CHECKS, EXIT_TYPES, FAILED_PARTS, MOODS, MISTAKE_TAGS, NOTHING_FAILED, 
 import { BIASES, biasFor, instrumentOf, sidesWith } from "../lib/bias.js";
 import { addDays, cmp, today, fmtDay, daysBetween, weekStart as weekOf } from "../lib/dates.js";
 import { px, amt } from "../lib/money.js";
-import { chartOf, isUsd, platformOf, curOf, chargesOf, chargesInr, grossOf, netOf, usdCostsOf, riskPctOf, rOf, fmtR, nameOf, closedDate, isClosed, isOpen, scalingFlagsOf, activeFlagsOf, allFlagsOf, flagLabel, flagText } from "../lib/trades.js";
+import { accountNetOf, chartOf, isUsd, platformOf, curOf, chargesOf, chargesInr, grossOf, netOf, shareOf, usdCostsOf, riskPctOf, rOf, fmtR, nameOf, closedDate, isClosed, isOpen, scalingFlagsOf, activeFlagsOf, allFlagsOf, flagLabel, flagText } from "../lib/trades.js";
 
 import { Icon, Btn, Chip, Badge, Card, Stat, Alert, Empty, Input, Select, Textarea, Group, Segmented, Toggle } from "../ui/kit.jsx";
 import { useDraft } from "../ui/hooks.js";
@@ -255,6 +255,8 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, made = nul
   const parts = t.parts || null;
   const premium = isPremium(t);
   const r = made; // in R: 1% of the capital behind the trade; riskPct is what it risked, in the same R
+  // An account you own part of: the position's risk judges sizing (riskPct); your R risked is your share of it
+  const share = shareOf(t), yourRisk = riskPct != null ? riskPct * share : null;
   const inR = disp?.mode === "R";
   const defRisk = +limits.def.toFixed(2), maxRisk = +limits.max.toFixed(2);
   const overMax = riskPct != null && riskPct > maxRisk;
@@ -301,14 +303,14 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, made = nul
               {chart && <Badge color={C.textM} title="Has a chart">Chart</Badge>}
             </div>
             <div className="row-meta tnum" style={{ marginTop: 4 }}>
-              {accountName(settings, platformOf(t))} · {t.qty} @ {px(t.entry, isUsd(t))}{t.exitPrice ? ` → ${px(t.exitPrice, isUsd(t))}` : ""}{t.entryTime && t.entryTime !== "00:00" ? ` · ${t.entryTime}` : ""}{held ? ` · ${held}d held` : ""}
+              {accountName(settings, platformOf(t))}{share < 1 ? ` (${Math.round(share * 100)}% yours)` : ""} · {t.qty} @ {px(t.entry, isUsd(t))}{t.exitPrice ? ` → ${px(t.exitPrice, isUsd(t))}` : ""}{t.entryTime && t.entryTime !== "00:00" ? ` · ${t.entryTime}` : ""}{held ? ` · ${held}d held` : ""}
             </div>
           </div>
           <div style={{ textAlign: "right", flexShrink: 0 }}>
             <div className="tnum" style={{ fontSize: 15, fontWeight: 650, color: tone(net) }} data-made={r == null ? "" : r.toFixed(2)}>{inR && r != null ? fmtR(r) : money(net, { signed: true })}</div>
             {(riskPct != null || (r != null && !inR)) && disp?.mode !== "hidden" && (
-              <div className="tnum" style={{ fontSize: 12, marginTop: 2, color: C.textM }} data-risked={riskPct == null ? "" : riskPct.toFixed(2)}>
-                {riskPct != null && <span className="risked-part">risked {fmtR(riskPct, false)}{r != null && !inR ? " → " : ""}</span>}{r != null && !inR && <span style={{ color: r >= 0 ? C.green : C.red }}>{fmtR(r)}</span>}
+              <div className="tnum" style={{ fontSize: 12, marginTop: 2, color: C.textM }} data-risked={yourRisk == null ? "" : yourRisk.toFixed(2)}>
+                {yourRisk != null && <span className="risked-part">risked {fmtR(yourRisk, false)}{r != null && !inR ? " → " : ""}</span>}{r != null && !inR && <span style={{ color: r >= 0 ? C.green : C.red }}>{fmtR(r)}</span>}
               </div>
             )}
           </div>
@@ -394,7 +396,7 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, made = nul
               <div className="stack" style={{ gap: 12 }}>
                 <div className="risk-fields">
                   <Input label="Stop loss" type="number" {...stopDraft} placeholder="Your stop"
-                    hint={curPct != null ? `${curPct.toFixed(2)}% from entry${riskPct != null ? ` · risked ${fmtR(riskPct, false)} (${riskPct.toFixed(2)}% of capital)` : ""}` : "Shows what you risked, in R"} />
+                    hint={curPct != null ? `${curPct.toFixed(2)}% from entry${riskPct != null ? ` · risked ${fmtR(yourRisk, false)} (${share < 1 ? `your ${Math.round(share * 100)}%; the position ${riskPct.toFixed(2)}% of capital` : `${riskPct.toFixed(2)}% of capital`})` : ""}` : "Shows what you risked, in R"} />
                   <Input label="Target" type="number" {...targetDraft} placeholder="Your target"
                     hint={rrOf(t.target) ? `${rrOf(t.target)}${r != null ? ` · made ${fmtR(r)}` : ""}` : r != null ? `Made ${fmtR(r)} (1R = 1% of capital)` : "Used to spot early exits"} />
                   <Input label="Planned target" type="number" {...plannedDraft} placeholder="Your plan"
@@ -410,7 +412,7 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, made = nul
                 )}
                 {overDef && (
                   <Alert color={overMax ? C.red : C.amber}>
-                    <b>{overMax ? `Risked ${riskPct.toFixed(1)}% — over your ${maxRisk}% max${limits.adds ? ` with ${limits.adds} add${limits.adds > 1 ? "s" : ""}` : ""}.` : `Risked ${riskPct.toFixed(1)}% — over your ${defRisk}% ${limits.adds ? `(risk per trade + ${limits.adds} add${limits.adds > 1 ? "s" : ""})` : "risk per trade"}.`}</b>{" "}
+                    <b>{share < 1 ? "The position " : ""}{overMax ? `${share < 1 ? "risked" : "Risked"} ${riskPct.toFixed(1)}% — over your ${maxRisk}% max${limits.adds ? ` with ${limits.adds} add${limits.adds > 1 ? "s" : ""}` : ""}.` : `${share < 1 ? "risked" : "Risked"} ${riskPct.toFixed(1)}% — over your ${defRisk}% ${limits.adds ? `(risk per trade + ${limits.adds} add${limits.adds > 1 ? "s" : ""})` : "risk per trade"}.`}</b>{" "}
                     {premium ? `Graded ${t.grade}, so it counts as a premium setup.` : "Was this an A+ setup worth the extra size? If yes, grade it A+. If not, it's a discipline leak."}
                   </Alert>
                 )}
@@ -447,7 +449,7 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, made = nul
               ["Entry", px(t.entry, isUsd(t)), `${fmtDay(t.date, { day: "numeric", month: "short", year: "numeric" })}${t.entryTime && t.entryTime !== "00:00" ? " · " + t.entryTime : ""}`],
               ["Exit", px(t.exitPrice, isUsd(t)), `${fmtDay(t.exitDate, { day: "numeric", month: "short", year: "numeric" })}${t.exitTime && t.exitTime !== "00:00" ? " · " + t.exitTime : ""}`],
               ["Quantity", `${t.qty || "—"}`, +t.multiplier > 1 ? `× ${t.multiplier} per point` : null],
-              [isUsd(t) ? "Account P&L" : "Net P&L", money(net, { signed: true }), isUsd(t) ? (usdCostsOf(t) ? `Gross ${money(grossOf(t), { signed: true })} · commission & swap ${money(usdCostsOf(t))}` : "No commission recorded") : `Gross ${money(grossOf(t), { signed: true })} · ${chargesOf(t)?.flat ? "commission" : "charges"} ${money(chargesInr(t))}${chargesOf(t)?.exact ? " (exact)" : chargesOf(t)?.flat ? " (flat per lot)" : ""}`],
+              [isUsd(t) ? "Account P&L" : "Net P&L", money(net, { signed: true }), share < 1 ? `Your ${Math.round(share * 100)}% of the account's ${money(accountNetOf(t), { signed: true })} · ${isUsd(t) ? "after commission & swap" : `${chargesOf(t)?.flat ? "commission" : "charges"} ${money(chargesInr(t))} yours`}` : isUsd(t) ? (usdCostsOf(t) ? `Gross ${money(grossOf(t), { signed: true })} · commission & swap ${money(usdCostsOf(t))}` : "No commission recorded") : `Gross ${money(grossOf(t), { signed: true })} · ${chargesOf(t)?.flat ? "commission" : "charges"} ${money(chargesInr(t))}${chargesOf(t)?.exact ? " (exact)" : chargesOf(t)?.flat ? " (flat per lot)" : ""}`],
             ].map(([k, v, sub]) => <div key={k} className="inset"><Stat size="sm" label={k} value={v} sub={sub} color={k === "Net P&L" ? tone(net) : undefined} /></div>)}
           </div>
           {isUsd(t) && <p className="nsf-hint" style={{ marginTop: 8 }}>In $, as the prop account reports it. It stays the firm's money until a payout.</p>}

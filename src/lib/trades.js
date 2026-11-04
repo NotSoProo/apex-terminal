@@ -34,6 +34,22 @@ export const setAccountFees = (next) => {
   return true;
 };
 export const feeOf = (t) => fees[platformOf(t)] || null;
+// Accounts you own only part of (Offline: half is a friend's): { [account]: your share, 0–1 }, set from your accounts
+// whenever they change. Every trade there is stored as the account traded it; its money counts at your share: P&L,
+// charges, net, R and the money at its stop. Sizing and discipline stay on the whole position (riskOf, riskPctOf): you
+// size it whole, so "risk per trade" and the over-risk checks judge the whole position.
+let shares = {};
+export const setAccountShares = (next) => {
+  const n = next && typeof next === "object" ? next : {};
+  if (JSON.stringify(n) === JSON.stringify(shares)) return false;
+  shares = n; memo = new WeakMap();
+  return true;
+};
+/** Your share of a trade's account, 0–1 (1 for an account that's all yours) */
+export const shareOf = (t) => { const s = shares[platformOf(t)]; return s > 0 && s < 1 ? s : 1; };
+// A combined trade's P&L and charges are added up from its orders, each already at your share
+const moneyShare = (t) => t?.parts ? 1 : shareOf(t);
+const scaleCharges = (c, k) => !c || k === 1 ? c : Object.fromEntries(Object.entries(c).map(([key, v]) => [key, typeof v === "number" ? v * k : v]));
 // The flat commission: per lot traded, once for the round trip ("trade") or on each side ("side"; an open trade has
 // paid one). Nothing else: no STT, exchange charges, GST or stamp duty.
 // Lots: trades added here keep lots with the contract's ₹ per point as the multiplier; older ones may keep units with a
@@ -47,13 +63,15 @@ const flatCharges = (t, f) => {
   const total = f.perLot * lots * (f.per === "side" ? (closed ? 2 : 1) : 1);
   return { seg: "FLAT", brokerage: total, stt: 0, exchange: 0, sebi: 0, gst: 0, stamp: 0, dp: 0, totalInr: total, flat: true };
 };
-export const chargesOf = (t) => remember(t, "c", () => isUsd(t) ? null : t.combinedCharges ? t.combinedCharges : feeOf(t) ? flatCharges(t, feeOf(t)) : calcCharges(t)); // itemised Indian charges (null for USD)
+export const chargesOf = (t) => remember(t, "c", () => isUsd(t) ? null : t.combinedCharges ? t.combinedCharges : scaleCharges(feeOf(t) ? flatCharges(t, feeOf(t)) : calcCharges(t), moneyShare(t))); // itemised Indian charges (null for USD), your share
 export const chargesInr = (t) => remember(t, "ch", () => chargesOf(t)?.totalInr || 0);
 // In the trade's own currency: ₹ for broker accounts, $ for prop accounts (whose P&L is the firm's, never converted)
-export const grossOf = (t) => remember(t, "go", () => +calcMetrics(t).pnl || 0);
+export const grossOf = (t) => remember(t, "go", () => (+calcMetrics(t).pnl || 0) * moneyShare(t));
+/** The trade as the account traded it, before your share (the same as grossOf/netOf on an account that's all yours) */
+export const accountNetOf = (t) => { const k = moneyShare(t); return k === 1 ? netOf(t) : netOf(t) / k; };
 // What a $ trade cost on top of its price move: the broker's commission and the overnight swap (MT5 reports both;
 // commission comes as a negative number, swap either way)
-export const usdCostsOf = (t) => -((+t.commission || 0) + (+t.swap || 0));
+export const usdCostsOf = (t) => -((+t.commission || 0) + (+t.swap || 0)) * moneyShare(t);
 /** Costs in the trade's own currency: Indian charges & taxes, or commission and swap */
 export const costsOf = (t) => isUsd(t) ? usdCostsOf(t) : chargesInr(t);
 export const netOf = (t) => remember(t, "no", () => grossOf(t) - costsOf(t));
@@ -69,6 +87,8 @@ export const riskOf = (t) => {
   return Math.abs(entry - sl) * qty * mult;
 };
 export const riskInrOf = (t) => { const r = riskOf(t); return r == null ? null : r * fxOf(t); };
+/** Your money at the stop: the whole position's, at your share of the account */
+export const yourRiskOf = (t) => { const r = riskOf(t); return r == null ? null : r * shareOf(t); };
 /** Risk as % of the capital behind the trade. capOf(t) gives that capital in the trade's currency (capital.js). */
 export const riskPctOf = (t, capOf) => { const r = riskOf(t); const cap = capOf ? capOf(t) : 0; return r != null && cap > 0 ? r / cap * 100 : null; };
 // The move against the trade's own stop (reward : risk). Not your R: that's 1% of capital, below.
@@ -85,7 +105,7 @@ export const rUnitOf = (t) => { const u = unitOf(t); return u > 0 ? u : null; };
 /** What a trade made, in R: its net P&L over 1% of the capital behind it. No stop needed. */
 export const rOf = (t) => { const u = rUnitOf(t); return u ? netOf(t) / u : null; };
 /** What it risked, in R: the money at its stop over the same 1% (null without a stop) */
-export const riskedROf = (t) => { const r = riskOf(t), u = rUnitOf(t); return r != null && u ? r / u : null; };
+export const riskedROf = (t) => { const r = yourRiskOf(t), u = rUnitOf(t); return r != null && u ? r / u : null; };
 /** "+6R" · "−1.25R" · "+12.3R": two decimals under 10R (one above), trailing zeros dropped */
 export const fmtR = (r, signed = true) => r == null || !isFinite(r) ? "—" : `${r < 0 ? "−" : signed && r > 0 ? "+" : ""}${+Math.abs(r).toFixed(Math.abs(r) >= 10 ? 1 : 2)}R`;
 // Early exits show what the trade actually made in your R ("Cut before stop (−1.25R)"), worked out when shown, so it

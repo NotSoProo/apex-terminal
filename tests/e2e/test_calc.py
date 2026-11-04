@@ -73,7 +73,8 @@ def charges(t):
     dp = 15.34 if seg == "EQ_DELIVERY" and sell > 0 else 0
     return br + stt + exch + sebi + (br + exch + sebi) * 0.18 + buy * stamp + dp
 PROP = ("FundingPips", "FundedNext")
-net = lambda t: float(t["pnl"]) - charges(t)   # in the trade's own currency: ₹, or $ for prop accounts
+SHARE = {"Offline": 0.5}   # Offline is half yours (a partner owns the rest): its trades count at your half
+net = lambda t: (float(t["pnl"]) - charges(t)) * SHARE.get(t["platform"], 1)   # your money, in the trade's own currency: ₹, or $ for prop accounts
 personal_of = lambda ts: [t for t in ts if t["platform"] not in PROP]
 
 def jsfix(x, d): return str(Decimal(x).quantize(Decimal(1).scaleb(-d), rounding=ROUND_HALF_UP))

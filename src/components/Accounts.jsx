@@ -250,17 +250,17 @@ function RupeesFor({ e, setEntry, notify }) {
 }
 
 const blankAccount = (world) => ({ name: "", kind: world === "prop" ? "prop" : "broker", size: "", split: String(DEFAULT_SPLIT), firm: "FundingPips", program: "fp-2step", phase: "p1", status: "active", login: "", start: today(),
-  risk: "", myDaily: "", commission: "", tz: "ny", rules: { target: "", daily: "", max: "", minDays: "", payoutDays: "" }, lotFee: "", lotFeePer: "trade", fee: "" });
+  risk: "", myDaily: "", commission: "", tz: "ny", rules: { target: "", daily: "", max: "", minDays: "", payoutDays: "" }, lotFee: "", lotFeePer: "trade", share: "100", fee: "" });
 // A prop account's challenge fee: one ledger entry per account (more fees, resets say, go in Payouts and fees)
 const feeId = (id) => `l_fee_${id}`;
 const formOfAccount = (a) => ({ name: a.name, kind: a.kind, size: a.size ? String(a.size) : "", split: String(a.split || DEFAULT_SPLIT), firm: a.firm || "", program: a.program, phase: a.phase || "funded",
   status: a.status || "active", login: a.login || "", start: a.start || "", risk: String(a.risk ?? ""), myDaily: String(a.myDaily ?? ""), commission: String(a.commission ?? ""), tz: a.tz || "ny",
-  rules: Object.fromEntries(Object.entries(a.rules || {}).map(([k, v]) => [k, String(v ?? "")])), lotFee: String(a.lotFee ?? ""), lotFeePer: a.lotFeePer || "trade" });
+  rules: Object.fromEntries(Object.entries(a.rules || {}).map(([k, v]) => [k, String(v ?? "")])), lotFee: String(a.lotFee ?? ""), lotFeePer: a.lotFeePer || "trade", share: String(a.share ?? 100) });
 const accountFields = (v) => v.kind === "prop" ? {
   name: v.name, size: +v.size || 0, split: +v.split || DEFAULT_SPLIT, firm: v.firm, program: v.program, phase: v.phase, status: v.status, login: v.login.trim(), start: v.start,
   risk: v.risk === "" ? "" : +v.risk, myDaily: v.myDaily === "" ? "" : +v.myDaily, commission: v.commission === "" ? "" : +v.commission, tz: v.tz,
   rules: Object.fromEntries(Object.entries(v.rules || {}).map(([k, x]) => [k, x === "" ? "" : +x])),
-} : { name: v.name, lotFee: v.lotFee === "" ? "" : +v.lotFee, lotFeePer: v.lotFeePer || "trade" };
+} : { name: v.name, lotFee: v.lotFee === "" ? "" : +v.lotFee, lotFeePer: v.lotFeePer || "trade", share: v.share === "" ? 100 : +v.share };
 
 function AccountsSection({ accounts, used, ledger, settings, trades, setAccount, setEntry, onChange, notify, focus, world, propActions }) {
   const feeOf = (id) => ledger.find(e => e.id === feeId(id))?.amount;
@@ -296,7 +296,7 @@ function AccountsSection({ accounts, used, ledger, settings, trades, setAccount,
                 </div>
                 <div className="row-meta tnum">
                   {a.kind === "prop" ? <>{a.firm ? `${a.firm} ` : ""}{programOf(a).name} · {a.size ? `$${a.size.toLocaleString("en-US")}` : "size not set"}{a.login ? ` · #${a.login}` : ""} · {a.split}% split{feeOf(a.id) ? ` · fee ${fmt(feeOf(a.id))}` : ""}{pm && pm.pnl ? <> · P&amp;L <span style={{ color: tone(pm.pnl) }}>{pm.pnl > 0 ? "+" : "−"}{fmt(Math.abs(pm.pnl), "$")}</span></> : null}</>
-                    : a.id === "Kite" ? "Zerodha · synced trades land here" : isOwnUsd(a) ? "Your own $ · its own capital and R, apart from your ₹" : a.cur === "$" ? "Older $ trades" : `Part of your personal capital · ${+a.lotFee > 0 ? `${fmt(a.lotFee)} a lot${a.lotFeePer === "side" ? " each side" : " a trade"}, no other charges` : "Zerodha's charges"}`}
+                    : a.id === "Kite" ? "Zerodha · synced trades land here" : isOwnUsd(a) ? "Your own $ · its own capital and R, apart from your ₹" : a.cur === "$" ? "Older $ trades" : `Part of your personal capital${a.share < 100 ? ` · ${a.share}% yours` : ""} · ${+a.lotFee > 0 ? `${fmt(a.lotFee)} a lot${a.lotFeePer === "side" ? " each side" : " a trade"}, no other charges` : "Zerodha's charges"}`}
                 </div>
               </div>
               <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
@@ -357,6 +357,7 @@ function AccountForm({ initial, lockKind, nameTaken, onSave, onCancel, riskHisto
     if (v.kind === "prop" && v.size !== "" && !(+v.size >= 0)) return setErr("The account size is a number of dollars, e.g. 100000.");
     if (v.kind === "prop" && v.fee !== "" && v.fee != null && !(+v.fee >= 0)) return setErr("The challenge fee is rupees, e.g. 45000, or empty.");
     if (v.kind === "broker" && v.lotFee !== "" && v.lotFee != null && !(+v.lotFee >= 0)) return setErr("The commission is rupees per lot, e.g. 5000, or empty for Zerodha's charges.");
+    if (v.kind === "broker" && v.share !== "" && v.share != null && !(+v.share > 0 && +v.share <= 100)) return setErr("Your share is a % between 1 and 100 (100 if it's all yours).");
     if (v.kind === "prop" && v.start > today()) return setErr("The start date can't be after today.");
     const bad = v.kind === "prop" && [["Your risk per trade", v.risk], ["Your daily stop", v.myDaily], ["Commission per lot", v.commission], ...Object.entries(v.rules || {}).map(([k, x]) => [RULE_LABEL[k], x])]
       .find(([, x]) => x !== "" && x != null && !(+x >= 0));
@@ -385,6 +386,10 @@ function AccountForm({ initial, lockKind, nameTaken, onSave, onCancel, riskHisto
             hint="What you paid for this challenge, in rupees. It counts in your prop money and the Challenges card." />
         </>}
       </div>
+      {v.kind === "broker" && (
+        <Input label={<>Your share of this account (%) <span className="opt">· optional</span></>} type="number" min="1" max="100" value={v.share ?? "100"} onChange={e => up({ share: e.target.value })} placeholder="100"
+          hint={+v.share > 0 && +v.share < 100 ? `Its trades count at ${+v.share}% for you: P&L, charges, capital, R. Sizing stays on the whole position.` : "100 if it's all yours. Less if a partner owns part of it: its trades then count at your share."} />
+      )}
       {v.kind === "broker" && v.cur !== "$" && (
         <div className="g2" style={{ gap: 12 }}>
           <Input label={<>Commission per lot (₹) <span className="opt">· optional</span></>} type="number" value={v.lotFee} onChange={e => up({ lotFee: e.target.value })} placeholder="Zerodha's charges"

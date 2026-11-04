@@ -4,7 +4,7 @@
 // answered ("Yes, it was" or "No, I had a reason"), and for an early exit you owned up to, what price did after you got
 // out. Or when you skipped it in the daily review (counted, never silent). The review always asks for the stop (it
 // shows what you risked, and lets the app see an exit before it) but a trade without one can still be finished.
-import { activeFlagsOf, allFlagsOf, closedDate, flagLabel, isClosed, riskOf, rMultipleOf, rUnitOf } from "./trades.js";
+import { activeFlagsOf, allFlagsOf, closedDate, flagLabel, isClosed, rMultipleOf, rUnitOf, yourRiskOf } from "./trades.js";
 
 export const GRADES = ["A+", "A", "B", "C"];
 // Extra size is for A+ setups. Before A+ existed, A was the top grade and meant exactly that, so trades closed before
@@ -81,7 +81,7 @@ export const earlyExitStats = (trades) => {
     if (!f) continue;
     st.n++;
     if (flagLabel(f) === "Cut before stop") st.cuts++; else st.winners++;
-    const moved = rMultipleOf(t), risk = riskOf(t); // the exit against the trade's own stop, and the money at that stop
+    const moved = rMultipleOf(t), risk = yourRiskOf(t); // the exit against the trade's own stop, and your money at that stop
     if (!t.afterExit || moved == null || !risk) { if (flagAnswer(t, f) !== "no") st.unanswered++; continue; }
     st.answered++;
     let held = moved;

@@ -22,7 +22,7 @@ def T(id_, platform, pnl, day, **k):
             "entryTime": "10:00", "segment": "FO", "grade": "A", **k}
 SEED = [T("win", "Kite", 20000, PREV10), T("loss", "Offline", -5000, TODAY), T("prop", "FundingPips", 1300, TODAY)]
 # Offline on Zerodha's rate card here (no prices → no charges); its flat ₹5,000 a lot is checked in test_calc
-SETTINGS = {"totalCapital": 1_000_000, "inrCapital": 1_000_000, "weeklyCeilingPct": 2, "propSizes": {"FundingPips": 100000, "FundedNext": 50000}, "accounts": {"Offline": {"lotFee": ""}}}
+SETTINGS = {"totalCapital": 1_000_000, "inrCapital": 1_000_000, "weeklyCeilingPct": 2, "propSizes": {"FundingPips": 100000, "FundedNext": 50000}, "accounts": {"Offline": {"lotFee": "", "share": 100}}}   # Offline all yours here (its 50% split: test_share.py)
 
 cloud = Cloud()
 kite = {"fills": [], "charges": None}

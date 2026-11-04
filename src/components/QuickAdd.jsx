@@ -214,7 +214,7 @@ export function QuickAdd({ settings, prefill, editing, fromPlan, onSave, onClose
           <p className="qa-hint">Worked out from your prices, before charges. Edit it if your broker shows a different figure.</p>
           <Input label={`P&L (${cur})${usd ? " · before commission" : ""}`} type="number" value={pnlVal} onChange={e => up({ pnl: e.target.value, pnlEdited: true })} placeholder="0"
             style={{ fontSize: 28, minHeight: 64, fontWeight: 650, color: (+pnlVal || 0) >= 0 ? C.green : C.red }} autoFocus
-            hint={usd ? "MT5's Profit column. It stays the firm's money until a payout." : null} />
+            hint={usd ? "MT5's Profit column. It stays the firm's money until a payout." : +acct?.share > 0 && +acct.share < 100 ? `The whole account's P&L. ${acct.share}% of it is yours${pnlVal !== "" ? `: ${fmt(+pnlVal * acct.share / 100, cur)}` : ""}.` : null} />
           {usd && <div className="g2-fixed" style={{ gap: 10, marginTop: 14 }}>
             <Input label="Commission ($)" type="number" value={commVal} onChange={e => up({ commission: e.target.value, commissionEdited: true })} placeholder="0" hint={`${commissionPerLot(acct, sym)} per lot`} />
             <Input label={<>Swap ($) <span className="opt">· optional</span></>} type="number" value={f.swap} onChange={e => up({ swap: e.target.value })} placeholder="0" hint="Overnight holds" />

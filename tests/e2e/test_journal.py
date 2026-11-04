@@ -48,7 +48,7 @@ def seed(pg, settings=None):
       localStorage.setItem('nsf_trades', JSON.stringify(trades));
       localStorage.setItem('nsf_settings', JSON.stringify(settings));
       localStorage.setItem('nsf_period', JSON.stringify('all'));
-    }""", [SEED, settings or {"totalCapital": 1000000, "reviewSince": SINCE, "accounts": {"Offline": {"lotFee": ""}}}])
+    }""", [SEED, settings or {"totalCapital": 1000000, "reviewSince": SINCE, "accounts": {"Offline": {"lotFee": "", "share": 100}}}])  # all yours here (the 50% split: test_share.py)
     pg.reload(); pg.wait_for_timeout(1000)
 
 with sync_playwright() as p:

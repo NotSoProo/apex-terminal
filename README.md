@@ -67,6 +67,14 @@ A broker account can charge a flat commission per lot instead, with nothing on t
 for trades added here (whose multiplier is the contract's ₹ per point), or units over the contract size for older ones.
 All dates are India dates (IST), whatever the device's timezone.
 
+**Accounts you own part of.** A broker account can be partly a partner's (Accounts & capital → the account: "Your
+share", `share` %). Offline is 50% yours (a friend owns the rest). Its trades are kept as the account traded them, and
+their money counts at your share everywhere: P&L, charges, net, R, capital, returns, the weekly ceiling, every stat
+(`trades.js setAccountShares`, `shareOf`; a combined trade's orders count it once). Sizing stays on the whole position:
+the calculator sizes it at your risk per trade and shows your part of its risk and target, and a trade's risk % and the
+over-risk checks judge the whole position (`riskOf`, `riskPctOf`), while "risked …R" is your part (`yourRiskOf`). A
+trade's detail shows your share and the account's own net. Logging one, you enter the account's numbers.
+
 **Options calculator.** Built for buying an option in place of a future: you give the futures levels from your chart
 (entry, SL, target, and how soon you expect the target) and the option from Kite's chain (strike, premium, expiry; IV and
 delta as cross-checks). It prices with Black-76 on the future (`src/lib/options.js`), takes the volatility from the

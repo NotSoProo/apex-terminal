@@ -142,7 +142,8 @@ with sync_playwright() as p:
     row = pg3.locator("[data-trade-row]").filter(has_text="MCX Silver").first
     check("P&L only" in row.inner_text(), "a trade without prices shows as P&L only")
     row.locator(".trade-toggle").click(); pg3.wait_for_timeout(200)
-    check("commission ₹10.0K (flat per lot)" in pg3.locator(".trade.open").inner_text(), "Offline's ₹5,000 a lot: 2 lots")
+    det = pg3.locator(".trade.open").inner_text()
+    check("Your 50% of the account's" in det and "commission ₹5.0K yours" in det, f"Offline's ₹5,000 a lot: 2 lots, half of it yours ({det[:160]!r})")
     pg3.close()
 
     # 5b. "Clear everything" asks twice and downloads what it deletes
