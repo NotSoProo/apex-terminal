@@ -1,12 +1,19 @@
 // ── Looking at a member's data (the owner's read-only view: main.jsx, /?view=<id>) ──
 // Their data comes from the cloud and stays in memory: nothing is saved on this device or uploaded, so it never mixes
 // with yours and never changes theirs. Their settings and reviews stand in for yours; the world is Prop.
+// viewing: { id, error, updatedAt (when their journal last reached the cloud; null = never), owner (this device syncs
+// with the owner's passcode), members (your member list, for switching between them; [] on a device that isn't yours) }
 let viewing = null;
 export const viewingMember = () => viewing;
-export const startViewing = (id, data, error = null) => {
+export const startViewing = (id, { data = null, updatedAt = null, error = null } = {}) => {
   const d = data && typeof data === "object" ? data : {};
   const day = new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10);
-  viewing = { id: String(id), error, keys: { nsf_settings: d.settings || {}, nsf_reviews: d.reviews || {}, nsf_kite_live: null, nsf_world: "prop",
+  let info = null;
+  try { info = JSON.parse(localStorage.getItem("nsf_cloud_info") || "null"); } catch { /* none */ }
+  const owner = info?.role === "owner";
+  const list = owner && Array.isArray(info.members) ? info.members.map(String) : [];
+  id = String(id);
+  viewing = { id, error, updatedAt: error ? null : updatedAt, owner, members: list, keys: { nsf_settings: d.settings || {}, nsf_reviews: d.reviews || {}, nsf_kite_live: null, nsf_world: "prop",
     nsf_views: { personal: "All", prop: "Prop" }, nsf_cloud: { enabled: false, passcode: "", version: null, syncedAt: null, etag: null }, nsf_cloud_info: null,
     nsf_weekly_snooze: day, nsf_monthly_snooze: day } };
   return { nsf_trades: Array.isArray(d.trades) ? d.trades : [], nsf_fills: Array.isArray(d.fills) ? d.fills : [], nsf_ignored: Array.isArray(d.ignored) ? d.ignored : [] };

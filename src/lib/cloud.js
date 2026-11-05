@@ -49,7 +49,7 @@ export const cloudCall = async (method, passcode, body, path = "/api/data", { et
   }
 };
 export const cloudError = (res) => res.status === 0 ? res.error || "No internet connection" : res.status === 401 ? "Wrong passcode"
-  : res.status === 404 ? "Cloud sync isn't deployed yet" : res.error || `Cloud error (${res.status})`;
+  : res.status === 404 ? res.error || "Cloud sync isn't deployed yet" : res.error || `Cloud error (${res.status})`;
 export const deviceName = () => /iPhone|iPad|Android|Mobi/i.test(navigator.userAgent) ? "Phone" : "Computer";
 
 // Vercel Blob's free plan allows 2,000 writes and 10,000 reads a month, and locks storage for 30 days past either.

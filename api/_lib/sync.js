@@ -2,7 +2,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import { bytesToText, isGzip } from "./codec.js";
-import { json, dataJson, checkAccess, forgetMembers, hashPasscode, lockedOut, MEMBER_ID, memberOf, samePasscode, weakPasscode } from "./http.js";
+import { json, dataJson, checkAccess, forgetMembers, hashPasscode, lockedOut, MEMBER_ID, memberOf, samePasscode } from "./http.js";
 
 export { json } from "./http.js";
 export const STATE_PATH = "nsf/state.json";
@@ -85,7 +85,7 @@ let conditionalOffUntil = 0;
  * store: { read(path, { ifNoneMatch }) → null | { status: 304, etag } | { status: 200, bytes, etag },
  *          write(path, bytes, { ifMatch }) → { etag } (err.precondition when ifMatch fails),
  *          list(prefix) → [pathname] }
- * GET  ?            → { data, version, updatedAt, etag, usage, weakPasscode }   (data is null until the first upload)
+ * GET  ?            → { data, version, updatedAt, etag, usage, role, member | members }   (data is null until the first upload)
  *      x-nsf-etag   → { unchanged: true, etag, role, … } when the cloud copy hasn't changed since that etag (nothing downloaded;
  *                     still says whose passcode it is, so a device learns it without waiting for a change)
  *      ?backups     → { days: ["2026-10-12", …] } newest first      ?backup=YYYY-MM-DD → { data, updatedAt }
@@ -109,7 +109,6 @@ export async function handle(request, { store, passcode, denyDelayMs = 600, now 
   if (viewing != null && !memberIds.includes(viewing)) return json({ error: "No such member" }, 404);
   if (viewing != null && request.method !== "GET") return json({ error: "A member's data is read-only here" }, 403);
   const { state: STATE, backups: BACKUPS } = pathsOf(viewing != null ? { role: "member", id: viewing } : who);
-  const yourPasscode = who.role === "member" ? request.headers.get("x-nsf-passcode") : passcode;
 
   const readState = async (ifNoneMatch) => {
     pendingReads++;
@@ -162,7 +161,7 @@ export async function handle(request, { store, passcode, denyDelayMs = 600, now 
         return dataJson(request, { data: obj?.data ?? null, updatedAt: obj?.updatedAt ?? null });
       }
       const cur = await readState(request.headers.get("x-nsf-etag") || undefined);
-      const whose = { role: who.role, ...(who.role === "member" ? { member: who.id } : { members: memberIds }), weakPasscode: weakPasscode(yourPasscode) };
+      const whose = { role: who.role, ...(who.role === "member" ? { member: who.id } : { members: memberIds }) };
       if (cur?.status === 304) return json({ unchanged: true, etag: cur.etag, ...(viewing != null ? {} : whose) });
       const o = cur?.obj;
       if (viewing != null) return dataJson(request, { data: o?.data ?? null, updatedAt: o?.updatedAt ?? null, member: viewing, readOnly: true });

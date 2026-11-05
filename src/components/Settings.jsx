@@ -8,6 +8,7 @@ import { Icon, Btn, Segmented, Alert, Input, Group, Modal } from "../ui/kit.jsx"
 import { C, syncColor } from "../ui/theme.js";
 import { RestoreBackup } from "./RestoreBackup.jsx";
 import { MembersPanel } from "./Members.jsx";
+import { memberName } from "../lib/members.js";
 import { CapitalToggle } from "./RiskBar.jsx";
 
 export function SettingsModal({ member = false, cloudCtl, settings, capitalNow, weekCapital, onSave, hideMode, setHideMode, onClose, onExport, backup, notify, openAccounts, capShown, setCapShown }) {
@@ -142,12 +143,9 @@ function CloudSection({ ctl, backup }) {
             {u.stopped ? " Uploads are paused until older days drop out of the 30 days; your data stays safe on each device." : u.slow ? " Syncing is being spaced out to stay inside the free limits." : ""}
           </div>
         )}
-        {info?.role === "member" && <p className="nsf-hint" style={{ margin: 0 }} data-member-of>Signed in as <b>{info.member}</b>: your own journal, Prop only.</p>}
-        {info?.role === "owner" && <MembersPanel ctl={ctl} />}
+        {info?.role === "member" && <p className="nsf-hint" style={{ margin: 0 }} data-member-of>Signed in as <b>{memberName(info.member)}</b>: your own journal, Prop only.</p>}
+        {info?.role === "owner" && <MembersPanel ctl={ctl} onView={ctl.members.view} />}
         {sync.state === "auth" && <UpdatePasscode ctl={ctl} onDone={setResult} />}
-        {info?.weakPasscode && (
-          <Alert color={C.amber} icon="alert"><b>Your passcode is short.</b> Anyone who guesses it can read your trades. Use a passphrase of 12+ characters: change <code>APP_PASSCODE</code> in Vercel, then reconnect each device with it.</Alert>
-        )}
         {result && <Alert color={result.ok ? C.green : C.red} icon={result.ok ? "check" : "alert"} role="status">{result.msg || result.error}</Alert>}
         <div className="row" style={{ flexWrap: "wrap" }}>
           <Btn icon="refresh" disabled={busy || sync.state === "syncing"} onClick={() => { setResult(null); ctl.syncNow(); }} style={{ flex: "1 1 160px" }}>Sync now</Btn>

@@ -21,9 +21,6 @@ export const dataJson = (request, body, status = 200) => {
 const digest = (s) => createHash("sha256").update(String(s)).digest();
 export const samePasscode = (want, got) => String(want).length > 0 && timingSafeEqual(digest(want), digest(got));
 
-// A short passcode can be guessed: 6 digits is a million tries. The app suggests a longer one when it sees this.
-export const weakPasscode = (p) => { const s = String(p || ""); return s.length < 12 || /^\d+$/.test(s); };
-
 // Wrong guesses each wait 600 ms. Each address gets 20 wrong guesses a minute; after that it's refused for the rest of
 // that minute (your own devices on other addresses aren't affected). Across all addresses, 200 wrong guesses a minute
 // close the door for everyone for that minute, which caps what even many machines guessing at once can try.
