@@ -73,9 +73,10 @@ export const PROP_SYMBOLS = [
 ];
 const SYM = new Map(PROP_SYMBOLS.map(s => [s.sym, s]));
 export const symbolInfo = (sym) => SYM.get(canonSymbol(sym)) || null;
-/** EURUSD.r, EURUSDm, EURUSD+ → EURUSD: what the broker added to the name isn't part of the instrument */
+/** EURUSD.r, EURUSDm, EURUSD+ → EURUSD: what the broker added to the name isn't part of the instrument.
+ *  XAU/USD (BrightFunded's dashboard) → XAUUSD. */
 export const canonSymbol = (raw) => {
-  const s = String(raw || "").trim();
+  const s = String(raw || "").trim().replace(/^([A-Za-z]{3})\/([A-Za-z]{3})/, "$1$2");
   const head = s.split(/[^A-Za-z0-9]/)[0] || s;
   return (head.replace(/[a-z]+$/, "") || head).toUpperCase();
 };

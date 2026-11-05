@@ -223,8 +223,10 @@ US daylight saving, so the daily limit resets at 2:30 / 3:30 AM IST; BrightFunde
 starting balance; FundedNext's and BrightFunded's a % of the account size, from the day's start. BrightFunded's rules
 are its April 2026 ones (5 trading days a phase, 80% split, first payout 30 days after the first funded trade, then
 every 14; 1-Step's max loss trails the best balance until 6% up); an older account sets its own numbers. Everything is
-from closed trades (the firms also count open ones). Pasting BrightFunded's dashboard history isn't read yet: its MT5
-report is.
+from closed trades (the firms also count open ones). BrightFunded's dashboard history pastes in too (volume in units →
+lots, the times this phone's, India, unless switched to the firm's clock; the commission is what the profit has
+beyond the price move; each trade's number finds it again in the MT5 report). An account set up by hand before its
+trades came in starts with its first imported trade, so the cockpit counts them.
 
 **Views and the sidebar (Prop).** Chips: All prop, then your active accounts, next to the others from their firm.
 Passed phases, failed challenges and old history get a chip only while you're looking at them (from the Challenges

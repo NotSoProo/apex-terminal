@@ -852,6 +852,11 @@ export default function App({ big }) {
     const cur = latest.current.data;
     const res = mergeMt5(cur.trades, built, { account: id, ignored: cur.ignored });
     if (res.trades !== cur.trades) reflag(res.trades);
+    // An account set up today and its trades pasted from before: it started with its first trade, not the day it was
+    // added (its cockpit counts trades from its start). Only while it has none of its own yet.
+    const acct = accountById(cur.settings, id), first = built.map(t => (t.srvOpen || "").slice(0, 10) || t.date).filter(Boolean).sort()[0];
+    if (acct?.start && first && first < acct.start && !cur.trades.some(t => t.platform === id && !isPlan(t)))
+      setSettings(prev => ({ ...prev, accounts: { ...(prev.accounts || {}), [id]: { ...(prev.accounts?.[id] || {}), start: first } } }));
     setViews(v => ({ ...(v && typeof v === "object" ? v : {}), prop: id }));
     return res;
   };

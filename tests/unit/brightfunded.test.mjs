@@ -3,7 +3,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { accountsOf, setMemberApp, viewChoices } from "../../src/lib/accounts.js";
-import { accountState, defaultProgram, defaultTz, firmCloseDay, firmOf, programsFor, rulesOf, srvOffset, srvToday, utcOfSrv } from "../../src/lib/prop.js";
+import { accountState, canonSymbol, defaultProgram, defaultTz, firmCloseDay, firmOf, programsFor, rulesOf, srvOffset, srvToday, utcOfSrv } from "../../src/lib/prop.js";
+import { buildPasted, parsePaste } from "../../src/lib/paste.js";
+import { buildTrades, mergeMt5 } from "../../src/lib/mt5.js";
 
 const near = (a, b, tol = 0.01, msg = "") => assert.ok(Math.abs(a - b) <= tol, `${msg} expected ${b}, got ${a}`);
 const T = (id, day, time, pnl) => ({ id, source: "mt5", platform: "bf", market: "XAUUSD", stockName: "XAUUSD", direction: "Long", entry: "2000", exitPrice: "2001",
@@ -78,4 +80,55 @@ test("a member's app: your FundingPips and FundedNext aren't theirs; theirs show
     assert.ok(!accountsOf(fp).find(a => a.id === "FundingPips").archived, "one they set up (or restore) is theirs");
   } finally { setMemberApp(false); }
   assert.ok(!accountsOf(theirs).find(a => a.id === "FundingPips").archived, "and back in your app, yours as ever");
+});
+
+// Made-up rows in BrightFunded's trade history layout, as copied from its dashboard: the "PNL Card" column copies as
+// nothing, then "undefined" on its own line
+const BF_TABLE = [
+  "Trade\tAction\tSymbol\tVolume\tOpen Time\tClose Time\tOpen Price\tClose Price\tProfit\tPNL Card",
+  "#7700003\tSell\tXAU/USD\t10\t04.11.2026 17:52 PM\t04.11.2026 18:02 PM\t$4,000.00\t$4,010.00\t-$100.40\t", "undefined",
+  "#7700002\tBuy\tUSD/CAD\t200000\t03.11.2026 22:58 PM\t04.11.2026 02:54 AM\t$1.40000\t$1.40200\t$279.31\t", "undefined",
+  "#7700001\tSell\tUSD/JPY\t100000\t03.11.2026 09:05 AM\t03.11.2026 12:00 PM\t¥150.000\t¥150.150\t-$102.90\t", "undefined",
+].join("\n");
+const IST = (y, mo, d, h, mi) => Date.UTC(y, mo - 1, d, h, mi) - 5.5 * 3600e3; // the phone it was looked at on: India
+
+test("BrightFunded's dashboard table: units to lots, India time to the firm's clock, commission from the profit", () => {
+  assert.equal(canonSymbol("XAU/USD"), "XAUUSD"); assert.equal(canonSymbol("USD/JPY"), "USDJPY"); assert.equal(canonSymbol("EURUSD.r"), "EURUSD");
+  const r = parsePaste(BF_TABLE, { tz: "cet", clock: "local", utcOf: IST });
+  assert.deepEqual([r.format, r.firm, r.rows, r.positions.length], ["bf-table", "BrightFunded", 3, 3]);
+  const by = Object.fromEntries(r.positions.map(p => [p.ticket, p]));
+  const g = by["7700003"];
+  assert.deepEqual([g.sym, g.side, g.vol, g.openP, g.closeP], ["XAUUSD", "sell", 0.1, 4000, 4010], "10 of gold is 0.1 lots; prices without their $ and commas");
+  assert.deepEqual([g.openT, g.closeT], ["2026-11-04 13:22:00", "2026-11-04 13:32:00"], "5:52 PM in India is 1:22 PM in CET (winter)");
+  assert.deepEqual([g.profit, g.comm, g.swap], [-100, -0.4, 0], "the price move −$100; the other 40¢ of the −$100.40 is commission");
+  const c = by["7700002"];
+  assert.equal(c.vol, 2); near(c.profit, 285.31); near(c.comm, -6, 0.011, "$3 a lot");
+  assert.deepEqual([c.openT, c.closeT], ["2026-11-03 18:28:00", "2026-11-03 22:24:00"], "02:54 AM is 2:54 at night, the next day in India");
+  const j = by["7700001"];
+  assert.equal(j.vol, 1); near(j.profit, -99.9); near(j.comm, -3, 0.011, "a yen pair: the move in $ at the close");
+  assert.equal(j.openT, "2026-11-03 04:35:00", "09:05 AM");
+  assert.ok(r.dmy, "03.11.2026 is 3 November: day first, as BrightFunded shows it");
+  // the firm's clock, when the page shows that instead
+  assert.equal(parsePaste(BF_TABLE, { tz: "cet", clock: "server" }).positions.find(p => p.ticket === "7700003").openT, "2026-11-04 17:52:00");
+  // nothing like it: not read as BrightFunded's
+  assert.notEqual(parsePaste("Trade\tAction\nfoo\tbar").format, "bf-table");
+});
+
+test("pasted BrightFunded trades: saved once, and the MT5 report finds them by their number whatever the clock", () => {
+  const parsed = parsePaste(BF_TABLE, { tz: "cet", clock: "local", utcOf: IST });
+  const built = buildPasted(parsed, { account: "bf", tz: "cet" });
+  assert.equal(built.length, 3); assert.ok(built.every(t => t.source === "paste" && t.platform === "bf" && t.tickets?.length === 1));
+  const gold = built.find(t => t.tickets[0] === "7700003");
+  assert.deepEqual([gold.stockName, gold.direction, gold.entryTime, gold.date], ["XAUUSD", "Short", "17:52", "2026-11-04"], "shown in India time");
+  near(gold.pnl + gold.commission + gold.swap, -100.4, 0.011, "the net is the dashboard's profit");
+  let m = mergeMt5([], built, { account: "bf" });
+  assert.equal(m.added, 3);
+  assert.equal(mergeMt5(m.trades, buildPasted(parsed, { account: "bf", tz: "cet" }), { account: "bf" }).added, 0, "pasted again: nothing doubled");
+  // the report, on a different clock (an hour off): its position 7700003 is the pasted #7700003
+  const pos = { id: "7700003", sym: "XAUUSD", side: "sell", vol: 0.1, openT: "2026-11-04 14:22:05", openP: 4000, sl: 4020, tp: null, closeT: "2026-11-04 14:32:10", closeP: 4010, comm: -0.4, fee: 0, swap: 0, profit: -100 };
+  const report = buildTrades({ login: "555", positions: [pos], orders: new Map(), deals: [] }, { account: "bf", tz: "cet" });
+  const after = mergeMt5(m.trades, report, { account: "bf" });
+  assert.deepEqual([after.added, after.matched], [0, 1], "upgraded in place, not added beside it");
+  assert.equal(after.trades.filter(t => t.stockName === "XAUUSD").length, 1);
+  assert.equal(+after.trades.find(t => t.stockName === "XAUUSD").stopLoss, 4020, "with the stop the report knows");
 });

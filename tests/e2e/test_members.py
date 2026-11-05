@@ -55,7 +55,7 @@ def kite(route, request):
     log["kite"] += 1
     return route.fulfill(status=401, json={"error": "Wrong passcode"})
 def context(b, **kw):
-    ctx = b.new_context(**({"viewport": {"width": 1366, "height": 900}} | kw))
+    ctx = b.new_context(**({"viewport": {"width": 1366, "height": 900}, "timezone_id": "Asia/Kolkata"} | kw))
     ctx.route("**/api/data*", handler); ctx.route("**/api/kite/**", kite)
     pg = ctx.new_page(); pg.on("pageerror", lambda e: errs.append(str(e)))
     pg.goto(BASE); reset(pg)
@@ -257,11 +257,34 @@ with sync_playwright() as p:
     check("$400" in cockpit and "$800" in cockpit and "0 of 5" in cockpit, f"before any trades, her cockpit has BrightFunded's limits: $400 a day (4%), $800 to the max line (8%), 5 trading days ({cockpit[:300]!r})")
     check(re.search(r"resets [34]:30 AM IST", cockpit) is not None and "Kite" not in cockpit, "its day resets at midnight CET (4:30 AM IST in winter, 3:30 in EU summer); nothing about Kite")
     check(pg.get_by_role("button", name="Import trades").count() == 1, "and it asks for her trades")
-    # Pasting BrightFunded's dashboard: said plainly it isn't read yet, with the way that works
+    # Her trades, copied from BrightFunded's dashboard on her phone and pasted (made-up rows in its layout)
     pg.locator("nav.sidebar").get_by_role("button", name="Import").click(); pg.wait_for_timeout(400)
-    check("BrightFunded" in pg.inner_text("main"), "Import names BrightFunded among MT5 accounts")
-    pg.get_by_label("Trade history").fill("Ticket\tSymbol\tType\n123\tXAUUSD\tbuy"); pg.wait_for_timeout(300)
-    check(pg.locator("[data-paste=bf]").count() == 1, f"a BrightFunded paste it can't read yet: says so, and to import the MT5 report ({[t[:90] for t in pg.locator('[role=alert]').all_inner_texts()]})")
+    check("BrightFunded" in pg.inner_text("main"), "Import names BrightFunded")
+    bf_rows = "\n".join([
+        "Trade\tAction\tSymbol\tVolume\tOpen Time\tClose Time\tOpen Price\tClose Price\tProfit\tPNL Card",
+        "#7700003\tSell\tXAU/USD\t10\t04.11.2026 17:52 PM\t04.11.2026 18:02 PM\t$4,000.00\t$4,010.00\t-$100.40\t", "undefined",
+        "#7700002\tBuy\tUSD/CAD\t200000\t03.11.2026 22:58 PM\t04.11.2026 02:54 AM\t$1.40000\t$1.40200\t$279.31\t", "undefined",
+        "#7700001\tSell\tUSD/JPY\t100000\t03.11.2026 09:05 AM\t03.11.2026 12:00 PM\t¥150.000\t¥150.150\t-$102.90\t", "undefined"])
+    pg.get_by_label("Trade history").fill(bf_rows); pg.wait_for_timeout(400)
+    fmt = pg.locator("[data-paste-format]")
+    check(fmt.count() == 1 and fmt.get_attribute("data-paste-format") == "bf-table" and "BrightFunded's trade history, into BrightFunded 10K" in fmt.inner_text(), "read as BrightFunded's trade history, into her account")
+    clockSeg = pg.get_by_role("group", name="The times on the page are")
+    check(clockSeg.get_by_role("button", name="India time").get_attribute("aria-pressed") == "true", "its times read as India time (this phone's)")
+    pg.get_by_role("button", name="Save 3 trades to BrightFunded 10K").click(); pg.wait_for_timeout(600)
+    check("Pasted into BrightFunded 10K: 3 new" in pg.inner_text("main"), "saved: 3 new")
+    mine = pg.evaluate("window.__nsf.data().trades")
+    gold = [t for t in mine if t.get("stockName") == "XAUUSD"]
+    check(len(mine) == 3 and len(gold) == 1 and gold[0]["entryTime"] == "17:52" and gold[0]["direction"] == "Short" and abs(float(gold[0]["qty"]) - 0.1) < 1e-9 and gold[0].get("tickets") == ["7700003"],
+          f"gold: 10 units = 0.1 lots, short at 5:52 PM India time, with its trade number ({gold and {k: gold[0].get(k) for k in ('entryTime', 'direction', 'qty', 'tickets')}})")
+    start = [a for a in pg.evaluate("Object.values(window.__nsf.data().settings.accounts)") if a.get("name") == "BrightFunded 10K"][0].get("start")
+    check(start == "2026-11-03", f"added today, its trades from the 3rd: the account starts with its first trade ({start})")
+    net = sum(t["pnl"] + t.get("commission", 0) + t.get("swap", 0) for t in mine)
+    check(abs(net - 76.01) < 0.02, f"the three net to the dashboard's +$76.01 ({net:.2f})")
+    pg.get_by_label("Trade history").fill(bf_rows); pg.wait_for_timeout(400)
+    check(pg.get_by_role("button", name="Nothing new").count() == 1, "pasted again: nothing new")
+    pg.locator("nav.sidebar").get_by_role("button", name="Dashboard").click(); pg.wait_for_timeout(600)
+    cockpit = pg.inner_text("main")
+    check("2 of 5" in cockpit, f"two trading days counted toward BrightFunded's five ({cockpit[:200]!r})")
     pg.wait_for_timeout(1500)
     ctx.close()
     b.close()
