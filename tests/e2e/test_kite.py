@@ -39,6 +39,8 @@ def kite_handler(route, request):
         body["positions"] = body["positions"] + [{"sym": "INFY", "exchange": "NSE", "product": "CNC", "qty": 50, "avg": 1500, "last": 1510, "pnl": 500, "overnight": 0}]
         body["holdings"] = [{"sym": "RELIANCE", "exchange": "NSE", "qty": 100, "avg": 2400, "last": 2500, "close": 2480, "pnl": 10000, "dayChange": 20, "pledged": 100},
                             {"sym": "ITC", "exchange": "NSE", "qty": 200, "avg": 450, "last": 440, "close": 445, "pnl": -2000, "dayChange": -5, "pledged": 0, "mtf": 200, "mtfAvg": 450, "mtfMargin": 22500}]
+        if kite.get("noMargin"):  # a new MTF buy Kite hasn't given the margin for yet
+            body["holdings"].append({"sym": "SBIN", "exchange": "NSE", "qty": 10, "avg": 800, "last": 810, "close": 805, "pnl": 100, "dayChange": 5, "pledged": 0, "mtf": 10, "mtfAvg": 800, "mtfMargin": 0})
         body["margins"] = {"cash": 50000, "collateral": 200000, "span": 120000, "exposure": 40000, "stockCollateral": 200000, "liquidCollateral": 0, "used": 160000}
     return route.fulfill(json=body)
 def start_handler(route, request):
@@ -135,12 +137,33 @@ with sync_playwright() as p:
     check("RELIANCE" in panel and "Pledged" in panel and "ITC" in panel and "₹3.38L" in panel, "All holdings: what you hold, what's pledged")
     itc = pg.locator("[data-investments=panel] [data-holding=ITC]").inner_text()
     check("MTF" in itc and "200 ×" in itc, f"a stock bought on MTF shows with its full quantity and an MTF tag ({itc[:60]!r})")
+    # Yours: ₹3.38L of holdings less the ₹67.5K loan and the interest so far; your own money put in is ₹3.30L − ₹67.5K
+    paid = days * 27
+    yours = 338000 - 67500 - paid
     own = pg.locator("[data-mtf=own]").inner_text()
-    check("after ₹67.5K borrowed" in own, f"your own money: the holdings' value less what's borrowed ({own!r})")
+    check(f"Yours ₹{yours / 1e5:.2f}L after ₹67.5K borrowed on MTF and ₹{paid} interest so far" in own, f"your own money: the holdings less the loan and its interest ({own!r})")
     pg.keyboard.press("Escape"); pg.wait_for_timeout(300)
+    head = pg.locator("[data-investments=yours]").inner_text()
+    check(head.split() == [f"₹{yours / 1e5:.2f}L", "yours"], f"dashboard card leads with yours, not the ₹3.38L ({head!r})")
+    sm = pg.locator("[data-investments=sum]").inner_text()
+    check(f"₹3.38L holdings − ₹67.5K borrowed − ₹{paid} interest" in sm and "1.2× exposure" in sm, f"…shown as a sum you can check, with the exposure ({sm!r})")
+    pnl = pg.locator("[data-investments=pnl]").inner_text()
+    pct = (8000 - paid) / 262500 * 100
+    check("P&L after interest" in pnl and f"+{pct:.1f}%" in pnl and "on your ₹2.62L" in pnl and f"+₹{(8000 - paid) / 1e3:.1f}K" in pnl,
+          f"P&L after interest, on your own ₹2.62L (₹2,62,500) ({pnl!r})")
     card = pg.locator("[data-mtf=card]").inner_text()
-    check("₹67.5K borrowed" in card and "₹27 a day" in card and "this month" in card, f"dashboard card: borrowed, a day, this month ({card!r})")
-    net = pg.locator("[data-mtf=card-net]").inner_text()
-    check("after interest" in net and "on your money" in net, f"dashboard card: MTF after interest ({net!r})")
+    check("MTF interest" in card and "₹27 a day" in card and "this month" in card, f"dashboard card: MTF interest a day, this month ({card!r})")
+    check(pg.locator("[data-investments=unknown]").count() == 0, "every loan known: no note")
+    # A loan Kite hasn't sized yet isn't guessed: the card says it's left out, until you set its leverage
+    kite["noMargin"] = True
+    pg.get_by_role("button", name="Sync Kite").click(); pg.wait_for_timeout(800)
+    note = pg.locator("[data-investments=unknown]")
+    check(note.count() == 1 and "1 MTF holding" in note.inner_text() and "₹67.5K borrowed" in pg.locator("[data-investments=sum]").inner_text(),
+          f"a loan not known yet: said, not guessed ({note.inner_text() if note.count() else ''!r})")
+    pg.locator("[data-investments=card]").get_by_role("button", name="Holdings").click(); pg.wait_for_timeout(300)
+    pg.locator("[data-mtf-row=SBIN]").get_by_label("Leverage ×").fill("5"); pg.wait_for_timeout(400)
+    pg.keyboard.press("Escape"); pg.wait_for_timeout(300)
+    check(pg.locator("[data-investments=unknown]").count() == 0 and "₹73.9K borrowed" in pg.locator("[data-investments=sum]").inner_text(),
+          f"leverage set (5×: ₹6.4K of SBIN's ₹8K borrowed): counted ({pg.locator('[data-investments=sum]').inner_text()!r})")
     b.close()
 finish(errs)
