@@ -78,3 +78,29 @@ test("each holding's own interest: nothing on the day you buy, and a stock sold 
   assert.equal(r.bySym.ACME.bought, "2026-11-02", "its buy date, not the old one you set");
   assert.equal(Math.round(r.bySym.ACME.all), first + now);
 });
+
+test("yours: the holdings less the MTF loan and its interest so far; P&L on your own money", () => {
+  // Made-up: ACME on MTF as above (₹5L bought, ₹1.25L yours, ₹3.75L borrowed, now ₹5.2L) and ₹1L of BETA on delivery, now ₹1.1L
+  const beta = { sym: "BETA", exchange: "NSE", qty: 100, avg: 1000, last: 1100, close: 1090, dayChange: 10, pledged: 0, mtf: 0 };
+  const two = { syncedAt: Date.now(), holdings: [H, beta] };
+  let inv = investmentsOf(two, { settings: {} });
+  assert.equal(inv.value, 630000); assert.equal(inv.invested, 600000);
+  assert.equal(inv.ownIn, 600000 - 375000, "your own money put in: what you paid less what's borrowed");
+  assert.equal(inv.yours, 630000 - 375000, "no interest yet: the value less the loan");
+  assert.equal(inv.yoursPnl, 30000); assert.equal(inv.yoursPct, 30000 / 225000 * 100, "P&L on your ₹2.25L, not on ₹6L");
+  assert.equal(inv.exposure, 630000 / 255000, "holdings per rupee of yours");
+  // with interest since a buy date: it comes off yours and off the P&L, and nothing else moves
+  const since = new Date(Date.now() - 12 * 864e5 + 5.5 * 3600e3).toISOString().slice(0, 10);
+  inv = investmentsOf(two, { settings: { mtfLog: { [since]: { ACME: 375000 } }, mtf: { ACME: { since } } } });
+  const paid = inv.mtf.paidNow;
+  assert.ok(paid >= 150 * 7, `some days of interest (${paid})`);
+  assert.equal(inv.yours, 630000 - 375000 - paid); assert.equal(inv.yoursPnl, 30000 - paid);
+  assert.equal(inv.yours, inv.ownIn + inv.yoursPnl, "yours = your money put in + the P&L after interest");
+  assert.equal(inv.exposure, 630000 / 255000, "exposure is about the loan, not the interest");
+  // nothing on MTF: yours is everything, no exposure figure
+  inv = investmentsOf({ holdings: [beta] }, { settings: {} });
+  assert.deepEqual([inv.yours, inv.ownIn, inv.yoursPnl, inv.exposure], [110000, 100000, 10000, null]);
+  // a loss past your margin: yours goes below zero rather than being hidden
+  inv = investmentsOf({ holdings: [{ ...H, last: 360 }] }, { settings: {} });
+  assert.equal(inv.yours, 360000 - 375000); assert.equal(inv.exposure, null);
+});

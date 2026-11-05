@@ -23,11 +23,16 @@ export const investmentsOf = (kiteLive, { settings = null, fills = [] } = {}) =>
   const pledgedValue = hs.reduce((s, h) => s + Math.min(+h.pledged || 0, +h.qty) * (+h.last || +h.close || 0), 0);
   const cr = cashRule(m);
   const mtf = mtfOf(kiteLive, settings, fills);
+  // Yours: what the holdings would leave you if you sold everything today and repaid the MTF loan and the interest it
+  // has cost so far (on what you still hold). ownIn: your own money put in, what you paid less what's borrowed; the
+  // P&L after interest is on that, since that's the money at work. Exposure: holdings per rupee of yours.
+  const yours = value - mtf.borrowed - mtf.paidNow, ownIn = invested - mtf.borrowed, yoursPnl = value - invested - mtf.paidNow;
   return {
     holdings: hs, value, invested, pnl: value - invested, pnlPct: invested > 0 ? (value - invested) / invested * 100 : null, today,
     pledgedValue, pledgedCount: hs.filter(h => +h.pledged > 0).length, pledgedMargin: pledgedMarginOf(kiteLive), ...cr,
     interestPerDay: cr.shortfall * DPC_PER_DAY * (1 + GST), extraPerOrder: cr.shortfall > EXTRA_ORDER_ABOVE ? EXTRA_ORDER_FEE : 0, hasMargins: !!m,
-    mtf, own: value - mtf.borrowed,
+    mtf, own: value - mtf.borrowed, yours, ownIn, yoursPnl, yoursPct: ownIn > 0 ? yoursPnl / ownIn * 100 : null,
+    exposure: mtf.borrowed > 0 && value - mtf.borrowed > 0 ? value / (value - mtf.borrowed) : null,
     syncedAt: kiteLive?.syncedAt || null, any: hs.length > 0 || pledgedMarginOf(kiteLive) > 0,
   };
 };

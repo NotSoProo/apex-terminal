@@ -122,7 +122,7 @@ export function InvestmentsPanel({ inv, settings, onMtf }) {
       <div className="inset">
         <div className="nsf-stat-label">Investments · Kite holdings</div>
         <div className="tnum" style={{ fontSize: 22, fontWeight: 700, marginTop: 2 }}>{fmt(inv.value)}</div>
-        {inv.mtf.borrowed > 0 && <div className="nsf-hint" style={{ marginTop: 2 }} data-mtf="own">Yours <span className="tnum">{fmt(inv.own)}</span> after <span className="tnum">{fmt(inv.mtf.borrowed)}</span> borrowed on MTF</div>}
+        {inv.mtf.borrowed > 0 && <div className="nsf-hint" style={{ marginTop: 2 }} data-mtf="own">Yours <b className="tnum" style={{ color: C.text }}>{fmt(inv.yours)}</b> after <span className="tnum">{fmt(inv.mtf.borrowed)}</span> borrowed on MTF{inv.mtf.paidNow > 0 ? <> and <span className="tnum">{fmt(inv.mtf.paidNow)}</span> interest so far</> : ""}</div>}
         <div className="nsf-hint" style={{ marginTop: 4 }}>
           Invested <span className="tnum">{fmt(inv.invested)}</span> · P&amp;L <span className="tnum" style={{ color: tone(inv.pnl), whiteSpace: "nowrap" }}>{signed(inv.pnl, fmt)}{inv.pnlPct != null ? ` (${signed(inv.pnlPct, x => x.toFixed(1) + "%")})` : ""}</span> · today <span className="tnum" style={{ color: tone(inv.today), whiteSpace: "nowrap" }}>{signed(inv.today, fmt)}</span>
         </div>
@@ -152,18 +152,31 @@ export function InvestmentsPanel({ inv, settings, onMtf }) {
   );
 }
 
-/** Dashboard (Personal, Kite) */
+/** Dashboard (Personal, Kite). With MTF it leads with what's yours: the holdings less the loan and the interest so far
+ *  (shown as a sum you can check), and the P&L on your own money; the full value is one of the figures in that sum. */
 export function InvestmentsCard({ inv, disp, onOpen }) {
   const m = (n, o) => amt(n, { ...disp, cur: "₹" }, { cur: "₹", ...o });
+  const lev = inv.mtf.borrowed > 0, n = (v) => <span className="tnum">{m(v)}</span>;
   return (
     <Card title="Investments" sub={`Kite holdings${inv.syncedAt ? ` · synced ${fmtClock(inv.syncedAt)}` : ""} · never in your trading P&L`}
-      aside={<div className="tnum" style={{ fontSize: 15, fontWeight: 700 }}>{m(inv.value)}</div>}>
+      aside={lev ? <div style={{ textAlign: "right", lineHeight: 1.2 }} data-investments="yours">
+          <div className="tnum" style={{ fontSize: 15, fontWeight: 700, color: inv.yours < 0 ? C.red : undefined }}>{m(inv.yours)}</div>
+          <div className="faint" style={{ fontSize: 11.5, fontWeight: 500 }}>yours</div>
+        </div> : <div className="tnum" style={{ fontSize: 15, fontWeight: 700 }}>{m(inv.value)}</div>}>
       <div className="stack" style={{ gap: 8 }} data-investments="card">
+        {lev && <div className="between" style={{ fontSize: 13, gap: 12 }} data-investments="sum">
+          <span className="faint">{n(inv.value)} holdings − {n(inv.mtf.borrowed)} borrowed{inv.mtf.paidNow > 0 ? <> − {n(inv.mtf.paidNow)} interest</> : ""}</span>
+          {inv.exposure ? <span className="faint" style={{ whiteSpace: "nowrap" }} title="Holdings per rupee of yours"><span className="tnum">{inv.exposure.toFixed(1)}×</span> exposure</span> : null}
+        </div>}
+        {lev && inv.mtf.unknown > 0 && <div className="nsf-hint" style={{ color: C.amber }} data-investments="unknown">Not counting the loan on {inv.mtf.unknown} MTF holding{inv.mtf.unknown !== 1 ? "s" : ""}: Kite hasn't given its margin yet. Set its leverage in Holdings → MTF.</div>}
         <div className="between" style={{ fontSize: 14 }}><span className="faint">Today</span><span className="tnum" style={{ color: tone(inv.today), fontWeight: 650 }}>{m(inv.today, { signed: true })}</span></div>
-        <div className="between" style={{ fontSize: 14 }}><span className="faint">P&amp;L on <span className="tnum">{m(inv.invested)}</span> invested</span><span className="tnum" style={{ color: tone(inv.pnl), fontWeight: 650 }}>{m(inv.pnl, { signed: true })}</span></div>
+        {lev ? <div className="between" style={{ fontSize: 14, gap: 12 }} data-investments="pnl">
+          <span className="faint">P&amp;L after interest{inv.yoursPct != null ? <> · <span className="tnum">{pctText(inv.yoursPct)}</span></> : ""} on your {n(inv.ownIn)}</span>
+          <span className="tnum" style={{ color: tone(inv.yoursPnl), fontWeight: 650, whiteSpace: "nowrap" }}>{m(inv.yoursPnl, { signed: true })}</span>
+        </div>
+          : <div className="between" style={{ fontSize: 14 }}><span className="faint">P&amp;L on <span className="tnum">{m(inv.invested)}</span> invested</span><span className="tnum" style={{ color: tone(inv.pnl), fontWeight: 650 }}>{m(inv.pnl, { signed: true })}</span></div>}
         {inv.pledgedMargin > 0 && <div className="between" style={{ fontSize: 14 }}><span className="faint">Pledged margin{inv.collateralUsed > 0 ? <> · <span className="tnum">{m(inv.collateralUsed)}</span> funding trades</> : ""}</span><span className="tnum" style={{ fontWeight: 650 }}>{m(inv.pledgedMargin)}</span></div>}
-        {inv.mtf.borrowed > 0 && <div className="between" style={{ fontSize: 14, gap: 12 }} data-mtf="card"><span className="faint">MTF · <span className="tnum">{m(inv.mtf.borrowed)}</span> borrowed · <span className="tnum">{m(inv.mtf.perDay)}</span> a day</span><span style={{ textAlign: "right", whiteSpace: "nowrap" }}><span className="tnum" style={{ fontWeight: 650 }}>{m(inv.mtf.paid.month)}</span> <span className="faint" style={{ fontSize: 12 }}>this month</span></span></div>}
-        {inv.mtf.borrowed > 0 && <div className="between" style={{ fontSize: 14, gap: 12 }} data-mtf="card-net"><span className="faint">MTF after interest{inv.mtf.netPct != null ? <> · <span className="tnum">{pctText(inv.mtf.netPct)}</span> on your money</> : ""}</span><span className="tnum" style={{ color: tone(inv.mtf.net), fontWeight: 650 }}>{m(inv.mtf.net, { signed: true })}</span></div>}
+        {lev && <div className="between" style={{ fontSize: 14, gap: 12 }} data-mtf="card"><span className="faint">MTF interest · <span className="tnum">{m(inv.mtf.perDay)}</span> a day</span><span style={{ textAlign: "right", whiteSpace: "nowrap" }}><span className="tnum" style={{ fontWeight: 650 }}>{m(inv.mtf.paid.month)}</span> <span className="faint" style={{ fontSize: 12 }}>this month</span></span></div>}
         <CashRule inv={inv} m={(n) => m(n)} />
         <Btn size="sm" variant="ghost" onClick={onOpen} style={{ alignSelf: "flex-start" }}>Holdings</Btn>
       </div>

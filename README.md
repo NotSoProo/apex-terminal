@@ -136,8 +136,11 @@ Investments opens on an **MTF** tab when you hold any (All holdings beside it). 
 you put up), borrowed, leverage, P&L (and on your money, which is what leverage multiplies), interest a day and a year
 (and as a share of your money), interest paid and this month, and P&L after interest. Each holding: the same, plus its
 breakeven with the interest so far and the price where the loss would equal your margin ("Margin gone at"), prices to
-the paisa. The dashboard card shows borrowed, a day, this month, and MTF after interest. Like the rest of Investments,
-never part of trading P&L.
+the paisa. With MTF the dashboard card leads with **yours**: the holdings less what's borrowed and the interest so far
+(what selling everything and repaying would leave you), shown as that sum with your exposure (holdings per rupee of
+yours); then the P&L after interest on your own money put in (what you paid less what's borrowed), and the interest a
+day and this month. A loan Kite hasn't sized yet is left out and the card says so, until you set its leverage. Like the
+rest of Investments, display only: never part of trading P&L, capital or risk per trade.
 
 **R, your unit** (`trades.js`, `capital.js`). 1R is 1% of the capital behind a trade: its account's capital on the day
 it was entered (Kite and Offline each their own once split), or 1% of a prop account's size. Every trade shows what it
