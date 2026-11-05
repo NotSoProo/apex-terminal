@@ -1,11 +1,11 @@
 import { useState } from "react";
 import { usePersisted } from "../ui/hooks.js";
-import { accountsOf, BUILT_IN, isOwnUsd } from "../lib/accounts.js";
+import { accountsOf, BUILT_IN, isMemberApp, isOwnUsd } from "../lib/accounts.js";
 import { fmtDay } from "../lib/dates.js";
 import { amt, fmt, px } from "../lib/money.js";
 import { buildTrades, mergeMt5, parseReport, readReportFile, reportCheck } from "../lib/mt5.js";
 import { buildPasted, parsePaste } from "../lib/paste.js";
-import { defaultProgram, firmOf, PHASE_LABEL, PROGRAMS, programsFor } from "../lib/prop.js";
+import { defaultProgram, defaultTz, firmOf, PHASE_LABEL, PROGRAMS, programsFor } from "../lib/prop.js";
 import { Alert, Badge, Btn, Card, Icon, Input, Segmented, Select, Textarea } from "../ui/kit.jsx";
 import { C, cx, tone } from "../ui/theme.js";
 
@@ -51,7 +51,8 @@ export function Mt5Import({ settings, trades, ignored, onImport, onImportPaste, 
     try {
       const report = parseReport(await readReportFile(file));
       if (!report.positions.length) throw new Error("This report has no closed positions. Pick All History before saving the report.");
-      const firm = firmOf(report.company) || firmOf(report.server);
+      // a member's app: BrightFunded when the report doesn't say (their firm here; the form can change it)
+      const firm = firmOf(report.company) || firmOf(report.server) || (isMemberApp() ? "BrightFunded" : "");
       const linked = props.find(a => a.login === report.login);
       const cand = personal ? props[0] : props.find(a => !a.login && !a.archived && (!firm || a.firm === firm));
       const target = linked || cand || null;
@@ -75,7 +76,7 @@ export function Mt5Import({ settings, trades, ignored, onImport, onImportPaste, 
   const linkedAlready = personal ? !!target : !!target?.login && target.login === rep?.report.login;
   const preview = (() => {
     if (!rep || !form) return null;
-    const built = buildTrades(rep.report, { account: target ? target.id : NEW, tz: target?.tz || "ny" });
+    const built = buildTrades(rep.report, { account: target ? target.id : NEW, tz: target?.tz || defaultTz(form.firm) });
     const res = mergeMt5(trades, built, { account: target ? target.id : NEW, ignored });
     return { built, res, check: reportCheck(rep.report) };
   })();
@@ -93,6 +94,7 @@ export function Mt5Import({ settings, trades, ignored, onImport, onImportPaste, 
     else if (linkedAlready) patch = { ...(target.size ? {} : { size }), ...(target.start ? {} : { start: startDay }) };
     else {
       patch = { name: form.name.trim() || `${form.firm || "Prop"} ${kOf(size)}`, login: r.login, firm: target?.firm || form.firm, program: form.program, phase: form.phase, size, status: "active",
+        ...(target ? {} : { tz: defaultTz(form.firm) }),
         ...(target?.start ? {} : { start: startDay }) };
       if (!target) patch = { ...patch, kind: "prop", cur: "$", split: prog.split || 80, order: 10 + accountsOf(settings).filter(a => a.order < 90).length };
     }
@@ -107,7 +109,7 @@ export function Mt5Import({ settings, trades, ignored, onImport, onImportPaste, 
   const statusColor = status ? { ok: C.green, warn: C.amber, err: C.red }[status.tone] : null;
   return (
     <>
-      <Card title={personal ? `MT5 history · ${props[0]?.name || "Exness"}` : "MT5 history"} sub={personal ? "Your own $ account. Import the whole history every time: trades already in are updated, never doubled." : "FundingPips, FundedNext or any MT5 account. Import the whole history every time: trades already in are updated, never doubled."}>
+      <Card title={personal ? `MT5 history · ${props[0]?.name || "Exness"}` : "MT5 history"} sub={personal ? "Your own $ account. Import the whole history every time: trades already in are updated, never doubled." : "FundingPips, FundedNext, BrightFunded or any MT5 account. Import the whole history every time: trades already in are updated, never doubled."}>
         <ol style={{ margin: "0 0 16px", paddingLeft: 20, color: C.textM, fontSize: 14, lineHeight: 1.8 }}>
           <li>On your laptop, open MT5 and log in to the account (the read-only investor password is enough)</li>
           <li>Toolbox → History tab → right-click → All History</li>
@@ -199,7 +201,9 @@ function PasteImport({ settings, trades, ignored, onImport, currentAccount, noti
         {!live.length && <Alert color={C.amber}>Add a prop account first (Accounts &amp; capital), or import its MT5 report once.</Alert>}
         <Textarea label="Trade history" rows={5} value={text} onChange={e => paste(e.target.value)} placeholder={"Symbol  Type  Open Date  Open  Closed Date  Closed  TP  SL  Lots  Commission  Profit\nEURUSD  Sell  9/2/2026, 14:05  1.10250  …"}
           hint="Select the rows (the header too, if you can), copy, paste. Pasting the same trades again never doubles them." />
-        {parsed && !built.length && <Alert color={C.red} role="alert">No trades found in what you pasted. Copy the rows of the trade history table (each with its symbol, buy/sell, prices, lots and profit), or everything on a trade's details.</Alert>}
+        {parsed && !built.length && (acct?.firm === "BrightFunded" && !parsed.firm
+          ? <div data-paste="bf"><Alert color={C.amber} role="alert">BrightFunded's trade history can't be read from a paste yet. Import the account's MT5 report above for now (on a laptop: MT5 → History → Report).</Alert></div>
+          : <Alert color={C.red} role="alert">No trades found in what you pasted. Copy the rows of the trade history table (each with its symbol, buy/sell, prices, lots and profit), or everything on a trade's details.</Alert>)}
         {parsed && built.length > 0 && <p className="nsf-hint" style={{ margin: 0 }}>Read as {fnDetails ? `FundedNext's trade details (${built.length} trade${built.length !== 1 ? "s" : ""})` : fnTable ? "FundedNext's trade history" : "a trade history table"}{acct ? `, into ${acct.name}` : ""}.</p>}
         {fnDetails && built.length > 0 && <div className="nsf-field"><div className="nsf-label">The times on the page are</div><Segmented label="The times on the page are" options={[["server", "The firm's clock"], ["local", "India time"]]} value={clock} onChange={setClock} /></div>}
         {res && <>

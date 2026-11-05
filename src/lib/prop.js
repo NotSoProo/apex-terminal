@@ -13,7 +13,10 @@ import { isClosed, netOf, platformOf } from "./trades.js";
 // MT5 servers run on "New York close" time: UTC+3 while the US is on daylight saving, UTC+2 the rest of the year, so
 // 00:00 server time is 17:00 in New York all year. Daily loss limits reset at 00:00 server time (2:30 AM IST in summer,
 // 3:30 AM IST in winter).
-export const SERVER_TZ = [["ny", "UTC+2, +3 in US summer"], ["3", "UTC+3 all year"], ["2", "UTC+2 all year"], ["0", "UTC+0 all year (Exness)"]];
+// BrightFunded's day rolls over at midnight CET (11:30–11:59 PM CET is its rollover window): Central European time,
+// UTC+1, and UTC+2 in EU summer (last Sunday of March to last Sunday of October, 01:00 UTC).
+export const SERVER_TZ = [["ny", "UTC+2, +3 in US summer"], ["3", "UTC+3 all year"], ["2", "UTC+2 all year"], ["cet", "CET: UTC+1, +2 in EU summer (BrightFunded)"], ["0", "UTC+0 all year (Exness)"]];
+export const TZ_IDS = SERVER_TZ.map(([id]) => id);
 const HOUR = 3600e3, IST = 5.5 * HOUR;
 const usDst = (ms) => {
   const y = new Date(ms).getUTCFullYear();
@@ -21,7 +24,12 @@ const usDst = (ms) => {
   // 2nd Sunday of March 02:00 EST (07:00 UTC) → 1st Sunday of November 02:00 EDT (06:00 UTC)
   return ms >= Date.UTC(y, 2, sunday(2, 2), 7) && ms < Date.UTC(y, 10, sunday(10, 1), 6);
 };
-export const srvOffset = (tz, ms) => tz === "3" ? 3 : tz === "2" ? 2 : tz === "0" ? 0 : usDst(ms) ? 3 : 2;
+const euDst = (ms) => {
+  const y = new Date(ms).getUTCFullYear();
+  const lastSunday = (m) => { const end = new Date(Date.UTC(y, m + 1, 0)); return end.getUTCDate() - end.getUTCDay(); };
+  return ms >= Date.UTC(y, 2, lastSunday(2), 1) && ms < Date.UTC(y, 9, lastSunday(9), 1);
+};
+export const srvOffset = (tz, ms) => tz === "3" ? 3 : tz === "2" ? 2 : tz === "0" ? 0 : tz === "cet" ? (euDst(ms) ? 2 : 1) : usDst(ms) ? 3 : 2;
 const isoOf = (ms) => new Date(ms).toISOString().slice(0, 19).replace("T", " "); // "YYYY-MM-DD HH:MM:SS" of a shifted clock
 /** "2026.09.11 10:12:47" or "2026-09-11 10:12:47" (server time) → ms since epoch */
 export const utcOfSrv = (s, tz = "ny") => {
@@ -91,7 +99,8 @@ export const commissionPerLot = (acct, sym) => {
 // ── Programs ──
 // daily: % lost in one firm day. dailyBase: "dayStart" = % of the balance at the start of the day (FundingPips: the
 // higher of balance or equity, which with closed trades is the balance); "initial" = % of the account size, measured
-// from the day's starting balance, so a profit booked today widens today's room (FundedNext).
+// from the day's starting balance, so a profit booked today widens today's room (FundedNext; BrightFunded: the higher
+// of balance or equity at the rollover, less a fixed % of the starting size).
 // max: % below the account size (trailing: below the highest balance, stopping at the account size).
 export const PHASES = [["p1", "Phase 1"], ["p2", "Phase 2"], ["funded", "Funded"]];
 export const PHASE_LABEL = Object.fromEntries(PHASES);
@@ -105,11 +114,20 @@ export const PROGRAMS = {
   "fn-1step": { firm: "FundedNext", name: "Stellar 1-Step", phases: ["p1", "funded"], target: { p1: 10 }, daily: 3, dailyBase: "initial", max: 6, minDays: 2, quickStrike: true, payoutFirst: 5, payoutDays: 5, split: 80 },
   "fn-lite": { firm: "FundedNext", name: "Stellar Lite", phases: ["p1", "p2", "funded"], target: { p1: 8, p2: 4 }, daily: 4, dailyBase: "initial", max: 8, minDays: 5, quickStrike: true, payoutFirst: 21, payoutDays: 14, split: 80 },
   "fn-instant": { firm: "FundedNext", name: "Stellar Instant", phases: ["funded"], target: {}, daily: 0, dailyBase: "initial", max: 6, trailing: true, minDays: 0, quickStrike: true, payoutDays: 14, split: 70 },
+  // BrightFunded (its rules from April 2026; older accounts keep theirs: set them on the account). Holding over the
+  // weekend is allowed; the first payout 30 days after the first funded trade, then every 14. 1-Step's max loss trails
+  // the highest balance until 6% up, then stays at the starting size.
+  "bf-2step": { firm: "BrightFunded", name: "2-Step Bright", phases: ["p1", "p2", "funded"], target: { p1: 8, p2: 5 }, daily: 4, dailyBase: "initial", max: 8, minDays: 5, payoutFirst: 30, payoutDays: 14, split: 80 },
+  "bf-1step": { firm: "BrightFunded", name: "1-Step", phases: ["p1", "funded"], target: { p1: 10 }, daily: 3, dailyBase: "initial", max: 6, trailing: true, minDays: 5, payoutFirst: 30, payoutDays: 14, split: 80 },
+  "bf-classic": { firm: "BrightFunded", name: "2-Step Classic", phases: ["p1", "p2", "funded"], target: { p1: 10, p2: 5 }, daily: 5, dailyBase: "initial", max: 10, minDays: 5, payoutFirst: 30, payoutDays: 14, split: 80 },
   custom: { firm: "", name: "Custom rules", phases: ["p1", "p2", "funded"], target: { p1: 8, p2: 5 }, daily: 5, dailyBase: "dayStart", max: 10, minDays: 0, payoutDays: 14, split: 80 },
 };
-export const FIRMS = ["FundingPips", "FundedNext"];
-export const firmOf = (s) => /funding\s*pips/i.test(s || "") ? "FundingPips" : /funded\s*n(?:e)?xt|growth\s*next/i.test(s || "") ? "FundedNext" : "";
-export const defaultProgram = (firm) => firm === "FundingPips" ? "fp-2step" : firm === "FundedNext" ? "fn-lite" : "custom";
+export const FIRMS = ["FundingPips", "FundedNext", "BrightFunded"];
+export const firmOf = (s) => /funding\s*pips/i.test(s || "") ? "FundingPips" : /funded\s*n(?:e)?xt|growth\s*next/i.test(s || "") ? "FundedNext"
+  : /bright\s*funded/i.test(s || "") ? "BrightFunded" : "";
+export const defaultProgram = (firm) => firm === "FundingPips" ? "fp-2step" : firm === "FundedNext" ? "fn-lite" : firm === "BrightFunded" ? "bf-2step" : "custom";
+/** The clock a new account of this firm starts on (prop.js SERVER_TZ) */
+export const defaultTz = (firm) => firm === "BrightFunded" ? "cet" : "ny";
 export const programsFor = (firm) => Object.entries(PROGRAMS).filter(([, p]) => !firm || !p.firm || p.firm === firm || !FIRMS.includes(firm));
 export const programOf = (acct) => PROGRAMS[acct?.program] || PROGRAMS[defaultProgram(acct?.firm)];
 export const phaseName = (acct, phase = acct?.phase) => (programOf(acct).firm === "FundingPips" ? `${PHASE_LABEL[phase]} · ${FP_NAMES[phase]}` : PHASE_LABEL[phase]) || "";

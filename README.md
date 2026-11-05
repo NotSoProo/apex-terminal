@@ -1,7 +1,7 @@
 # NSF² · NotSoFolio Alpha
 
 A trading journal built for one trader, in two worlds behind one switch: **Personal** (Zerodha Kite F&O, MCX and equity,
-offline MCX trades, your own ₹) and **Prop** (FundingPips, FundedNext or any MT5 account, the firms' $). It shows P&L **after** every charge and tax (Zerodha's exact figures for synced days), your capital through
+offline MCX trades, your own ₹) and **Prop** (FundingPips, FundedNext, BrightFunded or any MT5 account, the firms' $). It shows P&L **after** every charge and tax (Zerodha's exact figures for synced days), your capital through
 deposits and withdrawals, what prop firms really paid you, trade plans locked before the entry and compared with what you
 did, discipline flags asked as questions (revenge trades, overtrading, stops not followed, losers cut before the stop),
 a daily review that stays until every trade is reviewed, orders split by lot limits combined into one trade, weekly and
@@ -216,10 +216,15 @@ are already one trade. The Trades list also filters by date: All, Today, Week, M
 
 **Prop accounts.** One account per MT5 login; each phase of a challenge gets its own, linked by `run`, so the
 Challenges card can show what each challenge cost and paid. The rules come from the program (FundingPips 2-Step,
-1-Step, 2-Step Pro, Zero; FundedNext Stellar 2-Step, 1-Step, Lite, Instant; or custom) and can be overridden per
-account. Days are the firm's: MT5 servers run on UTC+2, +3 during US daylight saving, so the daily limit resets at
-2:30 / 3:30 AM IST. FundingPips' daily limit is a % of the day's starting balance; FundedNext's a % of the account size.
-Everything is from closed trades (the firms also count open ones).
+1-Step, 2-Step Pro, Zero; FundedNext Stellar 2-Step, 1-Step, Lite, Instant; BrightFunded 2-Step Bright, 1-Step,
+2-Step Classic; or custom) and can be overridden per account. Days are the firm's: MT5 servers run on UTC+2, +3 during
+US daylight saving, so the daily limit resets at 2:30 / 3:30 AM IST; BrightFunded's day rolls over at midnight CET
+(UTC+1, +2 in EU summer: 4:30 / 3:30 AM IST), its own clock setting. FundingPips' daily limit is a % of the day's
+starting balance; FundedNext's and BrightFunded's a % of the account size, from the day's start. BrightFunded's rules
+are its April 2026 ones (5 trading days a phase, 80% split, first payout 30 days after the first funded trade, then
+every 14; 1-Step's max loss trails the best balance until 6% up); an older account sets its own numbers. Everything is
+from closed trades (the firms also count open ones). Pasting BrightFunded's dashboard history isn't read yet: its MT5
+report is.
 
 **Views and the sidebar (Prop).** Chips: All prop, then your active accounts, next to the others from their firm.
 Passed phases, failed challenges and old history get a chip only while you're looking at them (from the Challenges
@@ -353,7 +358,9 @@ change it.
 
 - **Their app:** their passcode opens only their own copy (`nsf/members/<id>/`, with its own daily backups). It's Prop
   only: no Personal world, no Kite, no investments, and Settings without your capital, weekly ceiling or ₹ wording.
-  They can't see yours or each other's.
+  Their prop accounts are their own: your built-in FundingPips and FundedNext start archived there (`setMemberApp`,
+  hidden unless their trades use one or they set one up), a new account starts on BrightFunded, and an empty
+  dashboard leads with adding it. They can't see yours or each other's.
 - **Your view: the Members tab.** Once you have a member, the World switch reads **Personal · Prop · Members**.
   Members opens the one you looked at last (the first, the first time), and a bar names each of them: one tap
   switches. No passcodes to type and nothing to reconnect: it reads with the passcode this device already syncs with.

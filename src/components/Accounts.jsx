@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
-import { accountsOf, DEFAULT_SPLIT, isOwnUsd, newAccountId, worldOfAccount } from "../lib/accounts.js";
+import { accountsOf, DEFAULT_SPLIT, isMemberApp, isOwnUsd, newAccountId, worldOfAccount } from "../lib/accounts.js";
 import { LEDGER_LABEL, LEDGER_TYPES, ledgerOf, newLedgerId, propMoney, withStartCapital } from "../lib/capital.js";
 import { addDays, fmtDay, today } from "../lib/dates.js";
 import { riskChange, riskDefaults, riskHistory, riskOn } from "../lib/risk.js";
 import { fmt, fmt as fmtMoney } from "../lib/money.js";
 import { platformOf } from "../lib/trades.js";
-import { firmOf, FIRMS, nextPhase, PHASE_LABEL, phaseName, programOf, PROGRAMS, programsFor, rulesOf, SERVER_TZ, STATUSES } from "../lib/prop.js";
+import { defaultProgram, defaultTz, firmOf, FIRMS, nextPhase, PHASE_LABEL, phaseName, programOf, PROGRAMS, programsFor, rulesOf, SERVER_TZ, STATUSES } from "../lib/prop.js";
 import { investmentsOf, pledgedMarginOf } from "../lib/investments.js";
 import { Alert, Badge, Btn, IconBtn, Input, Modal, Segmented, Select } from "../ui/kit.jsx";
 import { InvestmentsPanel } from "./Investments.jsx";
@@ -173,7 +173,7 @@ function LedgerSection({ accounts, ledger, setEntry, notify, world, focus, accou
   useEffect(() => { if (focus === "ledger") document.getElementById("acc-ledger")?.scrollIntoView({ block: "start" }); }, [focus]);
   const [err, setErr] = useState("");
   const types = LEDGER_TYPES.filter(([t]) => PROP_TYPES.has(t) === isProp);
-  const choices = fixed ? accounts.filter(a => a.id === fixed) : accounts.filter(a => isProp ? a.kind === "prop" : a.cur === "₹" && a.kind === "broker").filter(a => !a.archived || isProp);
+  const choices = fixed ? accounts.filter(a => a.id === fixed) : accounts.filter(a => isProp ? a.kind === "prop" : a.cur === "₹" && a.kind === "broker").filter(a => !a.archived || isProp).filter(a => !a.unclaimed || ledger.some(e => e.account === a.id));
   const acct = choices.some(a => a.id === f.account) ? f.account : choices[0]?.id || "";
   const up = (patch) => { setF(prev => ({ ...prev, ...patch })); setErr(""); };
   const add = (e) => {
@@ -249,8 +249,11 @@ function RupeesFor({ e, setEntry, notify }) {
   );
 }
 
-const blankAccount = (world) => ({ name: "", kind: world === "prop" ? "prop" : "broker", size: "", split: String(DEFAULT_SPLIT), firm: "FundingPips", program: "fp-2step", phase: "p1", status: "active", login: "", start: today(),
-  risk: "", myDaily: "", commission: "", tz: "ny", rules: { target: "", daily: "", max: "", minDays: "", payoutDays: "" }, lotFee: "", lotFeePer: "trade", share: "100", fee: "" });
+// A new prop account starts on FundingPips (yours) or BrightFunded (a member's app); typing another firm's name, or
+// picking it, switches the firm, its program and its clock
+const blankFirm = () => isMemberApp() ? "BrightFunded" : "FundingPips";
+const blankAccount = (world) => ({ name: "", kind: world === "prop" ? "prop" : "broker", size: "", split: String(DEFAULT_SPLIT), firm: blankFirm(), program: defaultProgram(blankFirm()), phase: "p1", status: "active", login: "", start: today(),
+  risk: "", myDaily: "", commission: "", tz: defaultTz(blankFirm()), rules: { target: "", daily: "", max: "", minDays: "", payoutDays: "" }, lotFee: "", lotFeePer: "trade", share: "100", fee: "" });
 // A prop account's challenge fee: one ledger entry per account (more fees, resets say, go in Payouts and fees)
 const feeId = (id) => `l_fee_${id}`;
 const formOfAccount = (a) => ({ name: a.name, kind: a.kind, size: a.size ? String(a.size) : "", split: String(a.split || DEFAULT_SPLIT), firm: a.firm || "", program: a.program, phase: a.phase || "funded",
@@ -275,7 +278,8 @@ function AccountsSection({ accounts, used, ledger, settings, trades, setAccount,
   useEffect(() => { if (focus) document.getElementById(`acct-${focus}`)?.scrollIntoView({ block: "start" }); }, [focus]);
   const money = propMoney(settings, trades);
   const mine = (a) => worldOfAccount(a) === world;
-  const shown = accounts.filter(a => mine(a) && (!a.archived || used.has(a.id) || a.id === editing || ledger.some(e => e.account === a.id) || a.kind === "prop"));
+  const inUse = (a) => used.has(a.id) || ledger.some(e => e.account === a.id);
+  const shown = accounts.filter(a => mine(a) && !(a.unclaimed && !inUse(a)) && (!a.archived || inUse(a) || a.id === editing || a.kind === "prop"));
   const nameTaken = (name, except) => accounts.some(a => a.id !== except && a.name.trim().toLowerCase() === name.trim().toLowerCase());
   return (
     <section className="stack" style={{ gap: 10 }} aria-labelledby="acc-list">
@@ -341,8 +345,11 @@ function AccountForm({ initial, lockKind, nameTaken, onSave, onCancel, riskHisto
     const f = firmOf(name);
     if (firmPicked || v.kind !== "prop" || !f || f === v.firm) return {};
     const p = programsFor(f)[0][0];
-    return { firm: f, program: p, phase: PROGRAMS[p].phases.includes(v.phase) ? v.phase : PROGRAMS[p].phases[0] };
+    return { firm: f, program: p, phase: PROGRAMS[p].phases.includes(v.phase) ? v.phase : PROGRAMS[p].phases[0], ...clockFor(f) };
   };
+  // The clock follows the firm until you set it yourself
+  const [tzPicked, setTzPicked] = useState(!!lockKind);
+  const clockFor = (f) => tzPicked ? {} : { tz: defaultTz(f) };
   const [err, setErr] = useState("");
   const up = (patch) => { setV(prev => ({ ...prev, ...patch })); setErr(""); };
   const upRule = (k, x) => setV(prev => ({ ...prev, rules: { ...(prev.rules || {}), [k]: x } }));
@@ -371,9 +378,9 @@ function AccountForm({ initial, lockKind, nameTaken, onSave, onCancel, riskHisto
         <Segmented label="Account type" options={[["prop", "Prop firm ($)"], ["broker", "Broker (₹)"]]} value={v.kind} onChange={(k) => up({ kind: k })} />
       )}
       <div className="g2" style={{ gap: 12 }}>
-        <Input label="Name" className="text" value={v.name} onChange={e => up({ name: e.target.value, ...firmFromName(e.target.value) })} placeholder={v.kind === "prop" ? "e.g. FundingPips 100K" : "e.g. Groww"} autoFocus />
+        <Input label="Name" className="text" value={v.name} onChange={e => up({ name: e.target.value, ...firmFromName(e.target.value) })} placeholder={v.kind === "prop" ? `e.g. ${v.firm || "FundingPips"} 100K` : "e.g. Groww"} autoFocus />
         {v.kind === "prop" && <>
-          <Select label="Firm" value={v.firm} onChange={e => { setFirmPicked(true); const f = e.target.value; const keep = PROGRAMS[v.program] && (!PROGRAMS[v.program].firm || PROGRAMS[v.program].firm === f); up({ firm: f, ...(keep ? {} : { program: programsFor(f)[0][0] }) }); }} options={firmOpts} />
+          <Select label="Firm" value={v.firm} onChange={e => { setFirmPicked(true); const f = e.target.value; const keep = PROGRAMS[v.program] && (!PROGRAMS[v.program].firm || PROGRAMS[v.program].firm === f); up({ firm: f, ...(keep ? {} : { program: programsFor(f)[0][0] }), ...clockFor(f) }); }} options={firmOpts} />
           <Select label="Program" value={v.program} onChange={e => { setFirmPicked(true); const p = PROGRAMS[e.target.value]; up({ program: e.target.value, phase: p.phases.includes(v.phase) ? v.phase : p.phases[0] }); }}
             options={programsFor(v.firm).map(([id, p]) => ({ value: id, label: p.name }))} />
           <div className="nsf-field"><div className="nsf-label">Phase</div><Segmented label="Phase" options={prog.phases.map(ph => [ph, PHASE_LABEL[ph]])} value={v.phase} onChange={(p) => up({ phase: p })} /></div>
@@ -412,7 +419,7 @@ function AccountForm({ initial, lockKind, nameTaken, onSave, onCancel, riskHisto
             {v.phase !== "funded" && <Input label="Minimum trading days" type="number" value={v.rules?.minDays ?? ""} onChange={e => upRule("minDays", e.target.value)} placeholder={String(preset.minDays ?? 0)} />}
             {v.phase === "funded" && <Input label="Payout every (days)" type="number" value={v.rules?.payoutDays ?? ""} onChange={e => upRule("payoutDays", e.target.value)} placeholder={String(preset.payoutDays ?? "")} />}
             <Input label="Commission per lot ($)" type="number" value={v.commission} onChange={e => up({ commission: e.target.value })} placeholder="5" hint="Forex and metals, round trip. Oil and indices: none." />
-            <Select label="Server clock" value={v.tz} onChange={e => up({ tz: e.target.value })} options={SERVER_TZ.map(([value, label]) => ({ value, label }))} hint="When the firm's day (and its daily limit) resets" />
+            <Select label="Server clock" value={v.tz} onChange={e => { setTzPicked(true); up({ tz: e.target.value }); }} options={SERVER_TZ.map(([value, label]) => ({ value, label }))} hint="When the firm's day (and its daily limit) resets" />
           </div>
         </details>
       )}

@@ -9,7 +9,7 @@ import { MonthlyReviewModal, WeeklyReviewModal } from "./components/Reviews.jsx"
 import { Bell, NotificationsModal, ReviewBar } from "./components/Notify.jsx";
 import { SettingsModal } from "./components/Settings.jsx";
 import { autoAllowance, cloudCall, cloudError, coreOf, deviceName, PUSH_DEBOUNCE_MS, PULL_MIN_GAP_MS, sameCore, startKiteLogin, syncCore, SYNC_LABELS, SYNC_TIMING } from "./lib/cloud.js";
-import { accountById, accountFees, accountShares, accountsOf, isOwnUsd, newAccountId, ownUsdIds, PERSONAL, PROP, viewOf, worldOfTrade, WORLDS } from "./lib/accounts.js";
+import { accountById, accountFees, accountShares, accountsOf, isOwnUsd, newAccountId, ownUsdIds, PERSONAL, PROP, setMemberApp, viewOf, worldOfTrade, WORLDS } from "./lib/accounts.js";
 import { capitalModel, ledgerOf, pledgedOn, rUnits, withPledgedLog } from "./lib/capital.js";
 import { riskOn } from "./lib/risk.js";
 import { DISPLAY_MODES, DISPLAY_NAMES, DEFAULT_SETTINGS } from "./lib/constants.js";
@@ -127,6 +127,7 @@ export default function App({ big }) {
   // Prop only: a member's own app, or you looking at a member's (read-only)
   const viewing = viewingMember();
   const propOnly = !!viewing || (cloudInfo?.role === "member");
+  setMemberApp(propOnly); // before anything lists accounts: your built-in prop firms aren't a member's (lib/accounts.js)
   const world = propOnly || worldRaw === "prop" ? "prop" : "personal";
   const [views, setViews] = usePersisted("nsf_views", { personal: PERSONAL, prop: PROP });
   const account = views?.[world] || (world === "prop" ? PROP : PERSONAL);

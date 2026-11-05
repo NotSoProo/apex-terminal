@@ -13,11 +13,18 @@
 // own accounts are in ₹, except Exness: your own money in $, a small account for testing ideas (world: "personal").
 // It has its own capital and R, and never counts in your ₹ totals.
 import { cmp } from "./dates.js";
-import { defaultProgram, firmOf, FIRMS, PROGRAMS } from "./prop.js";
+import { defaultProgram, defaultTz, firmOf, FIRMS, PROGRAMS, TZ_IDS } from "./prop.js";
 import { cleanRiskLog } from "./risk.js";
 import { isOwnUsdTrade, isUsd, platformOf } from "./trades.js";
 
 const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+
+// A member's app (their own prop journal in your app, or you looking at it): your built-in prop accounts (FundingPips,
+// FundedNext) aren't theirs, so they start archived there, hidden from the chips until they restore or set one up.
+// Their own accounts are whatever they add. Set by App before anything lists accounts.
+let memberApp = false;
+export const setMemberApp = (on) => { if (memberApp !== !!on) { memberApp = !!on; last = { s: null, list: [] }; } };
+export const isMemberApp = () => memberApp;
 
 export const BUILT_IN = {
   Kite: { name: "Kite", kind: "broker", cur: "₹", order: 0 },
@@ -39,7 +46,9 @@ const optNum = (v) => v === "" || v == null || !isFinite(+v) ? "" : +v;
 const clean = (id, raw, sizes) => {
   const a = { ...(BUILT_IN[id] || {}), ...(isObj(raw) ? raw : {}) };
   const kind = a.kind === "prop" ? "prop" : "broker";
-  const out = { id, name: String(a.name || id).trim() || id, kind, cur: kind === "prop" || a.cur === "$" ? "$" : "₹", order: Number.isFinite(+a.order) ? +a.order : 50, archived: !!a.archived };
+  const notTheirs = memberApp && BUILT_IN[id]?.kind === "prop" && !isObj(raw);
+  const out = { id, name: String(a.name || id).trim() || id, kind, cur: kind === "prop" || a.cur === "$" ? "$" : "₹", order: Number.isFinite(+a.order) ? +a.order : 50, archived: !!a.archived || notTheirs };
+  if (notTheirs) out.unclaimed = true; // not listed in their Accounts unless trades or payouts use it
   if (kind === "prop") {
     out.size = +(a.size ?? sizes?.[id]) > 0 ? +(a.size ?? sizes[id]) : 0;
     out.split = +a.split > 0 && +a.split <= 100 ? +a.split : DEFAULT_SPLIT;
@@ -50,7 +59,7 @@ const clean = (id, raw, sizes) => {
     out.login = String(a.login ?? "").trim();
     out.start = isDay(a.start) ? a.start : "";
     out.run = typeof a.run === "string" && a.run ? a.run : id;
-    out.tz = ["ny", "3", "2", "0"].includes(a.tz) ? a.tz : "ny";
+    out.tz = TZ_IDS.includes(a.tz) ? a.tz : defaultTz(out.firm);
     out.risk = optNum(a.risk); out.myDaily = optNum(a.myDaily); out.commission = optNum(a.commission);
     const r = isObj(a.rules) ? a.rules : {};
     out.rules = { target: optNum(r.target), daily: optNum(r.daily), max: optNum(r.max), minDays: optNum(r.minDays), payoutDays: optNum(r.payoutDays) };
@@ -58,7 +67,7 @@ const clean = (id, raw, sizes) => {
   out.world = kind === "prop" ? "prop" : out.cur === "$" && a.world !== "personal" ? "prop" : "personal";
   if (kind === "broker" && (out.cur === "₹" || out.world === "personal")) {
     out.startCapital = optNum(a.startCapital); // its own starting capital (₹ accounts: once split)
-    if (out.cur === "$") out.tz = ["ny", "3", "2", "0"].includes(a.tz) ? a.tz : "0"; // its MT5 server clock (Exness: GMT)
+    if (out.cur === "$") out.tz = TZ_IDS.includes(a.tz) ? a.tz : "0"; // its MT5 server clock (Exness: GMT)
     out.risk = optNum(a.risk); out.add = optNum(a.add); // its own risk per trade and per add (risk.js); empty = your default
     out.share = +a.share > 0 && +a.share < 100 ? +a.share : 100; // your share of the account, % (the rest is a partner's)
   }

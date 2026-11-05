@@ -351,15 +351,41 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
       <div className="stack" style={{ gap: 16 }}>
         <AccountBar account={view.id} setAccount={setAccount} settings={settings} world="prop" />
         <Card>
+          {/* None set up yet (a member's app starts this way): set one up first, so its rules are there for its trades */}
+          {!accountsOf(settings).some(a => a.kind === "prop" && !a.archived) ? (
+            <Empty icon="layers" title="Your prop accounts" action={<>
+              <Btn variant="primary" icon="plus" onClick={() => openAccounts?.()}>Add your prop account</Btn>
+              <Btn icon="upload" onClick={() => go("import")}>Import an MT5 report</Btn>
+            </>}>Add your account (firm, program, size) and this page becomes its cockpit: room left today and to the max-loss line, in losses at your size, progress to the target, and every rule checked. Then bring in its trades.</Empty>
+          ) : (
           <Empty icon="layers" title="Your prop accounts" action={<>
             <Btn variant="primary" icon="upload" onClick={() => go("import")}>Import an MT5 report</Btn>
             <Btn icon="plus" onClick={onAdd}>Add a trade</Btn>
           </>}>Import an account's MT5 history and this page becomes its cockpit: room left today and to the max-loss line, in losses at your size, progress to the target, and every rule checked.</Empty>
+          )}
         </Card>
       </div>
     );
   }
   if (!allTrades.some(t => !isPlan(t)) && !openPlans.length) {
+    // Prop, an account set up and no trades yet (a member's first day): its cockpit with the rules, then its trades
+    if (propWorld) {
+      const one = view.kind === "prop" && view.accounts.length === 1 ? propStates.find(x => x.acct.id === view.accounts[0].id) || null : null;
+      const live = one ? [] : propStates.filter(x => x.st && (view.id === PROP || view.accounts.some(a => a.id === x.acct.id)));
+      return (
+        <div className="stack" style={{ gap: 16 }}>
+          <AccountBar account={view.id} setAccount={setAccount} settings={settings} world="prop" />
+          {one?.st ? <Cockpit acct={one.acct} st={one.st} disp={disp} actions={propActions} />
+            : live.length > 0 && <section aria-label="Prop accounts" className="cockpit-grid">{live.map(x => <CockpitMini key={x.acct.id} acct={x.acct} st={x.st} disp={disp} onOpen={setAccount} />)}</section>}
+          <Card>
+            <Empty icon="upload" title="Bring in its trades" action={<>
+              <Btn variant="primary" icon="upload" onClick={() => go("import")}>Import trades</Btn>
+              <Btn icon="plus" onClick={onAdd}>Add a trade</Btn>
+            </>}>Import the account's MT5 report (on a laptop: MT5 → History → Report), or add trades by hand. The cockpit fills in as they come: P&amp;L, discipline and what each setup really earns.</Empty>
+          </Card>
+        </div>
+      );
+    }
     return (
       <Card>
         <Empty icon="zap" title="Welcome to NSF²" action={<>
