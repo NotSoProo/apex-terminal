@@ -75,7 +75,7 @@ test("empty cloud, first upload, then a cheap 'unchanged' check", async () => {
   [s, j] = await call("GET");
   assert.deepEqual(j.data, { trades: [1] }); assert.equal(j.version, version); assert.equal(j.etag, etag);
   [s, j] = await call("GET", { etag });
-  assert.deepEqual(j, { unchanged: true, etag }, "same etag → nothing downloaded");
+  assert.deepEqual(j, { unchanged: true, etag, role: "owner", members: [], weakPasscode: false }, "same etag → nothing downloaded (just whose passcode it is)");
   assert.equal((await handle(req("GET"), { ...opts(), passcode: "123456" })).status, 401);
   const [, weak] = await call("GET", { pass: "123456", opts: { passcode: "123456" } });
   assert.equal(weak.weakPasscode, true, "a 6-digit passcode is flagged as weak");
