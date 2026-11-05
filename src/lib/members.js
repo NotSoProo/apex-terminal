@@ -1,40 +1,32 @@
-// Your members at a glance (the owner's Prop dashboard): each one's week and month, trades waiting for review, open
-// trades and when they last synced. Read from the cloud with your passcode (read-only), worked out with the app's own
-// maths, and kept for ten minutes so the dashboard doesn't spend reads every time it draws.
-import { cloudCall, cloudError } from "./cloud.js";
-import { addDays, fmtDay, monthStart, today, weekStart } from "./dates.js";
-import { reviewSinceOf, toReview } from "./review.js";
-import { closedDate, isClosed, isOpen, netOf } from "./trades.js";
+// Your members (the owner's side): the Members tab next to Personal and Prop. Opening a member loads their journal
+// read-only in this same tab (/?view=<id>, see storage.js startViewing and main.jsx); the last one opened is
+// remembered, so the tab goes straight back to them. These write to localStorage directly: while looking at a
+// member, the app's own store saves nothing.
+import { addDays, daysBetween, fmtClock, fmtDay, istYmd } from "./dates.js";
 
-export const MEMBER_CACHE_MS = 10 * 60e3;
-const cache = new Map(); // id → { at, summary }
-
-/** { week, month, monthTrades, toReview, open, updatedAt, empty } from a member's data */
-export const memberSummary = (data, updatedAt = null) => {
-  const trades = Array.isArray(data?.trades) ? data.trades.filter(t => t && typeof t === "object") : [];
-  const closed = trades.filter(isClosed), wk = weekStart(), mo = monthStart();
-  const sum = (from) => closed.filter(t => closedDate(t) >= from).reduce((s, t) => s + (netOf(t) || 0), 0);
-  return {
-    week: sum(wk), month: sum(mo), monthTrades: closed.filter(t => closedDate(t) >= mo).length,
-    lastTrade: closed.map(closedDate).sort().pop() || null, toReview: toReview(trades, reviewSinceOf(data?.settings)).length,
-    open: trades.filter(isOpen).length, updatedAt, empty: !trades.length,
-  };
+export const LAST_MEMBER_KEY = "nsf_last_member";
+/** How a member's name shows: as you typed it, first letter capital ("bhai" → "Bhai") */
+export const memberName = (id) => { const s = String(id || ""); return s ? s[0].toUpperCase() + s.slice(1) : s; };
+const put = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* storage blocked: still goes */ } };
+/** The member the tab opens: the last one you looked at, if still a member, else the first */
+export const lastMember = (ids) => {
+  let v = null;
+  try { v = JSON.parse(localStorage.getItem(LAST_MEMBER_KEY) || "null"); } catch { /* none yet */ }
+  return ids.includes(v) ? v : ids[0];
 };
+export const memberUrl = (id) => `/?view=${encodeURIComponent(id)}`;
+/** Look at a member (remembered for next time) */
+export const openMember = (id) => { put(LAST_MEMBER_KEY, id); window.location.assign(memberUrl(id)); };
+/** Back to your own journal, on Personal or Prop (or where you were) */
+export const leaveMembers = (world) => { if (world === "personal" || world === "prop") put("nsf_world", world); window.location.assign("/"); };
 
-/** A member's summary: { summary } or { error }. `fresh` skips the ten-minute cache. */
-export const loadMember = async (passcode, id, { fresh = false, now = Date.now } = {}) => {
-  const hit = cache.get(id);
-  if (!fresh && hit && now() - hit.at < MEMBER_CACHE_MS) return { summary: hit.summary };
-  const res = await cloudCall("GET", passcode, null, `/api/data?member=${encodeURIComponent(id)}`);
-  if (res.status !== 200) return { error: cloudError(res) };
-  const summary = memberSummary(res.data, res.updatedAt || null);
-  cache.set(id, { at: now(), summary });
-  return { summary };
+/** When a member's journal last reached the cloud: "today, 9:40 pm", "yesterday", "3 days ago", "2 Oct"; "" if never */
+export const syncedWord = (iso, now = Date.now()) => {
+  const ms = typeof iso === "number" ? iso : Date.parse(iso || "");
+  if (!Number.isFinite(ms)) return "";
+  const d = istYmd(ms), t = istYmd(now), n = daysBetween(d, t);
+  return n <= 0 ? `today, ${fmtClock(ms)}` : d === addDays(t, -1) ? "yesterday" : n < 7 ? `${n} days ago` : fmtDay(d);
 };
-export const forgetMemberSummaries = () => cache.clear();
-
-/** "today", "yesterday", or the date */
-export const dayWord = (d) => !d ? "" : d === today() ? "today" : d === addDays(today(), -1) ? "yesterday" : fmtDay(d);
 
 /** A short passphrase to give a member: 12 random letters and digits (no look-alikes) in three groups */
 export const suggestPasscode = () => {

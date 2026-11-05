@@ -121,7 +121,7 @@ class Cloud:
                     self.unchanged += 1
                     return route.fulfill(json={"unchanged": True, "etag": st["etag"]})
                 return self._data(route, request, {"data": st and st["data"], "version": st and st["version"], "updatedAt": st and st["updatedAt"],
-                                                   "etag": st and st["etag"], "usage": self._usage(), "weakPasscode": False})
+                                                   "etag": st and st["etag"], "usage": self._usage()})
             raw = request.post_data_buffer or b""
             if raw[:2] == b"\x1f\x8b": raw = gzip.decompress(raw); self.gzipped += 1
             body = json.loads(raw.decode() or "null")

@@ -331,8 +331,8 @@ Open positions row shows both and asks: Merge, or keep only yours.
 
 ## Security
 
-- `APP_PASSCODE` protects every API call. Use a **passphrase of 12+ characters** — Settings warns if it is short or
-  all digits. Wrong guesses wait 600 ms each; an address gets 20 wrong guesses a minute, and 200 a minute across all
+- `APP_PASSCODE` protects every API call. A long passphrase is safest; the app doesn't nag about it (your call).
+  Wrong guesses wait 600 ms each; an address gets 20 wrong guesses a minute, and 200 a minute across all
   addresses close the door for everyone for that minute. To change it: set the new value in Vercel, redeploy, then on
   each device Settings → Cloud sync shows "Passcode rejected" with a field for the new one (no reconnecting needed).
 - Content Security Policy (`security.config.js`, sent by `vercel.json` and baked into the built page): only this site's
@@ -354,11 +354,16 @@ change it.
 - **Their app:** their passcode opens only their own copy (`nsf/members/<id>/`, with its own daily backups). It's Prop
   only: no Personal world, no Kite, no investments, and Settings without your capital, weekly ceiling or ₹ wording.
   They can't see yours or each other's.
-- **Your view:** your Prop dashboard shows a **Members** card (each one's week and month, trades waiting for review,
-  open trades, last sync; read with your passcode and kept 10 minutes; Refresh to look again). Tapping one, or *View*
-  in Settings, opens their journal in the same tab (`/?view=<id>`; an iPhone home-screen app can't share its sign-in
-  with a new tab), read-only: their data loads into memory and nothing there is saved on your device or uploaded
-  (`storage.js startViewing`); the server refuses any write to a member's copy. *Back to mine* returns.
+- **Your view: the Members tab.** Once you have a member, the World switch reads **Personal · Prop · Members**.
+  Members opens the one you looked at last (the first, the first time), and a bar names each of them: one tap
+  switches. No passcodes to type and nothing to reconnect: it reads with the passcode this device already syncs with.
+  Their whole journal opens in this same tab (`/?view=<id>`, a reload of about a second; an iPhone home-screen app
+  can't share its sign-in with a new tab), read-only: their data loads into memory and nothing there is saved on your
+  device or uploaded (`storage.js startViewing`); the server refuses any write to a member's copy. The bar says when
+  they last synced ("hasn't synced anything yet" until they do). *Personal* or *Prop* takes you back to yours, on that
+  world (on a computer, *Back to mine* too); your pending edits are saved on this device before you go. *View* in
+  Settings opens one directly. If it can't load (offline, cloud sync off on this device, a member since removed) the
+  bar says why, with *Try again*. Each look is one read, so checking daily costs next to nothing.
 - **Free plan:** Vercel Blob's allowance is per account, so members share it: each member's copy stops uploading at 250
   writes in 30 days and yours 250 earlier for each member (1,300 with two). The member list costs few reads: your
   requests look at it at most every 6 hours, members' every 30 minutes, and an unknown passcode at most once a minute.

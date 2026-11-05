@@ -17,13 +17,22 @@ const start = (big) => root.render(
     </ErrorBoundary>
   </StrictMode>,
 )
-// /?view=<member>: the owner looking at a member's data, read-only, with the passcode this device syncs with
-const viewId = new URLSearchParams(window.location.search).get('view')
+// /?view=<member>: the owner looking at a member's data, read-only (the Members tab), with the passcode this device
+// syncs with. Only the owner's passcode gets a read-only copy back: a member's own passcode just gets their own data,
+// which must not show as someone else's.
+const viewId = (new URLSearchParams(window.location.search).get('view') || '').trim().toLowerCase()
 if (viewId) {
   let pass = ''
-  try { pass = JSON.parse(localStorage.getItem('nsf_cloud') || '{}').passcode || '' } catch { /* no passcode */ }
-  cloudCall('GET', pass, null, `/api/data?member=${encodeURIComponent(viewId)}`)
-    .then(res => start(startViewing(viewId, res.status === 200 ? res.data : null, res.status === 200 ? null : cloudError(res))))
+  try { const c = JSON.parse(localStorage.getItem('nsf_cloud') || '{}'); pass = c.enabled ? c.passcode || '' : '' } catch { /* no passcode */ }
+  const open = (res) => {
+    if (res.status === 200 && res.readOnly) {
+      try { localStorage.setItem('nsf_last_member', JSON.stringify(viewId)) } catch { /* fine */ }
+      return start(startViewing(viewId, { data: res.data, updatedAt: res.updatedAt }))
+    }
+    start(startViewing(viewId, { error: res.status === 200 ? "only the owner's app can look at members' journals" : cloudError(res) }))
+  }
+  if (!pass) open({ status: 0, error: 'cloud sync is off on this device (Settings → Cloud sync)' })
+  else cloudCall('GET', pass, null, `/api/data?member=${encodeURIComponent(viewId)}`).then(open)
 } else loadBig().then(start, () => start({}))
 
 // Lets the app open offline (src/sw.js). Production builds only: the dev server changes files constantly.

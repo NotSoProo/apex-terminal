@@ -68,17 +68,17 @@ test("passcode: wrong → 401, missing config → 503, and guessing is rate limi
 
 test("empty cloud, first upload, then a cheap 'unchanged' check", async () => {
   let [s, j] = await call("GET");
-  assert.equal(s, 200); assert.equal(j.data, null); assert.equal(j.usage.writes30, 0); assert.equal(j.weakPasscode, false);
+  assert.equal(s, 200); assert.equal(j.data, null); assert.equal(j.usage.writes30, 0); assert.equal(j.role, "owner");
   [s, j] = await put({ trades: [1] }, null);
   assert.equal(s, 200); assert.ok(j.version && j.etag); assert.equal(j.usage.writes30, 1);
   const { version, etag } = j;
   [s, j] = await call("GET");
   assert.deepEqual(j.data, { trades: [1] }); assert.equal(j.version, version); assert.equal(j.etag, etag);
   [s, j] = await call("GET", { etag });
-  assert.deepEqual(j, { unchanged: true, etag }, "same etag → nothing downloaded");
+  assert.deepEqual(j, { unchanged: true, etag, role: "owner", members: [] }, "same etag → nothing downloaded (just whose passcode it is)");
   assert.equal((await handle(req("GET"), { ...opts(), passcode: "123456" })).status, 401);
-  const [, weak] = await call("GET", { pass: "123456", opts: { passcode: "123456" } });
-  assert.equal(weak.weakPasscode, true, "a 6-digit passcode is flagged as weak");
+  const [, short] = await call("GET", { pass: "123456", opts: { passcode: "123456" } });
+  assert.equal(short.weakPasscode, undefined, "a short passcode is the owner's choice: nothing is flagged");
 });
 
 test("uploads may be gzip; the live copy stays plain JSON so older deployments can read it", async () => {
@@ -271,6 +271,10 @@ test("members: added in the app, their own passcode and data (Prop only); the ow
   assert.equal(j.usage.allowance, MEMBER_LIMITS.stop, "and a small share of the free-plan writes");
   [s, j] = await call("GET");
   assert.deepEqual([j.role, j.data.trades[0].id, j.members], ["owner", "t1", ["bhai", "gf"]], "the owner's own data, and who the members are");
+  const [, same] = await call("GET", { etag: j.etag });
+  assert.deepEqual([same.unchanged, same.role, same.members], [true, "owner", ["bhai", "gf"]], "an unchanged check still says whose passcode it is");
+  const [, mine] = await call("GET", as("brother-passphrase-1", { etag: "x" }));
+  assert.equal(mine.role, "member");
   assert.equal(j.usage.allowance, limitsFor({ role: "owner" }, 2).stop, "the owner's limit leaves room for the members");
   assert.ok(limitsFor({ role: "owner" }, MAX_MEMBERS).stop + MAX_MEMBERS * MEMBER_LIMITS.stop <= 2000, "even with the most members, together inside Vercel's 2,000 writes");
   // the owner looks at a member: read-only
