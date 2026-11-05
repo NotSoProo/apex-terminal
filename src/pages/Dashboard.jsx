@@ -7,6 +7,7 @@ import { accountName, accountsOf, firmOfAccount, PROP } from "../lib/accounts.js
 import { ledgerOf, propMoney } from "../lib/capital.js";
 import { investmentsOf } from "../lib/investments.js";
 import { InvestmentsCard } from "../components/Investments.jsx";
+import { MembersCard } from "../components/Members.jsx";
 import { CHARGE_PARTS, segOf } from "../lib/charges.js";
 import { CONTRACT_MULTIPLIERS } from "../lib/constants.js";
 import { cmp, pad2, today, addDays, weekStart, monthStart, shiftMonth, fmtDay, fmtClock } from "../lib/dates.js";
@@ -333,7 +334,7 @@ function MoneyCard({ pm, view, totalNet, pName, disp, openAccounts }) {
   );
 }
 
-export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, settings, setSettings, disp, view, capital, allCapital = capital, setAccount, needs = [], plans, onCloseManual, onEditManual, onSettle, onNeed, go, onAdd, openAccounts, propStates = [], propActions, twins, onFoldLogged, onDeleteTrade, mtfBuys = [] }) {
+export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, settings, setSettings, disp, view, capital, allCapital = capital, setAccount, needs = [], plans, onCloseManual, onEditManual, onSettle, onNeed, go, onAdd, openAccounts, propStates = [], propActions, twins, onFoldLogged, onDeleteTrade, mtfBuys = [], members = [], passcode = "" }) {
   const [period, setPeriod] = usePersisted("nsf_period", "month");
   const [range, setRange] = usePersisted("nsf_range", { from: monthStart(), to: today() });
   const [tab, setTab] = usePersisted("nsf_dash_tab", "overview");
@@ -356,6 +357,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
             <Btn icon="plus" onClick={onAdd}>Add a trade</Btn>
           </>}>Import an account's MT5 history and this page becomes its cockpit: room left today and to the max-loss line, in losses at your size, progress to the target, and every rule checked.</Empty>
         </Card>
+        {members.length > 0 && <MembersCard ids={members} passcode={passcode} disp={disp} />}
       </div>
     );
   }
@@ -610,7 +612,8 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
         const runs = propWorld && overview;
         // Your Kite holdings on Personal and Kite (kiteLive only comes for those)
         const inv = !propWorld && kiteLive ? investmentsOf(kiteLive, { settings, fills: mtfBuys }) : null;
-        const left = hasOpen || openPlans.length > 0 || notTaken.length > 0 || (!!pm && (!propWorld || pm.any)) || runs || !!inv?.any;
+        const crew = propWorld && members.length > 0; // your members' prop journals
+        const left = hasOpen || openPlans.length > 0 || notTaken.length > 0 || (!!pm && (!propWorld || pm.any)) || runs || !!inv?.any || crew;
         return (
           <div className={cx("overview-grid", !left && "no-open")}>
             {left && (
@@ -619,6 +622,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
                 <PlansCard plans={openPlans} notTaken={notTaken} settings={settings} hidden={disp.mode === "hidden"} onEdit={plans.edit} onEnter={plans.enter} onCancel={plans.cancel} onReopen={plans.reopen} onRemove={plans.remove} />
                 {pm && (!propWorld || pm.any) && <MoneyCard pm={pm} view={view} totalNet={totalNet} pName={pName} disp={disp} openAccounts={openAccounts} />}
                 {inv?.any && <InvestmentsCard inv={inv} disp={disp} onOpen={() => openAccounts("investments")} />}
+                {crew && <MembersCard ids={members} passcode={passcode} disp={disp} />}
                 {runs && <RunsCard accounts={accountsOf(settings).filter(a => !view.firm || firmOfAccount(a) === view.firm)} ledger={ledgerOf(settings)} disp={disp} onView={setAccount} openAccounts={openAccounts} />}
               </div>
             )}

@@ -345,22 +345,30 @@ Open positions row shows both and asks: Merge, or keep only yours.
 
 ### Members (Prop only, each with their own data)
 
-`NSF_MEMBERS` (optional) lists people who use your app for their own prop trading, each with their own passcode:
-`{"bhai": "a long passphrase", "gf": "another long passphrase"}` (ids: letters, digits, `-`, `_`; passcodes 8+
-characters, never your own). A member's passcode opens only their own copy (`nsf/members/<id>/`, with its own daily
-backups): their app is Prop only (no Personal world, no Kite, no investments), and they can't see yours or each other's.
-Your passcode opens yours as always, lists your members (Settings → Cloud sync → Members) and opens each one's journal
-in a new tab (`/?view=<id>`), read-only: their data loads into memory and nothing there is saved on your device or
-uploaded (`storage.js startViewing`), and the server refuses any write to a member's copy with your passcode.
-Vercel Blob's free allowance is per account, so members share it: each member's copy stops uploading at 250 writes in
-30 days, and yours stops 250 earlier for each member (1,300 with two), so together they stay inside 2,000.
+People who journal their own prop trading in your app, each with their own passcode. You add them in **Settings →
+Cloud sync → Members** (a name and a passcode of 12+ characters; *Suggest one* makes one), give one a new passcode, or
+remove one (their data stays: add the same name again to give it back). Up to 4, as they share the free allowance.
+The list lives in your store (`nsf/members.json`), passcodes only as salted scrypt hashes; only your passcode can
+change it.
+
+- **Their app:** their passcode opens only their own copy (`nsf/members/<id>/`, with its own daily backups). It's Prop
+  only: no Personal world, no Kite, no investments, and Settings without your capital, weekly ceiling or ₹ wording.
+  They can't see yours or each other's.
+- **Your view:** your Prop dashboard shows a **Members** card (each one's week and month, trades waiting for review,
+  open trades, last sync; read with your passcode and kept 10 minutes; Refresh to look again). Tapping one, or *View*
+  in Settings, opens their journal in the same tab (`/?view=<id>`; an iPhone home-screen app can't share its sign-in
+  with a new tab), read-only: their data loads into memory and nothing there is saved on your device or uploaded
+  (`storage.js startViewing`); the server refuses any write to a member's copy. *Back to mine* returns.
+- **Free plan:** Vercel Blob's allowance is per account, so members share it: each member's copy stops uploading at 250
+  writes in 30 days and yours 250 earlier for each member (1,300 with two). The member list costs few reads: your
+  requests look at it at most every 6 hours, members' every 30 minutes, and an unknown passcode at most once a minute.
+  A member added or removed on one server instance reaches the others within those times.
 
 ### Environment variables (Vercel)
 
 | Name | Required | Purpose |
 | --- | --- | --- |
 | `APP_PASSCODE` | for cloud sync | Passphrase every device uses |
-| `NSF_MEMBERS` | optional | Members and their passcodes, as JSON (see Members) |
 | `BLOB_READ_WRITE_TOKEN` | for cloud sync | Added automatically when the Blob store is connected to the project |
 | `KITE_API_KEY`, `KITE_API_SECRET` | for Kite sync | From your Kite Connect app |
 | `KITE_USER_ID` | optional | Pins the Zerodha account; otherwise the first login is pinned |

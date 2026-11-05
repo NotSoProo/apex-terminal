@@ -1,5 +1,5 @@
 // Shared by every endpoint: JSON responses and the passcode check.
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHash, scryptSync, timingSafeEqual } from "node:crypto";
 import { gzipSync } from "node:zlib";
 
 export const json = (body, status = 200, headers = {}) =>
@@ -34,29 +34,46 @@ export const resetPasscodeLimiter = () => { wrongAll.n = 0; wrongAll.since = 0; 
 const addressOf = (request) => (request.headers.get("x-real-ip") || (request.headers.get("x-forwarded-for") || "").split(",")[0] || "unknown").trim();
 const windowOf = (w, t) => { if (t - w.since >= 60_000) { w.n = 0; w.since = t; } return w; };
 
-// Members (NSF_MEMBERS: {"id": "passcode", …}) each have their own passcode and their own data; the owner's passcode
-// (APP_PASSCODE) opens the owner's data and can look at theirs. Ids are short names; a member's passcode can't be the
-// owner's, and an unusable entry is left out.
-export const MEMBER_ID = /^[a-z0-9][a-z0-9_-]{0,23}$/i;
-export const parseMembers = (raw, ownerPasscode = "") => {
-  let o;
-  try { o = typeof raw === "string" && raw.trim() ? JSON.parse(raw) : raw; } catch { return {}; }
-  if (!o || typeof o !== "object" || Array.isArray(o)) return {};
-  const out = {}, seen = new Set([String(ownerPasscode)]);
-  for (const [id, p] of Object.entries(o)) {
-    if (!MEMBER_ID.test(id) || typeof p !== "string" || p.length < 8 || seen.has(p)) continue;
-    seen.add(p); out[id.toLowerCase()] = p;
+// Members: people with their own data (Prop only) whose passcodes the owner adds in the app. Their passcodes are kept
+// only as scrypt hashes (salted, slow to guess), in the owner's private store. Checking one costs a few tens of
+// milliseconds, so a passcode that matched is remembered (by its SHA-256) for ten minutes.
+export const MEMBER_ID = /^[a-z0-9][a-z0-9_-]{0,23}$/;
+export const hashPasscode = (p, salt) => scryptSync(String(p), salt, 32, { N: 16384, r: 8, p: 1 }).toString("hex");
+const knownMember = new Map(); // sha256(passcode) → { id, at }
+export const forgetMembers = () => knownMember.clear();
+/** The member a passcode belongs to, or null. registry: { [id]: { salt, hash } } */
+export const memberOf = (got, registry) => {
+  const g = String(got || ""), ids = Object.keys(registry || {});
+  if (!g || !ids.length) return null;
+  const key = digest(g).toString("hex"), hit = knownMember.get(key);
+  if (hit && Date.now() - hit.at < 10 * 60e3 && registry[hit.id]) return hit.id;
+  for (const id of ids) {
+    const m = registry[id];
+    if (!m?.salt || !m?.hash) continue;
+    const h = Buffer.from(hashPasscode(g, m.salt), "hex"), want = Buffer.from(String(m.hash), "hex");
+    if (h.length === want.length && timingSafeEqual(h, want)) { knownMember.set(key, { id, at: Date.now() }); return id; }
   }
-  return out;
+  return null;
 };
 
 /** Who the passcode belongs to: { who: { role: "owner" } | { role: "member", id } } or { denied: response } */
-export async function checkAccess(request, passcode, members = {}, opts = {}) {
+export async function checkAccess(request, passcode, registry = {}, opts = {}) {
+  if (!passcode) return { denied: json({ error: "Cloud sync isn't configured (APP_PASSCODE missing)" }, 503) };
   const got = request.headers.get("x-nsf-passcode") || "";
-  if (passcode) for (const [id, p] of Object.entries(members || {})) if (samePasscode(p, got)) return { who: { role: "member", id } };
+  if (!lockedOut(request, (opts.now || Date.now)())) {
+    if (samePasscode(passcode, got)) return { who: { role: "owner" } };
+    const id = memberOf(got, registry);
+    if (id) return { who: { role: "member", id } };
+  }
   const denied = await checkPasscode(request, passcode, opts);
   return denied ? { denied } : { who: { role: "owner" } };
 }
+
+/** True while this address (or everyone) is waiting out a minute of too many wrong passcodes */
+export const lockedOut = (request, t) => {
+  const all = windowOf(wrongAll, t), mine = wrongBy.get(addressOf(request));
+  return all.n >= WRONG_PER_MINUTE_ALL || (!!mine && windowOf(mine, t).n >= WRONG_PER_MINUTE);
+};
 
 /** Returns null when the request carries the right passcode, otherwise the response to send. */
 export async function checkPasscode(request, passcode, { denyDelayMs = 600, now = Date.now } = {}) {

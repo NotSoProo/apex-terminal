@@ -7,9 +7,10 @@ import { fmt } from "../lib/money.js";
 import { Icon, Btn, Segmented, Alert, Input, Group, Modal } from "../ui/kit.jsx";
 import { C, syncColor } from "../ui/theme.js";
 import { RestoreBackup } from "./RestoreBackup.jsx";
+import { MembersPanel } from "./Members.jsx";
 import { CapitalToggle } from "./RiskBar.jsx";
 
-export function SettingsModal({ cloudCtl, settings, capitalNow, weekCapital, onSave, hideMode, setHideMode, onClose, onExport, backup, notify, openAccounts, capShown, setCapShown }) {
+export function SettingsModal({ member = false, cloudCtl, settings, capitalNow, weekCapital, onSave, hideMode, setHideMode, onClose, onExport, backup, notify, openAccounts, capShown, setCapShown }) {
   const str = (v) => v == null || v === 0 ? "" : String(v);
   const [init] = useState(() => ({
     weeklyCeilingPct: str(settings.weeklyCeilingPct),
@@ -43,25 +44,33 @@ export function SettingsModal({ cloudCtl, settings, capitalNow, weekCapital, onS
       <Btn variant="primary" size="lg" onClick={save} disabled={riskBad} style={{ flex: 2 }}>Save settings</Btn>
     </>}>
       <form onSubmit={(e) => { e.preventDefault(); if (!riskBad) save(); }} className="stack" style={{ gap: 16 }}>
-        <h3 className="sub-head" style={{ marginTop: 0 }}>Capital</h3>
-        <div className="inset between" style={{ flexWrap: "wrap", gap: 10 }}>
-          <div style={{ minWidth: 0 }}>
-            <div className="nsf-stat-label">Capital now · your money</div>
-            <CapitalToggle capital={capitalNow} shown={capShown} setShown={setCapShown} hidden={hideMode === "hidden"} compact />
+        {member ? <>
+          <h3 className="sub-head" style={{ marginTop: 0 }}>Prop accounts</h3>
+          <div className="inset between" style={{ flexWrap: "wrap", gap: 10 }}>
+            <p className="nsf-hint" style={{ margin: 0, flex: "1 1 200px" }}>Your prop accounts, their rules, payouts and fees live in Accounts &amp; capital.</p>
+            <Btn variant="ghost" icon="layers" onClick={() => { if (riskBad) onClose(); else save(); openAccounts(); }}>Accounts &amp; capital</Btn>
           </div>
-          <Btn variant="ghost" icon="layers" onClick={() => { if (riskBad) onClose(); else save(); openAccounts(); }}>Accounts &amp; capital</Btn>
-        </div>
-        <p className="nsf-hint" style={{ marginTop: -6 }}>Starting capital, deposits and withdrawals, prop accounts, payouts and fees live in Accounts &amp; capital.</p>
-        <Input label={<>Weekly loss ceiling (%) <span className="opt">· optional</span></>} type="number" value={s.weeklyCeilingPct} onChange={up("weeklyCeilingPct")} placeholder="e.g. 2"
-          hint={+s.weeklyCeilingPct > 0 && weekCapital > 0 ? (hideMode === "hidden" ? "Of your capital on Monday" : `= ${fmt(weekCapital * s.weeklyCeilingPct / 100)} this week (of your capital on Monday)`) : "Leave empty to hide the card"} />
+        </> : <>
+        <h3 className="sub-head" style={{ marginTop: 0 }}>Capital</h3>
+          <div className="inset between" style={{ flexWrap: "wrap", gap: 10 }}>
+            <div style={{ minWidth: 0 }}>
+              <div className="nsf-stat-label">Capital now · your money</div>
+              <CapitalToggle capital={capitalNow} shown={capShown} setShown={setCapShown} hidden={hideMode === "hidden"} compact />
+            </div>
+            <Btn variant="ghost" icon="layers" onClick={() => { if (riskBad) onClose(); else save(); openAccounts(); }}>Accounts &amp; capital</Btn>
+          </div>
+          <p className="nsf-hint" style={{ marginTop: -6 }}>Starting capital, deposits and withdrawals, prop accounts, payouts and fees live in Accounts &amp; capital.</p>
+          <Input label={<>Weekly loss ceiling (%) <span className="opt">· optional</span></>} type="number" value={s.weeklyCeilingPct} onChange={up("weeklyCeilingPct")} placeholder="e.g. 2"
+            hint={+s.weeklyCeilingPct > 0 && weekCapital > 0 ? (hideMode === "hidden" ? "Of your capital on Monday" : `= ${fmt(weekCapital * s.weeklyCeilingPct / 100)} this week (of your capital on Monday)`) : "Leave empty to hide the card"} />
+        </>}
 
         <h3 className="sub-head">Risk per trade</h3>
-        <p className="nsf-hint" style={{ marginTop: -6 }}>Kite, Offline and each prop account (every phase) can have their own risk per trade, changed whenever you like, in Accounts &amp; capital (above). These are the defaults for accounts without their own. 1R = 1% of capital, so 2.5% is 2.5R.</p>
+        <p className="nsf-hint" style={{ marginTop: -6 }}>{member ? "Each prop account (every phase) can have its own risk per trade, in Accounts & capital (above). These are the defaults for accounts without their own: % of the account's size. 1R = 1%, so 2.5% is 2.5R." : <>Kite, Offline and each prop account (every phase) can have their own risk per trade, changed whenever you like, in Accounts &amp; capital (above). These are the defaults for accounts without their own. 1R = 1% of capital, so 2.5% is 2.5R.</>}</p>
         <div className="g2-fixed" style={{ gap: 14 }}>
           <Input label="Default risk per trade (%)" type="number" value={s.defaultRiskPct} onChange={up("defaultRiskPct")} placeholder="1" aria-invalid={riskBad}
-            hint={hideMode === "hidden" ? "Of your capital now" : `= ${fmt(capitalNow * per / 100)} of your capital now`} />
+            hint={member ? "Of each prop account's size" : hideMode === "hidden" ? "Of your capital now" : `= ${fmt(capitalNow * per / 100)} of your capital now`} />
           <Input label={<>Default per add (%) <span className="opt">· optional</span></>} type="number" value={s.addRiskPct} onChange={up("addRiskPct")} placeholder={String(per)}
-            hint={add > 0 ? `Each add risks ${+add.toFixed(2)}% more${hideMode === "hidden" ? "" : ` (${fmt(capitalNow * add / 100)})`}` : "0 = you don't add"} />
+            hint={add > 0 ? `Each add risks ${+add.toFixed(2)}% more${hideMode === "hidden" || member ? "" : ` (${fmt(capitalNow * add / 100)})`}` : "0 = you don't add"} />
           <Input label="Max risk (%)" type="number" value={s.maxRiskPct} onChange={up("maxRiskPct")} placeholder="2.5" aria-invalid={riskBad}
             hint="A single entry over this is flagged red. Each add allows its own share on top." />
         </div>
@@ -79,8 +88,8 @@ export function SettingsModal({ cloudCtl, settings, capitalNow, weekCapital, onS
         <CloudSection ctl={cloudCtl} backup={backup} />
 
         <h3 className="sub-head">Display</h3>
-        <Group label="Show amounts as" hint="Switches instantly. R is your unit, 1% of the selected account's capital: +₹25K on ₹10L reads +2.5R.">
-          <Segmented label="Show amounts as" options={DISPLAY_MODES.map(([k]) => [k, DISPLAY_NAMES[k]])} value={hideMode} onChange={setHideMode} />
+        <Group label="Show amounts as" hint={member ? "Switches instantly. R is your unit, 1% of the account's size: +$2,500 on a $100K account reads +2.5R." : "Switches instantly. R is your unit, 1% of the selected account's capital: +₹25K on ₹10L reads +2.5R."}>
+          <Segmented label="Show amounts as" options={DISPLAY_MODES.map(([k]) => [k, member && k === "numbers" ? "Dollars" : member && k === "R" ? "R (1% of the account)" : DISPLAY_NAMES[k]])} value={hideMode} onChange={setHideMode} />
         </Group>
 
         <h3 className="sub-head">Backup</h3>
@@ -134,15 +143,7 @@ function CloudSection({ ctl, backup }) {
           </div>
         )}
         {info?.role === "member" && <p className="nsf-hint" style={{ margin: 0 }} data-member-of>Signed in as <b>{info.member}</b>: your own journal, Prop only.</p>}
-        {info?.role === "owner" && info.members?.length > 0 && (
-          <div className="inset" data-members>
-            <div className="nsf-stat-label">Members · Prop only, each with their own data</div>
-            <div className="row" style={{ gap: 8, flexWrap: "wrap", marginTop: 8 }}>
-              {info.members.map(id => <Btn key={id} size="sm" variant="ghost" icon="eye" onClick={() => window.open(`/?view=${encodeURIComponent(id)}`, "_blank", "noopener")}>View {id}</Btn>)}
-            </div>
-            <div className="nsf-hint" style={{ marginTop: 6 }}>Opens their journal in a new tab, read-only: you see everything, and nothing you do there changes their data.</div>
-          </div>
-        )}
+        {info?.role === "owner" && <MembersPanel ctl={ctl} />}
         {sync.state === "auth" && <UpdatePasscode ctl={ctl} onDone={setResult} />}
         {info?.weakPasscode && (
           <Alert color={C.amber} icon="alert"><b>Your passcode is short.</b> Anyone who guesses it can read your trades. Use a passphrase of 12+ characters: change <code>APP_PASSCODE</code> in Vercel, then reconnect each device with it.</Alert>

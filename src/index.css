@@ -365,6 +365,9 @@ input[type=number] { -moz-appearance: textfield; }
 .mtf-fig-v { font-size: 15px; font-weight: 650; margin-top: 2px; white-space: nowrap; }
 .mtf-fig-sub { margin-top: 1px; font-size: 12px; }
 /* A newer version is live: offered from a tab left open (App.jsx) */
+/* Your members on the Prop dashboard: each row opens their journal */
+.member-row { width: 100%; background: none; border: 0; color: inherit; font: inherit; cursor: pointer; text-align: inherit; }
+.member-row:hover .row-title { color: var(--accent); }
 /* Looking at a member's journal (read-only): a bar across the top that says whose it is */
 .view-bar { position: fixed; top: calc(10px + env(safe-area-inset-top, 0px)); left: 50%; transform: translateX(-50%); z-index: 305;
   display: flex; align-items: center; gap: 10px; max-width: calc(100vw - 24px); padding: 6px 6px 6px 12px; border-radius: 12px;
