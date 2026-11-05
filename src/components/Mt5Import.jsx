@@ -1,11 +1,11 @@
 import { useState } from "react";
 import { usePersisted } from "../ui/hooks.js";
-import { accountsOf, BUILT_IN, isOwnUsd } from "../lib/accounts.js";
+import { accountsOf, BUILT_IN, isMemberApp, isOwnUsd } from "../lib/accounts.js";
 import { fmtDay } from "../lib/dates.js";
 import { amt, fmt, px } from "../lib/money.js";
 import { buildTrades, mergeMt5, parseReport, readReportFile, reportCheck } from "../lib/mt5.js";
 import { buildPasted, parsePaste } from "../lib/paste.js";
-import { defaultProgram, firmOf, PHASE_LABEL, PROGRAMS, programsFor } from "../lib/prop.js";
+import { defaultProgram, defaultTz, firmOf, PHASE_LABEL, PROGRAMS, programsFor } from "../lib/prop.js";
 import { Alert, Badge, Btn, Card, Icon, Input, Segmented, Select, Textarea } from "../ui/kit.jsx";
 import { C, cx, tone } from "../ui/theme.js";
 
@@ -51,7 +51,8 @@ export function Mt5Import({ settings, trades, ignored, onImport, onImportPaste, 
     try {
       const report = parseReport(await readReportFile(file));
       if (!report.positions.length) throw new Error("This report has no closed positions. Pick All History before saving the report.");
-      const firm = firmOf(report.company) || firmOf(report.server);
+      // a member's app: BrightFunded when the report doesn't say (their firm here; the form can change it)
+      const firm = firmOf(report.company) || firmOf(report.server) || (isMemberApp() ? "BrightFunded" : "");
       const linked = props.find(a => a.login === report.login);
       const cand = personal ? props[0] : props.find(a => !a.login && !a.archived && (!firm || a.firm === firm));
       const target = linked || cand || null;
@@ -75,7 +76,7 @@ export function Mt5Import({ settings, trades, ignored, onImport, onImportPaste, 
   const linkedAlready = personal ? !!target : !!target?.login && target.login === rep?.report.login;
   const preview = (() => {
     if (!rep || !form) return null;
-    const built = buildTrades(rep.report, { account: target ? target.id : NEW, tz: target?.tz || "ny" });
+    const built = buildTrades(rep.report, { account: target ? target.id : NEW, tz: target?.tz || defaultTz(form.firm) });
     const res = mergeMt5(trades, built, { account: target ? target.id : NEW, ignored });
     return { built, res, check: reportCheck(rep.report) };
   })();
@@ -88,12 +89,16 @@ export function Mt5Import({ settings, trades, ignored, onImport, onImportPaste, 
     const r = rep.report;
     const startDay = (r.deposit?.t || r.positions[0]?.openT || "").slice(0, 10);
     const size = +form.size || 0;
+    // An account set up by hand before any of its trades came in started with the report (its deposit), not the day it
+    // was added: its cockpit counts trades from its start
+    const fresh = !!target && !!startDay && (!target.start || (startDay < target.start && !trades.some(t => t.platform === target.id && t.source !== "plan")));
     let patch;
     if (personal) patch = {}; // Exness: only its trades come in; its deposits you add in Accounts & capital
-    else if (linkedAlready) patch = { ...(target.size ? {} : { size }), ...(target.start ? {} : { start: startDay }) };
+    else if (linkedAlready) patch = { ...(target.size ? {} : { size }), ...(fresh ? { start: startDay } : {}) };
     else {
       patch = { name: form.name.trim() || `${form.firm || "Prop"} ${kOf(size)}`, login: r.login, firm: target?.firm || form.firm, program: form.program, phase: form.phase, size, status: "active",
-        ...(target?.start ? {} : { start: startDay }) };
+        ...(target ? {} : { tz: defaultTz(form.firm) }),
+        ...(target?.start && !fresh ? {} : { start: startDay }) };
       if (!target) patch = { ...patch, kind: "prop", cur: "$", split: prog.split || 80, order: 10 + accountsOf(settings).filter(a => a.order < 90).length };
     }
     const res = onImport({ report: r, account: target ? target.id : null, patch });
@@ -107,7 +112,7 @@ export function Mt5Import({ settings, trades, ignored, onImport, onImportPaste, 
   const statusColor = status ? { ok: C.green, warn: C.amber, err: C.red }[status.tone] : null;
   return (
     <>
-      <Card title={personal ? `MT5 history · ${props[0]?.name || "Exness"}` : "MT5 history"} sub={personal ? "Your own $ account. Import the whole history every time: trades already in are updated, never doubled." : "FundingPips, FundedNext or any MT5 account. Import the whole history every time: trades already in are updated, never doubled."}>
+      <Card title={personal ? `MT5 history · ${props[0]?.name || "Exness"}` : "MT5 history"} sub={personal ? "Your own $ account. Import the whole history every time: trades already in are updated, never doubled." : "FundingPips, FundedNext, BrightFunded or any MT5 account. Import the whole history every time: trades already in are updated, never doubled."}>
         <ol style={{ margin: "0 0 16px", paddingLeft: 20, color: C.textM, fontSize: 14, lineHeight: 1.8 }}>
           <li>On your laptop, open MT5 and log in to the account (the read-only investor password is enough)</li>
           <li>Toolbox → History tab → right-click → All History</li>
@@ -172,9 +177,11 @@ function PasteImport({ settings, trades, ignored, onImport, currentAccount, noti
   const live = accountsOf(settings).filter(a => a.kind === "prop" && !a.archived);
   const [account, setAccount] = useState(() => (live.find(a => a.id === currentAccount) || live.find(a => a.login) || live[0])?.id || "");
   const [clock, setClock] = usePersisted("nsf_paste_clock", "server"); // FundedNext's trade details: the firm's clock or this device's
+  const [bfClock, setBfClock] = usePersisted("nsf_paste_clock_bf", "local"); // BrightFunded's table: this device's clock or the firm's
   const acct = live.find(a => a.id === account) || null;
-  const parsed = text.trim() ? parsePaste(text, { tz: acct?.tz || "ny", clock }) : null;
-  const fnTable = parsed?.format === "fn-table", fnDetails = parsed?.format === "fn-details";
+  const first = text.trim() ? parsePaste(text, { tz: acct?.tz || "ny", clock }) : null;
+  const parsed = first?.format === "bf-table" && bfClock !== clock ? parsePaste(text, { tz: acct?.tz || "cet", clock: bfClock }) : first;
+  const fnTable = parsed?.format === "fn-table", fnDetails = parsed?.format === "fn-details", bfTable = parsed?.format === "bf-table";
   // Pasted from another firm's dashboard than the account picked: go to that firm's account when there's just one
   const paste = (v) => {
     setText(v); setStatus(null);
@@ -193,15 +200,16 @@ function PasteImport({ settings, trades, ignored, onImport, currentAccount, noti
     setText("");
   };
   return (
-    <Card title="Paste from your firm's dashboard" sub="From your phone: copy the trade history on the firm's website (FundingPips or FundedNext), or one trade's details, and paste it here. Exact numbers, no file needed.">
+    <Card title="Paste from your firm's dashboard" sub="From your phone: copy the trade history on the firm's website (FundingPips, FundedNext or BrightFunded), or one trade's details, and paste it here. Exact numbers, no file needed.">
       <div className="stack" style={{ gap: 12 }}>
         {live.length > 1 && <Select label="Account" value={account} onChange={e => setAccount(e.target.value)} options={live.map(a => ({ value: a.id, label: `${a.name}${a.login ? ` · #${a.login}` : ""}` }))} />}
         {!live.length && <Alert color={C.amber}>Add a prop account first (Accounts &amp; capital), or import its MT5 report once.</Alert>}
         <Textarea label="Trade history" rows={5} value={text} onChange={e => paste(e.target.value)} placeholder={"Symbol  Type  Open Date  Open  Closed Date  Closed  TP  SL  Lots  Commission  Profit\nEURUSD  Sell  9/2/2026, 14:05  1.10250  …"}
           hint="Select the rows (the header too, if you can), copy, paste. Pasting the same trades again never doubles them." />
         {parsed && !built.length && <Alert color={C.red} role="alert">No trades found in what you pasted. Copy the rows of the trade history table (each with its symbol, buy/sell, prices, lots and profit), or everything on a trade's details.</Alert>}
-        {parsed && built.length > 0 && <p className="nsf-hint" style={{ margin: 0 }}>Read as {fnDetails ? `FundedNext's trade details (${built.length} trade${built.length !== 1 ? "s" : ""})` : fnTable ? "FundedNext's trade history" : "a trade history table"}{acct ? `, into ${acct.name}` : ""}.</p>}
+        {parsed && built.length > 0 && <p className="nsf-hint" style={{ margin: 0 }} data-paste-format={parsed.format}>Read as {fnDetails ? `FundedNext's trade details (${built.length} trade${built.length !== 1 ? "s" : ""})` : fnTable ? "FundedNext's trade history" : bfTable ? "BrightFunded's trade history" : "a trade history table"}{acct ? `, into ${acct.name}` : ""}.</p>}
         {fnDetails && built.length > 0 && <div className="nsf-field"><div className="nsf-label">The times on the page are</div><Segmented label="The times on the page are" options={[["server", "The firm's clock"], ["local", "India time"]]} value={clock} onChange={setClock} /></div>}
+        {bfTable && built.length > 0 && <div className="nsf-field"><div className="nsf-label">The times on the page are</div><Segmented label="The times on the page are" options={[["local", "India time"], ["server", "The firm's clock"]]} value={bfClock} onChange={setBfClock} /></div>}
         {res && <>
           <div className="g4" style={{ gap: 8 }}>
             <div className="inset"><div className="nsf-stat-label">Trades</div><div className="tnum" style={{ fontSize: 18, fontWeight: 650 }}>{built.length}</div><div className="nsf-stat-sub">from {parsed.rows} row{parsed.rows !== 1 ? "s" : ""}</div></div>
@@ -213,6 +221,7 @@ function PasteImport({ settings, trades, ignored, onImport, currentAccount, noti
           <TradeTable built={built} m={m} />
           <p className="nsf-hint">{fnTable ? "FundedNext's table has no times or stops, so these go on their day only. For a trade's times, paste its details (the eye icon): they fill in the same trade. The next MT5 report brings everything, in place."
             : fnDetails ? "The times below are India time. If they aren't when you traded, switch the clock above. No stops on this page: the next MT5 report brings them, and finds the trade by its ID."
+            : bfTable ? "The times below are India time. If they aren't when you traded, switch the clock above. BrightFunded's table has no stops and only the profit after commission: the commission is what it has beyond the price move. The next MT5 report brings the stops and exact fills, and finds each trade by its number."
             : "The table shows each stop where it ended, not where you placed it, so R can read high on trailed trades. The next MT5 report swaps in your original stops and exact fills, in place. Times are this device's."}</p>
           <Btn variant="primary" icon="check" onClick={doImport} disabled={!acct || (!res.added && !res.updated && !res.matched)} style={{ alignSelf: "flex-start" }}>
             {res.added + res.updated + res.matched ? `Save ${res.added + res.updated + res.matched} trade${res.added + res.updated + res.matched !== 1 ? "s" : ""} to ${acct?.name}` : "Nothing new"}

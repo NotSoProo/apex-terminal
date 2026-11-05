@@ -1,5 +1,5 @@
 // Trades copied from a prop firm's web dashboard and pasted as text — the phone route, when the MT5 desktop report isn't
-// at hand. Three layouts are read:
+// at hand. Four layouts are read:
 //  · FundingPips' trade history table: per position symbol, buy/sell, open and close time (in the time zone of the
 //    device you looked at it on), prices, TP, SL, lots, commission and profit (after commission)
 //  · FundedNext's trade history table: grouped by day, per position gross P&L, symbol, buy/sell, lots, prices,
@@ -7,8 +7,11 @@
 //  · FundedNext's trade details (the eye icon), one or several pasted together: open and close time to the second on
 //    the firm's clock (or this device's: opts.clock), gross profit, commission, swap and the trade ID. Pasted after the
 //    table, a trade's details fill in its times.
+//  · BrightFunded's trade history table: per position its number, buy/sell, symbol (XAU/USD), volume in units, open and
+//    close time to the minute (on this device's clock, or the firm's: opts.clock), prices and profit after commission.
 // None gives the stop you first placed, partial closes or payouts, so the next MT5 report upgrades pasted trades in
-// place (mt5.js mergeMt5); FundedNext's trade ID lets the report find its trade whatever the clock.
+// place (mt5.js mergeMt5); FundedNext's trade ID and BrightFunded's trade number let the report find their trade
+// whatever the clock.
 //
 // FundingPips' columns are found from the table's header when it's pasted along; without it their order is assumed.
 // Rows are positions, grouped into trades exactly as the report's are (mt5.js buildTrades).
@@ -16,7 +19,7 @@ import { buildTrades } from "./mt5.js";
 import { canonSymbol, pointValue, srvOfUtc, symbolInfo } from "./prop.js";
 
 const num = (s) => {
-  const t = String(s ?? "").replace(/[\u2212\u2013]/g, "-").replace(/[$,\s\u00a0]/g, "");
+  const t = String(s ?? "").replace(/[\u2212\u2013]/g, "-").replace(/[$€£¥₹,\s\u00a0]/g, "");
   if (t === "" || t === "-") return null;
   const n = +t;
   return isFinite(n) ? n : null;
@@ -48,6 +51,8 @@ export const parsePaste = (text, { tz = "ny", clock = "server", utcOf = (y, mo, 
   const tokens = String(text || "").split(/[\t\r\n]+/).map(s => s.trim()).filter(s => s && !/^share( trade)?$/i.test(s));
   const fn = fundedNext(tokens, { tz, clock, utcOf });
   if (fn) return fn;
+  const bf = brightFunded(tokens, { tz, clock, utcOf });
+  if (bf) return bf;
   // the header, if pasted: which fields follow the close price, in what order
   const labels = tokens.map(t => t.toLowerCase().replace(/[\s.]/g, ""));
   const closeAt = labels.findIndex((l, i) => (l === "closed" || l === "close" || l === "closeprice" || l === "closedprice") && labels.slice(0, i).some(x => x.startsWith("open")));
@@ -163,6 +168,55 @@ const fundedNext = (tokens, { tz, clock, utcOf }) => {
     i += 6;
   }
   return rows ? { positions, rows, format: "fn-table", firm: "FundedNext" } : null;
+};
+
+// ── BrightFunded ──
+// Its trade history table: Trade (#7600000), Action, Symbol (XAU/USD), Volume, Open Time, Close Time, Open Price, Close
+// Price, Profit, then a "PNL Card" column that copies as nothing or "undefined". Volume is in units: lots × the contract
+// (10 of gold is 0.1 lots, 200000 of a pair 2). Times are to the minute, day first, 24-hour with a stray AM/PM
+// ("05.11.2026 14:20 PM"), on the clock of the device you looked at it on (opts.clock "local", the default here), or the
+// firm's ("server"). Prices carry their currency ($4,000.00, ¥150.000). The profit is after commission (and any swap):
+// the price move comes from the prices and whatever the profit has beyond it is the commission, or the swap when it adds.
+// The trade number is the MT5 position's, so the report finds the trade whatever the clock.
+const BF_ID = /^#\d+$/;
+const BF_SYM = /^[A-Za-z][A-Za-z0-9./+_#-]{1,15}$/;
+const contractOf = (sym) => symbolInfo(sym)?.contract ?? (/^[A-Z]{6}$/.test(sym) ? 100000 : 1); // a pair not in the list: 100,000
+const brightFunded = (tokens, { tz, clock, utcOf }) => {
+  const raw = [];
+  for (let i = 0; i + 8 < tokens.length; i++) {
+    if (!BF_ID.test(tokens[i]) || !SIDE.test(tokens[i + 1]) || !BF_SYM.test(tokens[i + 2]) || !isDate(tokens[i + 4]) || !isDate(tokens[i + 5])) continue;
+    const r = { ticket: tokens[i].slice(1), side: /buy|long/i.test(tokens[i + 1]) ? "buy" : "sell", raw: tokens[i + 2], sym: canonSymbol(tokens[i + 2]), vol: num(tokens[i + 3]),
+      open: tokens[i + 4], close: tokens[i + 5], openP: num(tokens[i + 6]), closeP: num(tokens[i + 7]), profit: num(tokens[i + 8]) };
+    if (!(r.vol > 0) || r.openP == null || r.closeP == null || r.profit == null) continue;
+    raw.push(r);
+    i += 8;
+  }
+  if (!raw.length) return null;
+  // Day first, as BrightFunded shows it, unless a date can only be month-first (10/13/2026)
+  const parts = raw.flatMap(r => [r.open, r.close]).map(s => DT.exec(s)).filter(Boolean);
+  const mdy = parts.some(m => +m[2] > 12) && !parts.some(m => +m[1] > 12);
+  const when = (s) => {
+    const m = DT.exec(s);
+    if (!m) return null;
+    let h = +m[4];
+    if (m[7] && h <= 12) h = (h % 12) + (/pm/i.test(m[7]) ? 12 : 0); // "18:35 PM" is already 24-hour
+    const [d, mo] = mdy ? [+m[2], +m[1]] : [+m[1], +m[2]];
+    if (clock === "server") return `${m[3]}-${pad(mo)}-${pad(d)} ${pad(h)}:${m[5]}:00`;
+    return srvOfUtc(utcOf(+m[3], mo, d, h, +m[5]), tz);
+  };
+  const positions = raw.map(r => {
+    const lots = Math.round(r.vol / contractOf(r.sym) * 1e6) / 1e6;
+    const pv = pointValue(r.sym, r.closeP);
+    const move = pv != null ? r2((r.side === "buy" ? 1 : -1) * (r.closeP - r.openP) * lots * pv) : null;
+    // what the profit has beyond the price move: commission (and swap); past a believable size, the prices can't be
+    // the whole story (closed in parts): the profit is taken as it is
+    const extra = move != null ? r2(r.profit - move) : null;
+    const fits = extra != null && Math.abs(extra) <= lots * 100 + 1;
+    const gross = fits ? move : r.profit;
+    return { id: `bf:${r.ticket}`, ticket: r.ticket, raw: r.raw, sym: r.sym, side: r.side, vol: lots, openT: when(r.open), openP: r.openP, sl: null, tp: null,
+      closeT: when(r.close), closeP: fits ? r.closeP : avgExit({ ...r, lots }, r.profit), comm: fits ? Math.min(0, extra) : 0, fee: 0, swap: fits ? Math.max(0, extra) : 0, profit: gross };
+  }).filter(p => p.openT && p.closeT && p.closeT >= p.openT);
+  return { positions, rows: raw.length, dmy: !mdy, format: "bf-table", firm: "BrightFunded" };
 };
 
 /** Pasted positions → trades for one account, grouped the way the MT5 report's are */
