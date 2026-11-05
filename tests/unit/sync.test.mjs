@@ -245,3 +245,35 @@ test("bad requests", async () => {
   const r = await handle(new Request("http://x/api/data", { method: "PUT", headers: { "x-nsf-passcode": PASS }, body: bomb }), opts());
   assert.equal(r.status, 400, "oversized after decompression → refused");
 });
+
+test("members: their own passcode, their own data (Prop only); the owner can look, read-only", async () => {
+  const { parseMembers } = await import("../../api/_lib/http.js");
+  const { limitsFor, MEMBER_LIMITS } = await import("../../api/_lib/sync.js");
+  const M = parseMembers('{"bhai": "brother-passphrase-1", "gf": "girlfriend-passphrase", "bad id!": "x-long-enough", "short": "123", "me": "' + PASS + '"}', PASS);
+  assert.deepEqual(Object.keys(M), ["bhai", "gf"], "bad ids, short passcodes and the owner's own passcode are left out");
+  assert.deepEqual(parseMembers("not json"), {}); assert.deepEqual(parseMembers(""), {});
+  const as = (pass, extra = {}) => ({ pass, opts: { members: M }, ...extra });
+  const D = (n) => ({ trades: [{ id: "t" + n }], fills: [], ignored: [], settings: {}, reviews: {} });
+  // owner and a member each upload; their copies are apart
+  assert.equal((await put(D(1), null, { req: as(PASS) }))[0], 200);
+  let [s, j] = await call("PUT", as("brother-passphrase-1", { body: { data: D(2), baseVersion: null } }));
+  assert.equal(s, 200);
+  assert.ok(store.mem.has("nsf/members/bhai/state.json"), "the member's copy lives apart");
+  [s, j] = await call("GET", as("brother-passphrase-1"));
+  assert.deepEqual([j.role, j.member, j.data.trades[0].id], ["member", "bhai", "t2"], "a member sees only their own data");
+  assert.equal(j.usage.allowance, MEMBER_LIMITS.stop, "and a small share of the free-plan writes");
+  [s, j] = await call("GET", as(PASS));
+  assert.deepEqual([j.role, j.data.trades[0].id, j.members], ["owner", "t1", ["bhai", "gf"]], "the owner's own data, and who the members are");
+  assert.equal(j.usage.allowance, limitsFor({ role: "owner" }, 2).stop, "the owner's limit leaves room for the members");
+  assert.ok(limitsFor({ role: "owner" }, 2).stop + 2 * MEMBER_LIMITS.stop <= 2000, "together inside Vercel's 2,000 writes");
+  // the owner looks at a member: read-only
+  [s, j] = await call("GET", as(PASS, { query: "?member=bhai" }));
+  assert.deepEqual([s, j.data.trades[0].id, j.readOnly], [200, "t2", true]);
+  assert.equal((await call("GET", as(PASS, { query: "?member=nobody" })))[0], 404);
+  assert.equal((await call("PUT", as(PASS, { query: "?member=bhai", body: { data: D(9), baseVersion: null, force: true } })))[0], 403, "the owner can't change a member's data");
+  // members can't look at anyone else
+  [s, j] = await call("GET", as("girlfriend-passphrase", { query: "?member=bhai" }));
+  assert.equal(j.data, null, "a member asking for someone else gets only their own (empty) copy");
+  assert.equal((await call("GET", as("girlfriend-passphrase", { query: "?members" })))[0], 403);
+  assert.equal((await call("GET", as("wrong-passphrase-x")))[0], 401);
+});

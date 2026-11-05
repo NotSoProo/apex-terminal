@@ -133,6 +133,16 @@ function CloudSection({ ctl, backup }) {
             {u.stopped ? " Uploads are paused until older days drop out of the 30 days; your data stays safe on each device." : u.slow ? " Syncing is being spaced out to stay inside the free limits." : ""}
           </div>
         )}
+        {info?.role === "member" && <p className="nsf-hint" style={{ margin: 0 }} data-member-of>Signed in as <b>{info.member}</b>: your own journal, Prop only.</p>}
+        {info?.role === "owner" && info.members?.length > 0 && (
+          <div className="inset" data-members>
+            <div className="nsf-stat-label">Members · Prop only, each with their own data</div>
+            <div className="row" style={{ gap: 8, flexWrap: "wrap", marginTop: 8 }}>
+              {info.members.map(id => <Btn key={id} size="sm" variant="ghost" icon="eye" onClick={() => window.open(`/?view=${encodeURIComponent(id)}`, "_blank", "noopener")}>View {id}</Btn>)}
+            </div>
+            <div className="nsf-hint" style={{ marginTop: 6 }}>Opens their journal in a new tab, read-only: you see everything, and nothing you do there changes their data.</div>
+          </div>
+        )}
         {sync.state === "auth" && <UpdatePasscode ctl={ctl} onDone={setResult} />}
         {info?.weakPasscode && (
           <Alert color={C.amber} icon="alert"><b>Your passcode is short.</b> Anyone who guesses it can read your trades. Use a passphrase of 12+ characters: change <code>APP_PASSCODE</code> in Vercel, then reconnect each device with it.</Alert>

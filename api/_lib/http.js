@@ -34,6 +34,30 @@ export const resetPasscodeLimiter = () => { wrongAll.n = 0; wrongAll.since = 0; 
 const addressOf = (request) => (request.headers.get("x-real-ip") || (request.headers.get("x-forwarded-for") || "").split(",")[0] || "unknown").trim();
 const windowOf = (w, t) => { if (t - w.since >= 60_000) { w.n = 0; w.since = t; } return w; };
 
+// Members (NSF_MEMBERS: {"id": "passcode", …}) each have their own passcode and their own data; the owner's passcode
+// (APP_PASSCODE) opens the owner's data and can look at theirs. Ids are short names; a member's passcode can't be the
+// owner's, and an unusable entry is left out.
+export const MEMBER_ID = /^[a-z0-9][a-z0-9_-]{0,23}$/i;
+export const parseMembers = (raw, ownerPasscode = "") => {
+  let o;
+  try { o = typeof raw === "string" && raw.trim() ? JSON.parse(raw) : raw; } catch { return {}; }
+  if (!o || typeof o !== "object" || Array.isArray(o)) return {};
+  const out = {}, seen = new Set([String(ownerPasscode)]);
+  for (const [id, p] of Object.entries(o)) {
+    if (!MEMBER_ID.test(id) || typeof p !== "string" || p.length < 8 || seen.has(p)) continue;
+    seen.add(p); out[id.toLowerCase()] = p;
+  }
+  return out;
+};
+
+/** Who the passcode belongs to: { who: { role: "owner" } | { role: "member", id } } or { denied: response } */
+export async function checkAccess(request, passcode, members = {}, opts = {}) {
+  const got = request.headers.get("x-nsf-passcode") || "";
+  if (passcode) for (const [id, p] of Object.entries(members || {})) if (samePasscode(p, got)) return { who: { role: "member", id } };
+  const denied = await checkPasscode(request, passcode, opts);
+  return denied ? { denied } : { who: { role: "owner" } };
+}
+
 /** Returns null when the request carries the right passcode, otherwise the response to send. */
 export async function checkPasscode(request, passcode, { denyDelayMs = 600, now = Date.now } = {}) {
   if (!passcode) return json({ error: "Cloud sync isn't configured (APP_PASSCODE missing)" }, 503);

@@ -27,7 +27,7 @@ import { buildTrades, ignoreKey, mergeMt5, pasteIgnoreKey, payoutsFrom } from ".
 import { accountState, srvToday } from "./lib/prop.js";
 import { amt, pct } from "./lib/money.js";
 import { autoLinkPlans, cancelPlan, editPlan, isPlan, linkPlan, newPlan, reopenPlan, unlinkPlan } from "./lib/plans.js";
-import { store, saveBig, saveSyncBase, storageMode, SYNC_BASE_KEY } from "./lib/storage.js";
+import { store, saveBig, saveSyncBase, storageMode, SYNC_BASE_KEY, viewingMember } from "./lib/storage.js";
 import { isUsd, netOf, nameOf, closedDate, isClosed, isOpen, activeFlagsOf, setAccountFees, setAccountShares, setOwnUsdAccounts, setRUnit } from "./lib/trades.js";
 import { Calculator } from "./pages/Calculator.jsx";
 import { PropCalc } from "./pages/PropCalc.jsx";
@@ -120,8 +120,12 @@ export default function App({ big }) {
   const [capShown, setCapShown] = useState(false); // your capital stays hidden until you tap it (this session only)
   // Two worlds: Personal (your own money, ₹) and Prop (the firms' money, $). Each remembers the account you were
   // looking at; the dashboard, the journal, the calculator and the import screen all follow the world you're in.
+  const [cloudInfo, setCloudInfo] = usePersisted("nsf_cloud_info", null); // { usage: { writes30, allowance, slow, stopped }, weakPasscode, role, member, members }
   const [worldRaw, setWorld] = usePersisted("nsf_world", "personal");
-  const world = worldRaw === "prop" ? "prop" : "personal";
+  // Prop only: a member's own app, or you looking at a member's (read-only)
+  const viewing = viewingMember();
+  const propOnly = !!viewing || (cloudInfo?.role === "member");
+  const world = propOnly || worldRaw === "prop" ? "prop" : "personal";
   const [views, setViews] = usePersisted("nsf_views", { personal: PERSONAL, prop: PROP });
   const account = views?.[world] || (world === "prop" ? PROP : PERSONAL);
   const setAccount = useCallback((id) => setViews(v => ({ ...(v && typeof v === "object" ? v : {}), [world]: id })), [world, setViews]);
@@ -140,7 +144,6 @@ export default function App({ big }) {
   const kiteInFlight = useRef(false);
   const [cloud, setCloud] = usePersisted("nsf_cloud", { enabled: false, passcode: "", version: null, syncedAt: null, etag: null });
   const [sync, setSync] = useState(() => ({ state: store.get("nsf_cloud", {})?.enabled ? "idle" : "off" }));
-  const [cloudInfo, setCloudInfo] = usePersisted("nsf_cloud_info", null); // { usage: { writes30, allowance, slow, stopped }, weakPasscode }
   const [conflict, setConflict] = useState(null); // { data, version, updatedAt } — only if merging keeps losing a race
   const latest = useRef(null);
   const skipPush = useRef(false);  // remote applies aren't local edits
@@ -211,7 +214,8 @@ export default function App({ big }) {
     saveSyncBase(syncBase.current);
   };
   const noteCloud = (res) => {
-    if (res.usage || res.weakPasscode != null) setCloudInfo(i => ({ ...(i || {}), ...(res.usage ? { usage: res.usage } : {}), ...(res.weakPasscode != null ? { weakPasscode: res.weakPasscode } : {}) }));
+    if (res.usage || res.weakPasscode != null || res.role) setCloudInfo(i => ({ ...(i || {}), ...(res.usage ? { usage: res.usage } : {}), ...(res.weakPasscode != null ? { weakPasscode: res.weakPasscode } : {}),
+      ...(res.role ? { role: res.role, member: res.member || null, members: Array.isArray(res.members) ? res.members : [] } : {}) }));
   };
   const setCloudVersion = (version, etag, synced = true) => {
     setCloud(c => ({ ...c, version, etag: etag || null, ...(synced ? { syncedAt: Date.now() } : {}) }));
@@ -494,7 +498,7 @@ export default function App({ big }) {
   // (every quarter hour while a login is needed) and within a daily allowance
   const kiteSync = async ({ auto = false } = {}) => {
     const cur = latest.current;
-    if (degraded) return;
+    if (degraded || propOnly) return; // Kite is the owner's
     if (!cur?.cloud.enabled) { if (!auto) { notify("Turn on cloud sync first — Kite sync uses the same passcode"); setModal("settings"); } return; }
     if (auto) {
       const gap = kiteNeedsLoginRef.current || pushPolicy.current.slow ? SYNC_TIMING.kiteLogin : SYNC_TIMING.kite;
@@ -873,7 +877,7 @@ export default function App({ big }) {
             <Logo size={34} />
             <div><div className="brand-name">NSF<sup>2</sup></div><div className="brand-sub">NotSoFolio Alpha</div></div>
           </div>
-          <Segmented label="World" variant="accent" className="world-switch" options={WORLDS} value={world} onChange={setWorld} />
+          {!propOnly && <Segmented label="World" variant="accent" className="world-switch" options={WORLDS} value={world} onChange={setWorld} />}
           <Btn variant="primary" icon="plus" block onClick={() => setQuickAdd({ prefill: null })} style={{ marginBottom: 14, justifyContent: "flex-start" }}>
             New trade <kbd style={{ marginLeft: "auto" }}>N</kbd>
           </Btn>
@@ -919,7 +923,7 @@ export default function App({ big }) {
             <div className="row" style={{ gap: 10, minWidth: 0 }}>
               <Logo size={28} />
               <h1 className="sr-only">{pageInfo.label}</h1>
-              <Segmented label="World" variant="accent" className="world-switch" options={WORLDS} value={world} onChange={setWorld} />
+              {!propOnly && <Segmented label="World" variant="accent" className="world-switch" options={WORLDS} value={world} onChange={setWorld} />}
             </div>
           ) : (
             <div><h1 className="page-title">{pageInfo.label}</h1><div className="page-date">{dateLabel}</div></div>
@@ -1041,6 +1045,13 @@ export default function App({ big }) {
       {modal === "monthly" && <MonthlyReviewModal trades={tview} settings={settings} disp={pdisp} capital={capital} reviews={reviews} onSave={(key, form) => { setReviews({ ...reviews, [key]: { ...form, completedAt: new Date().toISOString() } }); notify("Monthly review saved"); }} onClose={() => { setSettings(s => ({ ...s, reviewShownDate: today() })); setModal(null); }} />}
       {modal === "notifications" && <NotificationsModal items={bellItems} onAction={onNeed} onClose={() => setModal(null)} onOpen={(m) => setModal(m)} />}
       {modal === "weekly" && <WeeklyReviewModal trades={tview} settings={settings} setSettings={setSettings} disp={pdisp} capital={capital} reviews={reviews} onSave={(key, form) => { setReviews({ ...reviews, [key]: { ...form, completedAt: new Date().toISOString() } }); notify("Weekly review saved"); }} onClose={() => { store.set("nsf_weekly_snooze", today()); setModal(null); }} onOpenTrades={() => { setModal(null); go("trades"); }} />}
+      {viewing && (
+        <div className="view-bar" role="status" data-viewing={viewing.id}>
+          <Icon name="eye" size={16} />
+          <span><b>{viewing.id}</b>'s journal · read-only{viewing.error ? ` · couldn't load it: ${viewing.error}` : ""}</span>
+          <Btn size="sm" variant="ghost" onClick={() => { window.location.href = "/"; }}>Back to mine</Btn>
+        </div>
+      )}
       {update.ready && (
         <div className="update-bar" role="status" data-update>
           <span>A new version is ready</span>

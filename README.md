@@ -343,11 +343,24 @@ Open positions row shows both and asks: Merge, or keep only yours.
 - **Never commit** a real tradebook, the passcode, API keys or personal P&L — that includes commit messages and PR text.
   Tests use synthetic fixtures and the dummy passcode `test-passcode-not-real`.
 
+### Members (Prop only, each with their own data)
+
+`NSF_MEMBERS` (optional) lists people who use your app for their own prop trading, each with their own passcode:
+`{"bhai": "a long passphrase", "gf": "another long passphrase"}` (ids: letters, digits, `-`, `_`; passcodes 8+
+characters, never your own). A member's passcode opens only their own copy (`nsf/members/<id>/`, with its own daily
+backups): their app is Prop only (no Personal world, no Kite, no investments), and they can't see yours or each other's.
+Your passcode opens yours as always, lists your members (Settings → Cloud sync → Members) and opens each one's journal
+in a new tab (`/?view=<id>`), read-only: their data loads into memory and nothing there is saved on your device or
+uploaded (`storage.js startViewing`), and the server refuses any write to a member's copy with your passcode.
+Vercel Blob's free allowance is per account, so members share it: each member's copy stops uploading at 250 writes in
+30 days, and yours stops 250 earlier for each member (1,300 with two), so together they stay inside 2,000.
+
 ### Environment variables (Vercel)
 
 | Name | Required | Purpose |
 | --- | --- | --- |
 | `APP_PASSCODE` | for cloud sync | Passphrase every device uses |
+| `NSF_MEMBERS` | optional | Members and their passcodes, as JSON (see Members) |
 | `BLOB_READ_WRITE_TOKEN` | for cloud sync | Added automatically when the Blob store is connected to the project |
 | `KITE_API_KEY`, `KITE_API_SECRET` | for Kite sync | From your Kite Connect app |
 | `KITE_USER_ID` | optional | Pins the Zerodha account; otherwise the first login is pinned |

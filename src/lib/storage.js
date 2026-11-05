@@ -1,13 +1,28 @@
+// ── Looking at a member's data (the owner's read-only view: main.jsx, /?view=<id>) ──
+// Their data comes from the cloud and stays in memory: nothing is saved on this device or uploaded, so it never mixes
+// with yours and never changes theirs. Their settings and reviews stand in for yours; the world is Prop.
+let viewing = null;
+export const viewingMember = () => viewing;
+export const startViewing = (id, data, error = null) => {
+  const d = data && typeof data === "object" ? data : {};
+  const day = new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10);
+  viewing = { id: String(id), error, keys: { nsf_settings: d.settings || {}, nsf_reviews: d.reviews || {}, nsf_kite_live: null, nsf_world: "prop",
+    nsf_views: { personal: "All", prop: "Prop" }, nsf_cloud: { enabled: false, passcode: "", version: null, syncedAt: null, etag: null }, nsf_cloud_info: null,
+    nsf_weekly_snooze: day, nsf_monthly_snooze: day } };
+  return { nsf_trades: Array.isArray(d.trades) ? d.trades : [], nsf_fills: Array.isArray(d.fills) ? d.fills : [], nsf_ignored: Array.isArray(d.ignored) ? d.ignored : [] };
+};
+
 // ── Small settings: localStorage (synchronous, tiny) ──
 export const store = {
   get(key, fallback) {
+    if (viewing && key in viewing.keys) return viewing.keys[key] ?? fallback;
     let v;
     try { v = localStorage.getItem(key); } catch { return fallback; }
     if (v == null) return fallback;
     try { return JSON.parse(v); } catch { return v; } // a few old keys were saved as plain strings
   },
   // Returns false when the browser refused (storage full or blocked), so callers can say so.
-  set(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); return true; } catch { return false; } },
+  set(key, value) { if (viewing) return true; try { localStorage.setItem(key, JSON.stringify(value)); return true; } catch { return false; } },
 };
 
 // ── Your trading data ──
@@ -183,6 +198,7 @@ const noteSaved = (seq, data) => {
 /** Save trades, fills and ignored keys. Resolves true only when the main store has them (IndexedDB, or localStorage
  *  in "local" mode), so the app can warn otherwise. */
 export async function saveBig(obj) {
+  if (viewing) return true; // a member's data: never saved here
   if (mode === "degraded") return false; // nothing was loaded: saving would replace real data with nothing
   const seq = nextSeq();
   const mirrored = mirrorFor(obj, seq); // synchronous, so it lands even as the page closes
@@ -200,6 +216,6 @@ export async function saveBig(obj) {
 // The sync base is a second full copy, so it only lives in IndexedDB. Without it, merges keep everything from both
 // sides (nothing counts as deleted), which is safe, just less tidy.
 export async function saveSyncBase(value) {
-  if (mode !== "idb") return false;
+  if (viewing || mode !== "idb") return false;
   try { return await dbWrite({ [SYNC_BASE_KEY]: value }); } catch { forget(); return false; }
 }

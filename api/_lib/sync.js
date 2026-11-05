@@ -2,7 +2,7 @@
 import { randomUUID } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import { bytesToText, isGzip } from "./codec.js";
-import { json, dataJson, checkPasscode, weakPasscode } from "./http.js";
+import { json, dataJson, checkAccess, weakPasscode } from "./http.js";
 
 export { json } from "./http.js";
 export const STATE_PATH = "nsf/state.json";
@@ -27,20 +27,30 @@ const recentUsage = (usage, t) => {
   }
   return out;
 };
-const usageSummary = (usage, t) => {
+// Members share the one Blob allowance (it's per Vercel account, not per store): each member's copy counts its own
+// writes and stops at a small share; the owner's limits shrink by what the members may use, so together they stay
+// inside it.
+export const MEMBER_LIMITS = { slow: 150, stop: 250, readsSlow: 1000 };
+export const limitsFor = (who, memberCount = 0) => who?.role === "member" ? MEMBER_LIMITS : {
+  stop: Math.max(800, WRITES_STOP - MEMBER_LIMITS.stop * memberCount), slow: Math.max(500, WRITES_SLOW - MEMBER_LIMITS.stop * memberCount),
+  readsSlow: Math.max(2000, READS_SLOW - MEMBER_LIMITS.readsSlow * memberCount) };
+const usageSummary = (usage, t, lim = limitsFor(null)) => {
   const days = Object.values(recentUsage(usage, t));
   const writes30 = days.reduce((a, d) => a + d.w, 0), reads30 = days.reduce((a, d) => a + d.r, 0) + pendingReads;
-  return { writes30, allowance: WRITE_ALLOWANCE, reads30, readAllowance: READ_ALLOWANCE,
-    slow: writes30 >= WRITES_SLOW || reads30 >= READS_SLOW, stopped: writes30 >= WRITES_STOP };
+  return { writes30, allowance: lim.stop, reads30, readAllowance: READ_ALLOWANCE,
+    slow: writes30 >= lim.slow || reads30 >= lim.readsSlow, stopped: writes30 >= lim.stop };
 };
 let pendingReads = 0;
 
 const isState = (d) => d && typeof d === "object" && !Array.isArray(d) && Array.isArray(d.trades);
 const isDay = (s) => /^\d{4}-\d{2}-\d{2}$/.test(String(s || ""));
-const listBackups = async (store) => {
-  try { return (await store.list(BACKUP_PREFIX)).map(p => p.slice(BACKUP_PREFIX.length).replace(/\.json$/, "")).filter(isDay).sort(); }
+const listBackups = async (store, prefix = BACKUP_PREFIX) => {
+  try { return (await store.list(prefix)).map(p => p.slice(prefix.length).replace(/\.json$/, "")).filter(isDay).sort(); }
   catch { return []; }
 };
+// Where each person's data lives: the owner's where it always was; each member's under nsf/members/<id>/
+const pathsOf = (who) => who?.role === "member"
+  ? { state: `nsf/members/${who.id}/state.json`, backups: `nsf/members/${who.id}/backups/` } : { state: STATE_PATH, backups: BACKUP_PREFIX };
 
 // If the store ever rejects a conditional write although nothing changed, write without the condition for the next
 // ten minutes rather than turning every upload into a conflict (or doubling its cost), then try conditions again.
@@ -57,13 +67,22 @@ let conditionalOffUntil = 0;
  *      409 { error: "conflict", data, version, updatedAt } when the cloud moved on since baseVersion
  *      429 { error, usage } when the 30-day write allowance is nearly used up
  */
-export async function handle(request, { store, passcode, denyDelayMs = 600, now = Date.now }) {
-  const denied = await checkPasscode(request, passcode, { denyDelayMs, now });
+export async function handle(request, { store, passcode, members = {}, denyDelayMs = 600, now = Date.now }) {
+  const { who, denied } = await checkAccess(request, passcode, members, { denyDelayMs, now });
   if (denied) return denied;
+  const memberIds = Object.keys(members || {});
+  const lim = limitsFor(who, memberIds.length);
+  const url = new URL(request.url);
+  // The owner looking at a member's data: read-only
+  const viewing = who.role === "owner" && url.searchParams.has("member") ? String(url.searchParams.get("member")).toLowerCase() : null;
+  if (viewing != null && !memberIds.includes(viewing)) return json({ error: "No such member" }, 404);
+  if (viewing != null && request.method !== "GET") return json({ error: "A member's data is read-only here" }, 403);
+  const { state: STATE, backups: BACKUPS } = pathsOf(viewing != null ? { role: "member", id: viewing } : who);
+  const yourPasscode = who.role === "member" ? members[who.id] : passcode;
 
   const readState = async (ifNoneMatch) => {
     pendingReads++;
-    const r = await store.read(STATE_PATH, ifNoneMatch ? { ifNoneMatch } : {});
+    const r = await store.read(STATE, ifNoneMatch ? { ifNoneMatch } : {});
     if (!r || r.status === 304) return r;
     try { return { obj: JSON.parse(bytesToText(r.bytes)), etag: r.etag, bytes: r.bytes }; } catch { return null; }
   };
@@ -71,17 +90,17 @@ export async function handle(request, { store, passcode, denyDelayMs = 600, now 
 
   try {
     if (request.method === "GET") {
-      const url = new URL(request.url);
+      if (url.searchParams.has("members")) return json(who.role === "owner" ? { members: memberIds } : { error: "Only the owner sees members" }, who.role === "owner" ? 200 : 403);
       if (url.searchParams.has("backups")) {
         const cur = await readState();
-        const days = Array.isArray(cur?.obj?.backups) ? cur.obj.backups : await listBackups(store);
+        const days = Array.isArray(cur?.obj?.backups) ? cur.obj.backups : await listBackups(store, BACKUPS);
         return json({ days: [...days].filter(isDay).sort().reverse() });
       }
       if (url.searchParams.has("backup")) {
         const day = url.searchParams.get("backup");
         if (!isDay(day)) return json({ error: "Bad date" }, 400);
         pendingReads++;
-        const r = await store.read(`${BACKUP_PREFIX}${day}.json`);
+        const r = await store.read(`${BACKUPS}${day}.json`);
         if (!r || r.status !== 200) return json({ error: "No backup for that day" }, 404);
         const obj = JSON.parse(bytesToText(r.bytes));
         return dataJson(request, { data: obj?.data ?? null, updatedAt: obj?.updatedAt ?? null });
@@ -89,8 +108,9 @@ export async function handle(request, { store, passcode, denyDelayMs = 600, now 
       const cur = await readState(request.headers.get("x-nsf-etag") || undefined);
       if (cur?.status === 304) return json({ unchanged: true, etag: cur.etag });
       const o = cur?.obj;
+      if (viewing != null) return dataJson(request, { data: o?.data ?? null, updatedAt: o?.updatedAt ?? null, member: viewing, readOnly: true });
       return dataJson(request, { data: o?.data ?? null, version: o?.version ?? null, updatedAt: o?.updatedAt ?? null, etag: cur?.etag ?? null,
-        usage: usageSummary(o?.usage, now()), weakPasscode: weakPasscode(passcode) });
+        usage: usageSummary(o?.usage, now(), lim), weakPasscode: weakPasscode(yourPasscode), role: who.role, ...(who.role === "member" ? { member: who.id } : { members: memberIds }) });
     }
 
     if (request.method === "PUT") {
@@ -104,14 +124,14 @@ export async function handle(request, { store, passcode, denyDelayMs = 600, now 
 
       const t = now(), today = istDay(t);
       const usage = recentUsage(cur?.obj?.usage, t);
-      const summary = usageSummary(usage, t);
+      const summary = usageSummary(usage, t, lim);
       if (summary.stopped) return json({ error: "Cloud sync is paused: this month's free cloud writes are nearly used up", usage: summary }, 429);
       const day = usage[today] || { w: 0, r: 0 };
       const count = (w) => { day.w += w; usage[today] = day; };
       // The list of backup days lives in the state too, so showing it never needs Blob's (metered) list call.
       // Copies made before this list existed are found once, with a single list call.
       let backups = Array.isArray(cur?.obj?.backups) ? cur.obj.backups : null;
-      if (!backups) { backups = cur ? await listBackups(store) : []; if (cur) count(1); }
+      if (!backups) { backups = cur ? await listBackups(store, BACKUPS) : []; if (cur) count(1); }
       // One backup per day instead of one per upload: the first upload of a new day archives the previous day's final
       // state. It's written first and listed only once it's there. Backups are gzip: they pile up, and only this
       // version reads them.
@@ -119,7 +139,7 @@ export async function handle(request, { store, passcode, denyDelayMs = 600, now 
       if (prevDay && prevDay !== today && !backups.includes(prevDay)) {
         count(1);
         try {
-          await store.write(`${BACKUP_PREFIX}${prevDay}.json`, isGzip(cur.bytes) ? cur.bytes : gzipSync(cur.bytes));
+          await store.write(`${BACKUPS}${prevDay}.json`, isGzip(cur.bytes) ? cur.bytes : gzipSync(cur.bytes));
           backups = [...backups, prevDay].sort();
         } catch { /* the upload still goes through; that day just has no backup */ }
       }
@@ -134,17 +154,17 @@ export async function handle(request, { store, passcode, denyDelayMs = 600, now 
 
       let etag;
       try {
-        ({ etag } = await store.write(STATE_PATH, bytes, now() >= conditionalOffUntil && cur?.etag ? { ifMatch: cur.etag } : {}));
+        ({ etag } = await store.write(STATE, bytes, now() >= conditionalOffUntil && cur?.etag ? { ifMatch: cur.etag } : {}));
       } catch (err) {
         if (!err?.precondition) throw err;
         const fresh = await readState();                 // someone wrote between our read and our write
         if (fresh && fresh.obj.version !== cur?.obj?.version) return conflict(fresh);
         conditionalOffUntil = now() + 10 * 60e3;         // nothing actually changed: the store's check misfired
         console.warn("nsf sync: conditional write misfired; writing without it for 10 minutes");
-        ({ etag } = await store.write(STATE_PATH, bytes));
+        ({ etag } = await store.write(STATE, bytes));
       }
       pendingReads -= readsHere; // now recorded in the state
-      return json({ version, updatedAt, etag, usage: usageSummary(usage, t) });
+      return json({ version, updatedAt, etag, usage: usageSummary(usage, t, lim) });
     }
     return json({ error: "Method not allowed" }, 405);
   } catch (err) {
