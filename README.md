@@ -343,6 +343,27 @@ Open positions row shows both and asks: Merge, or keep only yours.
 - **Never commit** a real tradebook, the passcode, API keys or personal P&L — that includes commit messages and PR text.
   Tests use synthetic fixtures and the dummy passcode `test-passcode-not-real`.
 
+### Members (Prop only, each with their own data)
+
+People who journal their own prop trading in your app, each with their own passcode. You add them in **Settings →
+Cloud sync → Members** (a name and a passcode of 12+ characters; *Suggest one* makes one), give one a new passcode, or
+remove one (their data stays: add the same name again to give it back). Up to 4, as they share the free allowance.
+The list lives in your store (`nsf/members.json`), passcodes only as salted scrypt hashes; only your passcode can
+change it.
+
+- **Their app:** their passcode opens only their own copy (`nsf/members/<id>/`, with its own daily backups). It's Prop
+  only: no Personal world, no Kite, no investments, and Settings without your capital, weekly ceiling or ₹ wording.
+  They can't see yours or each other's.
+- **Your view:** your Prop dashboard shows a **Members** card (each one's week and month, trades waiting for review,
+  open trades, last sync; read with your passcode and kept 10 minutes; Refresh to look again). Tapping one, or *View*
+  in Settings, opens their journal in the same tab (`/?view=<id>`; an iPhone home-screen app can't share its sign-in
+  with a new tab), read-only: their data loads into memory and nothing there is saved on your device or uploaded
+  (`storage.js startViewing`); the server refuses any write to a member's copy. *Back to mine* returns.
+- **Free plan:** Vercel Blob's allowance is per account, so members share it: each member's copy stops uploading at 250
+  writes in 30 days and yours 250 earlier for each member (1,300 with two). The member list costs few reads: your
+  requests look at it at most every 6 hours, members' every 30 minutes, and an unknown passcode at most once a minute.
+  A member added or removed on one server instance reaches the others within those times.
+
 ### Environment variables (Vercel)
 
 | Name | Required | Purpose |
