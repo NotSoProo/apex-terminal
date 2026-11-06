@@ -27,7 +27,8 @@ export const lastResetMs = (nowMs) => {
 };
 export const sessionValid = (session, nowMs) => !!(session?.accessToken && session.loginAt && session.loginAt >= lastResetMs(nowMs));
 
-const segmentOf = (exchange) => exchange === "MCX" ? "COM" : ["NFO", "BFO", "CDS", "BCD"].includes(exchange) ? "FO" : "EQ";
+// Currency (CDS, BCD) has its own rates (charges.js), not futures'
+const segmentOf = (exchange) => exchange === "MCX" ? "COM" : ["CDS", "BCD"].includes(exchange) ? "CDS" : ["NFO", "BFO"].includes(exchange) ? "FO" : "EQ";
 
 // Units per traded quantity. Kite reports MCX quantity in lots with a separate multiplier; values are in rupees.
 // Prefer the value-based ratio (works whichever way quantity is reported), then the multiplier field, else 1.

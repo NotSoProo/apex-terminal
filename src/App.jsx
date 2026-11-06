@@ -24,7 +24,7 @@ import { foldTwin, loggedTwins } from "./lib/twins.js";
 import { reviewOn, reviewSinceOf, toReview } from "./lib/review.js";
 import { mergeData } from "./lib/merge.js";
 import { buildTrades, goneKeys, ignoreKey, isPropKey, mergeMt5, pasteIgnoreKey, payoutsFrom } from "./lib/mt5.js";
-import { accountState, srvToday, startToInclude } from "./lib/prop.js";
+import { accountState, firmDaysKey, startToInclude } from "./lib/prop.js";
 import { amt, pct } from "./lib/money.js";
 import { autoLinkPlans, cancelPlan, editPlan, isPlan, linkPlan, newPlan, reopenPlan, unlinkPlan } from "./lib/plans.js";
 import { store, saveBig, saveSyncBase, storageMode, SYNC_BASE_KEY, viewingMember } from "./lib/storage.js";
@@ -757,7 +757,10 @@ export default function App({ big }) {
   setRUnit(rUnit);
   // Where every live prop account stands against its rules (prop.js). The firm's day is part of the key, so the
   // numbers roll over at the firm's midnight even when nothing else changes.
-  const firmDay = srvToday("ny");
+  // Every firm clock's day (BrightFunded's rolls an hour after the rest): checked each minute, so an open screen moves
+  // to the new day for each account when its own firm's day starts, without waiting for a trade or a setting to change
+  const [firmDay, setFirmDay] = useState(() => firmDaysKey());
+  useEffect(() => { const t = setInterval(() => { const d = firmDaysKey(); setFirmDay(p => p === d ? p : d); }, 60e3); return () => clearInterval(t); }, []);
   const propStates = useMemo(() => {
     const ledger = ledgerOf(settings);
     return accountsOf(settings).filter(a => a.kind === "prop" && !a.archived).map(a => ({ acct: a, st: safeAccountState(a, tview, ledger, settings) }));
@@ -812,20 +815,21 @@ export default function App({ big }) {
       openCount: trades.filter(isOpen).length,
     };
   }, [trades, personalTrades, viewTrades, settings, capital]);
-  // Personal: what one trade may risk right now, per account — its own risk % (Accounts & capital, lib/risk.js) of its
-  // capital (Kite: plus the margin your pledged holdings give), halved or quartered in drawdown mode; an add risks its
-  // add % on top. On Personal the sidebar shows Kite, with any account whose risk differs listed under it.
+  // Personal: what one trade may risk today, per account — its own risk % (Accounts & capital, lib/risk.js) of its
+  // capital at the start of the day, the base the journal judges each trade on (Kite: plus the margin your pledged
+  // holdings give), halved or quartered in drawdown mode; an add risks its add % on top. On Personal the sidebar shows
+  // Kite, with any account whose risk differs listed under it.
   const risk = useMemo(() => {
     const scale = shell.ddScale, pledgedNow = pledgedMarginOf(kiteLive);
     const lines = accountsOf(settings).filter(a => a.kind === "broker" && a.cur === "₹" && !a.archived).map(a => {
       const { per, add } = riskOn(settings, a);
-      const pledged = a.id === "Kite" ? pledgedNow : 0, cap = capital.of(a.id).now() + pledged;
+      const pledged = a.id === "Kite" ? pledgedNow : 0, cap = capital.of(a.id).on(today()) + pledged;
       return { id: a.id, name: a.name, base: per, pct: per * scale, add: add * scale, amount: cap * per * scale / 100, addAmount: cap * add * scale / 100 };
     });
     if (ownUsdView) {
-      const a = view.accounts[0], { per, add } = riskOn(settings, a), cap = viewCapital.now();
+      const a = view.accounts[0], { per, add } = riskOn(settings, a), cap = viewCapital.on(today());
       return { id: a.id, name: a.name, base: per, pct: per, add, amount: cap * per / 100, addAmount: cap * add / 100, cur: "$", drawdown: false, others: [], account: a.name,
-        capital: cap, pledged: 0, allTime: viewCapital.pnl };
+        capital: viewCapital.now(), pledged: 0, allTime: viewCapital.pnl };
     }
     const single = view.id !== PERSONAL ? lines.find(l => l.id === view.id) : null;
     const main = single || lines.find(l => l.id === "Kite") || lines[0];
@@ -929,7 +933,9 @@ export default function App({ big }) {
     setSettings(prev => ({ ...prev, accounts: { ...(prev.accounts || {}),
       [a.id]: { ...(prev.accounts?.[a.id] || {}), status: "passed", archived: true },
       // the next phase keeps your risk per trade; a funded account starts at 1% (change either in Accounts & capital)
+      // it keeps when the challenge was bought and its payout plan, which some firms' rules depend on
       ...(next ? { [nid]: { name: next.name, kind: "prop", cur: "$", firm: a.firm, program: a.program, phase: next.phase, size: a.size, split: a.split, run: a.run, start: today(), status: "active", order,
+        bought: a.bought || a.start || today(), ...(a.payoutPlan ? { payoutPlan: a.payoutPlan } : {}),
         risk: next.phase === "funded" ? 1 : riskOn(settings, a).per } } : {}),
     } }));
     if (next) setAccount(nid);

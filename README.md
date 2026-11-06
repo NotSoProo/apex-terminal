@@ -53,7 +53,7 @@ between devices and to keep daily backups.
 | --- | --- | --- |
 | `trades` | `[{ id, source, platform, market, stockName, direction, entry, exitPrice, qty, multiplier, pnl, status, date, exitDate, entryTime, segment, … review fields }]` | `source: "manual"` (quick add), `"kite_import"` (built from fills) or `"plan"` (below). `platform` is the account id; trades on accounts you add in $ carry `cur: "$"`. Review fields: `grade` (A+, A, B, C), `setupTag`, `mistakeTag`, `mood`, `exitType`, `liquidity` (clear draw on liquidity: Yes/No), `dailyBias`/`ltfBias` (Bullish \| Bearish \| Neutral) with `dailyNote`/`ltfNote`, `failed` (`["Macro", "Weekly", "Daily", "LTF"]` or `["None"]`), the checklist `planVsImpulse` (Plan \| Impulse), `filterBroken`, `filterAvoid` (losers), `managed`, `profitsOk` (winners), `takeAgain` (Yes \| No), `stopLoss`, `target`, `plannedTarget`, `whatLearned` (key lesson), `chart`; older trades may also carry `whyEntered`, `whatWentWrong`, `riskFollowed`, `entryTiming` (no longer asked; the two notes still show), `checklist`, `flagAnswers` (`{ "Revenge trade": { a: "yes" \| "no", why } }`, by flag label; older `dismissedFlags` read as "no"), `afterExit` (after an early exit price hit: `target` \| `stop` \| `neither`), `reviewSkipped`, `planId` (+ `edits`: stop/target changes with their time)… Orders combined into one trade share a `groupId`; the first carries `groupPrimary` and the review |
 | plans (in `trades`) | `{ id: "p_…", source: "plan", status: "Planned" \| "Filled" \| "Cancelled", platform, stockName, market, direction, entry, stopLoss, target, qty, confidence, plannedAt, history: [{ at, …numbers }], tradeId?, cancelReason? }` | Locked from the calculator. Nothing is frozen: every save adds to `history` with its time. Kite positions link themselves (same instrument and direction, entered after the plan, only when unambiguous); other accounts link when you log the entry from the plan |
-| `fills` | `[{ key, sym, side, qty, price, date, time, ts, orderId, exchange, segment, expiry, oc? }]` | One per broker fill, keyed `kite:EXCH:trade_id`, so CSV uploads and daily syncs never double count. Kite positions are **rebuilt** from fills (FIFO per symbol) and inherit review work by id or shared fill. `oc`: Zerodha's exact charges for the fill's order, shared over positions by quantity |
+| `fills` | `[{ key, sym, side, qty, price, date, time, ts, orderId, exchange, segment, expiry, oc? }]` | One per broker fill, keyed `kite:EXCH:trade_id`, so CSV uploads and daily syncs never double count. Kite positions are **rebuilt** from fills (FIFO per symbol) and inherit review work by id or shared fill; the open part of a partial close hands its review to the trade it closes into (`trades.js fillReview`: what the trade lacks, and every lesson written). A carried position you delete stays deleted on the days after (no new copy from the next carried record, no phantom short when it's sold). `oc`: Zerodha's exact charges for the fill's order, shared over positions by quantity |
 | `ignored` | `["kite:NFO:…", "mt5:<login>:<position>", "paste:<account>:<row>", "gone:<account>:t:<ticket>", "gone:<account>:f:<mt5\|paste>:<fingerprint>"]` | What you deleted, so it stays deleted on re-import: Kite fill keys, and for prop trades the way they came in plus `gone:` keys that keep them out when they come back the other way (report ↔ paste), on any device: their MT5 tickets (a trade stays out only when every ticket in it was deleted), and where no ticket can tell (FundingPips' table) a counted fingerprint (instrument, side, open minute, size; `#1`, `#2`…), so only as many look-alikes stay out as you deleted. Kite's *Restore deleted* and *Clear Kite imports* leave the prop keys alone |
 | `settings` | `{ totalCapital, accounts, ledger, weeklyCeilingPct, defaultRiskPct, maxRiskPct, stopPresets, … }` | `totalCapital` is the **starting** capital of your ₹ accounts. `accounts: { [id]: { name, kind: "broker" \| "prop", cur, size, split, archived, … } }` (the four originals keep their old names as ids); a prop account is one MT5 login with `firm, program, phase (p1 \| p2 \| funded), status, login, start, run, risk, myDaily, commission, tz, rules`; a ₹ account has `startCapital, risk, add` (and `lotFee`). Every account can carry `riskLog: [{ from, risk, add }]`, the days its risk changed (`from: "0000"` for before the first change). `ledger: { [id]: { date, type: deposit \| withdrawal \| payout \| fee, account, amount (₹), usd? } }`. `bias: { [Monday]: { [instrument]: { macro, macroNote, weekly, weeklyNote } } }` (the weekly bias, below). Maps, so each account, entry and bias merges on its own |
 | `reviews` | `{ "2026-09": {…}, "week_2026-10-05": {…} }` | Weekly and monthly reviews |
@@ -61,7 +61,11 @@ between devices and to keep daily backups.
 
 **Money.** Net P&L = gross − charges. Charges follow Zerodha's rate card by segment and by the date of each side
 (F&O STT changed on 1 Oct 2024 and 1 Apr 2026): brokerage per executed order, STT/CTT, exchange, SEBI, stamp duty, GST,
-DP charges on delivery sells. Days synced from Kite use Zerodha's own figures instead (its charges API, per order).
+DP charges on delivery sells. MCX options have their own: CTT 0.05% on the sell premium, MCX's 0.0418% on premium,
+stamp 0.003% on the buy (`COM_OPT`); currency (CDS/BCD) from the Kite API gets currency rates, its options no STT and
+NSE's 0.0311% on premium (`CDS_OPT`). Settling at expiry isn't
+an order, so it carries no brokerage. A trade added by hand says what it was (futures, options or shares) so its
+charges follow. Days synced from Kite use Zerodha's own figures instead (its charges API, per order).
 A broker account can charge a flat commission per lot instead, with nothing on top (Accounts & capital → the account:
 `lotFee`, once a trade or on each side). Offline does: ₹5,000 a lot, once a trade, unless changed. Lots are the quantity
 for trades added here (whose multiplier is the contract's ₹ per point), or units over the contract size for older ones.
@@ -112,27 +116,33 @@ show value, P&L, today, what's pledged and its margin, and the exchanges' 50:50 
 (SPAN + exposure, equity and MCX) must be cash or liquid funds; pledged stocks may fund the rest. Your money pays first
 (`available.cash` less option premium, plus pledged liquid funds), pledged stocks fund what it doesn't cover, and only
 what they fund beyond the half is a shortfall: 0.035% a day + GST on what's held overnight, and ₹20 more per F&O order
-while it's over ₹5L (Zerodha, from April 2026). The card shows its working (margin in use, cash) to check against
+while it's over ₹5L (Zerodha, from April 2026). A negative cash balance (a debit) isn't cash: the shortfall grows by it,
+and the card shows the debit's own interest, 0.05% a day (no GST); that part of the shortfall isn't charged the
+shortfall's rate as well. The card shows its working (margin in use, cash) to check against
 Kite's Funds page. Kite's `utilised.stock_collateral` / `liquid_collateral` are the pledged margin split by kind, not
 what's in use (they read the full amount with nothing open), so only the liquid part is read. A commodity segment that
 merely repeats the equity one is counted once. The
 pledged margin counts in risk per trade on Kite and Personal (₹80 capital + ₹20 pledged → 1% = ₹1), and in the
 calculators on Kite. A Kite trade's risk and R are measured on that same base (its day's capital plus that day's pledged
 margin, from 16 Oct 2026 when pledged margin started counting), so a trade sized at 2.5% shows 2.5R risked and isn't
-called over risk. Each Kite sync records the pledged margin when it changes (`settings.pledgedLog`, by day); R in the
+called over risk. Sizing uses the same base: the calculator and the sidebar's risk per trade are on capital at the
+start of today (a win closed this morning counts from tomorrow, as the journal judges it). A stop on the wrong side of
+the entry risks nothing. Each Kite sync records the pledged margin when it changes (`settings.pledgedLog`, by day); R in the
 Personal and Kite views (and the header) is 1% of capital plus today's pledged margin. Returns ("% of capital") stay on
 your own capital. Delivery equity is never a trade: an equity position is a trade only when opened and closed the
 same day or traded intraday (MIS); a delivery buy, or selling shares you've held, stays out of the journal (its fills
 are kept).
 
 **MTF** (`lib/mtf.js`). A holding bought on MTF is partly Zerodha's money: you put up the margin, Zerodha lends the
-rest and charges 0.04% a day on it (₹40 a lakh), every day from the day after you buy (T+1) until you sell. Each sync
+rest and charges 0.04% a day on it (₹40 a lakh), every day from the next trading day after you buy (T+1: weekends and
+NSE holidays skipped, `dates.js NSE_HOLIDAYS`) until you sell. Each sync
 keeps Kite's MTF quantity, average price and the margin you put up (`mtf.initial_margin`), so borrowed = quantity ×
 average − margin (until Kite says the margin, from a leverage you set: `settings.mtf[sym].lev`). Kite doesn't report the
 interest charged, so it's added up here: each sync records the borrowed amounts when they change (`settings.mtfLog`, by
 day; a sync that couldn't read the holdings records nothing) and every day counts at the amount last recorded. Before a
 holding's first record it counts from the day after you bought it: the MTF buy in your Kite fills, or the date you set
-(`settings.mtf[sym].since`, "Bought on"); not the buy day itself (T+1). Each holding's interest is for the current
+(`settings.mtf[sym].since`, "Bought on"); not the buy day itself (T+1). A buy belongs to a holding's run when it came
+after that holding was last on record (other holdings' records in between don't move it). Each holding's interest is for the current
 holding: a stock sold and bought again starts afresh (the total keeps both).
 
 Investments opens on an **MTF** tab when you hold any (All holdings beside it). Together: value, your money (the margin
@@ -222,8 +232,21 @@ are already one trade. The Trades list also filters by date: All, Today, Week, M
 
 **Prop accounts.** One account per MT5 login; each phase of a challenge gets its own, linked by `run`, so the
 Challenges card can show what each challenge cost and paid. The rules come from the program (FundingPips 2-Step,
-1-Step, 2-Step Pro, Zero; FundedNext Stellar 2-Step, 1-Step, Lite, Instant; BrightFunded 2-Step Bright, 1-Step,
-2-Step Classic; or custom) and can be overridden per account. Days are the firm's: MT5 servers run on UTC+2, +3 during
+1-Step Flex, 2-Step Flex, 2-Step Pro, Zero, the older 1-Step; FundedNext Stellar 2-Step, 1-Step, Lite, Instant;
+BrightFunded 2-Step Bright, 1-Step, 2-Step Classic; or custom) and can be overridden per account. Some depend on when the
+challenge was bought (`bought`, carried to each next phase; else the day its run's first phase started): Stellar Lite from 12 Oct 2026 needs 2
+trading days a phase and pays every 10 business days. FundingPips 2-Step's payout plan is picked at checkout
+(`payoutPlan`: Weekly 60%, Bi-Weekly 80%, Monthly 100%, On-Demand 90%; an account saved before plans gets the one its
+split names): its 35% best-day rule applies to On-Demand,
+and to Monthly bought from 15 Aug 2026 (with 7 profitable days of 0.5%). Payouts count from the first funded trade, then
+from each payout; FundedNext 1-Step's every 5 business days (the first trade's day is day 1). FundingPips Zero keeps the
+first 3% of profit as a cushion, needs 7 profitable days (0.25% of the day's balance) in every 30, and a biggest loss no
+bigger than the biggest win. FundedNext Instant's and Zero's trailing max-loss line doesn't reset after a payout (the
+firms say so), and the cockpit says what room that leaves. A trading day is a day a trade opened (held overnight, it
+counts once); BrightFunded counts trades held a minute or more. Each account rolls to its new day on its own firm's
+clock, even with nothing else changing on screen. Trades are taken in the order they closed on the firm's clock,
+hand-logged ones converted from India time. A payout saved without the $ it took out counts as all the profit then
+(less any cushion the firm keeps). Days are the firm's: MT5 servers run on UTC+2, +3 during
 US daylight saving, so the daily limit resets at 2:30 / 3:30 AM IST; BrightFunded's day rolls over at midnight CET
 (UTC+1, +2 in EU summer: 4:30 / 3:30 AM IST), its own clock setting. FundingPips' daily limit is a % of the day's
 starting balance; FundedNext's and BrightFunded's a % of the account size, from the day's start. BrightFunded's rules
@@ -239,8 +262,8 @@ Passed phases, failed challenges and old history get a chip only while you're lo
 card). A new account takes its firm and program from its name ("FundedNext 200K") until you pick them. The sidebar
 card leads with real money: **prop money, all time**, payouts less challenge fees, always in ₹ (also in R mode; a
 challenge's P&L isn't money until it's paid out, so the sidebar doesn't show it), with how much of the fees has been
-earned back and, apart, the share still pending in funded accounts (your split of unpaid profit at $1 = ₹100; it counts
-once paid). Then one row per **active** account (passed and failed ones stay in Trades and the Challenges card): a
+earned back and, apart, the share still pending in funded accounts (your split of unpaid profit, less any cushion the
+firm keeps, at the rate your past payouts came in, else about ₹95 a dollar; it counts once paid). Then one row per **active** account (passed and failed ones stay in Trades and the Challenges card): a
 challenge shows % to target with a bar and the room to its max-loss line; a funded account its pending share and when
 the next payout opens. A row opens that account; one account open shows its own money and row. Adherence (closed trades
 with no behaviour flag) and the clean streak count what the chip shows, never the other world; the header's Today and
@@ -251,7 +274,7 @@ Prop's Accounts & capital shows prop money (payouts less fees); your personal ca
 own DecompressionStream; MT5 writes its XML as UTF-16), takes the stop and target each order was placed with, and
 builds trades flat to flat per instrument and direction: orders sent together are one entry, adds while open are
 scale-ins, partial closes are exit legs. Re-importing updates in place (keyed by position ids), keeps your review
-work, matches trades you added by hand, never brings back a deleted trade (nor a paste of it: `mt5.js` gone keys), and
+work (a report that joins trades into one keeps each one's: `fillReview`), matches trades you added by hand, never brings back a deleted trade (nor a paste of it: `mt5.js` gone keys), and
 records withdrawals as payouts waiting for the ₹ amount. An account set up before its trades came in starts with the
 report's deposit, or with the first trade pasted; pasting a long history page by page, newest first, moves it back
 again for each older page while the start is the day its earliest trade opened (`prop.js startToInclude`). A start on
@@ -265,7 +288,10 @@ keeping your review work; pasting trades the report already brought in adds noth
 
 FundedNext's dashboard is read too, and the account switches to the FundedNext one when there's just one. Its trade
 history table is grouped by day with no times or stops, so those trades go on their day only (no firm-clock stamps,
-never counted as quick trades). A trade's details (the eye icon, one or several pasted together) give the open and close
+never counted as quick trades). A row is known by what was traded, its prices and the day it closed, so the same trade
+on two days is two trades. Rows pasted before the day was part of it are still recognised (numbered per day), and one
+deleted under its old key keeps out one row like it per paste; trade details name the close day, and a row from the
+table on the day it opened is found too. A trade's details (the eye icon, one or several pasted together) give the open and close
 time to the second and the trade ID: the times are read on the firm's clock, with a switch for India time, and the
 details fill in the same trade pasted from the table. When the MT5 report comes, it finds pasted trades by the trade ID
 (whatever the clock), and day-only rows by an entry at their price while the trade was open, folding adds pasted as

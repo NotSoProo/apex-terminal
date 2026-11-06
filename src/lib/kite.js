@@ -1,5 +1,6 @@
 import { cmp, pad2 } from "./dates.js";
 import { reflagAll } from "./flags.js";
+import { fillReview } from "./trades.js";
 
 // The thing you actually traded, without the contract: DIXON26OCTFUT → DIXON, NIFTY26OCT25000CE → NIFTY,
 // NIFTY2660923900CE (weekly: YY + M + DD + strike) → NIFTY, SILVERM26JUNFUT → SILVERM. Anything else stays as is.
@@ -18,9 +19,18 @@ export const rebuildKite = (trades, fills, ignored, settings) => {
   const skip = new Set(ignored);
   const base = trades.filter(t => !(t.source === "kite_import" && !t.fillKeys)); // old-importer trades are replaced
   const real = fills.filter(f => f.source === "kite" && !skip.has(f.key));
-  const carries = fills.filter(f => f.source === CARRY && !skip.has(f.key) && f.product !== "CNC");
-  const byKey = new Map(real.map(f => [f.key, f]));
-  return reflagAll(mergeKitePositions(base, buildKitePositions(trimStandIns(withCarries(real, carries))).filter(p => !isInvestment(p, byKey))), settings);
+  // A carried position you deleted stays deleted. In its contract the deleted fills are built too, so the deleted
+  // record still accounts for what you held (the next day's carried record isn't a new position) and the deleted exit
+  // still closes it (later trades in the contract stand on their own); then every position made only of deleted fills,
+  // or holding the deleted carried record, stays out
+  const carries = fills.filter(f => f.source === CARRY && f.product !== "CNC");
+  const goneSyms = new Set(carries.filter(f => skip.has(f.key)).map(f => f.sym));
+  const stream = goneSyms.size ? fills.filter(f => f.source === "kite" && (!skip.has(f.key) || goneSyms.has(f.sym))) : real;
+  const live = goneSyms.size ? carries.filter(f => !skip.has(f.key) || goneSyms.has(f.sym)) : carries.filter(f => !skip.has(f.key));
+  const byKey = new Map(stream.map(f => [f.key, f]));
+  const gone = (p) => goneSyms.has(p.stockName) && (p.fillKeys.every(k => skip.has(k)) || p.fillKeys.some(k => skip.has(k) && /^carry:/.test(k)));
+  const built = buildKitePositions(trimStandIns(withCarries(stream, live))).filter(p => !isInvestment(p, byKey) && !gone(p));
+  return reflagAll(mergeKitePositions(base, built), settings);
 };
 
 // ── Exits added by hand ──
@@ -316,21 +326,39 @@ export const buildKitePositions = (fills) => {
 };
 
 // Merge rebuilt Kite positions into the trade list. A rebuilt position inherits your review work
-// (stop, grade, mood, notes…) from any old position that shares one of its fills.
+// (stop, grade, mood, notes…) from any old position that shares one of its fills. Old positions it swallowed (the open
+// part of a partial close, now closed with the rest) hand over what they had that it doesn't, so a review written on
+// the part still open isn't lost when it closes.
 export const KITE_COMPUTED = ['tradeId', 'fillKeys', 'carriedIn', 'date', 'entryTime', 'exitDate', 'market', 'stockName', 'segment', 'exchange', 'direction', 'entry', 'exitPrice', 'qty', 'openQty', 'multiplier', 'status', 'pnl', 'isOption', 'source', 'platform', 'expiry', 'entryLegs', 'exitLegs', 'exactCharges'];
 const mergeKitePositions = (trades, rebuilt) => {
   const others = trades.filter(t => t.source !== 'kite_import');
   const oldKite = trades.filter(t => t.source === 'kite_import' && t.fillKeys);
-  const byKey = {};
-  oldKite.forEach(t => t.fillKeys.forEach(k => { byKey[k] = t; }));
+  const byKey = {}, allByKey = new Map();
+  oldKite.forEach(t => t.fillKeys.forEach(k => { byKey[k] = t; if (!allByKey.has(k)) allByKey.set(k, []); allByKey.get(k).push(t); }));
   const byId = new Map(oldKite.map(t => [t.id, t]));
+  // Each rebuilt position's own old record: same id first; otherwise the old position (not already some position's by
+  // id) sharing the most of its fills, an open one for an open one and a closed one for a closed one; else, as before,
+  // any old position sharing a fill (a position splitting for the first time: both parts inherit its review)
+  const claimed = new Set(rebuilt.map(p => byId.get(p.id)).filter(Boolean));
+  const prevOf = rebuilt.map(p => {
+    const same = byId.get(p.id);
+    if (same) return same;
+    const n = new Map();
+    for (const k of p.fillKeys) for (const o of allByKey.get(k) || []) if (!claimed.has(o)) n.set(o, (n.get(o) || 0) + 1);
+    let best = null, score = -1;
+    for (const [o, c] of n) { const s = c * 2 + (o.status === p.status ? 1 : 0); if (s > score) { score = s; best = o; } }
+    return best || p.fillKeys.map(k => byKey[k]).find(Boolean);
+  });
+  const someonesOwn = new Set(prevOf.filter(Boolean));
   const used = new Set();
-  const merged = rebuilt.map(p => {
-    // Same id first; otherwise any old position sharing a fill. Review work is inherited either way,
-    // but each old id is reused once so a partly-closed split never produces duplicate ids.
+  const merged = rebuilt.map((p, i) => {
+    // Review work is inherited either way, but each old id is reused once so a partly-closed split never produces
+    // duplicate ids. Old positions no rebuilt one owns any more (swallowed) hand over what they had.
     const sameId = byId.get(p.id);
-    const prev = sameId || p.fillKeys.map(k => byKey[k]).find(Boolean);
-    const base = prev ? Object.fromEntries(Object.entries(prev).filter(([k]) => !KITE_COMPUTED.includes(k))) : { stopLoss: '', target: '', setupTag: '', checklist: {}, mistakeTag: null };
+    const prev = prevOf[i];
+    const own = prev ? Object.fromEntries(Object.entries(prev).filter(([k]) => !KITE_COMPUTED.includes(k))) : { stopLoss: '', target: '', setupTag: '', checklist: {}, mistakeTag: null };
+    const swallowed = prev ? [...new Set(p.fillKeys.flatMap(k => allByKey.get(k) || []))].filter(o => o !== prev && !someonesOwn.has(o)) : [];
+    const base = fillReview(own, swallowed);
     const id = prev && !used.has(prev.id) && (sameId || !rebuilt.some(q => q !== p && q.id === prev.id)) ? prev.id : p.id;
     used.add(id);
     return { ...base, ...p, id };

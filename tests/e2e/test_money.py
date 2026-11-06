@@ -54,7 +54,7 @@ with sync_playwright() as p:
 
     # ── Capital: starting capital + money in/out + P&L ──
     side = lambda: pg.inner_text("nav.sidebar")
-    check("₹10.15L" not in side() and "₹10.1K" in side(), "risk per trade in sight (1% of ₹10.15L), capital hidden")
+    check("₹10.15L" not in side() and "₹10.2K" in side(), "risk per trade in sight (1% of ₹10.20L, the capital at today's start: today's −₹5K counts from tomorrow), capital hidden")
     pg.locator("nav.sidebar").get_by_role("button", name="Show capital").click(); pg.wait_for_timeout(150)
     check("₹10.15L" in side(), "capital now = 10L + 20K − 5K (prop P&L isn't yours)")
     nav(pg, "Accounts & capital")
@@ -285,10 +285,10 @@ with sync_playwright() as p:
     dlg.get_by_role("button", name="Done").click(); pg.wait_for_timeout(300)
     nav(pg, "Dashboard"); chip(pg, "Offline")
     rs = pg.inner_text("nav.sidebar [data-risk=summary]")
-    check("Risk per trade · Offline" in rs and "₹2.5K" in rs, f"on the Offline chip, risk per trade is 1% of Offline's capital, ~₹2.57L ({rs[:80]!r})")
+    check("Risk per trade · Offline" in rs and "₹3.0K" in rs, f"on the Offline chip, risk per trade is 1% of Offline's capital at today's start, ₹3.00L (its trades here are all today's) ({rs[:80]!r})")
     chip(pg, "Personal")
     rs = pg.inner_text("nav.sidebar [data-risk=summary]")
-    check("Risk per trade · Kite" in rs and re.search(r"Offline: ₹2\.\dK \(1%\)", rs), f"on Personal, each account's own: Kite, with Offline's under it ({rs[:120]!r})")
+    check("Risk per trade · Kite" in rs and "Offline: ₹3.0K (1%)" in rs, f"on Personal, each account's own: Kite, with Offline's under it ({rs[:120]!r})")
 
     # ── Plans, ledger and accounts reach another device ──
     pg.evaluate("window.__nsf.sync()"); pg.wait_for_timeout(1500)

@@ -12,6 +12,8 @@
 // Positions become trades the way Kite fills do: from flat to flat on one instrument and direction. Orders opened
 // together (10 + 5 + 20 lots in the same second) are one entry; an add while the first is still open is a scale-in.
 import { canonSymbol, istOf, pointValue, srvOfUtc, utcOfSrv } from "./prop.js";
+import { cmp } from "./dates.js";
+import { fillReview } from "./trades.js";
 
 // ── Reading the file into rows of cells ──
 const ENT = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
@@ -300,14 +302,14 @@ const fpOf = (t) => {
   return /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(open) && sym && t.direction && +t.qty > 0 ? `${sym}|${t.direction}|${open}|${(+t.qty).toFixed(2)}` : "";
 };
 const viaOf = (t) => t.source === "paste" ? "paste" : "mt5";
-const ticketed = (t) => t.source === "paste" && (t.tickets || []).length > 0; // a pasted row that carries its ticket
+const hasTicket = (t) => t.source === "paste" && (t.tickets || []).length > 0; // a pasted row that carries its ticket
 const ticketsOf = (t) => [...new Set([...(t.source === "mt5_import" ? t.positions || [] : []), ...(t.tickets || [])].map(String).filter(Boolean))];
 const fpPrefix = (account, via, fp) => `gone:${account}:f:${via}:${fp}#`;
 export const countKeys = (keys, prefix) => { let n = 0; for (const k of keys) if (String(k).startsWith(prefix)) n++; return n; };
 /** The gone keys deleting t adds, given the ignored keys already there (a second trade like it gets the next count) */
 export const goneKeys = (t, have = [], account = t.platform) => {
   if (!account || !isImportedProp(t)) return [];
-  const fp = ticketed(t) ? "" : fpOf(t), tickets = ticketsOf(t).map(k => `gone:${account}:t:${k}`);
+  const fp = hasTicket(t) ? "" : fpOf(t), tickets = ticketsOf(t).map(k => `gone:${account}:t:${k}`);
   if (!fp) return tickets;
   const pre = fpPrefix(account, viaOf(t), fp);
   return [...tickets, `${pre}${countKeys(have, pre) + 1}`];
@@ -318,7 +320,7 @@ export const ticketsGone = (t, set, account = t.platform) => {
   return !!account && tk.length > 0 && tk.every(k => set.has(`gone:${account}:t:${k}`));
 };
 /** The prefix of fingerprint keys that would keep t out (deleted copies of it that came in the other way), or "" */
-export const goneFpPrefix = (t, account = t.platform) => { const fp = ticketed(t) ? "" : fpOf(t); return account && fp ? fpPrefix(account, viaOf(t) === "paste" ? "mt5" : "paste", fp) : ""; };
+export const goneFpPrefix = (t, account = t.platform) => { const fp = hasTicket(t) ? "" : fpOf(t); return account && fp ? fpPrefix(account, viaOf(t) === "paste" ? "mt5" : "paste", fp) : ""; };
 /** The keys to forget when a trade they keep out is kept after all (your review work on it won over a delete) */
 export const keysToForget = (t, keys, account = t.platform) => {
   const out = new Set(ticketsOf(t).map(k => `gone:${account}:t:${k}`));
@@ -342,6 +344,9 @@ export const keysToForget = (t, keys, account = t.platform) => {
  *    size, else (only its day known) an entry at its price while the trade was open
  *  · trades you deleted stay deleted (their positions are in `ignored`), even when they come back the other way (gone keys)
  */
+// A FundedNext row's key as older pastes wrote it, without its day ("…|2510@2026-09-02#2" → "…|2510#2")
+export const legacyPasteId = (p) => String(p).replace(/@\d{4}-\d{2}-\d{2}(?=#\d+$|$)/, "");
+const isFnRow = (p) => /\|/.test(String(p)) && !String(p).startsWith("gone:");
 export const mergeMt5 = (trades, built, { account, ignored = [] }) => {
   const skip = new Set(ignored);
   const pasted = built[0]?.source === "paste";
@@ -349,7 +354,48 @@ export const mergeMt5 = (trades, built, { account, ignored = [] }) => {
   const fresh = built.filter(b => !b.positions.every(p => skip.has(ign(b, p))) && !ticketsGone(b, skip, account));
   const skipped = built.length - fresh.length;
   const byPos = new Map();
-  for (const t of trades) if (IMPORTS.has(t.source) && (t.login || t.source === "paste")) for (const p of t.positions || []) byPos.set(posKey(t, p), t);
+  // FundedNext rows pasted before rows carried their day: known by their key with the day each closed, numbered per
+  // day the way new keys are (two identical rows on two days were "x" and "x#2"; now "x@day1" and "x@day2")
+  const legacyRows = [];
+  for (const t of trades) if (IMPORTS.has(t.source) && (t.login || t.source === "paste")) for (const p of t.positions || []) {
+    byPos.set(posKey(t, p), t);
+    if (t.source === "paste" && isFnRow(p) && !String(p).includes("@")) legacyRows.push({ t, p, day: String(t.srvClose || "").slice(0, 10) || t.exitDate || t.date || "" });
+  }
+  const perDay = new Map();
+  for (const { t, p, day } of legacyRows.sort((x, y) => cmp(x.day, y.day) || cmp(String(x.p), String(y.p)))) {
+    if (!day) continue;
+    const base = String(p).split("#")[0], k = `${base}@${day}`, n = (perDay.get(k) || 0) + 1;
+    perDay.set(k, n);
+    const alias = n > 1 ? `${k}#${n}` : k;
+    if (!byPos.has(posKey(t, alias))) byPos.set(posKey(t, alias), t);
+  }
+  // Rows deleted under an older key (no day: "x", "x#2"…): as many rows like them stay out per import as were deleted,
+  // among those not already in the journal (the ones you kept are matched first)
+  const legacyLeft = new Map();
+  const baseOf = (p) => String(p).split("@")[0];
+  const budget = (base) => {
+    if (!legacyLeft.has(base)) {
+      const key = pasteIgnoreKey(account, base);
+      legacyLeft.set(base, ignored.filter(k => k === key || String(k).startsWith(`${key}#`)).length);
+    }
+    return legacyLeft.get(base);
+  };
+  const legacyDeleted = (b) => {
+    if (!pasted || !b.positions.length || !b.positions.every(p => isFnRow(p) && String(p).includes("@"))) return false;
+    const need = new Map();
+    for (const p of b.positions) need.set(baseOf(p), (need.get(baseOf(p)) || 0) + 1);
+    if (![...need].every(([base, n]) => budget(base) >= n)) return false;
+    for (const [base, n] of need) legacyLeft.set(base, legacyLeft.get(base) - n);
+    return true;
+  };
+  // Details read on the firm's clock name the day a trade closed; an overnight trade from the table may sit on the day
+  // it opened: either finds it
+  const lookup = (b, p) => {
+    const hit = byPos.get(posKey({ ...b, platform: account }, p));
+    if (hit || !pasted || !String(p).includes("@")) return hit;
+    const openDay = String(b.srvOpen || "").slice(0, 10);
+    return openDay ? byPos.get(posKey({ ...b, platform: account }, String(p).replace(/@\d{4}-\d{2}-\d{2}/, `@${openDay}`))) : undefined;
+  };
   const used = new Set();
   const replace = new Map(); // old id → new record (null: folded into another)
   const additions = [];
@@ -369,19 +415,22 @@ export const mergeMt5 = (trades, built, { account, ignored = [] }) => {
   const isKnown = (t, b) => (b.tickets?.length && (t.positions || []).some(p => b.tickets.includes(String(p))))
     || (b.entryTime ? sameSize(t, b) && near(t, b, 1) : sameKind(t, b) && spans(t, b.date) && entryAt(t, b.entry) && b.qty <= (+t.qty || 0) * 1.01);
   for (const b of fresh) {
-    const olds = [...new Set(b.positions.map(p => byPos.get(posKey({ ...b, platform: account }, p))).filter(Boolean))];
+    const olds = [...new Set(b.positions.map(p => lookup(b, p)).filter(Boolean))];
     if (olds.length) {
       const old = olds[0];
       const userSl = old.stopLoss !== (old.imp?.sl ?? old.stopLoss) ? old.stopLoss : b.stopLoss;
       const userTp = old.target !== (old.imp?.tp ?? old.target) ? old.target : b.target;
-      const next = { ...old, ...pick(b, IMPORTED), id: old.id, stopLoss: userSl, target: userTp };
-      if (!old.exitType && b.autoExit) next.exitType = b.autoExit;
-      olds.slice(1).forEach(o => replace.set(o.id, null)); // positions now one trade: the first keeps the review work
+      // positions now one trade: the first keeps its review work and takes what the others had that it didn't
+      // (how one part was exited isn't how the joined trade was: exit type stays the first's, or the report's)
+      const next = fillReview({ ...old, ...pick(b, IMPORTED), id: old.id, stopLoss: userSl, target: userTp }, olds.slice(1), ["exitType", "stopLoss", "target"]);
+      if (!next.exitType && b.autoExit) next.exitType = b.autoExit;
+      olds.slice(1).forEach(o => replace.set(o.id, null));
       if (same(next, old) && olds.length === 1) unchanged++; else { replace.set(old.id, next); updated++; }
       olds.forEach(o => used.add(o.id));
       continue;
     }
     if (pasted && reported.some(t => isKnown(t, b))) { known++; continue; }
+    if (legacyDeleted(b)) { goneSkipped++; continue; }
     // a trade like one you deleted after it came in the other way (no ticket to tell): as many as you deleted stay out
     const fpp = goneFpPrefix(b, account);
     if (fpp) {

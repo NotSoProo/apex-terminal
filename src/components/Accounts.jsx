@@ -5,7 +5,7 @@ import { addDays, fmtDay, today } from "../lib/dates.js";
 import { riskChange, riskDefaults, riskHistory, riskOn } from "../lib/risk.js";
 import { fmt, fmt as fmtMoney } from "../lib/money.js";
 import { platformOf } from "../lib/trades.js";
-import { defaultProgram, defaultTz, firmOf, FIRMS, nextPhase, PHASE_LABEL, phaseName, programOf, PROGRAMS, programsFor, rulesOf, SERVER_TZ, STATUSES } from "../lib/prop.js";
+import { defaultProgram, defaultTz, firmOf, FIRMS, nextPhase, PAYOUT_PLANS, PHASE_LABEL, phaseName, programOf, PROGRAMS, programsFor, rulesOf, SERVER_TZ, STATUSES } from "../lib/prop.js";
 import { investmentsOf, pledgedMarginOf } from "../lib/investments.js";
 import { Alert, Badge, Btn, IconBtn, Input, Modal, Segmented, Select } from "../ui/kit.jsx";
 import { InvestmentsPanel } from "./Investments.jsx";
@@ -257,10 +257,11 @@ const blankAccount = (world) => ({ name: "", kind: world === "prop" ? "prop" : "
 // A prop account's challenge fee: one ledger entry per account (more fees, resets say, go in Payouts and fees)
 const feeId = (id) => `l_fee_${id}`;
 const formOfAccount = (a) => ({ name: a.name, kind: a.kind, size: a.size ? String(a.size) : "", split: String(a.split || DEFAULT_SPLIT), firm: a.firm || "", program: a.program, phase: a.phase || "funded",
-  status: a.status || "active", login: a.login || "", start: a.start || "", risk: String(a.risk ?? ""), myDaily: String(a.myDaily ?? ""), commission: String(a.commission ?? ""), tz: a.tz || "ny",
+  status: a.status || "active", login: a.login || "", start: a.start || "", bought: a.bought || "", payoutPlan: a.payoutPlan || "", risk: String(a.risk ?? ""), myDaily: String(a.myDaily ?? ""), commission: String(a.commission ?? ""), tz: a.tz || "ny",
   rules: Object.fromEntries(Object.entries(a.rules || {}).map(([k, v]) => [k, String(v ?? "")])), lotFee: String(a.lotFee ?? ""), lotFeePer: a.lotFeePer || "trade", share: String(a.share ?? 100) });
 const accountFields = (v) => v.kind === "prop" ? {
   name: v.name, size: +v.size || 0, split: +v.split || DEFAULT_SPLIT, firm: v.firm, program: v.program, phase: v.phase, status: v.status, login: v.login.trim(), start: v.start,
+  bought: v.bought || "", ...(PROGRAMS[v.program]?.plans ? { payoutPlan: v.payoutPlan || PROGRAMS[v.program].plan } : { payoutPlan: "" }),
   risk: v.risk === "" ? "" : +v.risk, myDaily: v.myDaily === "" ? "" : +v.myDaily, commission: v.commission === "" ? "" : +v.commission, tz: v.tz,
   rules: Object.fromEntries(Object.entries(v.rules || {}).map(([k, x]) => [k, x === "" ? "" : +x])),
 } : { name: v.name, lotFee: v.lotFee === "" ? "" : +v.lotFee, lotFeePer: v.lotFeePer || "trade", share: v.share === "" ? 100 : +v.share };
@@ -388,6 +389,13 @@ function AccountForm({ initial, lockKind, nameTaken, onSave, onCancel, riskHisto
           <Input label="Account size ($)" type="number" value={v.size} onChange={e => up({ size: e.target.value })} placeholder="e.g. 100000" hint="The firm's limits and your risk % are of this size" />
           <Input label={<>MT5 login <span className="opt">· optional</span></>} className="text" inputMode="numeric" value={v.login} onChange={e => up({ login: e.target.value })} placeholder="e.g. 12345678" hint="Imports of this login land here" />
           <Input label="Started" type="date" value={v.start} max={today()} onChange={e => up({ start: e.target.value })} hint="Trades before this belong to an earlier account" />
+          {prog.plans && <Select label="Payout plan" value={v.payoutPlan || prog.plan} onChange={e => { const id = e.target.value; up({ payoutPlan: id, split: String(PAYOUT_PLANS[id].split) }); }}
+            options={prog.plans.map(id => ({ value: id, label: `${PAYOUT_PLANS[id].name} · ${PAYOUT_PLANS[id].split}%` }))} hint="Picked at checkout. Sets the split, the payout clock and the best-day rule." />}
+          {(prog.changes || prog.plans) && (() => {
+            const from = prog.changes?.[0]?.from || PAYOUT_PLANS[v.payoutPlan || prog.plan]?.from;
+            return <Input label={<>Bought or reset on <span className="opt">· optional</span></>} type="date" value={v.bought || ""} max={today()} onChange={e => up({ bought: e.target.value })}
+              hint={from ? `Rules changed for accounts bought from ${fmtDay(from, { day: "numeric", month: "short", year: "numeric" })}. Empty: the challenge's first start decides.` : "Some rules depend on it. Empty: the challenge's first start decides."} />;
+          })()}
           <Input label="Your profit split (%)" type="number" value={v.split} onChange={e => up({ split: e.target.value })} placeholder="80" />
           <Input label={<>Challenge fee (₹) <span className="opt">· optional</span></>} type="number" value={v.fee ?? ""} onChange={e => up({ fee: e.target.value })} placeholder="e.g. 45000"
             hint="What you paid for this challenge, in rupees. It counts in your prop money and the Challenges card." />
