@@ -6,7 +6,7 @@
 //
 // Everything is worked out from closed trades only. The firms also count open (floating) losses, so the room shown
 // is "as of your last closed trade" and can look better than reality while a trade is open.
-import { cmp } from "./dates.js";
+import { cmp, isDay } from "./dates.js";
 import { isClosed, netOf, platformOf } from "./trades.js";
 
 // ── The firm's clock ──
@@ -30,7 +30,8 @@ const euDst = (ms) => {
   return ms >= Date.UTC(y, 2, lastSunday(2), 1) && ms < Date.UTC(y, 9, lastSunday(9), 1);
 };
 export const srvOffset = (tz, ms) => tz === "3" ? 3 : tz === "2" ? 2 : tz === "0" ? 0 : tz === "cet" ? (euDst(ms) ? 2 : 1) : usDst(ms) ? 3 : 2;
-const isoOf = (ms) => new Date(ms).toISOString().slice(0, 19).replace("T", " "); // "YYYY-MM-DD HH:MM:SS" of a shifted clock
+// "YYYY-MM-DD HH:MM:SS" of a shifted clock; "" for a moment that isn't one (a badly written date), never a crash
+const isoOf = (ms) => { const d = new Date(ms); return Number.isFinite(d.getTime()) ? d.toISOString().slice(0, 19).replace("T", " ") : ""; };
 /** "2026.09.11 10:12:47" or "2026-09-11 10:12:47" (server time) → ms since epoch */
 export const utcOfSrv = (s, tz = "ny") => {
   const m = /^(\d{4})[.-](\d{2})[.-](\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?/.exec(String(s || "").trim());
@@ -48,15 +49,33 @@ const utcOfIst = (date, time) => {
   return Date.UTC(y, mo - 1, d, h || 0, mi || 0) - IST;
 };
 const knownTime = (x) => !!x && x !== "00:00";
+// The firm's day of an Indian date and time ("" when either can't be read: the plain date is used then)
+const srvDayOfIst = (date, time, tz) => isDay(date) ? srvOfUtc(utcOfIst(date, time), tz).slice(0, 10) : "";
 /** The firm's day a trade closed on (its daily limit counts it there) */
 export const firmCloseDay = (t, tz = "ny") => {
-  if (t.srvClose) return t.srvClose.slice(0, 10);
+  if (t.srvClose) return String(t.srvClose).slice(0, 10);
   const time = t.exitTime || (t.exitLegs || []).slice(-1)[0]?.time;
-  return t.exitDate && knownTime(time) ? srvOfUtc(utcOfIst(t.exitDate, time), tz).slice(0, 10) : t.exitDate || t.date || "";
+  return (t.exitDate && knownTime(time) && srvDayOfIst(t.exitDate, time, tz)) || t.exitDate || t.date || "";
 };
 export const firmOpenDay = (t, tz = "ny") => {
-  if (t.srvOpen) return t.srvOpen.slice(0, 10);
-  return t.date && knownTime(t.entryTime) ? srvOfUtc(utcOfIst(t.date, t.entryTime), tz).slice(0, 10) : t.date || "";
+  if (t.srvOpen) return String(t.srvOpen).slice(0, 10);
+  return (t.date && knownTime(t.entryTime) && srvDayOfIst(t.date, t.entryTime, tz)) || t.date || "";
+};
+
+/**
+ * Where an account's start should move so trades coming in from before it count, or null to leave it. `first` is the
+ * day the incoming trades begin (the earliest one opened, or the report's deposit). The start only moves back while
+ * nothing the account already holds closed before it: it was then just the day the account was added, or the first day
+ * of a newer page of trades pasted earlier (pasting a long history page by page, newest first). Trades the start
+ * already leaves out mean it was set after them on purpose, so it stays.
+ */
+export const startToInclude = (acct, trades, first) => {
+  if (!acct || !isDay(first)) return null;
+  if (!acct.start) return first;
+  if (first >= acct.start) return null;
+  const tz = acct.tz || "ny";
+  const leftOut = trades.some(t => t && t.source !== "plan" && platformOf(t) === acct.id && firmCloseDay(t, tz) < acct.start);
+  return leftOut ? null : first;
 };
 
 // ── Instruments ──
@@ -159,7 +178,7 @@ const sameWeek = (a, b) => { // two "YYYY-MM-DD" days in the same Monday-to-Sund
   const monday = (s) => d(s) - ((new Date(d(s)).getUTCDay() + 6) % 7) * 864e5;
   return monday(a) === monday(b);
 };
-const addDay = (s, k) => new Date(Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10) + k)).toISOString().slice(0, 10);
+const addDay = (s, k) => isDay(s) ? new Date(Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10) + k)).toISOString().slice(0, 10) : null;
 
 /**
  * Everything the cockpit shows for one prop account. ledger: ledgerOf(settings) (payouts take money out of the account).

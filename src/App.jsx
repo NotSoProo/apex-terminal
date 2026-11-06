@@ -8,12 +8,12 @@ import { RiskStrip, RiskSummary } from "./components/RiskBar.jsx";
 import { MonthlyReviewModal, WeeklyReviewModal } from "./components/Reviews.jsx";
 import { Bell, NotificationsModal, ReviewBar } from "./components/Notify.jsx";
 import { SettingsModal } from "./components/Settings.jsx";
-import { autoAllowance, cloudCall, cloudError, coreOf, deviceName, PUSH_DEBOUNCE_MS, PULL_MIN_GAP_MS, sameCore, startKiteLogin, syncCore, SYNC_LABELS, SYNC_TIMING } from "./lib/cloud.js";
+import { autoAllowance, cloudCall, cloudError, coreOf, deviceName, otherJournalMsg, PUSH_DEBOUNCE_MS, PULL_MIN_GAP_MS, sameCore, startKiteLogin, syncCore, SYNC_LABELS, SYNC_TIMING, whoOf, whoseLabel, WHOSE_KEY } from "./lib/cloud.js";
 import { accountById, accountFees, accountShares, accountsOf, isOwnUsd, newAccountId, ownUsdIds, PERSONAL, PROP, setMemberApp, viewOf, worldOfTrade, WORLDS } from "./lib/accounts.js";
 import { capitalModel, ledgerOf, pledgedOn, rUnits, withPledgedLog } from "./lib/capital.js";
 import { riskOn } from "./lib/risk.js";
 import { DISPLAY_MODES, DISPLAY_NAMES, DEFAULT_SETTINGS } from "./lib/constants.js";
-import { cmp, today, weekStart, monthStart, shiftMonth, fmtClock, fmtToday, istDayOfMonth, istWeekday } from "./lib/dates.js";
+import { cmp, isDay, today, weekStart, monthStart, shiftMonth, fmtClock, fmtToday, istDayOfMonth, istWeekday } from "./lib/dates.js";
 import { reflagAll } from "./lib/flags.js";
 import { carryFills, ENGINE_VERSION, hasKiteFills, rebuildKite, normalizeKiteData } from "./lib/kite.js";
 import { pledgedMarginOf } from "./lib/investments.js";
@@ -23,14 +23,14 @@ import { needsYouItems } from "./lib/needs.js";
 import { foldTwin, loggedTwins } from "./lib/twins.js";
 import { reviewOn, reviewSinceOf, toReview } from "./lib/review.js";
 import { mergeData } from "./lib/merge.js";
-import { buildTrades, ignoreKey, mergeMt5, pasteIgnoreKey, payoutsFrom } from "./lib/mt5.js";
-import { accountState, srvToday } from "./lib/prop.js";
+import { buildTrades, goneKeys, ignoreKey, isPropKey, mergeMt5, pasteIgnoreKey, payoutsFrom } from "./lib/mt5.js";
+import { accountState, srvToday, startToInclude } from "./lib/prop.js";
 import { amt, pct } from "./lib/money.js";
 import { autoLinkPlans, cancelPlan, editPlan, isPlan, linkPlan, newPlan, reopenPlan, unlinkPlan } from "./lib/plans.js";
 import { store, saveBig, saveSyncBase, storageMode, SYNC_BASE_KEY, viewingMember } from "./lib/storage.js";
 import { lastMember, leaveMembers, memberName, openMember } from "./lib/members.js";
 import { MemberBar } from "./components/Members.jsx";
-import { isUsd, netOf, nameOf, closedDate, isClosed, isOpen, activeFlagsOf, setAccountFees, setAccountShares, setOwnUsdAccounts, setRUnit } from "./lib/trades.js";
+import { isUsd, netOf, nameOf, closedDate, isClosed, isOpen, activeFlagsOf, readableTrades, setAccountFees, setAccountShares, setOwnUsdAccounts, setRUnit, tradeDatesOk } from "./lib/trades.js";
 import { Calculator } from "./pages/Calculator.jsx";
 import { PropCalc } from "./pages/PropCalc.jsx";
 import { Dashboard } from "./pages/Dashboard.jsx";
@@ -106,6 +106,11 @@ function useNewVersion() {
   }, []);
   return { ready, later: () => setReady(false) };
 }
+
+// One account's damaged data (a date written some other way) leaves its cockpit empty; it never stops the app
+const safeAccountState = (a, trades, ledger, settings) => {
+  try { return accountState(a, trades, ledger, settings); } catch (e) { console.warn("nsf: couldn't work out", a?.id, e); return null; }
+};
 
 export default function App({ big }) {
   const [init] = useState(() => loadInitial(big));
@@ -216,9 +221,15 @@ export default function App({ big }) {
     syncBase.current = data ? { version, data: coreOf(data) } : null;
     saveSyncBase(syncBase.current);
   };
+  // Whose journal this device holds ("owner" or "member:<id>", lib/cloud.js whoOf), learned from the cloud's replies.
+  // A passcode that opens someone else's journal never merges into or uploads over theirs from here: the device can
+  // only swap to their copy (yours downloads first). Uploads carry it too, and the server refuses a mismatch.
+  const whoseNow = () => store.get(WHOSE_KEY, null) ?? whoOf(cloudInfo);
   const noteCloud = (res) => {
     if (res.usage || res.role) setCloudInfo(i => ({ ...(i || {}), ...(res.usage ? { usage: res.usage } : {}),
       ...(res.role ? { role: res.role, member: res.member || null, members: Array.isArray(res.members) ? res.members : [] } : {}) }));
+    const w = whoOf(res);
+    if (w && !viewing) store.set(WHOSE_KEY, w);
   };
   const setCloudVersion = (version, etag, synced = true) => {
     setCloud(c => ({ ...c, version, etag: etag || null, ...(synced ? { syncedAt: Date.now() } : {}) }));
@@ -270,14 +281,14 @@ export default function App({ big }) {
     setSync({ state: "syncing" });
     let data = cur.data, baseVersion = cur.cloud.version, res;
     for (let attempt = 0; attempt < 3; attempt++) {
-      res = await cloudCall("PUT", cur.cloud.passcode, { data, baseVersion, force, device: deviceName() });
+      res = await cloudCall("PUT", cur.cloud.passcode, { data, baseVersion, force, device: deviceName(), expect: whoseNow() || undefined });
       if (res.status !== 409 || force) break;
       const merged = mergeIn(res); // another device uploaded first: combine, then try again
       if (!merged) { res = { status: 0, error: "Couldn't read the cloud's copy" }; break; }
       data = merged; baseVersion = res.version;
     }
     pushing.current = false;
-    noteCloud(res);
+    if (res.status !== 412) noteCloud(res); // a 412 names the other journal: it mustn't become this device's
     if (res.status === 200) {
       lastPushedCore.current = syncCore(data);
       keepLocalOnce.current = false;
@@ -289,7 +300,7 @@ export default function App({ big }) {
       if (pushAgain.current) { pushAgain.current = false; syncFns.current.push(); }
     } else if (res.status === 409) { pushAgain.current = false; setConflict(res); setSync({ state: "conflict" }); }
     else if (res.status === 429 && res.usage) setSync({ state: "paused", msg: res.error });
-    else setSync({ state: res.status === 401 ? "auth" : "error", msg: cloudError(res) });
+    else setSync({ state: res.status === 401 ? "auth" : "error", msg: res.status === 412 ? otherJournalMsg(whoOf(res)) : cloudError(res) });
   };
   const pull = async ({ auto = false } = {}) => {
     const cur = latest.current;
@@ -300,6 +311,8 @@ export default function App({ big }) {
     // Knowing the cloud's etag, an unchanged cloud copy costs a tiny reply instead of a full download
     const res = await cloudCall("GET", cur.cloud.passcode, null, "/api/data", { etag: cur.cloud.version ? cur.cloud.etag : null });
     if (res.status !== 200) { setSync({ state: res.status === 401 ? "auth" : "error", msg: cloudError(res) }); return; }
+    const mine = whoseNow(), theirs = whoOf(res);
+    if (mine && theirs && mine !== theirs) { setSync({ state: "error", msg: otherJournalMsg(theirs) }); return; }
     noteCloud(res);
     const pending = store.get("nsf_cloud_pending", false);
     if (res.unchanged || !res.version || res.version === cur.cloud.version) {
@@ -365,7 +378,8 @@ export default function App({ big }) {
   // force: replace whatever the cloud has (only when the person chose "Use this device only")
   const uploadAll = async (passcode, baseVersion, force = true) => {
     const data = localCore();
-    const up = await cloudCall("PUT", passcode, { data, baseVersion, force, device: deviceName() });
+    const up = await cloudCall("PUT", passcode, { data, baseVersion, force, device: deviceName(), expect: whoseNow() || undefined });
+    if (up.status === 412) return { ...up, error: otherJournalMsg(whoOf(up)) };
     if (up.status !== 200) return up;
     noteCloud(up);
     lastPushedCore.current = syncCore(data);
@@ -382,8 +396,9 @@ export default function App({ big }) {
     setCloudInfo(i => ({ ...(i || {}), members: (res.members || []).map(m => m.id) }));
     return { ok: true };
   };
+  const notHere = { ok: false, error: "You're looking at a member's journal. Go back to yours to change cloud sync." };
   const cloudCtl = {
-    cloud, sync, info: cloudInfo,
+    cloud, sync, info: cloudInfo, viewing: viewing?.id ?? null, // the member being looked at (read-only): no cloud actions
     members: {
       list: () => membersCall("GET", ""),
       add: (id, passcode) => membersCall("POST", "", { id, passcode }),
@@ -392,13 +407,20 @@ export default function App({ big }) {
     },
     // Returns { ok, error?, msg?, choice? } — choice means both sides have data and the person picks how to combine
     connect: async (passcode) => {
+      if (viewing) return notHere;
       const res = await cloudCall("GET", passcode);
       if (res.status !== 200) return { ok: false, error: cloudError(res) };
+      // Someone else's journal: never combined with or uploaded over from this device's
+      const theirs = whoOf(res), mine = whoseNow();
+      if (theirs && mine && theirs !== mine && (trades.length > 0 || fills.length > 0)) {
+        return { ok: true, choice: { other: true, theirs, mine, passcode, res, data: res.data || null, version: res.version || null, etag: res.etag || null,
+          updatedAt: res.updatedAt || null, cloudCount: (res.data?.trades || []).length, localCount: trades.length } };
+      }
       noteCloud(res);
       if (!res.data || !res.version) {
         // Not forced: if the cloud does hold data after all, the server refuses (409) and the person chooses
         const up = await uploadAll(passcode, null, false);
-        if (up.status === 409 && up.data) return { ok: true, choice: { passcode, data: up.data, version: up.version, etag: up.etag, updatedAt: up.updatedAt, cloudCount: (up.data.trades || []).length, localCount: trades.length } };
+        if (up.status === 409 && up.data) return { ok: true, choice: { passcode, whose: theirs, data: up.data, version: up.version, etag: up.etag, updatedAt: up.updatedAt, cloudCount: (up.data.trades || []).length, localCount: trades.length } };
         if (up.status !== 200) return { ok: false, error: cloudError(up) };
         const n = trades.filter(t => !isPlan(t)).length;
         return { ok: true, msg: `Connected. Uploaded ${n} trade${n !== 1 ? "s" : ""} to the cloud.` };
@@ -408,9 +430,20 @@ export default function App({ big }) {
         applyRemote(res.data, res.version, res.etag);
         return { ok: true, msg: `Connected. Loaded ${res.data.trades.length} trades from the cloud.` };
       }
-      return { ok: true, choice: { passcode, data: res.data, version: res.version, etag: res.etag, updatedAt: res.updatedAt, cloudCount: res.data.trades.length, localCount: trades.length } };
+      return { ok: true, choice: { passcode, whose: theirs, data: res.data, version: res.version, etag: res.etag, updatedAt: res.updatedAt, cloudCount: res.data.trades.length, localCount: trades.length } };
     },
     choose: async (choice, which) => {
+      if (viewing) return notHere;
+      if (choice.other) {
+        if (which !== "swap") return { ok: false, error: "Not combined: they're different people's journals." };
+        // This device switches to their journal: yours downloads first (it's also in your own cloud copy)
+        exportData("before-switch");
+        noteCloud(choice.res);
+        store.set(WHOSE_KEY, choice.theirs);
+        setCloud({ enabled: true, passcode: choice.passcode, version: null, syncedAt: null, etag: null });
+        applyRemote(choice.data || { trades: [], fills: [], ignored: [], settings: {}, reviews: {}, kiteLive: null }, choice.version, choice.etag);
+        return { ok: true, msg: `This device now holds ${whoseLabel(choice.theirs)}${choice.data ? ` (${choice.cloudCount} trades)` : ", empty so far"}. The journal that was here downloaded first.` };
+      }
       if (which === "cloud") {
         setCloud({ enabled: true, passcode: choice.passcode, version: null, syncedAt: null, etag: null });
         applyRemote(choice.data, choice.version, choice.etag);
@@ -433,8 +466,11 @@ export default function App({ big }) {
     syncNow: () => pull(),
     // After APP_PASSCODE changes in Vercel: keep this device connected (and its sync history) with the new passcode
     updatePasscode: async (passcode) => {
+      if (viewing) return notHere;
       const res = await cloudCall("GET", passcode, null, "/api/data", { etag: cloud.etag });
       if (res.status !== 200) return { ok: false, error: cloudError(res) };
+      const theirs = whoOf(res), mine = whoseNow();
+      if (theirs && mine && theirs !== mine) return { ok: false, error: `That passcode opens ${whoseLabel(theirs)}, not ${whoseLabel(mine)} on this device. Enter this journal's new passcode, or turn sync off and connect again to switch journals.` };
       setCloud(c => ({ ...c, passcode }));
       if (latest.current) latest.current = { ...latest.current, cloud: { ...latest.current.cloud, passcode } };
       setTimeout(() => syncFns.current.pull(), 0);
@@ -587,18 +623,21 @@ export default function App({ big }) {
   const deleteTrade = useCallback((t) => {
     const { trades: prevTrades, ignored: prevIgnored } = latest.current.data;
     const list = t.parts || [t]; // a combined trade: every order in it
-    const keys = list.flatMap(x => x.source === "kite_import" ? x.fillKeys || [] : x.source === "mt5_import" ? (x.positions || []).map(p => ignoreKey(x.login, p)) : x.source === "paste" ? (x.positions || []).map(p => pasteIgnoreKey(x.platform, p)) : []);
+    // a prop trade is also kept out when it comes back the other way (report ↔ paste): mt5.js goneKeys
+    const keys = list.flatMap(x => x.source === "kite_import" ? x.fillKeys || [] : x.source === "mt5_import" ? [...(x.positions || []).map(p => ignoreKey(x.login, p)), ...goneKeys(x)] : x.source === "paste" ? [...(x.positions || []).map(p => pasteIgnoreKey(x.platform, p)), ...goneKeys(x)] : []);
     if (keys.length) setIgnored([...new Set([...prevIgnored, ...keys])]); // stays deleted on re-import
     const gone = new Set(list.map(x => x.id));
     setTrades(reflagAll(prevTrades.filter(x => !gone.has(x.id)), settingsRef.current));
     syncFns.current.notify(`${nameOf(t)}${t.parts ? ` (${t.parts.length} orders)` : ""} deleted`, { label: "Undo", fn: () => { setTrades(prevTrades); setIgnored(prevIgnored); } });
   }, []);
-  const restoreDeletedKite = () => { setIgnored([]); setTrades(rebuildKite(trades, fills, [], settings)); notify("Deleted Kite trades restored"); };
+  // Kite's restore and clear only touch Kite: deleted prop trades (mt5:, paste:, gone: keys) stay deleted
+  const restoreDeletedKite = () => { const keep = ignored.filter(isPropKey); setIgnored(keep); setTrades(rebuildKite(trades, fills, keep, settings)); notify("Deleted Kite trades restored"); };
   // Both clears download a backup first: grades and notes on the cleared trades can't be re-imported
-  const clearKite = () => { exportData("before-clear"); setFills(fills.filter(f => f.source !== "kite")); setIgnored([]); setTrades(trades.filter(t => t.source !== "kite_import")); };
+  const clearKite = () => { exportData("before-clear"); setFills(fills.filter(f => f.source !== "kite")); setIgnored(ignored.filter(isPropKey)); setTrades(trades.filter(t => t.source !== "kite_import")); };
   const clearAll = () => { exportData("before-clear"); setFills([]); setIgnored([]); setTrades([]); };
   // Adds the exit Kite never sent (expiry settlement, or a close outside the uploaded dates) as a fill, so the rebuild closes it
   const settleKitePosition = (t, price, date) => {
+    if (String(price).trim() === "" || !(+price >= 0) || !isDay(date)) { notify("Enter a price of 0 or more and a date"); return; }
     const qty = t.openQty || +t.qty || 0;
     const f = { key: `settle:${(t.exchange || "").toUpperCase()}:${t.stockName}:${date}:${qty}`, source: "kite", sym: t.stockName, side: t.direction === "Long" ? "sell" : "buy",
       qty, price: +price, date, time: "15:30", ts: `${date}T15:30:00`, orderId: `settle-${t.stockName}-${date}`, exchange: t.exchange || "", segment: t.segment || "", expiry: t.expiry || "", via: "settlement" };
@@ -652,13 +691,15 @@ export default function App({ big }) {
           const data = JSON.parse(ev.target.result);
           if (!data || typeof data !== "object" || (!Array.isArray(data.trades) && !data.settings)) throw new Error("not a backup");
           // An add-only file ({ nsf: "add-trades", trades }): trades to put in alongside yours, nothing replaced
+          // Trades whose dates aren't YYYY-MM-DD are left out (and counted): the app can't place them on a day
           if (data.nsf === "add-trades") {
             const have = new Set((latest.current?.data.trades || []).map(t => t.id));
-            const list = (data.trades || []).filter(t => t && typeof t === "object" && t.id && !isPlan(t));
-            resolve({ ok: true, add: true, data: { trades: list }, trades: list.length, fresh: list.filter(t => !have.has(t.id)).length });
+            const { ok: list, bad } = readableTrades((Array.isArray(data.trades) ? data.trades : []).filter(t => t && typeof t === "object" && t.id && !isPlan(t)));
+            resolve({ ok: true, add: true, data: { trades: list }, trades: list.length, fresh: list.filter(t => !have.has(t.id)).length, skipped: bad });
             return;
           }
-          resolve({ ok: true, data, trades: Array.isArray(data.trades) ? data.trades.length : 0, exportedAt: data.exportedAt || null });
+          const { ok: list, bad } = readableTrades(Array.isArray(data.trades) ? data.trades : []);
+          resolve({ ok: true, data: Array.isArray(data.trades) ? { ...data, trades: list } : data, trades: list.length, exportedAt: data.exportedAt || null, skipped: bad });
         } catch { resolve({ ok: false }); }
       };
       reader.onerror = () => resolve({ ok: false });
@@ -667,7 +708,7 @@ export default function App({ big }) {
     apply: (data) => {
       exportData("before-restore");
       const arr = (v, ok) => Array.isArray(v) ? v.filter(ok) : null;
-      const bt = arr(data.trades, t => t && typeof t === "object" && t.id), bf = arr(data.fills, f => f && typeof f === "object" && f.key), bi = arr(data.ignored, k => typeof k === "string");
+      const bt = arr(data.trades, t => t && typeof t === "object" && t.id && tradeDatesOk(t)), bf = arr(data.fills, f => f && typeof f === "object" && f.key), bi = arr(data.ignored, k => typeof k === "string");
       const norm = normalizeKiteData({ trades: bt ?? trades, fills: bf ?? fills, ignored: bi ?? ignored }, settings);
       if (bt || bf) { setTrades(norm.trades); setFills(norm.fills); setIgnored(norm.ignored); }
       if (data.settings && typeof data.settings === "object") setSettings({ ...DEFAULT_SETTINGS, ...data.settings });
@@ -677,7 +718,7 @@ export default function App({ big }) {
     // An add-only file: the trades it has that you don't, nothing else touched
     add: (data) => {
       const have = new Set((latest.current?.data.trades || []).map(t => t.id));
-      const fresh = data.trades.filter(t => !have.has(t.id));
+      const fresh = data.trades.filter(t => !have.has(t.id) && tradeDatesOk(t));
       if (fresh.length) reflag(prev => { const ids = new Set(prev.map(t => t.id)); return [...fresh.filter(t => !ids.has(t.id)), ...prev]; });
       notify(fresh.length ? `${fresh.length} trade${fresh.length !== 1 ? "s" : ""} added` : "Those trades are already in");
     },
@@ -698,7 +739,7 @@ export default function App({ big }) {
   const firmDay = srvToday("ny");
   const propStates = useMemo(() => {
     const ledger = ledgerOf(settings);
-    return accountsOf(settings).filter(a => a.kind === "prop" && !a.archived).map(a => ({ acct: a, st: accountState(a, tview, ledger, settings) }));
+    return accountsOf(settings).filter(a => a.kind === "prop" && !a.archived).map(a => ({ acct: a, st: safeAccountState(a, tview, ledger, settings) }));
   }, [tview, settings, firmDay]); // eslint-disable-line react-hooks/exhaustive-deps
   const viewTrades = useMemo(() => tview.filter(t => !isPlan(t) && view.has(t)), [tview, view]);
   // ₹ / R display: R is 1% of the view's capital (personal capital now, or the prop accounts' size).
@@ -852,11 +893,11 @@ export default function App({ big }) {
     const cur = latest.current.data;
     const res = mergeMt5(cur.trades, built, { account: id, ignored: cur.ignored });
     if (res.trades !== cur.trades) reflag(res.trades);
-    // An account set up today and its trades pasted from before: it started with its first trade, not the day it was
-    // added (its cockpit counts trades from its start). Only while it has none of its own yet.
-    const acct = accountById(cur.settings, id), first = built.map(t => (t.srvOpen || "").slice(0, 10) || t.date).filter(Boolean).sort()[0];
-    if (acct?.start && first && first < acct.start && !cur.trades.some(t => t.platform === id && !isPlan(t)))
-      setSettings(prev => ({ ...prev, accounts: { ...(prev.accounts || {}), [id]: { ...(prev.accounts?.[id] || {}), start: first } } }));
+    // Trades pasted from before the account's start: it started with its first trade, not the day it was added (its
+    // cockpit counts trades from its start). Also for an older page pasted after a newer one (prop.js startToInclude).
+    const acct = accountById(cur.settings, id), first = built.map(t => (t.srvOpen || "").slice(0, 10) || t.date).filter(isDay).sort()[0];
+    const start = acct?.start ? startToInclude(acct, cur.trades, first) : null;
+    if (start) setSettings(prev => ({ ...prev, accounts: { ...(prev.accounts || {}), [id]: { ...(prev.accounts?.[id] || {}), start } } }));
     setViews(v => ({ ...(v && typeof v === "object" ? v : {}), prop: id }));
     return res;
   };

@@ -8,6 +8,7 @@
 // one side but edited on the other is kept, so an edit is never silently lost (except on Kite positions, below).
 
 import { KITE_COMPUTED } from "./kite.js";
+import { IMPORTED, isGone, isImportedProp } from "./mt5.js";
 
 const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 
@@ -76,6 +77,23 @@ const userPart = (t) => {
 };
 const tradeUnchanged = (x, b) => deepEqual(userPart(x), userPart(b));
 
+// A prop trade deleted on one device while the other imported it again (the report, or a paste of the same ticket):
+// the delete wins, because the import only brought back what you threw away. Your own review work on it since the two
+// copies last matched (a grade, a note) keeps it, as with any record edited on one side and deleted on the other.
+// Stop, target and exit type don't count: an import fills those in too.
+const REVIEW_SKIP = new Set(["id", "behaviourFlags", "stopLoss", "target", "exitType", ...IMPORTED]);
+const reviewPart = (t) => Object.fromEntries(Object.entries(t).filter(([k]) => !REVIEW_SKIP.has(k)));
+const dropGone = (trades, ignored, base) => {
+  const gone = new Set(ignored.filter(k => String(k).startsWith("gone:")));
+  if (!gone.size) return trades;
+  const B = base ? new Map(base.map(t => [t?.id, t])) : null;
+  return trades.filter(t => {
+    if (!isObj(t) || !isImportedProp(t) || !isGone(t, gone)) return true;
+    const was = B?.get(t.id);
+    return !!was && !deepEqual(reviewPart(t), reviewPart(was));
+  });
+};
+
 // Sets of strings (ignored fill keys): added on either side stays; removed on either side goes.
 export const mergeSets = (base, local, remote, keepLocal = false) => {
   const B = base ? new Set(base) : null, L = new Set(local), R = new Set(remote);
@@ -118,10 +136,12 @@ export const mergeData = (base, local, remote, { keepLocal = false } = {}) => {
     ? mergeFields(obj(b.settings), obj(local.settings), obj(remote.settings))
     : mergeFields(null, obj(remote.settings), obj(local.settings));
   const lk = local.kiteLive, rk = remote.kiteLive;
+  const ignored = mergeSets(b ? arr(b.ignored) : null, arr(local.ignored), arr(remote.ignored), keepLocal);
+  const trades = mergeRecords(b ? arr(b.trades) : null, arr(local.trades), arr(remote.trades), t => t.id, tradeUnchanged, keepLocal);
   return {
-    trades: mergeRecords(b ? arr(b.trades) : null, arr(local.trades), arr(remote.trades), t => t.id, tradeUnchanged, keepLocal),
+    trades: dropGone(trades, ignored, b ? arr(b.trades) : null),
     fills: mergeRecords(b ? arr(b.fills) : null, arr(local.fills), arr(remote.fills), f => f.key, deepEqual, keepLocal),
-    ignored: mergeSets(b ? arr(b.ignored) : null, arr(local.ignored), arr(remote.ignored), keepLocal),
+    ignored,
     settings,
     reviews: mergeMap(b ? obj(b.reviews) : null, obj(local.reviews), obj(remote.reviews), laterReview),
     kiteLive: (rk?.syncedAt || 0) > (lk?.syncedAt || 0) ? rk : lk ?? rk ?? null,

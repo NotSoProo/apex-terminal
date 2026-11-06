@@ -1,7 +1,7 @@
 // Kite login and sync endpoints with a fake Zerodha API and an in-memory store.
 import assert from "node:assert/strict";
 import { test, beforeEach } from "node:test";
-import { handleStart, handleCallback, makeSyncHandler } from "../../api/_lib/kite-handlers.js";
+import { handleStart, handleCallback, makeSyncHandler, _resetCallbackForTests } from "../../api/_lib/kite-handlers.js";
 import { makeLoginState, loginStateValid, SESSION_PATH } from "../../api/_lib/kite.js";
 import { resetPasscodeLimiter } from "../../api/_lib/http.js";
 
@@ -41,7 +41,7 @@ const withPass = { "x-nsf-passcode": env.APP_PASSCODE };
 const ctx = (o = {}) => ({ store, env, now: () => NOW, fetchImpl: fakeKite, denyDelayMs: 0, ...o });
 const hashOf = (r) => decodeURIComponent(r.headers.get("location"));
 
-beforeEach(() => { store = mkStore(); kiteCalls = []; validToken = "tok-1"; loginUser = "AB1234"; chargesMode = "ok"; chargesAsked = null; resetPasscodeLimiter(); });
+beforeEach(() => { store = mkStore(); kiteCalls = []; validToken = "tok-1"; loginUser = "AB1234"; chargesMode = "ok"; chargesAsked = null; resetPasscodeLimiter(); _resetCallbackForTests(); });
 
 test("start: needs the passcode and returns a login URL carrying a signed state", async () => {
   assert.equal((await handleStart(get("/api/kite/start"), ctx())).status, 401);
@@ -89,6 +89,21 @@ test("callback: only logins started from the app are accepted", async () => {
   // but a state that is present and wrong is always refused
   r = await callback({ status: "success", request_token: "rt4", state: "123.forged" });
   assert.match(hashOf(r), /kite=error/);
+});
+
+test("callback: strangers can't make it read storage or call Zerodha", async () => {
+  store.mem.set(SESSION_PATH, JSON.stringify({ accessToken: "old", userId: "AB1234", loginAt: NOW - 864e5 }));
+  // a forged or stale state: refused before anything is read or asked
+  for (const state of ["123.forged", makeLoginState("secret456", NOW - 20 * 60e3), makeLoginState("other", NOW)]) {
+    const r = await callback({ status: "success", request_token: "rt", state });
+    assert.match(hashOf(r), /kite=error/);
+  }
+  assert.equal(store.ops.reads, 0, "no storage read for a bad state");
+  assert.equal(kiteCalls.length, 0, "no Zerodha call for a bad state");
+  // no state at all, over and over: storage read at most once per 15 minutes, Zerodha at most 10 times a minute
+  for (let i = 0; i < 50; i++) await callback({ status: "success", request_token: "x" + i });
+  assert.equal(store.ops.reads, 1, `one read for 50 stateless calls (${store.ops.reads})`);
+  assert.equal(kiteCalls.length, 10, `10 Zerodha calls, not 50 (${kiteCalls.length})`);
 });
 
 test("callback: a different Zerodha account can't replace the linked one", async () => {

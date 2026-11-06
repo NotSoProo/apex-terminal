@@ -50,6 +50,12 @@ export const cloudCall = async (method, passcode, body, path = "/api/data", { et
 };
 export const cloudError = (res) => res.status === 0 ? res.error || "No internet connection" : res.status === 401 ? "Wrong passcode"
   : res.status === 404 ? res.error || "Cloud sync isn't deployed yet" : res.error || `Cloud error (${res.status})`;
+// Whose journal a cloud reply (or the remembered cloud info) is about: "owner", "member:<id>", or null when it doesn't say
+export const WHOSE_KEY = "nsf_data_whose";
+export const whoOf = (r) => r?.role === "owner" ? "owner" : r?.role === "member" && r.member ? `member:${r.member}` : null;
+const cap = (s) => s ? s[0].toUpperCase() + s.slice(1) : s;
+export const whoseLabel = (w) => w === "owner" ? "the owner's journal" : String(w || "").startsWith("member:") ? `${cap(w.slice(7))}'s journal` : "another journal";
+export const otherJournalMsg = (w) => `This passcode now opens ${whoseLabel(w)}, not the one on this device, so nothing was synced. Turn sync off and connect again to switch journals.`;
 export const deviceName = () => /iPhone|iPad|Android|Mobi/i.test(navigator.userAgent) ? "Phone" : "Computer";
 
 // Vercel Blob's free plan allows 2,000 writes and 10,000 reads a month, and locks storage for 30 days past either.

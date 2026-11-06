@@ -2,6 +2,8 @@ export const pad2 = (n) => String(n).padStart(2, "0");
 // Sorting ISO dates and HH:MM times: plain character order is exactly time order, and many times faster than
 // localeCompare (which goes through the full Unicode collation rules).
 export const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+/** "YYYY-MM-DD" naming a real day (not 2026-02-30, not 03/11/2026) */
+export const isDay = (s) => typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s) && new Date(Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10))).toISOString().slice(0, 10) === s;
 export const ymd = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 // Trading days are Indian days. "Today" is the date in India (IST, UTC+5:30) whatever timezone the device is in,
 // so a trip abroad never shifts your trades, weeks or the weekly ceiling.
@@ -33,7 +35,8 @@ export const fmtDay = (s, opts = DAY_MONTH) => {
   if (v === undefined) {
     let f = formatters.get(key);
     if (!f) formatters.set(key, f = new Intl.DateTimeFormat("en-GB", opts));
-    v = f.format(parseDay(s));
+    const d = parseDay(s);
+    v = Number.isFinite(d.getTime()) ? f.format(d) : String(s); // a date written some other way shows as written, never a crash
     if (labels.size > 20000) labels.clear();
     labels.set(k, v);
   }

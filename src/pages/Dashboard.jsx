@@ -139,6 +139,8 @@ function LoggedTwin({ pair, onFold, onDelete }) {
   );
 }
 
+// An exit price can be 0 (an option that expired worthless), never blank or negative
+const pxOk = (v) => String(v).trim() !== "" && Number.isFinite(+v) && +v >= 0;
 function OpenPositions({ trades, settings, disp, onCloseManual, onEditManual, onSettle, kiteLive, onKiteSync, kiteBusy, early, twins = [], onFoldLogged, onDeleteTrade }) {
   const open = trades.filter(isOpen);
   const [closing, setClosing] = useState(null);
@@ -186,14 +188,14 @@ function OpenPositions({ trades, settings, disp, onCloseManual, onEditManual, on
               {tw && <LoggedTwin pair={tw} onFold={onFoldLogged} onDelete={onDeleteTrade} />}
               {closing === t.id && (
                 <form className="stack" style={{ flexBasis: "100%", gap: 8, marginTop: 4 }}
-                  onSubmit={(e) => { e.preventDefault(); if (!exitPx) return; if (st) onSettle(t, exitPx, exitDt); else onCloseManual(t, exitPx, exitDt); setClosing(null); }}>
+                  onSubmit={(e) => { e.preventDefault(); if (!pxOk(exitPx)) return; if (st) onSettle(t, exitPx, exitDt); else onCloseManual(t, exitPx, exitDt); setClosing(null); }}>
                   {st && <p className="nsf-hint">{st.kind === "expired" ? "Enter the final settlement price from your contract note or Console P&L. " : "If you closed it with a normal trade, uploading the tradebook CSV up to today fixes it exactly. Otherwise enter your exit here. "}This adds the missing exit.
                     {st.kind === "gone" && onDeleteTrade && <> Already logged it by hand? <button type="button" className="link-btn" onClick={() => { setClosing(null); onDeleteTrade(t); }}>Delete this copy</button></>}</p>}
                   <div className="row" style={{ flexWrap: "wrap", alignItems: "flex-end", gap: 8 }}>
                     <Input label={st?.kind === "expired" ? "Settlement price" : "Exit price"} type="number" value={exitPx} onChange={e => setExitPx(e.target.value)} placeholder="0.00" wrapStyle={{ flex: "1 1 120px" }} autoFocus />
                     <Input label="Exit date" type="date" value={exitDt} onChange={e => setExitDt(e.target.value)} wrapStyle={{ flex: "1 1 140px" }} />
                     <div className="row" style={{ gap: 6 }}>
-                      <Btn type="submit" variant="primary" disabled={!exitPx}>Close trade</Btn>
+                      <Btn type="submit" variant="primary" disabled={!pxOk(exitPx) || !exitDt}>Close trade</Btn>
                       <Btn variant="quiet" onClick={() => setClosing(null)}>Cancel</Btn>
                     </div>
                   </div>

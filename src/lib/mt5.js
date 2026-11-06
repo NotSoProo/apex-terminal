@@ -268,7 +268,7 @@ export const reportCheck = (report) => {
 // ── Into the journal ──
 // What an import sets on a trade. Everything else (grade, notes, setup, mood, plan link, a stop you corrected) is
 // your review work and survives every re-import.
-const IMPORTED = ["source", "platform", "cur", "login", "positions", "mt5Symbol", "stockName", "market", "direction", "entry", "exitPrice", "qty",
+export const IMPORTED = ["source", "platform", "cur", "login", "positions", "mt5Symbol", "stockName", "market", "direction", "entry", "exitPrice", "qty",
   "multiplier", "pnl", "commission", "swap", "status", "date", "entryTime", "exitDate", "exitTime", "srvOpen", "srvClose", "entryLegs", "exitLegs", "quick", "exitVia", "imp", "tickets"];
 const pick = (o, keys) => Object.fromEntries(keys.filter(k => o[k] !== undefined).map(k => [k, o[k]]));
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -282,6 +282,33 @@ export const pasteIgnoreKey = (account, key) => `paste:${account}:${key}`;
 // Where an imported trade's positions are known from: the report (login + position id) or a pasted table (account + row key)
 const posKey = (t, p) => t.source === "paste" ? `paste|${t.platform}|${p}` : `${t.login}:${p}`;
 const IMPORTS = new Set(["mt5_import", "paste"]);
+export const isImportedProp = (t) => IMPORTS.has(t?.source);
+
+// ── A deleted prop trade stays deleted, whichever way it comes back ──
+// Deleting an imported prop trade records its own source's keys (above), and also "gone" keys any import can check:
+//  · its MT5 tickets: the report's position ids, and the trade IDs FundedNext's and BrightFunded's tables show (the
+//    same numbers), so the report and a paste block each other
+//  · a fingerprint (instrument, side, open minute on the server clock, size) for rows without a ticket. It only
+//    blocks the other way in: two such trades in one minute from the same source are told apart by their own keys.
+// Ignored keys sync like the rest, so a delete on one device also keeps out the copy another device imported.
+export const isPropKey = (k) => /^(mt5|paste|gone):/.test(String(k));
+const fpOf = (t) => {
+  const open = String(t.srvOpen || "").slice(0, 16), sym = canonSymbol(t.stockName || t.market || "");
+  return /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(open) && sym && t.direction && +t.qty > 0 ? `${sym}|${t.direction}|${open}|${(+t.qty).toFixed(2)}` : "";
+};
+const viaOf = (t) => t.source === "paste" ? "paste" : "mt5";
+const ticketsOf = (t) => [...new Set([...(t.source === "mt5_import" ? t.positions || [] : []), ...(t.tickets || [])].map(String).filter(Boolean))];
+export const goneKeys = (t, account = t.platform) => {
+  if (!account || !isImportedProp(t)) return [];
+  const fp = fpOf(t);
+  return [...ticketsOf(t).map(k => `gone:${account}:t:${k}`), ...(fp ? [`gone:${account}:f:${viaOf(t)}:${fp}`] : [])];
+};
+export const isGone = (t, set, account = t.platform) => {
+  if (!account || !set?.size) return false;
+  if (ticketsOf(t).some(k => set.has(`gone:${account}:t:${k}`))) return true;
+  const fp = fpOf(t);
+  return !!fp && set.has(`gone:${account}:f:${viaOf(t) === "paste" ? "mt5" : "paste"}:${fp}`);
+};
 
 /**
  * Fold freshly built trades (buildTrades, or pasted rows from paste.js) into the journal.
@@ -293,13 +320,13 @@ const IMPORTS = new Set(["mt5_import", "paste"]);
  *    A pasted trade carrying FundedNext's trade IDs goes to the report trade with those positions, whatever the clock.
  *  · a pasted trade the report already brought in is left alone (known): by trade ID, else the same entry time and
  *    size, else (only its day known) an entry at its price while the trade was open
- *  · trades you deleted stay deleted (their positions are in `ignored`)
+ *  · trades you deleted stay deleted (their positions are in `ignored`), even when they come back the other way (gone keys)
  */
 export const mergeMt5 = (trades, built, { account, ignored = [] }) => {
   const skip = new Set(ignored);
   const pasted = built[0]?.source === "paste";
   const ign = (b, p) => pasted ? pasteIgnoreKey(account, p) : ignoreKey(b.login, p);
-  const fresh = built.filter(b => !b.positions.every(p => skip.has(ign(b, p))));
+  const fresh = built.filter(b => !b.positions.every(p => skip.has(ign(b, p))) && !isGone(b, skip, account));
   const skipped = built.length - fresh.length;
   const byPos = new Map();
   for (const t of trades) if (IMPORTS.has(t.source) && (t.login || t.source === "paste")) for (const p of t.positions || []) byPos.set(posKey(t, p), t);

@@ -5,7 +5,7 @@ import { fmtDay } from "../lib/dates.js";
 import { amt, fmt, px } from "../lib/money.js";
 import { buildTrades, mergeMt5, parseReport, readReportFile, reportCheck } from "../lib/mt5.js";
 import { buildPasted, parsePaste } from "../lib/paste.js";
-import { defaultProgram, defaultTz, firmOf, PHASE_LABEL, PROGRAMS, programsFor } from "../lib/prop.js";
+import { defaultProgram, defaultTz, firmOf, PHASE_LABEL, PROGRAMS, programsFor, startToInclude } from "../lib/prop.js";
 import { Alert, Badge, Btn, Card, Icon, Input, Segmented, Select, Textarea } from "../ui/kit.jsx";
 import { C, cx, tone } from "../ui/theme.js";
 
@@ -89,9 +89,9 @@ export function Mt5Import({ settings, trades, ignored, onImport, onImportPaste, 
     const r = rep.report;
     const startDay = (r.deposit?.t || r.positions[0]?.openT || "").slice(0, 10);
     const size = +form.size || 0;
-    // An account set up by hand before any of its trades came in started with the report (its deposit), not the day it
-    // was added: its cockpit counts trades from its start
-    const fresh = !!target && !!startDay && (!target.start || (startDay < target.start && !trades.some(t => t.platform === target.id && t.source !== "plan")));
+    // An account set up by hand before its trades came in started with the report (its deposit), not the day it was
+    // added: its cockpit counts trades from its start. Also when only newer trades were pasted in so far (prop.js).
+    const fresh = !!target && !!startToInclude(target, trades, startDay);
     let patch;
     if (personal) patch = {}; // Exness: only its trades come in; its deposits you add in Accounts & capital
     else if (linkedAlready) patch = { ...(target.size ? {} : { size }), ...(fresh ? { start: startDay } : {}) };
