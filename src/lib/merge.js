@@ -26,21 +26,13 @@ const blank = (v) => v === undefined || v === null || v === "" || (Array.isArray
 
 // One record, field by field. Nested objects (a trade's checklist, settings.propSizes) merge the same way.
 // Without a base, gaps on one side are filled from the other and `first` wins real disagreements.
-const datedLogs = (x, y) => Array.isArray(x) && Array.isArray(y) && [...x, ...y].every(e => isObj(e) && typeof e.from === "string");
-const unionDated = (first, second) => {
-  const by = new Map(second.map(e => [e.from, e]));
-  for (const e of first) by.set(e.from, e);
-  return [...by.values()].sort((p, q) => (p.from < q.from ? -1 : p.from > q.from ? 1 : 0));
-};
 export const mergeFields = (b, first, second) => {
   const out = {};
   for (const k of new Set([...Object.keys(first), ...Object.keys(second)])) {
     const fv = first[k], sv = second[k], bv = b ? b[k] : undefined;
     let v;
     if (deepEqual(fv, sv)) v = fv;
-    // No shared history (Combine both): maps merge key by key, so what only one side has (a new account, a ledger
-    // entry, a day's log) is kept; dated logs ([{ from, … }]) keep every date; otherwise the first side wins
-    else if (!b) v = isObj(fv) && isObj(sv) ? mergeFields(null, fv, sv) : datedLogs(fv, sv) ? unionDated(fv, sv) : blank(fv) ? sv : fv;
+    else if (!b) v = blank(fv) ? sv : fv;
     else if (deepEqual(fv, bv)) v = sv;   // only the other side changed it
     else if (deepEqual(sv, bv)) v = fv;   // only this side changed it
     else if (isObj(fv) && isObj(sv)) v = mergeFields(isObj(bv) ? bv : {}, fv, sv);
@@ -143,6 +135,22 @@ const laterReview = (l, r) => String(r?.completedAt || "") > String(l?.completed
 const arr = (v) => Array.isArray(v) ? v : [];
 const obj = (v) => isObj(v) ? v : {};
 
+// Settings kept as maps of records, by id or by date
+const KEYED = ["accounts", "ledger", "mtfLog", "pledgedLog", "mtf", "bias", "optionPresets", "propSizes", "groupDismissed"];
+/** Combine both (no shared history) for settings: field by field the cloud wins and gaps are filled (mergeFields), and
+ * in the maps of records a record only one side has (an account made on this device, a ledger entry, a day of the MTF
+ * or pledged-margin log, a week's bias) is kept too. A record both have is the cloud's, whole: an MTF day is a snapshot
+ * (a symbol missing from it was sold), and an account's fields (status, archived, risk and its log) go together. */
+export const combineSettings = (cloud, device) => {
+  const out = mergeFields(null, cloud, device);
+  for (const k of KEYED) {
+    if (!isObj(cloud[k]) || !isObj(device[k])) continue;
+    const add = Object.entries(device[k]).filter(([id]) => !Object.hasOwn(cloud[k], id));
+    if (add.length) out[k] = { ...cloud[k], ...Object.fromEntries(add) };
+  }
+  return out;
+};
+
 /**
  * Merge the synced parts of two copies: { trades, fills, ignored, settings, reviews, kiteLive }.
  * Kite positions are derived from fills, so callers rebuild them from the merged fills afterwards.
@@ -155,7 +163,7 @@ export const mergeData = (base, local, remote, { keepLocal = false } = {}) => {
   const b = base && typeof base === "object" ? base : null;
   const settings = b
     ? mergeFields(obj(b.settings), obj(local.settings), obj(remote.settings))
-    : mergeFields(null, obj(remote.settings), obj(local.settings));
+    : combineSettings(obj(remote.settings), obj(local.settings));
   const lk = local.kiteLive, rk = remote.kiteLive;
   const merged = mergeRecords(b ? arr(b.trades) : null, arr(local.trades), arr(remote.trades), t => t.id, tradeUnchanged, keepLocal);
   const sets = mergeSets(b ? arr(b.ignored) : null, arr(local.ignored), arr(remote.ignored), keepLocal);

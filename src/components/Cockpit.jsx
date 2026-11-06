@@ -189,7 +189,7 @@ export function RunsCard({ accounts, ledger, disp, onView, openAccounts }) {
         <div key={run.id} className="run-row">
           <div style={{ minWidth: 0 }}>
             <div className="row-title">{run.firm || run.last.name} {run.program.name}{run.size && disp?.mode !== "hidden" ? ` · ${fmt(run.size, "$")}` : ""}</div>
-            <div className="row-meta">{run.start ? `Started ${day(run.start)}` : "Start date not set"}{run.fees ? ` · fee ${m(run.fees)}` : ""}{run.payouts ? ` · paid ${m(run.payouts)}` : run.payoutsUsd ? ` · ${amt(run.payoutsUsd, { ...disp, cur: "$" }, { cur: "$" })} paid out` : ""}</div>
+            <div className="row-meta">{run.start ? `Started ${day(run.start)}` : "Start date not set"}{run.fees ? ` · fee ${m(run.fees)}` : ""}{run.payouts ? ` · paid ${m(run.payouts)}` : run.payoutsUsd ? ` · ${disp?.mode === "hidden" ? "•••" : `$${run.payoutsUsd.toLocaleString("en-US")}`} paid out` : ""}</div>
           </div>
           <Badge color={run.status === "failed" ? C.red : run.status === "funded" ? C.green : C.amber}>{run.status === "failed" ? "Failed" : run.status === "funded" ? "Funded" : run.status === "passed" ? "Passed" : "In progress"}</Badge>
           <div className="run-phases">

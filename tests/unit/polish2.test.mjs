@@ -35,11 +35,31 @@ test("D6: combining with no shared history keeps what only this device has", () 
   assert.deepEqual(s.stopPresets, [0.25, 0.5, 1], "a plain list isn't mixed: the cloud's");
 });
 
-test("D6: dated logs ([{ from, … }]) keep every date; where both have a date, the first side's entry", () => {
-  const first = { history: [{ from: "2026-02-01", pct: 80 }, { from: "2026-01-01", pct: 50 }] };
-  const second = { history: [{ from: "2026-01-01", pct: 40 }, { from: "2026-03-01", pct: 90 }] };
-  assert.deepEqual(mergeFields(null, first, second).history, [{ from: "2026-01-01", pct: 50 }, { from: "2026-02-01", pct: 80 }, { from: "2026-03-01", pct: 90 }]);
-  assert.deepEqual(mergeFields(null, { x: [{ from: "2026-01-01" }] }, { x: [1, 2] }).x, [{ from: "2026-01-01" }], "not every entry dated: not a dated log, the first side wins");
+test("D6: a record both sides have stays the cloud's, whole", () => {
+  const local = core({
+    accounts: { FundingPips: { name: "FundingPips", status: "failed", archived: true }, Kite: { risk: 2, riskLog: [{ from: "2026-10-20", risk: 2 }] } },
+    mtfLog: { "2026-10-02": { INFY: 50000, TCS: 80000 } },
+    bias: { "2026-10-26": { GOLD: { macro: "Bull" } }, "2026-11-02": { GOLD: { macro: "Bear" } } },
+  });
+  const remote = core({
+    accounts: { FundingPips: { name: "FundingPips", status: "active" }, Kite: { risk: 0.5 } },
+    mtfLog: { "2026-10-02": { INFY: 50000 } },
+    bias: { "2026-10-26": { GOLD: { macro: "Bear", weekly: "Bear" } } },
+  });
+  const s = mergeData(null, local, remote).settings;
+  assert.deepEqual(s.accounts.FundingPips, { name: "FundingPips", status: "active" }, "not an active account that's also archived");
+  assert.deepEqual(s.accounts.Kite, { risk: 0.5 }, "the cloud's risk without this device's risk log (they go together)");
+  assert.deepEqual(s.mtfLog["2026-10-02"], { INFY: 50000 }, "a day of the MTF log is a snapshot: TCS (sold, in the cloud's) doesn't come back");
+  assert.deepEqual(s.bias["2026-10-26"], { GOLD: { macro: "Bear", weekly: "Bear" } }, "a week both have: the cloud's");
+  assert.deepEqual(s.bias["2026-11-02"], { GOLD: { macro: "Bear" } }, "a week only this device has: kept");
+});
+
+test("D6: trades and fills still merge as before (an object both sides added isn't mixed)", () => {
+  const t = (flagAnswers) => ({ id: "k1", status: "Closed", date: "2026-11-02", flagAnswers });
+  const base = core({}, []);
+  const m = mergeData(base, core({}, [t({ a: "yes" })]), core({}, [t({ a: "no", why: "news" })]));
+  assert.deepEqual(m.trades.find(x => x.id === "k1").flagAnswers, { a: "yes" }, "added on both since the shared copy: this device's, whole");
+  assert.deepEqual(mergeFields(null, { x: { a: 1 } }, { x: { a: 2, b: 3 } }).x, { a: 1 }, "no base: the first side's object, whole");
   assert.deepEqual(mergeFields(null, { x: "" }, { x: "kept" }).x, "kept", "a gap is still filled from the other side");
 });
 

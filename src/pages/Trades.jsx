@@ -59,7 +59,7 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
   const closedTrades = closedIn(trades, view);
   const openCount = openIn(trades, view);
   const limitsOf = limitsFor(settings);
-  const { riskPct, made } = riskOf(trades, settings, capital);
+  const { riskPct, made } = riskMapsOf(trades, settings, capital);
   const overDefault = overDefaultOf(riskPct, limitsOf);
   const plansById = plansOf(trades);
   // Each row in its own currency: ₹ rows as the view shows them, prop rows as % of their own account's size
@@ -106,7 +106,14 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
     if (i < 0) return;
     if (i >= limit) setLimit(i + 1);
     setExpanded(nextId);
-    requestAnimationFrame(() => document.querySelector(`[data-trade-id="${nextId}"]`)?.scrollIntoView({ block: "start", behavior: "smooth" }));
+    // Rows passed on the way that were never drawn only had a guessed height (content-visibility), so the first aim can
+    // land a little off once they're drawn: when the scroll ends, line up again (no movement if it's already right)
+    const go = () => document.querySelector(`[data-trade-id="${nextId}"]`)?.scrollIntoView({ block: "start", behavior: "smooth" });
+    requestAnimationFrame(() => {
+      go();
+      let again = setTimeout(() => { again = null; go(); }, 700);
+      window.addEventListener("scrollend", () => { if (again) { clearTimeout(again); again = null; go(); } }, { once: true });
+    });
   };
   // Group the visible slice by close date
   const shown = list.slice(0, limit);
@@ -231,7 +238,7 @@ const openIn = lastOf((trades, view) => trades.filter(t => isOpen(t) && view.has
 const limitsFor = lastOf(riskLimits);
 // Risk % against the capital behind each trade at the time (capital.js), and what each made in R (1% of that same
 // capital, so the % risked is also the R risked). Both redone when settings or capital change.
-const riskOf = lastOf((trades, settings, capital) => {
+const riskMapsOf = lastOf((trades, settings, capital) => {
   const capOf = tradeCapital(settings, capital), riskPct = new Map(), made = new Map();
   for (const t of trades) if (isClosed(t)) { riskPct.set(t.id, riskPctOf(t, capOf)); made.set(t.id, rOf(t)); }
   return { riskPct, made };

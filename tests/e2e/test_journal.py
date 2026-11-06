@@ -250,6 +250,8 @@ with sync_playwright() as p:
     ph.get_by_role("group", name="Dates").get_by_role("button", name="Custom").click(); ph.wait_for_timeout(200)
     small = ph.evaluate("[...document.querySelectorAll('.link-btn')].filter(e => e.offsetParent).map(e => [e.textContent.trim().slice(0, 30), Math.round(e.getBoundingClientRect().height)]).filter(([, h]) => h < 24)")
     check(not small and ph.locator(".nsf-hint .link-btn").filter(has_text="Dashboard").count() == 1, f"[phone] text links are at least 24 px tall, the Dashboard one too {small}")
+    hint = ph.evaluate("(() => { const h = [...document.querySelectorAll('.nsf-hint')].find(x => x.querySelector('.link-btn')); return [Math.round(h.getBoundingClientRect().height), parseFloat(getComputedStyle(h).lineHeight)]; })()")
+    check(hint[0] <= hint[1] + 1, f"[phone] and they don't make their line taller {hint}")
     ow = ph.evaluate("document.documentElement.scrollWidth - window.innerWidth")
     check(ow <= 0, f"[phone] no sideways scroll with the bar, a combined trade and the date range open ({ow}px)")
     ph.close()
@@ -295,5 +297,21 @@ with sync_playwright() as p:
     pg.get_by_role("combobox", name="Filter by result").select_option("Win"); pg.wait_for_timeout(300)
     check(count() == "35", f"wins only: 35 ({count()})")
     pg.close()
+
+    # On a phone, "Next to review" lands on its row even when the rows passed on the way were never drawn
+    DONE = {"grade": "B", "setupTag": "NSS", "liquidity": "Yes"}
+    LONG = [tr(200 + i, date=d(-i), exitDate=d(-i), stockName=f"NEXT{i:02d}", **(DONE if i < 45 else {})) for i in range(60)]
+    pp = b.new_page(viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True)
+    pp.on("pageerror", lambda e: errs.append(str(e)))
+    pp.goto(BASE); reset(pp)
+    pp.evaluate("""(trades) => { localStorage.setItem('nsf_trades', JSON.stringify(trades)); localStorage.setItem('nsf_period', JSON.stringify('all')); localStorage.setItem('nsf_page', JSON.stringify('trades'));
+      localStorage.setItem('nsf_settings', JSON.stringify({ totalCapital: 1000000, reviewSince: '2000-01-01', accounts: { Offline: { lotFee: '', share: 100 } } })); }""", LONG)
+    pp.reload(); pp.locator("[data-trade-row]").first.wait_for(timeout=15000); pp.wait_for_timeout(600)
+    pp.locator("[data-trade-row]").first.locator(".trade-toggle").click(); pp.wait_for_timeout(400)
+    pp.locator("[data-next-review]").click(); pp.wait_for_timeout(2200)
+    at = pp.evaluate("""() => { const el = document.querySelector('[data-trade-id="t245"]'); const a = el.getBoundingClientRect().top;
+      el.scrollIntoView({ block: 'start' }); return [Math.round(a), Math.round(el.getBoundingClientRect().top), el.classList.contains('open')]; }""")
+    check(at[2] and abs(at[0] - at[1]) <= 4, f"[phone] Next to review opened the 46th row and scrolled it to the top {at}")
+    pp.close()
     b.close()
 finish(errs)

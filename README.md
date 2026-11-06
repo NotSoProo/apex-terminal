@@ -316,15 +316,15 @@ separate rows into the one trade.
   Kite position the delete wins, since its fills stay ignored; for a prop trade deleted on one device while another
   imported it again, the delete wins unless its review changed, and then it stays kept on every later sync). Combine
   both, having no shared history, keeps everything: every trade from both sides, and in settings what only one side
-  has (an account, a ledger entry, a day of the MTF or pledged-margin log, every date of a dated list); where both set
-  the same value differently the cloud's wins. Values the app computes (behaviour flags, a Kite
+  has (an account, a ledger entry, a day of the MTF or pledged-margin log, a week's bias); where both have the same
+  setting or record, the cloud's wins, whole (an MTF day is a snapshot, an account's fields go together). Values the app computes (behaviour flags, a Kite
   position's prices and P&L) don't count as edits. Kite positions are rebuilt from the combined fills. Writes are
   conditional (`ifMatch`), so two racing uploads can't silently overwrite each other. A reply that can't be read is
   an error — never mistaken for an empty cloud. A cloud check that answers after an upload (or another check) moved
   the device's sync point is dropped, so a late, older answer can't set it back.
 - **Timing:** uploads go 10 s after you stop editing (or straight away when you leave the app); pulls happen on open
   and then at most every 5 minutes, coming back to the app or back online alike (a flaky connection can't use up the
-  day's checks); an unchanged cloud answers "unchanged" (etag) without sending data.
+  day's checks; edits made offline go up as soon as it's back); an unchanged cloud answers "unchanged" (etag) without sending data.
 - **Size:** uploads and large replies are gzip (≈10× smaller), so many years of fills stay far inside Vercel's 4.5 MB
   request/response limits. The live copy is stored as plain JSON so an older deployment (a rollback, or a preview that
   shares the store) can still read it; daily backups are gzip.
@@ -332,7 +332,9 @@ separate rows into the one trade.
   `nsf/backups/YYYY-MM-DD.json`. Settings → Cloud sync → *Daily cloud backups* lists and restores them (two steps; your
   current data downloads first). Export a file backup any time from Settings. Restoring either kind replaces the cloud
   copy too (a forced upload), even on a device that's behind it: trades another device added since aren't merged back
-  in.
+  in. If that upload fails (offline) it waits on the device, across a reload, until it goes through; choosing the
+  cloud's copy or turning sync off drops it, and so does a refusal that won't change (another person's journal, too
+  big).
 
 ### Staying inside Vercel's free plan
 
