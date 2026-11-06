@@ -1,5 +1,5 @@
 import { calcCharges } from "./charges.js";
-import { CONTRACT_MULTIPLIERS, USD_PLATFORMS } from "./constants.js";
+import { CONTRACT_MULTIPLIERS, REVIEW_KEYS, USD_PLATFORMS } from "./constants.js";
 import { USD_INR } from "./money.js";
 import { isDay } from "./dates.js";
 
@@ -11,13 +11,16 @@ export const readableTrades = (list) => { const ok = list.filter(tradeDatesOk); 
 
 // Review work from trades that became part of one (a Kite position whose open part closed, a report that joins
 // positions): the trade keeps its own, and takes from the others what it doesn't have yet. What you wrote down in
-// words is kept from all of them. `skip`: the fields an import computes, which aren't review work.
+// words is kept from all of them. Only review work moves (the fields a review sets): never a plan link, a group,
+// a skipped-review mark or anything an import computes. `skip`: review fields to leave out as well.
 const blank = (v) => v == null || v === "" || (Array.isArray(v) && !v.length) || (typeof v === "object" && !Array.isArray(v) && !Object.keys(v).length);
-const JOIN_TEXT = ["whatLearned"];
+const REVIEW_WORK = [...new Set(["grade", "setupTag", "mistakeTag", "mood", "stopLoss", "target", "chart", "afterExit", "flagAnswers", "dismissedFlags", ...REVIEW_KEYS])];
+const JOIN_TEXT = ["whatLearned", "whyEntered", "whatWentWrong", "dailyNote", "ltfNote"];
 export const fillReview = (into, others, skip = []) => {
   if (!others.length) return into;
-  const out = { ...into }, no = new Set(["id", ...skip]);
-  for (const o of others) for (const [k, v] of Object.entries(o || {})) {
+  const out = { ...into }, no = new Set(skip);
+  for (const o of others) for (const k of REVIEW_WORK) {
+    const v = o?.[k];
     if (no.has(k) || blank(v)) continue;
     if (blank(out[k])) out[k] = v;
     else if (JOIN_TEXT.includes(k) && typeof v === "string" && typeof out[k] === "string" && !out[k].includes(v)) out[k] = `${out[k]}\n\n${v}`;

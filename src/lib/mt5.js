@@ -12,6 +12,7 @@
 // Positions become trades the way Kite fills do: from flat to flat on one instrument and direction. Orders opened
 // together (10 + 5 + 20 lots in the same second) are one entry; an add while the first is still open is a scale-in.
 import { canonSymbol, istOf, pointValue, srvOfUtc, utcOfSrv } from "./prop.js";
+import { cmp } from "./dates.js";
 import { fillReview } from "./trades.js";
 
 // ── Reading the file into rows of cells ──
@@ -345,24 +346,48 @@ export const keysToForget = (t, keys, account = t.platform) => {
  */
 // A FundedNext row's key as older pastes wrote it, without its day ("…|2510@2026-09-02#2" → "…|2510#2")
 export const legacyPasteId = (p) => String(p).replace(/@\d{4}-\d{2}-\d{2}(?=#\d+$|$)/, "");
+const isFnRow = (p) => /\|/.test(String(p)) && !String(p).startsWith("gone:");
 export const mergeMt5 = (trades, built, { account, ignored = [] }) => {
   const skip = new Set(ignored);
   const pasted = built[0]?.source === "paste";
   const ign = (b, p) => pasted ? pasteIgnoreKey(account, p) : ignoreKey(b.login, p);
-  const deleted = (b, p) => skip.has(ign(b, p)) || (pasted && legacyPasteId(p) !== String(p) && skip.has(pasteIgnoreKey(account, legacyPasteId(p))));
-  const fresh = built.filter(b => !b.positions.every(p => deleted(b, p)) && !ticketsGone(b, skip, account));
+  const fresh = built.filter(b => !b.positions.every(p => skip.has(ign(b, p))) && !ticketsGone(b, skip, account));
   const skipped = built.length - fresh.length;
   const byPos = new Map();
+  // FundedNext rows pasted before rows carried their day: known by their key with the day each closed, numbered per
+  // day the way new keys are (two identical rows on two days were "x" and "x#2"; now "x@day1" and "x@day2")
+  const legacyRows = [];
   for (const t of trades) if (IMPORTS.has(t.source) && (t.login || t.source === "paste")) for (const p of t.positions || []) {
     byPos.set(posKey(t, p), t);
-    // a FundedNext row pasted before rows carried their day: known by its key with the day it closed
-    const closeDay = String(t.srvClose || "").slice(0, 10) || t.exitDate || t.date;
-    if (t.source === "paste" && !String(p).includes("@") && /\|/.test(String(p)) && closeDay) {
-      const [base, n] = String(p).split("#");
-      const alias = `${base}@${closeDay}${n ? `#${n}` : ""}`;
-      if (!byPos.has(posKey(t, alias))) byPos.set(posKey(t, alias), t);
-    }
+    if (t.source === "paste" && isFnRow(p) && !String(p).includes("@")) legacyRows.push({ t, p, day: String(t.srvClose || "").slice(0, 10) || t.exitDate || t.date || "" });
   }
+  const perDay = new Map();
+  for (const { t, p, day } of legacyRows.sort((x, y) => cmp(x.day, y.day) || cmp(String(x.p), String(y.p)))) {
+    if (!day) continue;
+    const base = String(p).split("#")[0], k = `${base}@${day}`, n = (perDay.get(k) || 0) + 1;
+    perDay.set(k, n);
+    const alias = n > 1 ? `${k}#${n}` : k;
+    if (!byPos.has(posKey(t, alias))) byPos.set(posKey(t, alias), t);
+  }
+  // A row deleted under an older key (no day): keeps out one row like it per import, among those not already in the
+  // journal (the one you kept is matched first)
+  const legacyLeft = new Map();
+  const legacyDeleted = (p) => {
+    if (!pasted || !isFnRow(p)) return false;
+    const old = pasteIgnoreKey(account, String(p).split("@")[0]);
+    if (!skip.has(old)) return false;
+    const n = legacyLeft.has(old) ? legacyLeft.get(old) : 1;
+    if (n <= 0) return false;
+    legacyLeft.set(old, n - 1); return true;
+  };
+  // Details read on the firm's clock name the day a trade closed; an overnight trade from the table may sit on the day
+  // it opened: either finds it
+  const lookup = (b, p) => {
+    const hit = byPos.get(posKey({ ...b, platform: account }, p));
+    if (hit || !pasted || !String(p).includes("@")) return hit;
+    const openDay = String(b.srvOpen || "").slice(0, 10);
+    return openDay ? byPos.get(posKey({ ...b, platform: account }, String(p).replace(/@\d{4}-\d{2}-\d{2}/, `@${openDay}`))) : undefined;
+  };
   const used = new Set();
   const replace = new Map(); // old id → new record (null: folded into another)
   const additions = [];
@@ -382,13 +407,14 @@ export const mergeMt5 = (trades, built, { account, ignored = [] }) => {
   const isKnown = (t, b) => (b.tickets?.length && (t.positions || []).some(p => b.tickets.includes(String(p))))
     || (b.entryTime ? sameSize(t, b) && near(t, b, 1) : sameKind(t, b) && spans(t, b.date) && entryAt(t, b.entry) && b.qty <= (+t.qty || 0) * 1.01);
   for (const b of fresh) {
-    const olds = [...new Set(b.positions.map(p => byPos.get(posKey({ ...b, platform: account }, p))).filter(Boolean))];
+    const olds = [...new Set(b.positions.map(p => lookup(b, p)).filter(Boolean))];
     if (olds.length) {
       const old = olds[0];
       const userSl = old.stopLoss !== (old.imp?.sl ?? old.stopLoss) ? old.stopLoss : b.stopLoss;
       const userTp = old.target !== (old.imp?.tp ?? old.target) ? old.target : b.target;
       // positions now one trade: the first keeps its review work and takes what the others had that it didn't
-      const next = fillReview({ ...old, ...pick(b, IMPORTED), id: old.id, stopLoss: userSl, target: userTp }, olds.slice(1), [...IMPORTED, "behaviourFlags", "imp"]);
+      // (how one part was exited isn't how the joined trade was: exit type stays the first's, or the report's)
+      const next = fillReview({ ...old, ...pick(b, IMPORTED), id: old.id, stopLoss: userSl, target: userTp }, olds.slice(1), ["exitType", "stopLoss", "target"]);
       if (!next.exitType && b.autoExit) next.exitType = b.autoExit;
       olds.slice(1).forEach(o => replace.set(o.id, null));
       if (same(next, old) && olds.length === 1) unchanged++; else { replace.set(old.id, next); updated++; }
@@ -396,6 +422,7 @@ export const mergeMt5 = (trades, built, { account, ignored = [] }) => {
       continue;
     }
     if (pasted && reported.some(t => isKnown(t, b))) { known++; continue; }
+    if (b.positions.every(legacyDeleted)) { goneSkipped++; continue; }
     // a trade like one you deleted after it came in the other way (no ticket to tell): as many as you deleted stay out
     const fpp = goneFpPrefix(b, account);
     if (fpp) {

@@ -62,7 +62,8 @@ between devices and to keep daily backups.
 **Money.** Net P&L = gross − charges. Charges follow Zerodha's rate card by segment and by the date of each side
 (F&O STT changed on 1 Oct 2024 and 1 Apr 2026): brokerage per executed order, STT/CTT, exchange, SEBI, stamp duty, GST,
 DP charges on delivery sells. MCX options have their own: CTT 0.05% on the sell premium, MCX's 0.0418% on premium,
-stamp 0.003% on the buy (`COM_OPT`); currency (CDS/BCD) from the Kite API gets currency rates. Settling at expiry isn't
+stamp 0.003% on the buy (`COM_OPT`); currency (CDS/BCD) from the Kite API gets currency rates, its options no STT and
+NSE's 0.0311% on premium (`CDS_OPT`). Settling at expiry isn't
 an order, so it carries no brokerage. A trade added by hand says what it was (futures, options or shares) so its
 charges follow. Days synced from Kite use Zerodha's own figures instead (its charges API, per order).
 A broker account can charge a flat commission per lot instead, with nothing on top (Accounts & capital → the account:
@@ -116,7 +117,8 @@ show value, P&L, today, what's pledged and its margin, and the exchanges' 50:50 
 (`available.cash` less option premium, plus pledged liquid funds), pledged stocks fund what it doesn't cover, and only
 what they fund beyond the half is a shortfall: 0.035% a day + GST on what's held overnight, and ₹20 more per F&O order
 while it's over ₹5L (Zerodha, from April 2026). A negative cash balance (a debit) isn't cash: the shortfall grows by it,
-and the card shows the debit's own interest, 0.05% a day (no GST). The card shows its working (margin in use, cash) to check against
+and the card shows the debit's own interest, 0.05% a day (no GST); that part of the shortfall isn't charged the
+shortfall's rate as well. The card shows its working (margin in use, cash) to check against
 Kite's Funds page. Kite's `utilised.stock_collateral` / `liquid_collateral` are the pledged margin split by kind, not
 what's in use (they read the full amount with nothing open), so only the liquid part is read. A commodity segment that
 merely repeats the equity one is counted once. The
@@ -232,9 +234,10 @@ are already one trade. The Trades list also filters by date: All, Today, Week, M
 Challenges card can show what each challenge cost and paid. The rules come from the program (FundingPips 2-Step,
 1-Step Flex, 2-Step Flex, 2-Step Pro, Zero, the older 1-Step; FundedNext Stellar 2-Step, 1-Step, Lite, Instant;
 BrightFunded 2-Step Bright, 1-Step, 2-Step Classic; or custom) and can be overridden per account. Some depend on when the
-challenge was bought (`bought`, carried to each next phase; else the start): Stellar Lite from 12 Oct 2026 needs 2
+challenge was bought (`bought`, carried to each next phase; else the day its run's first phase started): Stellar Lite from 12 Oct 2026 needs 2
 trading days a phase and pays every 10 business days. FundingPips 2-Step's payout plan is picked at checkout
-(`payoutPlan`: Weekly 60%, Bi-Weekly 80%, Monthly 100%, On-Demand 90%): its 35% best-day rule applies to On-Demand,
+(`payoutPlan`: Weekly 60%, Bi-Weekly 80%, Monthly 100%, On-Demand 90%; an account saved before plans gets the one its
+split names): its 35% best-day rule applies to On-Demand,
 and to Monthly bought from 15 Aug 2026 (with 7 profitable days of 0.5%). Payouts count from the first funded trade, then
 from each payout; FundedNext 1-Step's every 5 business days (the first trade's day is day 1). FundingPips Zero keeps the
 first 3% of profit as a cushion, needs 7 profitable days (0.25% of the day's balance) in every 30, and a biggest loss no
@@ -242,7 +245,8 @@ bigger than the biggest win. FundedNext Instant's and Zero's trailing max-loss l
 firms say so), and the cockpit says what room that leaves. A trading day is a day a trade opened (held overnight, it
 counts once); BrightFunded counts trades held a minute or more. Each account rolls to its new day on its own firm's
 clock, even with nothing else changing on screen. Trades are taken in the order they closed on the firm's clock,
-hand-logged ones converted from India time. A payout saved without the $ it took out counts as all the profit then. Days are the firm's: MT5 servers run on UTC+2, +3 during
+hand-logged ones converted from India time. A payout saved without the $ it took out counts as all the profit then
+(less any cushion the firm keeps). Days are the firm's: MT5 servers run on UTC+2, +3 during
 US daylight saving, so the daily limit resets at 2:30 / 3:30 AM IST; BrightFunded's day rolls over at midnight CET
 (UTC+1, +2 in EU summer: 4:30 / 3:30 AM IST), its own clock setting. FundingPips' daily limit is a % of the day's
 starting balance; FundedNext's and BrightFunded's a % of the account size, from the day's start. BrightFunded's rules
@@ -285,7 +289,9 @@ keeping your review work; pasting trades the report already brought in adds noth
 FundedNext's dashboard is read too, and the account switches to the FundedNext one when there's just one. Its trade
 history table is grouped by day with no times or stops, so those trades go on their day only (no firm-clock stamps,
 never counted as quick trades). A row is known by what was traded, its prices and the day it closed, so the same trade
-on two days is two trades (rows pasted before the day was part of it are still recognised). A trade's details (the eye icon, one or several pasted together) give the open and close
+on two days is two trades. Rows pasted before the day was part of it are still recognised (numbered per day), and one
+deleted under its old key keeps out one row like it per paste; trade details name the close day, and a row from the
+table on the day it opened is found too. A trade's details (the eye icon, one or several pasted together) give the open and close
 time to the second and the trade ID: the times are read on the firm's clock, with a switch for India time, and the
 details fill in the same trade pasted from the table. When the MT5 report comes, it finds pasted trades by the trade ID
 (whatever the clock), and day-only rows by an entry at their price while the trade was open, folding adds pasted as

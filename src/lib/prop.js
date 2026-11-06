@@ -266,7 +266,8 @@ export const accountState = (acct, trades, ledger, settings, now = Date.now()) =
   for (const e of events) {
     let d = days.get(e.day);
     if (!d) days.set(e.day, d = { day: e.day, start: bal, pnl: 0, n: 0 });
-    if (e.out) { e.v = -(e.out.usd ?? Math.max(0, bal - size)); paidOut -= e.v; }
+    // a payout without its $: all the profit there was then, less any cushion the firm keeps in the account
+    if (e.out) { e.v = -(e.out.usd ?? Math.max(0, bal - size - (r.cushion || 0) / 100 * size)); paidOut -= e.v; }
     bal += e.v;
     if (e.trade) { d.pnl += e.v; d.n++; }
     if (e.trade) {
@@ -354,7 +355,7 @@ export const accountState = (acct, trades, ledger, settings, now = Date.now()) =
   const busiest = Math.max(0, ...perDay.values());
 
   return {
-    tz, today, rules: r, size, balance: bal, pnl: bal - size + outs.reduce((s, o) => s + o.usd, 0), trades: mine.length,
+    tz, today, rules: r, size, balance: bal, pnl: bal - size + paidOut, trades: mine.length,
     dayStart, todayPnl, todayCount: todayRec?.n || 0, dailyAmt, roomToday, myPct, myAmt, myRoom,
     maxFloor, roomMax, peak, riskPct, riskAmt,
     lossesToday: count(roomToday), lossesMine: count(myRoom), lossesMax: count(roomMax),

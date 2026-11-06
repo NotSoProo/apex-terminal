@@ -15,7 +15,7 @@ function CashRule({ inv, m }) {
   const n = (v) => <span className="tnum">{m(v)}</span>;
   const working = <>F&amp;O margin in use {n(inv.fo)} · cash {inv.ownCash < 0 ? <span className="tnum">−{m(-inv.ownCash)}</span> : n(inv.ownCash)}{inv.liquid > 0 ? <> · liquid funds {n(inv.liquid)}</> : ""}</>;
   // A negative cash balance: owed to Zerodha, at 0.05% a day, on top of any shortfall
-  const debit = inv.debit > 0 ? <div data-cash-rule="debit" style={{ marginTop: 4 }}>Your cash is <b>−{m(inv.debit)}</b>: Zerodha charges about {m(inv.debitPerDay)} a day on it (0.05%) until it's paid in.</div> : null;
+  const debit = inv.debit > 0 ? <div data-cash-rule="debit" style={{ marginTop: 4 }}>Your cash is <b>−{m(inv.debit)}</b>: Zerodha charges about {m(inv.debitPerDay)} a day on it (0.05%) until it's paid in{inv.shortfall > 0 ? "; that part of the shortfall isn't charged twice" : ""}.</div> : null;
   if (!(inv.fo > 0) || !(inv.stockMargin > 0)) return <Alert color={C.amber} role="status">{debit}<div className="nsf-hint" style={{ marginTop: 4 }}>From Kite: {working}</div></Alert>;
   if (inv.shortfall > 0) return (
     <Alert color={C.amber} role="status">

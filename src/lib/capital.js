@@ -12,6 +12,7 @@
 // The ledger lives in settings.ledger as { [id]: { date, type, account, amount, usd?, note? } } so each entry merges
 // on its own between devices.
 import { accountsOf, isOwnUsd } from "./accounts.js";
+import { rulesOf } from "./prop.js";
 import { riskOn } from "./risk.js";
 import { addDays, cmp, daysBetween, today } from "./dates.js";
 import { closedDate, isClosed, isOwnUsdTrade, isUsd, netOf, personalCapital, platformOf } from "./trades.js";
@@ -214,7 +215,7 @@ export const accountCapital = (settings, model, id) => {
 /**
  * Money from prop firms between two dates (ledger dates), and what's still sitting in the accounts.
  *  payouts / fees / net — ₹, inside [from, to]
- *  accounts: [{ id, name, phase, split, pnl ($, all time), withdrawn ($), unpaid ($), share ($ your split of unpaid) }]
+ *  accounts: [{ id, name, phase, split, pnl ($, all time), withdrawn ($), unpaid ($), share ($ your split of unpaid less any cushion) }]
  */
 export const propMoney = (settings, trades, { ids = null, from = "0000", to = "9999" } = {}) => {
   const props = accountsOf(settings).filter(a => a.kind === "prop" && (!ids || ids.includes(a.id)));
@@ -229,11 +230,19 @@ export const propMoney = (settings, trades, { ids = null, from = "0000", to = "9
     const list = closedBy.get(a.id) || [], outs = entries.filter(e => e.account === a.id && e.type === "payout");
     const pnl = list.reduce((s, t) => s + netOf(t), 0);
     const withdrawn = outs.reduce((s, e) => s + (+e.usd || 0), 0);
-    // A payout saved without its $ took out all the profit there was: only what came after it is waiting
+    // A payout saved without its $ took out all the profit there was then, less the cushion a firm keeps in the
+    // account (FundingPips Zero's 3%): what stayed, plus what came after it, is waiting
+    const cushion = (rulesOf(a).cushion || 0) / 100 * (a.size || 0);
     const blind = outs.filter(e => !(+e.usd > 0)).map(e => e.date).sort(cmp).pop();
-    const after = blind ? list.filter(t => closedDate(t) > blind).reduce((s, t) => s + netOf(t), 0) - outs.filter(e => e.date > blind).reduce((s, e) => s + (+e.usd || 0), 0) : null;
-    const unpaid = a.phase === "funded" ? Math.max(0, blind ? after : pnl - withdrawn) : 0;
-    return { id: a.id, name: a.name, phase: a.phase, split: a.split, size: a.size, archived: a.archived, pnl, withdrawn, unpaid, share: unpaid * a.split / 100 };
+    let unpaidNow = pnl - withdrawn;
+    if (blind) {
+      const before = list.filter(t => closedDate(t) <= blind).reduce((s, t) => s + netOf(t), 0) - outs.filter(e => e.date <= blind && +e.usd > 0).reduce((s, e) => s + +e.usd, 0);
+      const after = list.filter(t => closedDate(t) > blind).reduce((s, t) => s + netOf(t), 0) - outs.filter(e => e.date > blind).reduce((s, e) => s + (+e.usd || 0), 0);
+      unpaidNow = Math.min(Math.max(0, before), cushion) + after;
+    }
+    const unpaid = a.phase === "funded" ? Math.max(0, unpaidNow) : 0;
+    // your split of what can be paid out: unpaid profit less the cushion the firm keeps
+    return { id: a.id, name: a.name, phase: a.phase, split: a.split, size: a.size, archived: a.archived, pnl, withdrawn, unpaid, share: Math.max(0, unpaid - cushion) * a.split / 100 };
   });
   return { payouts, fees, net: payouts - fees, accounts, entries: inside, any: entries.length > 0 };
 };

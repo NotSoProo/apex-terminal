@@ -19,12 +19,17 @@ export const rebuildKite = (trades, fills, ignored, settings) => {
   const skip = new Set(ignored);
   const base = trades.filter(t => !(t.source === "kite_import" && !t.fillKeys)); // old-importer trades are replaced
   const real = fills.filter(f => f.source === "kite" && !skip.has(f.key));
-  // A carried position you deleted stays deleted: its record still accounts for what you held (so the next day's
-  // carried record isn't a new position) and the position it makes, with whatever later closes it, stays out
+  // A carried position you deleted stays deleted. In its contract the deleted fills are built too, so the deleted
+  // record still accounts for what you held (the next day's carried record isn't a new position) and the deleted exit
+  // still closes it (later trades in the contract stand on their own); then every position made only of deleted fills,
+  // or holding the deleted carried record, stays out
   const carries = fills.filter(f => f.source === CARRY && f.product !== "CNC");
-  const goneCarry = new Set(carries.filter(f => skip.has(f.key)).map(f => f.key));
-  const byKey = new Map(real.map(f => [f.key, f]));
-  const built = buildKitePositions(trimStandIns(withCarries(real, carries))).filter(p => !isInvestment(p, byKey) && !(goneCarry.size && p.fillKeys.some(k => goneCarry.has(k))));
+  const goneSyms = new Set(carries.filter(f => skip.has(f.key)).map(f => f.sym));
+  const stream = goneSyms.size ? fills.filter(f => f.source === "kite" && (!skip.has(f.key) || goneSyms.has(f.sym))) : real;
+  const live = goneSyms.size ? carries.filter(f => !skip.has(f.key) || goneSyms.has(f.sym)) : carries.filter(f => !skip.has(f.key));
+  const byKey = new Map(stream.map(f => [f.key, f]));
+  const gone = (p) => goneSyms.has(p.stockName) && (p.fillKeys.every(k => skip.has(k)) || p.fillKeys.some(k => skip.has(k) && /^carry:/.test(k)));
+  const built = buildKitePositions(trimStandIns(withCarries(stream, live))).filter(p => !isInvestment(p, byKey) && !gone(p));
   return reflagAll(mergeKitePositions(base, built), settings);
 };
 
@@ -331,16 +336,18 @@ const mergeKitePositions = (trades, rebuilt) => {
   const byKey = {}, allByKey = new Map();
   oldKite.forEach(t => t.fillKeys.forEach(k => { byKey[k] = t; if (!allByKey.has(k)) allByKey.set(k, []); allByKey.get(k).push(t); }));
   const byId = new Map(oldKite.map(t => [t.id, t]));
-  const rebuiltIds = new Set(rebuilt.map(p => p.id));
+  // Each rebuilt position's own old record: same id first, otherwise any old position sharing a fill
+  const prevOf = rebuilt.map(p => byId.get(p.id) || p.fillKeys.map(k => byKey[k]).find(Boolean));
+  const someonesOwn = new Set(prevOf.filter(Boolean));
   const used = new Set();
-  const merged = rebuilt.map(p => {
-    // Same id first; otherwise any old position sharing a fill. Review work is inherited either way,
-    // but each old id is reused once so a partly-closed split never produces duplicate ids.
+  const merged = rebuilt.map((p, i) => {
+    // Review work is inherited either way, but each old id is reused once so a partly-closed split never produces
+    // duplicate ids. Old positions no rebuilt one owns any more (swallowed) hand over what they had.
     const sameId = byId.get(p.id);
-    const prev = sameId || p.fillKeys.map(k => byKey[k]).find(Boolean);
+    const prev = prevOf[i];
     const own = prev ? Object.fromEntries(Object.entries(prev).filter(([k]) => !KITE_COMPUTED.includes(k))) : { stopLoss: '', target: '', setupTag: '', checklist: {}, mistakeTag: null };
-    const swallowed = prev ? [...new Set(p.fillKeys.flatMap(k => allByKey.get(k) || []))].filter(o => o !== prev && !rebuiltIds.has(o.id)) : [];
-    const base = fillReview(own, swallowed, [...KITE_COMPUTED, 'behaviourFlags']);
+    const swallowed = prev ? [...new Set(p.fillKeys.flatMap(k => allByKey.get(k) || []))].filter(o => o !== prev && !someonesOwn.has(o)) : [];
+    const base = fillReview(own, swallowed);
     const id = prev && !used.has(prev.id) && (sameId || !rebuilt.some(q => q !== p && q.id === prev.id)) ? prev.id : p.id;
     used.add(id);
     return { ...base, ...p, id };

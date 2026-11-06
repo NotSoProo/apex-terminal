@@ -65,6 +65,8 @@ export function QuickAdd({ settings, prefill, editing, fromPlan, onSave, onClose
     entry: "", stopLoss: "", target: "", exitPrice: "", qty: "", pnl: "", pnlEdited: false, entryTime: "", exitTime: "",
     commission: "", commissionEdited: false, swap: "",
     date: today(), exitDate: today(), ...(editing ? formOf(editing) : prefill || {}),
+    // a prefill from the options calculator or an option plan says it's an option (the form opens past the kind)
+    ...(!editing && prefill?.isOption && !prefill.kind ? { kind: "opt", kindSet: true } : {}),
   }));
   const [step, setStep] = useState(prefill || editing ? 3 : only ? 1 : 0);
   const headRef = useRef(null);
@@ -122,7 +124,7 @@ export function QuickAdd({ settings, prefill, editing, fromPlan, onSave, onClose
       entryTime: f.entryTime || "00:00", // unknown time → no false revenge/tilt flags
       // charges follow what it was: MCX, futures, options (premiums) or shares (intraday or delivery by the exit date)
       segment: usd ? "" : (f.market || "").startsWith("MCX") ? "COM" : f.kind === "cash" ? "EQ" : f.market === "Stocks" ? "EQ_DELIVERY" : "FO",
-      isOption: !usd && f.kind === "opt",
+      isOption: !usd && (f.kind ? f.kind === "opt" : !!f.isOption),
     });
   };
   const next = () => { if (!canNext) return; if (step >= lastStep) save(); else setStep(step + 1); };
@@ -155,7 +157,7 @@ export function QuickAdd({ settings, prefill, editing, fromPlan, onSave, onClose
           <QaTitle headRef={headRef}>What did you trade?</QaTitle>
           <p className="qa-hint">Pick one, or choose “{usd ? "Other" : "Stock / other"}” to type a name.</p>
           {!usd && <div style={{ marginBottom: 14 }}>
-            <Segmented label="Kind of trade" options={[["fut", "Futures"], ["opt", "Options"], ...(f.customPick || f.kind === "cash" ? [["cash", "Shares"]] : [])]} value={f.kind || "fut"} onChange={(v) => up({ kind: v, kindSet: true })} />
+            <Segmented label="Kind of trade" options={[["fut", "Futures"], ["opt", "Options"], ...(f.customPick || f.kind === "cash" ? [["cash", "Shares"]] : [])]} value={f.kind || (f.isOption ? "opt" : "fut")} onChange={(v) => up({ kind: v, kindSet: true })} />
             {f.kind === "opt" && <p className="qa-hint" style={{ margin: "8px 0 0" }}>Prices are the premiums; charges follow options (MCX's for commodities).</p>}
           </div>}
           <div className={isMobile ? "g2-fixed" : "g3-fixed"} style={{ gap: 8 }}>

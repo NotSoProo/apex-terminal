@@ -30,7 +30,8 @@ export const investmentsOf = (kiteLive, { settings = null, fills = [] } = {}) =>
   return {
     holdings: hs, value, invested, pnl: value - invested, pnlPct: invested > 0 ? (value - invested) / invested * 100 : null, today,
     pledgedValue, pledgedCount: hs.filter(h => +h.pledged > 0).length, pledgedMargin: pledgedMarginOf(kiteLive), ...cr,
-    interestPerDay: cr.shortfall * DPC_PER_DAY * (1 + GST), extraPerOrder: cr.shortfall > EXTRA_ORDER_ABOVE ? EXTRA_ORDER_FEE : 0, hasMargins: !!m,
+    // the part of the shortfall that's a debit is charged its own 0.05% (debitPerDay), not this as well
+    interestPerDay: Math.max(0, cr.shortfall - cr.debit) * DPC_PER_DAY * (1 + GST), extraPerOrder: cr.shortfall > EXTRA_ORDER_ABOVE ? EXTRA_ORDER_FEE : 0, hasMargins: !!m,
     mtf, own: value - mtf.borrowed, yours, ownIn, yoursPnl, yoursPct: ownIn > 0 ? yoursPnl / ownIn * 100 : null,
     exposure: mtf.borrowed > 0 && value - mtf.borrowed > 0 ? value / (value - mtf.borrowed) : null,
     syncedAt: kiteLive?.syncedAt || null, any: hs.length > 0 || pledgedMarginOf(kiteLive) > 0,

@@ -53,18 +53,23 @@ export const mtfInterest = (settings, fills = [], upTo = today()) => {
   const log = settings.mtfLog;
   // Each holding's runs: from a record that has it (after one that didn't) on. A run counts from the day after it was
   // bought: the date you set (for the run it falls in) or its MTF buy in your fills, else from its first record. A buy
-  // belongs to the run when it came after that holding was last on record (records of other holdings in between, or
-  // Kite reporting its margin late, don't push the start later).
-  const runs = new Map(), lastSeen = new Map();
+  // belongs to the run when it came after the holding was last sold: the first record without it after one with it (a
+  // record keeps a holding whose amount isn't known yet, so its absence then means sold), or its last MTF sell in your
+  // fills. Records of other holdings in between, or a holding not yet on record, don't push the start later.
+  const mtfFills = (Array.isArray(fills) ? fills : []).filter(f => f && f.source === "kite" && String(f.product || "").toUpperCase() === "MTF" && isDay(f.date));
+  const runs = new Map(), held = new Set(), soldAt = new Map();
   days.forEach((d, i) => {
     const prev = i > 0 ? days[i - 1] : "";
     for (const s of Object.keys(log[d])) if (!(i > 0 && log[prev][s] != null)) {
       if (!runs.has(s)) runs.set(s, []);
-      runs.get(s).push({ day: d, prev: lastSeen.get(s) || "", amt: +log[d][s] || 0 });
+      const sold = mtfFills.filter(f => f.sym === s && f.side === "sell" && f.date < d).map(f => f.date).sort(cmp).pop() || "";
+      const after = [soldAt.get(s) || "", sold].sort(cmp).pop();
+      runs.get(s).push({ day: d, prev: after, amt: +log[d][s] || 0 });
     }
-    for (const s of Object.keys(log[d])) if (log[d][s] != null) lastSeen.set(s, d);
+    for (const s of [...held]) if (log[d][s] == null) { soldAt.set(s, d); held.delete(s); }
+    for (const s of Object.keys(log[d])) if (log[d][s] != null) held.add(s);
   });
-  const buys = (Array.isArray(fills) ? fills : []).filter(f => f && f.source === "kite" && f.side === "buy" && String(f.product || "").toUpperCase() === "MTF" && isDay(f.date));
+  const buys = mtfFills.filter(f => f.side === "buy");
   for (const [s, list] of runs) for (const r of list) {
     const since = settings?.mtf?.[s]?.since;
     const bought = isDay(since) && since <= r.day && since > r.prev ? since : buys.filter(b => b.sym === s && b.date <= r.day && b.date > r.prev).map(b => b.date).sort(cmp)[0];

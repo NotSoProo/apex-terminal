@@ -138,7 +138,7 @@ test("funded accounts: payouts, next payout, weekends and consistency", async ()
   assert.equal(rulesOf(acct).consistency, null, "Bi-Weekly (the default plan): no best-day rule");
   assert.equal(rulesOf({ ...acct, payoutPlan: "ondemand" }).consistency, 35);
   assert.equal(rulesOf({ ...acct, payoutPlan: "monthly" }).consistency, 35, "Monthly, bought 1 Sep 2026");
-  assert.equal(rulesOf({ ...acct, payoutPlan: "monthly", start: "2026-08-01" }).consistency, null, "Monthly bought before 15 Aug: none");
+  assert.equal(rulesOf({ ...acct, payoutPlan: "monthly", bought: "2026-08-01" }).consistency, null, "Monthly bought before 15 Aug: none");
   assert.equal(rulesOf({ ...acct, payoutPlan: "weekly" }).split, 60);
 });
 

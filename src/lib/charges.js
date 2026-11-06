@@ -23,9 +23,13 @@ const commodityOption = (t) => {
   return COMMODITY.test(String(t.stockName || t.market || ""));
 };
 export const segOf = (t) => {
-  if (t.isOption) return commodityOption(t) ? "COM_OPT" : "OPT";
+  if (t.isOption) {
+    const ex = String(t.exchange || "").toUpperCase(), sg = String(t.segment || "").toUpperCase();
+    if (["CDS", "BCD"].includes(ex) || sg === "CDS") return "CDS_OPT";
+    return commodityOption(t) ? "COM_OPT" : "OPT";
+  }
   const seg = String(t.segment || "").toUpperCase();
-  if (["EQ_DELIVERY", "EQ_INTRADAY", "EQ_FUT", "OPT", "COM", "COM_OPT", "CDS"].includes(seg)) return seg;
+  if (["EQ_DELIVERY", "EQ_INTRADAY", "EQ_FUT", "OPT", "COM", "COM_OPT", "CDS", "CDS_OPT"].includes(seg)) return seg;
   if (seg === "MCX") return "COM";
   if (["FO", "NFO", "BFO"].includes(seg)) return "EQ_FUT";
   if (["BCD"].includes(seg)) return "CDS";
@@ -82,6 +86,9 @@ export const calcCharges = (t) => {
   } else if (seg === "COM_OPT") {
     // MCX options: flat ₹20 an order, CTT 0.05% on the sell premium, MCX 0.0418% on premium, stamp 0.003% on the buy
     brokerage = orders.length * 20; stt = sellVal * 0.0005; exchange = turnover * 0.000418; stampRate = 0.00003;
+  } else if (seg === "CDS_OPT") {
+    // Currency options: flat ₹20 an order, no STT, NSE 0.0311% on premium, stamp 0.0001% on the buy
+    brokerage = orders.length * 20; stt = 0; exchange = turnover * 0.000311; stampRate = 0.000001;
   } else if (seg === "CDS") {
     // Currency futures: no STT, NSE exchange 0.00035%
     brokerage = perOrder(20); stt = 0; exchange = turnover * 0.0000035; stampRate = 0.000001;

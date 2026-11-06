@@ -391,8 +391,11 @@ function AccountForm({ initial, lockKind, nameTaken, onSave, onCancel, riskHisto
           <Input label="Started" type="date" value={v.start} max={today()} onChange={e => up({ start: e.target.value })} hint="Trades before this belong to an earlier account" />
           {prog.plans && <Select label="Payout plan" value={v.payoutPlan || prog.plan} onChange={e => { const id = e.target.value; up({ payoutPlan: id, split: String(PAYOUT_PLANS[id].split) }); }}
             options={prog.plans.map(id => ({ value: id, label: `${PAYOUT_PLANS[id].name} · ${PAYOUT_PLANS[id].split}%` }))} hint="Picked at checkout. Sets the split, the payout clock and the best-day rule." />}
-          {prog.changes && <Input label={<>Bought or reset on <span className="opt">· optional</span></>} type="date" value={v.bought || ""} max={today()} onChange={e => up({ bought: e.target.value })}
-            hint={`${prog.name}'s rules changed for accounts bought from ${fmtDay(prog.changes[0].from, { day: "numeric", month: "short", year: "numeric" })}. Empty: the start date decides.`} />}
+          {(prog.changes || prog.plans) && (() => {
+            const from = prog.changes?.[0]?.from || PAYOUT_PLANS[v.payoutPlan || prog.plan]?.from;
+            return <Input label={<>Bought or reset on <span className="opt">· optional</span></>} type="date" value={v.bought || ""} max={today()} onChange={e => up({ bought: e.target.value })}
+              hint={from ? `Rules changed for accounts bought from ${fmtDay(from, { day: "numeric", month: "short", year: "numeric" })}. Empty: the challenge's first start decides.` : "Some rules depend on it. Empty: the challenge's first start decides."} />;
+          })()}
           <Input label="Your profit split (%)" type="number" value={v.split} onChange={e => up({ split: e.target.value })} placeholder="80" />
           <Input label={<>Challenge fee (₹) <span className="opt">· optional</span></>} type="number" value={v.fee ?? ""} onChange={e => up({ fee: e.target.value })} placeholder="e.g. 45000"
             hint="What you paid for this challenge, in rupees. It counts in your prop money and the Challenges card." />

@@ -129,6 +129,11 @@ with sync_playwright() as p:
     # ── log as a trade: quick add opens with the option ──
     pg.get_by_role("button", name="Log as a trade instead").click(); pg.wait_for_timeout(300)
     check(pg.get_by_label("Entry", exact=True).input_value() == "495" and "CRUDEOIL 8500 CE" in pg.locator(".qa").inner_text(), "quick add opens with the option and its premium")
+    # it's an option, so it's saved and charged as one (the kind was set for you: back to where it shows)
+    qa = pg.locator(".qa")
+    for _ in range(2): qa.get_by_role("button", name="Back", exact=True).click(); pg.wait_for_timeout(150)
+    opt_btn = qa.get_by_role("button", name="Options", exact=True)
+    check(opt_btn.count() == 1 and opt_btn.get_attribute("aria-pressed") == "true", "logged from the options calculator: marked as an option")
     pg.keyboard.press("Escape"); pg.wait_for_timeout(200)
 
     # ── lock a plan: option levels + the futures levels; the Kite option fill links to it ──
