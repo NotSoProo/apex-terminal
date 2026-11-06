@@ -75,7 +75,10 @@ export const chargesInr = (t) => remember(t, "ch", () => chargesOf(t)?.totalInr 
 // In the trade's own currency: ₹ for broker accounts, $ for prop accounts (whose P&L is the firm's, never converted)
 export const grossOf = (t) => remember(t, "go", () => (+calcMetrics(t).pnl || 0) * moneyShare(t));
 /** The trade as the account traded it, before your share (the same as grossOf/netOf on an account that's all yours) */
-export const accountNetOf = (t) => { const k = moneyShare(t); return k === 1 ? netOf(t) : netOf(t) / k; };
+export const accountNetOf = (t) => {
+  if (Array.isArray(t?.parts)) return t.parts.reduce((s, p) => s + accountNetOf(p), 0); // combined: each order at its account's whole
+  const k = moneyShare(t); return k === 1 ? netOf(t) : netOf(t) / k;
+};
 // What a $ trade cost on top of its price move: the broker's commission and the overnight swap (MT5 reports both;
 // commission comes as a negative number, swap either way)
 export const usdCostsOf = (t) => -((+t.commission || 0) + (+t.swap || 0)) * moneyShare(t);
@@ -86,11 +89,13 @@ export const netOf = (t) => remember(t, "no", () => grossOf(t) - costsOf(t));
 export const grossInr = (t) => grossOf(t) * fxOf(t);
 export const netInr = (t) => netOf(t) * fxOf(t);
 export const personalCapital = (s) => +s.totalCapital || +s.inrCapital || 0; // starting capital, before the ledger
-// Money at risk at the stop, in the trade's own currency
+// Money at risk at the stop, in the trade's own currency. A stop on the wrong side of the entry (above a long's,
+// below a short's) risks nothing, so there's no risk to show.
 export const riskOf = (t) => {
   const entry = +t.entry, sl = +t.stopLoss, qty = +t.qty;
   const mult = +t.multiplier || CONTRACT_MULTIPLIERS[t.market] || 1;
   if (!entry || !sl || !qty) return null;
+  if ((t.direction === "Long" && sl >= entry) || (t.direction === "Short" && sl <= entry)) return null;
   return Math.abs(entry - sl) * qty * mult;
 };
 export const riskInrOf = (t) => { const r = riskOf(t); return r == null ? null : r * fxOf(t); };

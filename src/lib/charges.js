@@ -13,17 +13,26 @@ const DP_PER_SELL = 15.34;      // CDSL + Zerodha DP fee incl. GST, per scrip on
 
 // Which rate card applies. The broker's segment decides; names are only a fallback for old manual trades that
 // carry none, and they must start with the commodity (so HINDCOPPER futures are never priced as MCX copper).
+const COMMODITY = /^(MCX|CRUDE|NATURALGAS|SILVER|GOLD|COPPER|ZINC|LEAD|NICKEL|ALUMIN)/i;
+// An option is on a commodity when MCX traded it; without an exchange, when its segment or name says so
+const commodityOption = (t) => {
+  const ex = String(t.exchange || "").toUpperCase(), seg = String(t.segment || "").toUpperCase();
+  if (ex) return ex === "MCX";
+  if (seg === "COM" || seg === "MCX") return true;
+  if (["FO", "NFO", "BFO", "OPT"].includes(seg)) return false;
+  return COMMODITY.test(String(t.stockName || t.market || ""));
+};
 export const segOf = (t) => {
-  if (t.isOption) return "OPT";
+  if (t.isOption) return commodityOption(t) ? "COM_OPT" : "OPT";
   const seg = String(t.segment || "").toUpperCase();
-  if (["EQ_DELIVERY", "EQ_INTRADAY", "EQ_FUT", "OPT", "COM", "CDS"].includes(seg)) return seg;
+  if (["EQ_DELIVERY", "EQ_INTRADAY", "EQ_FUT", "OPT", "COM", "COM_OPT", "CDS"].includes(seg)) return seg;
   if (seg === "MCX") return "COM";
   if (["FO", "NFO", "BFO"].includes(seg)) return "EQ_FUT";
   if (["BCD"].includes(seg)) return "CDS";
   // Kite equity: closed the same day = intraday (MIS); otherwise delivery (CNC)
   if (["EQ", "NSE", "BSE"].includes(seg)) return t.exitDate && t.exitDate === t.date ? "EQ_INTRADAY" : "EQ_DELIVERY";
   const m = String(t.market || "");
-  if (/^(MCX|CRUDE|NATURALGAS|SILVER|GOLD|COPPER|ZINC|LEAD|NICKEL|ALUMIN)/i.test(m)) return "COM";
+  if (COMMODITY.test(m)) return "COM";
   if (/FUT$/i.test(m) || /\b(Nifty|BankNifty|Futures)\b/i.test(m)) return "EQ_FUT";
   if (m === "Stocks") return "EQ_DELIVERY";
   return "EQ_INTRADAY";
@@ -70,6 +79,9 @@ export const calcCharges = (t) => {
   } else if (seg === "COM") {
     // MCX: CTT 0.01% on sell (non-agri), exchange 0.0021%
     brokerage = perOrder(20); stt = sellVal * 0.0001; exchange = turnover * 0.000021; stampRate = 0.00002;
+  } else if (seg === "COM_OPT") {
+    // MCX options: flat ₹20 an order, CTT 0.05% on the sell premium, MCX 0.0418% on premium, stamp 0.003% on the buy
+    brokerage = orders.length * 20; stt = sellVal * 0.0005; exchange = turnover * 0.000418; stampRate = 0.00003;
   } else if (seg === "CDS") {
     // Currency futures: no STT, NSE exchange 0.00035%
     brokerage = perOrder(20); stt = 0; exchange = turnover * 0.0000035; stampRate = 0.000001;

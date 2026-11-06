@@ -13,7 +13,7 @@
 // own accounts are in ₹, except Exness: your own money in $, a small account for testing ideas (world: "personal").
 // It has its own capital and R, and never counts in your ₹ totals.
 import { cmp } from "./dates.js";
-import { defaultProgram, defaultTz, firmOf, FIRMS, PROGRAMS, TZ_IDS } from "./prop.js";
+import { defaultProgram, defaultTz, firmOf, FIRMS, PAYOUT_PLANS, PROGRAMS, TZ_IDS } from "./prop.js";
 import { cleanRiskLog } from "./risk.js";
 import { isOwnUsdTrade, isUsd, platformOf } from "./trades.js";
 
@@ -58,6 +58,8 @@ const clean = (id, raw, sizes) => {
     out.status = ["active", "passed", "failed"].includes(a.status) ? a.status : "active";
     out.login = String(a.login ?? "").trim();
     out.start = isDay(a.start) ? a.start : "";
+    if (isDay(a.bought)) out.bought = a.bought; // when the challenge was bought or reset (some programs' rules depend on it)
+    if (PAYOUT_PLANS[a.payoutPlan]) out.payoutPlan = a.payoutPlan;
     out.run = typeof a.run === "string" && a.run ? a.run : id;
     out.tz = TZ_IDS.includes(a.tz) ? a.tz : defaultTz(out.firm);
     out.risk = optNum(a.risk); out.myDaily = optNum(a.myDaily); out.commission = optNum(a.commission);

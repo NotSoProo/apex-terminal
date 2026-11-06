@@ -5,13 +5,12 @@
 // sync records the borrowed amounts when they change (settings.mtfLog, by day), and every day counts at the amount
 // last recorded. Before a holding's first record, it counts from the day after you bought it (the MTF buy in your Kite
 // fills, or the date you set: settings.mtf[sym].since) at its first recorded amount.
-import { addDays, cmp, today } from "./dates.js";
+import { addDays, cmp, isTradingDay, today } from "./dates.js";
 
 export const MTF_RATE = 0.0004;
 const isDay = (d) => /^\d{4}-\d{2}-\d{2}$/.test(d);
-const weekday = (d) => new Date(d + "T00:00:00Z").getUTCDay();
-/** The day after a buy that interest starts: the next trading day (T+1; weekends skipped) */
-export const interestFrom = (buyDay) => { let d = addDays(buyDay, 1); while (weekday(d) === 0 || weekday(d) === 6) d = addDays(d, 1); return d; };
+/** The day after a buy that interest starts: the next trading day (T+1; weekends and NSE holidays skipped) */
+export const interestFrom = (buyDay) => { let d = addDays(buyDay, 1); for (let i = 0; i < 15 && !isTradingDay(d); i++) d = addDays(d, 1); return d; };
 
 /** Today's MTF holdings: [{ sym, qty, avg, cost, margin, borrowed, value, perDay, lev }]; borrowed is null when Kite
  *  didn't say the margin and no leverage is set for it (settings.mtf[sym].lev) */
@@ -53,14 +52,17 @@ export const mtfInterest = (settings, fills = [], upTo = today()) => {
   if (!days.length) return none;
   const log = settings.mtfLog;
   // Each holding's runs: from a record that has it (after one that didn't) on. A run counts from the day after it was
-  // bought: the date you set (for the run it falls in) or its MTF buy in your fills, else from its first record.
-  const runs = new Map();
+  // bought: the date you set (for the run it falls in) or its MTF buy in your fills, else from its first record. A buy
+  // belongs to the run when it came after that holding was last on record (records of other holdings in between, or
+  // Kite reporting its margin late, don't push the start later).
+  const runs = new Map(), lastSeen = new Map();
   days.forEach((d, i) => {
     const prev = i > 0 ? days[i - 1] : "";
     for (const s of Object.keys(log[d])) if (!(i > 0 && log[prev][s] != null)) {
       if (!runs.has(s)) runs.set(s, []);
-      runs.get(s).push({ day: d, prev, amt: +log[d][s] || 0 });
+      runs.get(s).push({ day: d, prev: lastSeen.get(s) || "", amt: +log[d][s] || 0 });
     }
+    for (const s of Object.keys(log[d])) if (log[d][s] != null) lastSeen.set(s, d);
   });
   const buys = (Array.isArray(fills) ? fills : []).filter(f => f && f.source === "kite" && f.side === "buy" && String(f.product || "").toUpperCase() === "MTF" && isDay(f.date));
   for (const [s, list] of runs) for (const r of list) {

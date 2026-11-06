@@ -63,9 +63,10 @@ export function Calculator({ settings, setSettings, trades, disp, capital, pledg
   const isStocksCalc = c.market === "Stocks";
   const isStockFut = c.market === "Stock Futures";
   const isCustom = c.market === "Custom";
-  // Capital in the account's own currency: your personal capital now (₹), or the prop account's size ($)
-  const { cap: own, dayStart } = accountCapital(settings, capital, platform);
-  const capAcct = own + (platform === "Kite" ? pledged : 0); // Kite: plus the margin your pledged holdings give
+  // Capital in the account's own currency: your personal capital at the start of today (₹), the base the journal then
+  // judges the trade's risk and R on (today's closed P&L counts from tomorrow), or the prop account's size ($)
+  const { dayStart } = accountCapital(settings, capital, platform);
+  const capAcct = dayStart + (platform === "Kite" ? pledged : 0); // Kite: plus the margin your pledged holdings give
   const cur = isProp ? "$" : "₹";
   // Your risk for this account (Accounts & capital), halved or quartered in drawdown mode; a chip overrides it here
   const yours = +(riskOn(settings, acct).per * (isProp ? 1 : ddScale)).toFixed(3);
@@ -157,7 +158,7 @@ export function Calculator({ settings, setSettings, trades, disp, capital, pledg
           </>
         ) : (
           <Empty icon="calc" title={stopWrongSide ? "Stop is on the wrong side" : qty <= 0 && riskPerLot > 0 ? "Stop too wide for this risk" : "Enter entry and stop"}>
-            {stopWrongSide ? `For a ${direction.toLowerCase()} the stop must be ${isLong ? "below" : "above"} entry.` : qty <= 0 && riskPerLot > 0 ? `One ${lotWord === "shares" ? "share" : "lot"} risks ${m$(riskPerLot)} — more than your ${riskPct}% budget of ${m$(riskBudget)}.` : capAcct > 0 ? `Sizing ${riskPct}% of ${m$(capAcct)} on ${acct.name}${acct.kind === "prop" ? "" : capAcct > own ? ` (its capital ${m$(own)} + ${m$(capAcct - own)} pledged margin)` : " (its capital now)"}.${share < 1 ? ` The whole position; ${Math.round(share * 100)}% of it is yours.` : ""}` : <>Set {acct.kind === "prop" ? `${acct.name}'s account size` : `${acct.name}'s starting capital`} in <button type="button" className="link-btn" onClick={openAccounts}>Accounts &amp; capital</button> first.</>}
+            {stopWrongSide ? `For a ${direction.toLowerCase()} the stop must be ${isLong ? "below" : "above"} entry.` : qty <= 0 && riskPerLot > 0 ? `One ${lotWord === "shares" ? "share" : "lot"} risks ${m$(riskPerLot)} — more than your ${riskPct}% budget of ${m$(riskBudget)}.` : capAcct > 0 ? `Sizing ${riskPct}% of ${m$(capAcct)} on ${acct.name}${acct.kind === "prop" ? "" : capAcct > dayStart ? ` (its capital at today's start ${m$(dayStart)} + ${m$(capAcct - dayStart)} pledged margin)` : " (its capital at today's start)"}.${share < 1 ? ` The whole position; ${Math.round(share * 100)}% of it is yours.` : ""}` : <>Set {acct.kind === "prop" ? `${acct.name}'s account size` : `${acct.name}'s starting capital`} in <button type="button" className="link-btn" onClick={openAccounts}>Accounts &amp; capital</button> first.</>}
           </Empty>
         )}
       </Card>

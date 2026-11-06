@@ -2,6 +2,14 @@ export const pad2 = (n) => String(n).padStart(2, "0");
 // Sorting ISO dates and HH:MM times: plain character order is exactly time order, and many times faster than
 // localeCompare (which goes through the full Unicode collation rules).
 export const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+// NSE equity trading holidays on weekdays (nseindia.com's list for 2026; add next year's when NSE publishes it)
+export const NSE_HOLIDAYS = new Set([
+  "2025-10-02", "2025-10-21", "2025-10-22", "2025-11-05", "2025-12-25",
+  "2026-01-15", "2026-01-26", "2026-03-03", "2026-03-26", "2026-03-31", "2026-04-03", "2026-04-14", "2026-05-01", "2026-05-28",
+  "2026-06-26", "2026-09-14", "2026-10-02", "2026-10-20", "2026-11-10", "2026-11-24", "2026-12-25",
+]);
+/** A day NSE trades: a weekday that isn't a listed holiday */
+export const isTradingDay = (s) => { const w = new Date(s + "T00:00:00Z").getUTCDay(); return w !== 0 && w !== 6 && !NSE_HOLIDAYS.has(s); };
 /** "YYYY-MM-DD" naming a real day (not 2026-02-30, not 03/11/2026) */
 export const isDay = (s) => typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s) && new Date(Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10))).toISOString().slice(0, 10) === s;
 export const ymd = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;

@@ -5,7 +5,7 @@ import { fmt } from "../lib/money.js";
 import { canonSymbol, commissionPerLot, pointValue, PROP_SYMBOLS, symbolInfo } from "../lib/prop.js";
 import { isUsd } from "../lib/trades.js";
 
-import { Btn, IconBtn, Meter, Alert, Input } from "../ui/kit.jsx";
+import { Btn, IconBtn, Meter, Alert, Input, Segmented } from "../ui/kit.jsx";
 import { C } from "../ui/theme.js";
 
 const QA_INSTRUMENTS = {
@@ -51,6 +51,7 @@ const formOf = (t) => {
     commission: t.commission != null ? String(Math.abs(t.commission)) : "", commissionEdited: t.commission != null, swap: t.swap ? String(t.swap) : "",
     pnlEdited: auto != null && Math.abs(auto - (+t.pnl || 0)) > 0.5, // keep a P&L you typed in (broker figure)
     entryTime: t.entryTime && t.entryTime !== "00:00" ? t.entryTime : "", date: t.date || today(), exitDate: t.exitDate || today(), isOption: !!t.isOption,
+    kind: t.isOption ? "opt" : /^EQ/i.test(t.segment || "") ? "cash" : "fut", kindSet: true,
   };
 };
 
@@ -92,13 +93,15 @@ export function QuickAdd({ settings, prefill, editing, fromPlan, onSave, onClose
   const exitBeforeEntry = !isOpen && f.exitDate && f.date && f.exitDate < f.date;
   const stopWrongSide = +f.stopLoss > 0 && +f.entry > 0 && (f.direction === "Long" ? +f.stopLoss >= +f.entry : +f.stopLoss <= +f.entry);
 
+  // Real, finite numbers only ("1e400" reads as Infinity)
+  const pos = (v) => Number.isFinite(+v) && +v > 0, okOpt = (v) => v === "" || v == null || Number.isFinite(+v);
   const canNext = [
     !!f.platform,
-    !!f.instrument.trim() && +f.multiplier > 0,
+    !!f.instrument.trim() && pos(f.multiplier),
     !!f.direction,
-    +f.entry > 0 && !!f.date && (isOpen || (!!f.exitDate && !exitBeforeEntry)),
-    +f.qty > 0 && +f.multiplier > 0,
-    true,
+    pos(f.entry) && !!f.date && (isOpen || (pos(f.exitPrice) || +f.exitPrice === 0) && !!f.exitDate && !exitBeforeEntry) && okOpt(f.stopLoss) && okOpt(f.target),
+    pos(f.qty) && pos(f.multiplier),
+    okOpt(pnlVal) && okOpt(commVal) && okOpt(f.swap),
   ][step];
   const lastStep = isOpen ? 4 : 5; // still-open trades skip the P&L screen
   // Editing sends only what this form controls; the app applies it to the trade as it is now, so a grade or note that
@@ -117,8 +120,9 @@ export function QuickAdd({ settings, prefill, editing, fromPlan, onSave, onClose
       qty: String(f.qty), multiplier: multOut, pnl: pnlNum, ...costs, ...(!isOpen && f.exitTime ? { exitTime: f.exitTime } : {}),
       status: isOpen ? "Open" : "Closed", date: f.date, exitDate: isOpen ? "" : f.exitDate,
       entryTime: f.entryTime || "00:00", // unknown time → no false revenge/tilt flags
-      segment: usd ? "" : (f.market || "").startsWith("MCX") ? "COM" : f.market === "Stocks" ? "EQ_DELIVERY" : "FO",
-      isOption: !!f.isOption,
+      // charges follow what it was: MCX, futures, options (premiums) or shares (intraday or delivery by the exit date)
+      segment: usd ? "" : (f.market || "").startsWith("MCX") ? "COM" : f.kind === "cash" ? "EQ" : f.market === "Stocks" ? "EQ_DELIVERY" : "FO",
+      isOption: !usd && f.kind === "opt",
     });
   };
   const next = () => { if (!canNext) return; if (step >= lastStep) save(); else setStep(step + 1); };
@@ -150,6 +154,10 @@ export function QuickAdd({ settings, prefill, editing, fromPlan, onSave, onClose
         {QA_STEPS[step] === "instrument" && <>
           <QaTitle headRef={headRef}>What did you trade?</QaTitle>
           <p className="qa-hint">Pick one, or choose “{usd ? "Other" : "Stock / other"}” to type a name.</p>
+          {!usd && <div style={{ marginBottom: 14 }}>
+            <Segmented label="Kind of trade" options={[["fut", "Futures"], ["opt", "Options"], ...(f.customPick || f.kind === "cash" ? [["cash", "Shares"]] : [])]} value={f.kind || "fut"} onChange={(v) => up({ kind: v, kindSet: true })} />
+            {f.kind === "opt" && <p className="qa-hint" style={{ margin: "8px 0 0" }}>Prices are the premiums; charges follow options (MCX's for commodities).</p>}
+          </div>}
           <div className={isMobile ? "g2-fixed" : "g3-fixed"} style={{ gap: 8 }}>
             {(usd ? usdChoices(trades) : QA_INSTRUMENTS.INR).map(it => (
               <button key={it.label} type="button" className="choice" style={{ fontSize: 15, minHeight: 54 }}
@@ -159,8 +167,8 @@ export function QuickAdd({ settings, prefill, editing, fromPlan, onSave, onClose
           </div>
           {f.customPick && (
             <div className="g2" style={{ marginTop: 18, gap: 14 }}>
-              <Input label="Name" className="text" value={f.instrument} onChange={e => up({ instrument: e.target.value })} placeholder={usd ? "e.g. GER40" : "e.g. RELIANCE"} autoFocus />
-              <Input label={`${cur} per 1 point, per lot`} type="number" value={f.multiplier} onChange={e => up({ multiplier: e.target.value })} placeholder="1" hint="Lot size for stock futures, 1 for cash stocks" />
+              <Input label="Name" className="text" value={f.instrument} onChange={e => { const v = e.target.value; up({ instrument: v, ...(!usd && !f.kindSet && /\d(CE|PE)$/i.test(v.trim()) ? { kind: "opt" } : {}) }); }} placeholder={usd ? "e.g. GER40" : "e.g. RELIANCE"} autoFocus />
+              <Input label={`${cur} per 1 point, per lot`} type="number" value={f.multiplier} onChange={e => up({ multiplier: e.target.value })} placeholder="1" hint={f.kind === "cash" ? "1 for shares" : "Lot size"} />
             </div>
           )}
         </>}

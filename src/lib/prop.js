@@ -42,6 +42,8 @@ export const utcOfSrv = (s, tz = "ny") => {
 export const srvOfUtc = (ms, tz = "ny") => isoOf(ms + srvOffset(tz, ms) * HOUR);
 /** Today on the firm's clock */
 export const srvToday = (tz = "ny", now = Date.now()) => srvOfUtc(now, tz).slice(0, 10);
+/** Today on every firm clock at once: changes whenever any of them rolls over (BrightFunded's an hour after the rest) */
+export const firmDaysKey = (now = Date.now()) => SERVER_TZ.map(([tz]) => srvToday(tz, now)).join("|");
 /** { date, time } in India for a moment */
 export const istOf = (ms) => { const s = isoOf(ms + IST); return { date: s.slice(0, 10), time: s.slice(11, 16), sec: s.slice(11, 19) }; };
 const utcOfIst = (date, time) => {
@@ -49,8 +51,9 @@ const utcOfIst = (date, time) => {
   return Date.UTC(y, mo - 1, d, h || 0, mi || 0) - IST;
 };
 const knownTime = (x) => !!x && x !== "00:00";
-// The firm's day of an Indian date and time ("" when either can't be read: the plain date is used then)
-const srvDayOfIst = (date, time, tz) => isDay(date) ? srvOfUtc(utcOfIst(date, time), tz).slice(0, 10) : "";
+// The firm's clock at an Indian date and time ("" when either can't be read: the plain date is used then)
+const srvOfIst = (date, time, tz) => isDay(date) ? srvOfUtc(utcOfIst(date, time), tz) : "";
+const srvDayOfIst = (date, time, tz) => srvOfIst(date, time, tz).slice(0, 10);
 /** The firm's day a trade closed on (its daily limit counts it there) */
 export const firmCloseDay = (t, tz = "ny") => {
   if (t.srvClose) return String(t.srvClose).slice(0, 10);
@@ -127,22 +130,49 @@ export const commissionPerLot = (acct, sym) => {
 export const PHASES = [["p1", "Phase 1"], ["p2", "Phase 2"], ["funded", "Funded"]];
 export const PHASE_LABEL = Object.fromEntries(PHASES);
 const FP_NAMES = { p1: "Student", p2: "Practitioner", funded: "Master" };
+// Payouts: the first one opens payoutFirst days (else payoutDays) after the first funded trade, then every payoutDays
+// after the last payout; payoutBiz counts business days (Mon–Fri) with the first trade's day as day 1.
+// changes: a program's rules for accounts bought or reset from a date on (the account's "bought", else its start).
+// cushion: % of the size that can't be withdrawn. profitDays: profitable days a payout needs ({ need, minPct of the
+// day's starting balance or of the size, window days }). lossWin: the biggest losing trade may not exceed the biggest
+// win. noReset: the firm says its trailing max-loss line doesn't reset after a payout. minHold: seconds a trade must
+// last to count towards trading days. plans: payout plans picked at checkout (PAYOUT_PLANS), plan = the default.
 export const PROGRAMS = {
-  "fp-2step": { firm: "FundingPips", name: "2-Step", phases: ["p1", "p2", "funded"], target: { p1: 8, p2: 5 }, daily: 5, dailyBase: "dayStart", max: 10, minDays: 3, consistency: 35, weekend: "funded", payoutDays: 14, split: 80 },
-  "fp-1step": { firm: "FundingPips", name: "1-Step", phases: ["p1", "funded"], target: { p1: 10 }, daily: 3, dailyBase: "dayStart", max: 6, minDays: 3, consistency: 35, weekend: "funded", payoutDays: 14, split: 80 },
+  "fp-2step": { firm: "FundingPips", name: "2-Step", phases: ["p1", "p2", "funded"], target: { p1: 8, p2: 5 }, daily: 5, dailyBase: "dayStart", max: 10, minDays: 3, weekend: "funded", payoutDays: 14, split: 80,
+    plans: ["weekly", "biweekly", "monthly", "ondemand"], plan: "biweekly" },
+  "fp-1flex": { firm: "FundingPips", name: "1-Step Flex", phases: ["p1", "funded"], target: { p1: 12 }, daily: 3, dailyBase: "dayStart", max: 12, minDays: 0, weekend: "funded", payoutDays: 14, split: 80 },
+  "fp-2flex": { firm: "FundingPips", name: "2-Step Flex", phases: ["p1", "p2", "funded"], target: { p1: 10, p2: 8 }, daily: 4, dailyBase: "dayStart", max: 12, minDays: 1, weekend: "funded", payoutDays: 14, split: 80 },
+  "fp-1step": { firm: "FundingPips", name: "1-Step (older)", phases: ["p1", "funded"], target: { p1: 10 }, daily: 3, dailyBase: "dayStart", max: 6, minDays: 3, consistency: 35, weekend: "funded", payoutDays: 14, split: 80 },
   "fp-pro": { firm: "FundingPips", name: "2-Step Pro", phases: ["p1", "p2", "funded"], target: { p1: 6, p2: 6 }, daily: 3, dailyBase: "dayStart", max: 6, minDays: 1, weekend: "funded", payoutDays: 7, split: 80 },
-  "fp-zero": { firm: "FundingPips", name: "Zero", phases: ["funded"], target: {}, daily: 3, dailyBase: "dayStart", max: 5, trailing: true, minDays: 0, consistency: 15, weekend: "always", payoutDays: 14, split: 95 },
+  // Zero: payouts 14 days after the first Master trade; the first 3% of profit stays as a safety cushion; 7 profitable
+  // days (each 0.25% of the balance) in every 30; biggest loss no bigger than the biggest win; 15% best-day rule; the
+  // trailing line doesn't reset after a payout (FundingPips' Zero page, Nov 2026)
+  "fp-zero": { firm: "FundingPips", name: "Zero", phases: ["funded"], target: {}, daily: 3, dailyBase: "dayStart", max: 5, trailing: true, minDays: 0, consistency: 15, weekend: "always", payoutDays: 14, split: 95,
+    cushion: 3, profitDays: { need: 7, minPct: 0.25, of: "balance", window: 30 }, lossWin: true, noReset: true },
   "fn-2step": { firm: "FundedNext", name: "Stellar 2-Step", phases: ["p1", "p2", "funded"], target: { p1: 8, p2: 5 }, daily: 5, dailyBase: "initial", max: 10, minDays: 5, quickStrike: true, payoutFirst: 21, payoutDays: 14, split: 80 },
-  "fn-1step": { firm: "FundedNext", name: "Stellar 1-Step", phases: ["p1", "funded"], target: { p1: 10 }, daily: 3, dailyBase: "initial", max: 6, minDays: 2, quickStrike: true, payoutFirst: 5, payoutDays: 5, split: 80 },
-  "fn-lite": { firm: "FundedNext", name: "Stellar Lite", phases: ["p1", "p2", "funded"], target: { p1: 8, p2: 4 }, daily: 4, dailyBase: "initial", max: 8, minDays: 5, quickStrike: true, payoutFirst: 21, payoutDays: 14, split: 80 },
-  "fn-instant": { firm: "FundedNext", name: "Stellar Instant", phases: ["funded"], target: {}, daily: 0, dailyBase: "initial", max: 6, trailing: true, minDays: 0, quickStrike: true, payoutDays: 14, split: 70 },
+  // 1-Step: a payout every 5 business days from the first funded trade (FundedNext's 1-Step page, Sep 2026)
+  "fn-1step": { firm: "FundedNext", name: "Stellar 1-Step", phases: ["p1", "funded"], target: { p1: 10 }, daily: 3, dailyBase: "initial", max: 6, minDays: 2, quickStrike: true, payoutFirst: 5, payoutDays: 5, payoutBiz: true, split: 80 },
+  // Lite bought or reset from 12 Oct 2026: 2 trading days a phase and a payout every 10 business days (10-Day Cycle)
+  "fn-lite": { firm: "FundedNext", name: "Stellar Lite", phases: ["p1", "p2", "funded"], target: { p1: 8, p2: 4 }, daily: 4, dailyBase: "initial", max: 8, minDays: 5, quickStrike: true, payoutFirst: 21, payoutDays: 14, split: 80,
+    changes: [{ from: "2026-10-12", minDays: 2, payoutFirst: 10, payoutDays: 10, payoutBiz: true }] },
+  "fn-instant": { firm: "FundedNext", name: "Stellar Instant", phases: ["funded"], target: {}, daily: 0, dailyBase: "initial", max: 6, trailing: true, minDays: 0, quickStrike: true, payoutDays: 14, split: 70, noReset: true },
   // BrightFunded (its rules from April 2026; older accounts keep theirs: set them on the account). Holding over the
   // weekend is allowed; the first payout 30 days after the first funded trade, then every 14. 1-Step's max loss trails
-  // the highest balance until 6% up, then stays at the starting size.
-  "bf-2step": { firm: "BrightFunded", name: "2-Step Bright", phases: ["p1", "p2", "funded"], target: { p1: 8, p2: 5 }, daily: 4, dailyBase: "initial", max: 8, minDays: 5, payoutFirst: 30, payoutDays: 14, split: 80 },
-  "bf-1step": { firm: "BrightFunded", name: "1-Step", phases: ["p1", "funded"], target: { p1: 10 }, daily: 3, dailyBase: "initial", max: 6, trailing: true, minDays: 5, payoutFirst: 30, payoutDays: 14, split: 80 },
-  "bf-classic": { firm: "BrightFunded", name: "2-Step Classic", phases: ["p1", "p2", "funded"], target: { p1: 10, p2: 5 }, daily: 5, dailyBase: "initial", max: 10, minDays: 5, payoutFirst: 30, payoutDays: 14, split: 80 },
+  // the highest balance until 6% up, then stays at the starting size. A trade counts towards trading days when it was
+  // held at least 60 seconds.
+  "bf-2step": { firm: "BrightFunded", name: "2-Step Bright", phases: ["p1", "p2", "funded"], target: { p1: 8, p2: 5 }, daily: 4, dailyBase: "initial", max: 8, minDays: 5, payoutFirst: 30, payoutDays: 14, split: 80, minHold: 60 },
+  "bf-1step": { firm: "BrightFunded", name: "1-Step", phases: ["p1", "funded"], target: { p1: 10 }, daily: 3, dailyBase: "initial", max: 6, trailing: true, minDays: 5, payoutFirst: 30, payoutDays: 14, split: 80, minHold: 60 },
+  "bf-classic": { firm: "BrightFunded", name: "2-Step Classic", phases: ["p1", "p2", "funded"], target: { p1: 10, p2: 5 }, daily: 5, dailyBase: "initial", max: 10, minDays: 5, payoutFirst: 30, payoutDays: 14, split: 80, minHold: 60 },
   custom: { firm: "", name: "Custom rules", phases: ["p1", "p2", "funded"], target: { p1: 8, p2: 5 }, daily: 5, dailyBase: "dayStart", max: 10, minDays: 0, payoutDays: 14, split: 80 },
+};
+// FundingPips 2-Step Master: the payout plan picked at checkout (locked once trading starts). The 35% best-day rule
+// applies to On-Demand, and to Monthly on accounts bought from 15 Aug 2026 (which also need 7 profitable days of 0.5%
+// of the size); Weekly and Bi-Weekly have none (FundingPips' 2-Step Standard rules, Nov 2026).
+export const PAYOUT_PLANS = {
+  weekly: { name: "Weekly", days: 7, split: 60 },
+  biweekly: { name: "Bi-Weekly", days: 14, split: 80 },
+  monthly: { name: "Monthly", days: 30, split: 100, from: "2026-08-15", consistency: 35, profitDays: { need: 7, minPct: 0.5, of: "size", window: 30 } },
+  ondemand: { name: "On-Demand", days: 0, split: 90, consistency: 35, minPct: 2 },
 };
 export const FIRMS = ["FundingPips", "FundedNext", "BrightFunded"];
 export const firmOf = (s) => /funding\s*pips/i.test(s || "") ? "FundingPips" : /funded\s*n(?:e)?xt|growth\s*next/i.test(s || "") ? "FundedNext"
@@ -155,18 +185,31 @@ export const programOf = (acct) => PROGRAMS[acct?.program] || PROGRAMS[defaultPr
 export const phaseName = (acct, phase = acct?.phase) => (programOf(acct).firm === "FundingPips" ? `${PHASE_LABEL[phase]} · ${FP_NAMES[phase]}` : PHASE_LABEL[phase]) || "";
 export const nextPhase = (acct) => { const ph = programOf(acct).phases; const i = ph.indexOf(acct.phase); return i >= 0 && i < ph.length - 1 ? ph[i + 1] : null; };
 const num = (v) => v === "" || v == null || !isFinite(+v) ? null : +v;
-/** The rules in force on an account: its program's, with anything set on the account itself on top */
+/** When an account's challenge was bought or reset: set on it, else its start */
+export const boughtOf = (acct) => acct?.bought || acct?.start || "";
+/** The rules in force on an account: its program's (as they stood for when it was bought, with its payout plan), with
+ *  anything set on the account itself on top */
 export const rulesOf = (acct) => {
-  const p = programOf(acct), o = acct?.rules || {};
-  const funded = acct?.phase === "funded";
+  const p0 = programOf(acct), o = acct?.rules || {};
+  const funded = acct?.phase === "funded", bought = boughtOf(acct);
+  const p = { ...p0, ...((p0.changes || []).filter(c => bought && bought >= c.from).pop() || {}) };
+  const planId = p.plans ? (p.plans.includes(acct?.payoutPlan) ? acct.payoutPlan : p.plan) : null;
+  const plan = planId ? PAYOUT_PLANS[planId] : null;
+  const planOn = plan && (!plan.from || (bought && bought >= plan.from));
+  const payoutDays = num(o.payoutDays) ?? (plan ? plan.days : p.payoutDays);
   return {
-    program: p, target: funded ? null : num(o.target) ?? p.target?.[acct?.phase] ?? null,
+    program: p0, plan: planId, target: funded ? null : num(o.target) ?? p.target?.[acct?.phase] ?? null,
     daily: num(o.daily) ?? p.daily, dailyBase: p.dailyBase, max: num(o.max) ?? p.max, trailing: !!p.trailing,
     minDays: funded ? 0 : num(o.minDays) ?? p.minDays ?? 0,
-    consistency: funded ? p.consistency || null : null,
+    consistency: funded ? (plan ? (planOn && plan.consistency) || null : p.consistency || null) : null,
     weekend: p.weekend === "always" || (p.weekend === "funded" && funded),
     quickStrike: !!p.quickStrike,
-    payoutFirst: num(o.payoutDays) ?? p.payoutFirst ?? p.payoutDays, payoutDays: num(o.payoutDays) ?? p.payoutDays,
+    payoutFirst: num(o.payoutDays) ?? (plan ? plan.days : p.payoutFirst ?? p.payoutDays), payoutDays,
+    payoutBiz: !!p.payoutBiz, onDemand: !!plan && !plan.days, onDemandPct: plan?.minPct ?? null,
+    split: plan ? plan.split : p.split,
+    cushion: funded ? p.cushion || 0 : 0,
+    profitDays: funded ? (plan ? (planOn && plan.profitDays) || null : p.profitDays || null) : null,
+    lossWin: funded && !!p.lossWin, noReset: !!p.noReset, minHold: p.minHold || 0,
   };
 };
 /** Your own daily stop, as % of the account size: half the firm's limit unless you set one */
@@ -181,6 +224,17 @@ const sameWeek = (a, b) => { // two "YYYY-MM-DD" days in the same Monday-to-Sund
   return monday(a) === monday(b);
 };
 const addDay = (s, k) => isDay(s) ? new Date(Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10) + k)).toISOString().slice(0, 10) : null;
+const weekdayOf = (s) => new Date(s + "T00:00:00Z").getUTCDay();
+const isBizDay = (s) => { const w = weekdayOf(s); return w !== 0 && w !== 6; };
+/** The day n business days (Mon–Fri) on, counting `from` itself as day 1 when it is one (Fri 6 Nov + 5 → Thu 12 Nov) */
+export const nthBizDay = (from, n) => {
+  if (!isDay(from) || !(n > 0)) return null;
+  let d = from, count = isBizDay(d) ? 1 : 0;
+  while (count < n) { d = addDay(d, 1); if (isBizDay(d)) count++; }
+  return d;
+};
+// Seconds between two server times ("YYYY-MM-DD HH:MM:SS"), or null when either isn't one
+const secsBetween = (a, b) => { const x = utcOfSrv(a, "0"), y = utcOfSrv(b, "0"); return Number.isFinite(x) && Number.isFinite(y) ? (y - x) / 1000 : null; };
 
 /**
  * Everything the cockpit shows for one prop account. ledger: ledgerOf(settings) (payouts take money out of the account).
@@ -192,22 +246,27 @@ export const accountState = (acct, trades, ledger, settings, now = Date.now()) =
   const tz = acct.tz || "ny";
   const r = rulesOf(acct);
   const since = acct.start || "";
+  // In the order they closed on the firm's clock: imported trades carry it, hand-logged ones are converted from India time
+  const closeKey = (t) => t.srvClose || (t.exitDate && knownTime(t.exitTime) && srvOfIst(t.exitDate, t.exitTime, tz)) || `${t.exitDate || t.date || ""} 99:99`;
   const mine = trades.filter(t => isClosed(t) && platformOf(t) === acct.id)
-    .map(t => ({ t, day: firmCloseDay(t, tz), open: firmOpenDay(t, tz), net: netOf(t), key: t.srvClose || `${t.exitDate || ""} ${t.exitTime || "99:99"}` }))
+    .map(t => ({ t, day: firmCloseDay(t, tz), open: firmOpenDay(t, tz), net: netOf(t), key: closeKey(t) }))
     .filter(x => !since || x.day >= since)
     .sort((a, b) => cmp(a.key, b.key) || cmp(a.t.id, b.t.id));
-  const outs = ledger.filter(e => e.account === acct.id && e.type === "payout" && e.usd > 0 && (!since || e.date >= since)).map(e => ({ day: e.date, usd: e.usd }));
+  // A payout saved without the $ it took out counts as taking out all the profit there was then
+  const outs = ledger.filter(e => e.account === acct.id && e.type === "payout" && (e.usd > 0 || e.amount > 0) && (!since || e.date >= since))
+    .map(e => ({ day: e.date, usd: e.usd > 0 ? e.usd : null }));
   const today = srvToday(tz, now);
 
   // Walk the account's history: balance after each trade, the floor under it, and each day's result
-  const events = [...mine.map(x => ({ day: x.day, key: x.key, v: x.net, trade: true })), ...outs.map(o => ({ day: o.day, key: o.day + " 99", v: -o.usd }))]
+  const events = [...mine.map(x => ({ day: x.day, key: x.key, v: x.net, trade: true })), ...outs.map(o => ({ day: o.day, key: o.day + " 99", out: o }))]
     .sort((a, b) => cmp(a.key, b.key));
-  let bal = size, peak = size, closest = null;
+  let bal = size, peak = size, closest = null, paidOut = 0;
   const days = new Map(); // day → { start, pnl, n, amt }
   const floorAt = (pk) => r.trailing ? Math.min(size, pk - r.max / 100 * size) : size * (1 - r.max / 100);
   for (const e of events) {
     let d = days.get(e.day);
     if (!d) days.set(e.day, d = { day: e.day, start: bal, pnl: 0, n: 0 });
+    if (e.out) { e.v = -(e.out.usd ?? Math.max(0, bal - size)); paidOut -= e.v; }
     bal += e.v;
     if (e.trade) { d.pnl += e.v; d.n++; }
     if (e.trade) {
@@ -241,23 +300,50 @@ export const accountState = (acct, trades, ledger, settings, now = Date.now()) =
   // Target and trading days
   const tgtAmt = r.target ? r.target / 100 * size : null;
   const progress = tgtAmt ? (bal - size) / tgtAmt : null;
-  const tradingDays = new Set([...mine.map(x => x.open), ...mine.map(x => x.day)].filter(d => d && (!since || d >= since))).size;
+  // A trading day is a day a trade was opened (one held overnight counts once); BrightFunded counts only trades held
+  // a minute or more, when their times are known
+  const counts = (x) => !r.minHold || !x.t.srvOpen || !x.t.srvClose || (secsBetween(x.t.srvOpen, x.t.srvClose) ?? r.minHold) >= r.minHold;
+  const tradingDays = new Set(mine.filter(counts).map(x => x.open).filter(d => d && (!since || d >= since))).size;
   const daysLeft = Math.max(0, (r.minDays || 0) - tradingDays);
   const breached = !!(dailyBreach || maxBreach);
   const ready = acct.phase !== "funded" && progress != null && progress >= 1 && daysLeft === 0 && !breached;
 
-  // Funded: profit waiting for a payout, the next payout date, consistency
+  // Funded: profit waiting for a payout, the next payout date, consistency. The firms count the payout clock from your
+  // first funded trade (not the day the account was set up), and again from each payout.
   const funded = acct.phase === "funded";
   const lastPayout = outs.length ? outs.map(o => o.day).sort(cmp).slice(-1)[0] : null;
-  const cycleStart = lastPayout || since || (dayList[0]?.day ?? today);
-  const nextPayout = funded && r.payoutDays ? addDay(cycleStart, lastPayout ? r.payoutDays : r.payoutFirst || r.payoutDays) : null;
+  const firstTrade = mine.map(x => x.open).filter(Boolean).sort(cmp)[0] || null;
+  const cycleStart = lastPayout || firstTrade || null;
+  let nextPayout = null;
+  if (funded && r.payoutDays && cycleStart) {
+    const n = lastPayout ? r.payoutDays : r.payoutFirst || r.payoutDays;
+    nextPayout = r.payoutBiz ? nthBizDay(lastPayout ? addDay(lastPayout, 1) : cycleStart, n) : addDay(cycleStart, n);
+  }
   const unpaid = funded ? Math.max(0, bal - size) : 0;
-  const split = +acct.split > 0 ? +acct.split : r.program.split || 80;
+  const cushionAmt = r.cushion ? r.cushion / 100 * size : 0;
+  const payable = Math.max(0, unpaid - cushionAmt);
+  const split = +acct.split > 0 ? +acct.split : r.split || r.program.split || 80;
+  const cyc = cycleStart ? dayList.filter(d => d.day >= cycleStart && d.n > 0) : [];
   let consistency = null;
   if (r.consistency) {
-    const cyc = dayList.filter(d => d.day >= cycleStart && d.n > 0);
     const total = cyc.reduce((s, d) => s + d.pnl, 0), best = cyc.reduce((m, d) => d.pnl > (m?.pnl ?? 0) ? d : m, null);
     consistency = { limit: r.consistency, best: best ? { day: best.day, pnl: best.pnl } : null, total, score: total > 0 && best ? best.pnl / total * 100 : null };
+  }
+  // Profitable days a payout needs, in the current window (it starts at the first trade or the last payout and rolls
+  // every `window` days)
+  let profitDays = null;
+  if (r.profitDays && cycleStart) {
+    const { need, minPct, of, window } = r.profitDays;
+    let from = cycleStart;
+    while (addDay(from, window) && addDay(from, window) <= today) from = addDay(from, window);
+    const got = dayList.filter(d => d.day >= from && d.n > 0 && d.pnl >= minPct / 100 * (of === "size" ? size : d.start)).length;
+    profitDays = { need, got, minPct, of, from, until: addDay(from, window - 1) };
+  }
+  let lossWin = null;
+  if (r.lossWin) {
+    const inCycle = mine.filter(x => cycleStart && x.open >= cycleStart);
+    const win = Math.max(0, ...inCycle.map(x => x.net)), loss = Math.max(0, ...inCycle.map(x => -x.net));
+    lossWin = { win, loss, ok: loss <= win };
   }
 
   // Rule checks the trades themselves can show
@@ -274,7 +360,10 @@ export const accountState = (acct, trades, ledger, settings, now = Date.now()) =
     lossesToday: count(roomToday), lossesMine: count(myRoom), lossesMax: count(roomMax),
     tgtAmt, progress, tradingDays, daysLeft, ready,
     worstDay, closest, dailyBreach, maxBreach, breached,
-    funded, unpaid, share: unpaid * split / 100, split, lastPayout, nextPayout, consistency,
+    funded, unpaid, payable, cushion: cushionAmt, share: payable * split / 100, split, lastPayout, nextPayout, firstTrade, consistency, profitDays, lossWin,
+    onDemand: r.onDemand, onDemandAmt: r.onDemand && r.onDemandPct ? r.onDemandPct / 100 * size : null, paidOut,
+    // trailing line already at the starting size after a payout, which the firm doesn't reset: the room is what's left
+    lineAfterPayout: !!(r.trailing && r.noReset && paidOut > 0 && Math.abs(maxFloor - size) < 0.005),
     weekendHolds, quick, busiest,
   };
 };
