@@ -139,6 +139,20 @@ test("a trade kept for its review stays kept on every later sync", () => {
   assert.equal(r.added, 0);
 });
 
+test("a look-alike of a deleted trade that both devices still have is never dropped", () => {
+  // two real trades opened in the same minute, same size; you delete the pasted one, the report's other one stays
+  const A = pasted({ id: "pa", positions: ["row-a"], tickets: undefined });
+  const M2 = report({ id: "mt5_2", positions: ["900112"] });
+  const ignored = ["paste:fn1:row-a", ...goneKeys(A)];
+  const base = { trades: [M2], fills: [], ignored, settings: {}, reviews: {} };
+  // you correct its stop on one device while the other changes something else
+  let m = mergeData(base, { ...base, trades: [{ ...M2, stopLoss: "2395" }] }, { ...base, settings: { weeklyCeilingPct: 3 } });
+  assert.deepEqual(m.trades.map(t => t.id), ["mt5_2"], "kept (it used to vanish here)");
+  // the other device re-imports and refreshes its commission
+  m = mergeData(base, base, { ...base, trades: [{ ...M2, commission: -3.5 }] });
+  assert.deepEqual(m.trades.map(t => t.id), ["mt5_2"]);
+});
+
 test("Combine both (no shared history) keeps everything, gone keys or not", () => {
   const P = pasted();
   const local = { trades: [], fills: [], ignored: ["paste:fn1:row-1", ...goneKeys(P)], settings: {}, reviews: {} };
