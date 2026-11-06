@@ -13,7 +13,7 @@
 // own accounts are in ₹, except Exness: your own money in $, a small account for testing ideas (world: "personal").
 // It has its own capital and R, and never counts in your ₹ totals.
 import { cmp } from "./dates.js";
-import { defaultProgram, defaultTz, firmOf, FIRMS, PROGRAMS, TZ_IDS } from "./prop.js";
+import { defaultProgram, defaultTz, firmOf, FIRMS, PAYOUT_PLANS, PROGRAMS, TZ_IDS } from "./prop.js";
 import { cleanRiskLog } from "./risk.js";
 import { isOwnUsdTrade, isUsd, platformOf } from "./trades.js";
 
@@ -58,6 +58,10 @@ const clean = (id, raw, sizes) => {
     out.status = ["active", "passed", "failed"].includes(a.status) ? a.status : "active";
     out.login = String(a.login ?? "").trim();
     out.start = isDay(a.start) ? a.start : "";
+    if (isDay(a.bought)) out.bought = a.bought; // when the challenge was bought or reset (some programs' rules depend on it)
+    if (PAYOUT_PLANS[a.payoutPlan]) out.payoutPlan = a.payoutPlan;
+    // FundingPips 2-Step saved before payout plans: the plan its split says (60 Weekly, 100 Monthly, 90 On-Demand)
+    else if (PROGRAMS[out.program]?.plans) out.payoutPlan = Object.entries(PAYOUT_PLANS).find(([, p]) => p.split === out.split)?.[0] || PROGRAMS[out.program].plan;
     out.run = typeof a.run === "string" && a.run ? a.run : id;
     out.tz = TZ_IDS.includes(a.tz) ? a.tz : defaultTz(out.firm);
     out.risk = optNum(a.risk); out.myDaily = optNum(a.myDaily); out.commission = optNum(a.commission);
@@ -88,6 +92,11 @@ export const accountsOf = (settings) => {
   const saved = isObj(settings?.accounts) ? settings.accounts : {};
   const ids = new Set([...Object.keys(BUILT_IN), ...Object.keys(saved)]);
   const list = [...ids].map(id => clean(id, saved[id], settings?.propSizes)).sort((a, b) => a.order - b.order || cmp(a.name, b.name));
+  // A later phase that doesn't say when its challenge was bought: the day its run began (its first phase's start), not
+  // the day it passed into this one
+  const runStart = new Map();
+  for (const a of list) if (a.kind === "prop" && a.start) runStart.set(a.run, runStart.has(a.run) ? (a.start < runStart.get(a.run) ? a.start : runStart.get(a.run)) : a.start);
+  for (const a of list) if (a.kind === "prop" && !a.bought && runStart.get(a.run)) a.bought = runStart.get(a.run);
   last = { s: settings, list };
   return list;
 };

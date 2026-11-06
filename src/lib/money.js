@@ -17,11 +17,12 @@ export const fmtAbs = (a, cur) => {
 // premiums keep 2 decimals. USD/prop prices keep their precision, since a forex quote lives in its 4th–5th decimal (1.08345).
 export const px = (p, usd = false) => {
   const n = +p;
-  if (p === "" || p == null || isNaN(n)) return "—";
+  if (p === "" || p == null || !Number.isFinite(n)) return "—";
   if (usd) return n.toLocaleString("en-US", { maximumFractionDigits: 5 });
   return Math.abs(n) >= 100 ? Math.round(n).toLocaleString("en-IN") : String(Math.round(n * 100) / 100);
 };
-export const fmt = (n, cur = "₹") => (n == null || isNaN(n)) ? "—" : (n < 0 ? "−" : "") + fmtAbs(Math.abs(n), cur);
+// Not a number, or too big to be one ("1e400" typed into a box is Infinity): a dash, never "₹InfinityCr"
+export const fmt = (n, cur = "₹") => (n == null || !Number.isFinite(+n)) ? "—" : (n < 0 ? "−" : "") + fmtAbs(Math.abs(n), cur);
 /**
  * Format an amount for the current display mode.
  *  disp: { mode: "numbers" | "R" | "hidden", cur, cap } — cap (in disp.cur) is the capital behind what's shown
@@ -34,7 +35,7 @@ export const amt = (n, disp, o = {}) => {
   const base$ = disp?.cur || "₹", cur = o.cur || base$;
   const mode = disp?.mode || "numbers";
   if (mode === "hidden") return "•••";
-  if (n == null || isNaN(n)) return "—";
+  if (n == null || !Number.isFinite(+n)) return "—";
   const inBase = cur === base$ ? n : cur === "$" ? n * USD_INR : n / USD_INR;
   const base = cap ?? disp?.cap;
   let s;

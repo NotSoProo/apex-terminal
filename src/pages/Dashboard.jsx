@@ -120,7 +120,7 @@ function NeedsYou({ items, onAction }) {
 // Charts start at 1×1 until their container is measured (the default −1 logs a warning on every first draw)
 const CHART_START = { width: 1, height: 1 };
 
-const SEGMENT_NAMES = { OPT: "Options", COM: "MCX commodities", EQ_FUT: "Index / stock futures", EQ_DELIVERY: "Equity · delivery", EQ_INTRADAY: "Equity · intraday", CDS: "Currency" };
+const SEGMENT_NAMES = { OPT: "Options", COM: "MCX commodities", COM_OPT: "MCX options", CDS_OPT: "Currency options", EQ_FUT: "Index / stock futures", EQ_DELIVERY: "Equity · delivery", EQ_INTRADAY: "Equity · intraday", CDS: "Currency" };
 
 // A position Kite no longer has, and a trade you logged by hand that looks like it but isn't certain (your entry isn't
 // Kite's): you choose. Merging keeps Kite's record with your exit and review; or keep only yours.

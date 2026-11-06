@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { propMoney } from "../lib/capital.js";
+import { payoutRate, propMoney } from "../lib/capital.js";
 import { fmtDay } from "../lib/dates.js";
-import { amt, fmt, USD_INR } from "../lib/money.js";
+import { amt, fmt } from "../lib/money.js";
 import { nextPhase, phaseName, PHASE_LABEL, programOf, runsOf, srvOffset } from "../lib/prop.js";
 import { Alert, Badge, Btn, Card, Meter } from "../ui/kit.jsx";
 import { platformOf } from "../lib/trades.js";
@@ -109,8 +109,20 @@ export function Cockpit({ acct, st, disp, actions }) {
         <div className="cockpit-row" data-row="payout">
           <span className="k">Profit waiting for a payout</span>
           <span className="v" style={{ color: st.unpaid > 0 ? C.green : C.textD }}>{m(st.unpaid)}</span>
-          <span className="s">Your {st.split}% ≈ {m(st.share)}{st.nextPayout ? ` · next payout from ${day(st.nextPayout)}` : ""}{st.consistency?.score != null ? ` · best day is ${Math.round(st.consistency.score)}% of this cycle's profit (${st.consistency.score <= st.consistency.limit ? "within" : "over"} the ${st.consistency.limit}% rule)` : ""}</span>
+          <span className="s">
+            {st.cushion > 0 ? <>{m(Math.min(st.unpaid, st.cushion))} of it stays as the firm's {r.cushion}% safety cushion · </> : null}
+            Your {st.split}% ≈ {m(st.share)}
+            {st.onDemand ? ` · on demand${st.onDemandAmt ? `, once ${m(st.onDemandAmt)} is up` : ""}`
+              : st.nextPayout ? ` · next payout from ${day(st.nextPayout)}`
+              : r.payoutDays && !st.firstTrade ? ` · the first payout opens ${r.payoutFirst || r.payoutDays} ${r.payoutBiz ? "business " : ""}days after your first trade` : ""}
+            {st.consistency?.score != null ? ` · best day is ${Math.round(st.consistency.score)}% of this cycle's profit (${st.consistency.score <= st.consistency.limit ? "within" : "over"} the ${st.consistency.limit}% rule)` : ""}
+            {st.profitDays ? <> · <span data-profit-days style={{ color: st.profitDays.got >= st.profitDays.need ? C.green : C.text }}>{st.profitDays.got} of {st.profitDays.need} profitable days</span> (each {st.profitDays.minPct}% of the {st.profitDays.of === "size" ? "size" : "day's balance"}, by {day(st.profitDays.until)})</> : null}
+            {st.lossWin && !st.lossWin.ok ? <> · <span style={{ color: C.red }}>your biggest loss ({m(st.lossWin.loss)}) is bigger than your biggest win ({m(st.lossWin.win)})</span>: a payout needs it the other way</> : null}
+          </span>
         </div>
+      )}
+      {st.lineAfterPayout && (
+        <p className="nsf-hint" data-line-after-payout style={{ margin: "0 0 10px" }}>After a payout the max-loss line stays at {m(st.maxFloor)}: {acct.firm || "the firm"} doesn't reset it, so the room is {m(Math.max(0, st.roomMax))}.</p>
       )}
 
       {(st.closest || st.worstDay) && (
@@ -193,7 +205,8 @@ export function RunsCard({ accounts, ledger, disp, onView, openAccounts }) {
 // The Prop world's sidebar card. Real money first: what the firms paid you less what the challenges cost, in ₹ (a
 // challenge's P&L isn't money until it's paid out, so it isn't here). Then your active accounts only (passed and
 // failed phases stay in Trades and the Challenges card): how far each is from its target and from its max-loss line,
-// or, funded, your share of the profit waiting to be paid out (pending, at $1 = ₹100) and when the next payout opens.
+// or, funded, your share of the profit waiting to be paid out (pending, at the rate past payouts came in, else ₹95)
+// and when the next payout opens.
 // Then how clean the trading was. One account open: that account's money and line, whatever its status.
 const SHORT = { "Phase 1": "P1", "Phase 2": "P2" };
 export function PropSide({ settings, trades, view, propStates, disp, onView, adherence, streak }) {
@@ -207,8 +220,11 @@ export function PropSide({ settings, trades, view, propStates, disp, onView, adh
   // Money that reached your bank is rupees, whatever the amounts are shown as elsewhere (hidden stays hidden)
   const rs = { ...disp, mode: disp.mode === "hidden" ? "hidden" : "numbers", cur: "₹" };
   const r = (n, o) => amt(n, rs, { cur: "₹", ...o });
-  const shareOf = (a) => a.phase === "funded" ? byId.get(a.id)?.share || 0 : 0;
-  const pending = active.reduce((s, a) => s + shareOf(a), 0) * USD_INR;
+  // Your share as the cockpit works it out (a cushion the firm keeps back, payouts without their $), else the ledger's
+  const shareOf = (a) => a.phase === "funded" ? stOf(a.id)?.share ?? byId.get(a.id)?.share ?? 0 : 0;
+  // Dollars reach your bank at the rate your past payouts came in at, else about ₹95 a dollar (late 2026)
+  const rate = payoutRate(settings, mine.map(a => a.id));
+  const pending = active.reduce((s, a) => s + shareOf(a), 0) * rate;
   const back = pm.fees > 0 ? Math.max(0, pm.payouts / pm.fees) : null;
   const line = (a) => {
     const st = stOf(a.id), d = { ...disp, cur: "$", cap: a.size };
@@ -219,7 +235,7 @@ export function PropSide({ settings, trades, view, propStates, disp, onView, adh
     if (a.phase === "funded") {
       const share = shareOf(a);
       const when = st.nextPayout ? (st.nextPayout <= st.today ? "payout open now" : `payout from ${day(st.nextPayout)}`) : "";
-      return { left: share > 0 ? `${r(share * USD_INR)} pending` : "Nothing to pay out yet", right: when, bar: null };
+      return { left: share > 0 ? `≈ ${r(share * rate)} pending` : "Nothing to pay out yet", right: when, bar: null };
     }
     const p = st.tgtAmt ? Math.max(0, st.progress) : null;
     return { left: p != null ? `${Math.round(p * 100)}% to target` : "", right: `${m(Math.max(0, st.roomMax))} to max loss`, bar: p };

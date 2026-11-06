@@ -11,18 +11,23 @@ const signed = (n, f) => `${n > 0 ? "+" : n < 0 ? "−" : ""}${f(Math.abs(n))}`;
 // its working (Kite's own numbers) so it can be checked against Kite's Funds page. No margin in use or nothing
 // pledged: nothing to say.
 function CashRule({ inv, m }) {
-  if (!inv.hasMargins || !(inv.fo > 0) || !(inv.stockMargin > 0)) return null;
+  if (!inv.hasMargins || ((!(inv.fo > 0) || !(inv.stockMargin > 0)) && !(inv.debit > 0))) return null;
   const n = (v) => <span className="tnum">{m(v)}</span>;
-  const working = <>F&amp;O margin in use {n(inv.fo)} · cash {n(inv.ownCash)}{inv.liquid > 0 ? <> · liquid funds {n(inv.liquid)}</> : ""}</>;
+  const working = <>F&amp;O margin in use {n(inv.fo)} · cash {inv.ownCash < 0 ? <span className="tnum">−{m(-inv.ownCash)}</span> : n(inv.ownCash)}{inv.liquid > 0 ? <> · liquid funds {n(inv.liquid)}</> : ""}</>;
+  // A negative cash balance: owed to Zerodha, at 0.05% a day, on top of any shortfall
+  const debit = inv.debit > 0 ? <div data-cash-rule="debit" style={{ marginTop: 4 }}>Your cash is <b>−{m(inv.debit)}</b>: Zerodha charges about {m(inv.debitPerDay)} a day on it (0.05%) until it's paid in{inv.shortfall > 0 ? "; that part of the shortfall isn't charged twice" : ""}.</div> : null;
+  if (!(inv.fo > 0) || !(inv.stockMargin > 0)) return <Alert color={C.amber} role="status">{debit}<div className="nsf-hint" style={{ marginTop: 4 }}>From Kite: {working}</div></Alert>;
   if (inv.shortfall > 0) return (
     <Alert color={C.amber} role="status">
       <div data-cash-rule="short">Pledged stocks are funding {m(inv.collateralUsed)} of your {m(inv.fo)} F&amp;O margin; only half ({m(inv.cashNeeded)}) may come from them. <b>Add {m(inv.shortfall)} in cash</b> (or liquid funds). Held overnight, it costs about {m(inv.interestPerDay)} a day in interest (0.035% + GST){inv.extraPerOrder ? <>, and ₹{inv.extraPerOrder} more on each F&amp;O order while it's over ₹5L</> : ""}.</div>
+      {debit}
       <div className="nsf-hint" style={{ marginTop: 4 }}>From Kite: {working}</div>
     </Alert>
   );
   return (
     <div className="nsf-hint" data-cash-rule="ok">
       <div>✓ {inv.collateralUsed > 0 ? <>Your cash covers at least half of the F&amp;O margin, so pledged margin costs no interest.</> : <>Your cash covers all of the F&amp;O margin; pledged stocks aren't funding any of it.</>}</div>
+      {debit}
       <div className="faint" style={{ marginTop: 2 }}>From Kite: {working}</div>
     </div>
   );

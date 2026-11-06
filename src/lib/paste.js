@@ -110,8 +110,10 @@ const isNum = (s) => num(s) != null;
 const FNT = /^([A-Za-z]{3})[a-z]*\.?\s+(\d{1,2}),?\s+(\d{2}|\d{4})\s*\(?\s*(\d{1,2}):(\d{2})(?::(\d{2}))?\s*\)?$/;
 const MONTHS = "janfebmaraprmayjunjulaugsepoctnovdec";
 const pad = (n) => String(n).padStart(2, "0");
-// What a position is known by across FundedNext's table and its details (neither has the time in common)
-const fnKey = (sym, side, lots, openP, closeP) => `${canonSymbol(sym)}|${side}|${lots}|${openP}|${closeP}`;
+// What a position is known by across FundedNext's table and its details (neither has the time in common): what was
+// traded, at what prices, and the day it closed (two identical trades on different days are two trades). Older pastes
+// were keyed without the day: mt5.js mergeMt5 still knows those (legacyPasteId).
+const fnKey = (sym, side, lots, openP, closeP, day) => `${canonSymbol(sym)}|${side}|${lots}|${openP}|${closeP}@${day}`;
 const r2 = (n) => Math.round(n * 100) / 100;
 
 const fundedNext = (tokens, { tz, clock, utcOf }) => {
@@ -120,7 +122,7 @@ const fundedNext = (tokens, { tz, clock, utcOf }) => {
   const seen = new Map();
   const keyOf = (base) => { const n = (seen.get(base) || 0) + 1; seen.set(base, n); return n > 1 ? `${base}#${n}` : base; };
   const pos = (r, openT, closeT, extra) => ({
-    id: keyOf(fnKey(r.sym, r.side, r.lots, r.openP, r.closeP)), raw: r.sym, sym: canonSymbol(r.sym), side: r.side, vol: r.lots,
+    id: keyOf(fnKey(r.sym, r.side, r.lots, r.openP, r.closeP, String(closeT).slice(0, 10))), raw: r.sym, sym: canonSymbol(r.sym), side: r.side, vol: r.lots,
     openT, openP: r.openP, sl: null, tp: null, closeT, closeP: avgExit(r, r.gross), comm: r.comm, fee: 0, swap: r.swap, profit: r.gross, ...extra,
   });
   if (details) {
