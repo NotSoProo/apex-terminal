@@ -163,14 +163,15 @@ def secondary(pg, trades, label):
         check(amt(limit + wk) in card, f"[{label}] ceiling room {amt(limit + wk)} in card")
     else:
         check(amt(wk, signed=True) in card, f"[{label}] ceiling banked {amt(wk, signed=True)}")
-    # sidebar: risk per trade always in sight (1% of the capital now, halved or quartered in drawdown mode);
-    # the capital itself hidden until tapped
+    # sidebar: risk per trade always in sight (1% of the capital at the start of today, the base each trade is judged
+    # on, halved or quartered in drawdown mode); the capital itself (now) hidden until tapped
     side = pg.inner_text("nav.sidebar")
     cap_now = CAP + sum(net(t) for t in personal)
+    cap_start = CAP + sum(net(t) for t in personal if (t.get("exitDate") or t["date"]) < TODAY.isoformat())
     m_net = sum(net(t) for t in personal if t["date"] >= PSTART["Month"])
     m_pct = m_net / (CAP + sum(net(t) for t in personal if t["date"] < PSTART["Month"])) * 100
     rpct = 1 if m_pct > -4 else 0.5 if m_pct > -7 else 0.25
-    check(fmt_abs(cap_now * rpct / 100) in side, f"[{label}] risk per trade {fmt_abs(cap_now * rpct / 100)} ({rpct}% of capital) in the sidebar")
+    check(fmt_abs(cap_start * rpct / 100) in side, f"[{label}] risk per trade {fmt_abs(cap_start * rpct / 100)} ({rpct}% of capital at today's start) in the sidebar")
     check(fmt_abs(cap_now) not in side and "••••••" in side, f"[{label}] capital hidden until tapped")
     pg.locator("nav.sidebar").get_by_role("button", name="Show capital").click(); pg.wait_for_timeout(150)
     check(fmt_abs(cap_now) in pg.inner_text("nav.sidebar"), f"[{label}] sidebar capital {fmt_abs(cap_now)} after a tap")

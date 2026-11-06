@@ -186,6 +186,38 @@ with sync_playwright() as p:
     world(pg, "Personal")
     check("$" not in pg.inner_text(".hero-value"), "Personal shows no prop money")
 
+    # ── A FundingPips Zero account: the cushion, profitable days and the payout clock from the first trade ──
+    z = b.new_page(viewport={"width": 1440, "height": 1000}); z.on("pageerror", lambda e: errs.append(str(e)))
+    z.goto(BASE); reset(z)
+    def zt(i, day, pnl): return {"id": f"z{i}", "source": "manual", "platform": "zero1", "status": "Closed", "cur": "$", "pnl": pnl, "date": day, "exitDate": day,
+        "entryTime": "", "exitTime": "", "srvOpen": f"{day} 10:00:00", "srvClose": f"{day} 11:00:00", "qty": "1", "entry": "1", "exitPrice": "1", "direction": "Long", "market": "XAUUSD", "stockName": "XAUUSD"}
+    from datetime import date, timedelta
+    d0 = date.today() - timedelta(days=6)
+    zs = [zt(i, (d0 + timedelta(days=i)).isoformat(), 1500) for i in range(3)]
+    z.evaluate("""([t]) => { localStorage.setItem('nsf_trades', JSON.stringify(t)); localStorage.setItem('nsf_world', JSON.stringify('prop'));
+      localStorage.setItem('nsf_settings', JSON.stringify({ accounts: { zero1: { name: "FP Zero 100K", kind: "prop", firm: "FundingPips", program: "fp-zero", phase: "funded", size: 100000, split: 95, status: "active", start: "2026-01-01", order: 20 } } })); }""", [zs])
+    z.reload(); ready(z); z.wait_for_timeout(600)
+    chip(z, "FP Zero 100K")
+    row = z.locator('[data-row="payout"]').first
+    txt = row.inner_text() if row.count() else ""
+    check("safety cushion" in txt and "3 of 7 profitable days" in txt and "next payout from" in txt, f"Zero: the 3% cushion, 3 of 7 profitable days, the payout date ({txt[:240]!r})")
+    check(z.get_by_text("Something broke on this screen").count() == 0, "the cockpit opens fine")
+    z.screenshot(path=os.environ.get("NSF_SHOTS", "/tmp") + "/zero-cockpit.png") if os.environ.get("NSF_SHOTS") else None
+    # FundingPips 2-Step: the payout plan picked at checkout sets the split
+    nav(z, "Accounts & capital")
+    dlg = z.get_by_role("dialog", name="Accounts & capital")
+    check(dlg.get_by_role("button", name="Add a prop account").count() == 1, "Accounts & capital opens with Add a prop account")
+    if dlg.get_by_role("button", name="Add a prop account").count():
+        dlg.get_by_role("button", name="Add a prop account").click(); z.wait_for_timeout(200)
+        dlg.get_by_label("Name").fill("FundingPips 50K")
+        dlg.get_by_label("Program").select_option("fp-2step"); z.wait_for_timeout(100)
+        plan = dlg.get_by_label("Payout plan")
+        check(plan.count() == 1, "FundingPips 2-Step asks for the payout plan")
+        if plan.count():
+            plan.select_option("ondemand"); z.wait_for_timeout(100)
+            check(dlg.get_by_label("Your profit split (%)").input_value() == "90", "On-Demand sets the 90% split")
+    z.close()
+
     # ── Phone: the switch sits in the header ──
     m = b.new_page(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
     m.on("pageerror", lambda e: errs.append(str(e)))
