@@ -7,6 +7,12 @@ const KITE_TIMEOUT_MS = 10_000; // never let a slow Zerodha API hold a function 
 const back = (hash) => new Response(null, { status: 302, headers: { location: "/#" + hash, "cache-control": "no-store" } });
 const backError = (msg) => back("kite=error:" + encodeURIComponent(msg));
 const readSession = async (store) => { try { return JSON.parse(await store.readText(SESSION_PATH) || "null"); } catch { return null; } };
+// The linked Zerodha account, remembered on a warm server. Logins that come back without the signed state (only as a
+// fallback, below) may read it from storage at most every 15 minutes, and try at most 10 token exchanges a minute,
+// so nobody can turn the callback into a stream of storage reads or Zerodha calls.
+let linkedSeen = { id: "", at: -Infinity };
+const noState = { n: 0, since: 0 };
+export const _resetCallbackForTests = () => { linkedSeen = { id: "", at: -Infinity }; noState.n = 0; noState.since = 0; };
 
 // GET /api/kite/start (passcode) → { url }: the Zerodha login page for this app, carrying a signed state
 export async function handleStart(request, { env, now = Date.now, denyDelayMs }) {
@@ -28,8 +34,24 @@ export async function handleCallback(request, { store, env, now = Date.now, fetc
   if (!key || !secret) return backError("Kite isn't set up yet");
   if (url.searchParams.get("status") !== "success" || !requestToken) return backError("Zerodha login was cancelled");
   const state = url.searchParams.get("state") || new URLSearchParams(url.searchParams.get("redirect_params") || "").get("state");
-  const linked = env.KITE_USER_ID || (await readSession(store))?.userId || "";
-  if (state ? !loginStateValid(secret, state, now()) : !linked) return backError("That Zerodha login didn't start from NSF² or took too long. Tap Log in again.");
+  const again = () => backError("That Zerodha login didn't start from NSF² or took too long. Tap Log in again.");
+  const t = now();
+  // A state that's there must be ours and fresh: checked before any storage read or Zerodha call
+  if (state && !loginStateValid(secret, state, t)) return again();
+  let linked = env.KITE_USER_ID || "";
+  if (state) {
+    if (!linked) linked = (await readSession(store))?.userId || ""; // a login you started: worth the read
+  } else {
+    // No state at all: only for the account already linked, and cheaply
+    if (t - noState.since >= 60e3) { noState.n = 0; noState.since = t; }
+    if (++noState.n > 10) return again();
+    if (!linked && linkedSeen.id) linked = linkedSeen.id;
+    if (!linked && t - linkedSeen.at >= 15 * 60e3) {
+      linkedSeen = { id: (await readSession(store))?.userId || "", at: t };
+      linked = linkedSeen.id;
+    }
+    if (!linked) return again();
+  }
   try {
     const r = await fetchImpl(`${KITE_API}/session/token`, {
       method: "POST",
@@ -42,6 +64,7 @@ export async function handleCallback(request, { store, env, now = Date.now, fetc
     const userId = String(j.data.user_id || "");
     if (linked && userId !== linked) return backError(`Zerodha account ${userId} isn't the one linked to NSF² (${linked}).`);
     await store.write(SESSION_PATH, JSON.stringify({ accessToken: j.data.access_token, userId, loginAt: now() }));
+    linkedSeen = { id: userId, at: now() };
     return back("kite=ok");
   } catch (err) {
     return backError(String(err?.message || err).slice(0, 120));

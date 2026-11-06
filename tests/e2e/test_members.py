@@ -1,7 +1,8 @@
 """Members: your brother's or girlfriend's own Prop-only journal in your app. You add them in Settings and look at their
 journals from a third World tab, Personal · Prop · Members: it opens the one you looked at last, a bar names each of
 them (one tap switches), read-only, in this same tab, with the passcode this device already syncs with. Their app is
-Prop only."""
+Prop only. A device never mixes two people's journals: connecting with someone else's passcode only offers to switch
+to theirs, and an upload names whose journal it carries."""
 import datetime as dt, gzip, json, os, re
 from playwright.sync_api import sync_playwright
 from _nsf import BASE, NO_NUDGES, PASSCODE, check, finish, launch, ready, reset, axe, FAST_SYNC
@@ -18,7 +19,7 @@ CORE = lambda trades: {"trades": trades, "fills": [], "ignored": [], "settings":
 # Made-up journals: yours (one trade), your brother's (two, synced), and gf's (added today, nothing synced yet)
 cloud = {"owner": CORE([T("own1", "Kite", "MCX Crude Oil", 5000)]), "bhai": CORE([T("b1", "FundingPips", "EURUSD", 120, "$"), T("b2", "FundingPips", "XAUUSD", -80, "$")])}
 registry = {"bhai": MEMBER_PASS}   # the server keeps hashes; plain here
-log = {"puts": [], "kite": 0, "views": [], "offline": False}
+log = {"puts": [], "kite": 0, "views": [], "offline": False, "refused": 0}
 
 def body_of(request):
     b = request.post_data_buffer or b""
@@ -47,6 +48,10 @@ def handler(route, request):
         extra = {"role": "owner", "members": sorted(registry)} if who == "owner" else {"role": "member", "member": who}
         return route.fulfill(json={"data": cloud.get(who), "version": who + "-v1", "etag": None, "usage": usage, **extra})
     if request.method == "PUT":
+        exp = body_of(request).get("expect")
+        if exp and exp != ("owner" if who == "owner" else f"member:{who}"):   # the server checks whose journal the upload carries
+            log["refused"] += 1
+            return route.fulfill(status=412, json={"error": "This passcode opens a different journal", "role": "owner" if who == "owner" else "member", **({} if who == "owner" else {"member": who})})
         log["puts"].append(who)
         if who == "owner": cloud["owner"] = body_of(request)["data"]
         return route.fulfill(json={"version": who + f"-v{len(log['puts']) + 1}", "etag": None, "usage": usage})
@@ -180,6 +185,76 @@ with sync_playwright() as p:
     pg.reload(); ready(pg); pg.wait_for_timeout(600)
     check("cloud sync is off on this device" in note(pg) and len(log["views"]) == n, f"cloud sync off here: says so, asks nothing of the cloud ({note(pg)!r})")
     ctx.close()
+
+    # ── Whose journal: looking at a member changes nothing of the cloud; another person's passcode never mixes journals ──
+    ctx, pg = context(b, accept_downloads=True)
+    pg.reload(); ready(pg); pg.wait_for_timeout(300)
+    settings = lambda: (pg.locator("nav").get_by_role("button", name="Settings").click(), pg.wait_for_timeout(250))
+    settings()
+    pg.get_by_label("Passcode").fill(PASSCODE); pg.get_by_role("button", name="Connect").click(); pg.wait_for_timeout(800)
+    pg.keyboard.press("Escape"); pg.wait_for_timeout(200)
+    mine = ids_now(pg)
+    check(mine == ["own1"] and pg.evaluate("localStorage.getItem('nsf_data_whose')") == '"owner"', f"connected: the device knows it holds the owner's journal ({mine})")
+    world_tab(pg, "Members").click(); wait_view(pg, "bhai")
+    settings()
+    dlg = pg.get_by_role("dialog").first
+    check(dlg.locator("[data-viewing-note]").count() == 1 and "Bhai" in dlg.locator("[data-viewing-note]").inner_text() and dlg.get_by_label("Passcode").count() == 0,
+          "looking at Bhai: Settings says why there's no cloud sync to change, and has no Connect box")
+    pg.keyboard.press("Escape"); pg.wait_for_timeout(200)
+    world_tab(pg, "Prop").click(); wait_home(pg)
+    settings()
+    pg.get_by_role("button", name="Turn off on this device").click(); pg.wait_for_timeout(200)
+    puts = list(log["puts"])
+    pg.get_by_label("Passcode").fill(MEMBER_PASS); pg.get_by_role("button", name="Connect").click(); pg.wait_for_timeout(800)
+    other = pg.locator("[data-other-journal]")
+    txt = other.inner_text() if other.count() else ""
+    check(other.count() == 1 and "This passcode opens Bhai's journal" in txt and "the owner's journal" in txt and "never combined" in txt, f"Bhai's passcode on your device: no Combine, it says whose is whose ({txt[:160]!r})")
+    check(pg.get_by_role("button", name=re.compile("Combine")).count() == 0 and log["puts"] == puts and ids_now(pg) == ["own1"], "nothing combined or uploaded, your journal still here")
+    shot(pg, "other-journal-desktop.png")
+    axe(pg, "the other-journal choice")
+    pg.get_by_role("button", name=re.compile("^Cancel, keep")).click(); pg.wait_for_timeout(200)
+    check(pg.get_by_label("Passcode").count() == 1 and ids_now(pg) == ["own1"] and pg.evaluate("JSON.parse(localStorage.getItem('nsf_cloud')).enabled") is False, "Cancel: still yours, sync still off")
+    pg.get_by_label("Passcode").fill(MEMBER_PASS); pg.get_by_role("button", name="Connect").click(); pg.wait_for_timeout(800)
+    with pg.expect_download() as dl:
+        pg.get_by_role("button", name="Switch this device to Bhai's journal").click()
+    pg.wait_for_timeout(800)
+    saved = json.load(open(dl.value.path()))
+    check("before-switch" in dl.value.suggested_filename and [t["id"] for t in saved["trades"]] == ["own1"], f"switching: your journal downloads first ({dl.value.suggested_filename})")
+    check(ids_now(pg) == ["b1", "b2"] and pg.evaluate("localStorage.getItem('nsf_data_whose')") == '"member:bhai"' and log["puts"] == puts, "then the device holds Bhai's journal, nothing uploaded over anyone's")
+    check(cloud["owner"]["trades"][0]["id"] == "own1", "your cloud copy is untouched")
+    pg.keyboard.press("Escape"); pg.wait_for_timeout(200)
+    # The same stored passcode starts opening another journal (say it was given to someone else): nothing syncs either way
+    pg.evaluate("p => { const c = JSON.parse(localStorage.getItem('nsf_cloud')); localStorage.setItem('nsf_cloud', JSON.stringify({ ...c, passcode: p })); }", PASSCODE)
+    pg.reload(); ready(pg); pg.wait_for_timeout(1200)
+    check(ids_now(pg) == ["b1", "b2"], f"a download from the other journal isn't applied ({ids_now(pg)})")
+    refused = log["refused"]
+    pg.evaluate("() => window.__nsf.sync()"); pg.wait_for_timeout(800)
+    check(log["refused"] == refused + 1 and cloud["owner"]["trades"][0]["id"] == "own1", "an upload into it is refused by the server, so the owner's copy stays the owner's")
+    settings()
+    st = pg.get_by_role("dialog").first.inner_text()
+    check("now opens the owner's journal" in st and "nothing was synced" in st, f"and Settings says why ({st[:300]!r})")
+    ctx.close()
+    # A device that never synced: a member's passcode with only prop trades here asks first and records nothing until
+    # you choose; with your Personal trades here it's the journal on this device, never combined into theirs
+    for local, want_other in (([T("lp1", "FundingPips", "EURUSD", 50, "$")], False), ([T("lk1", "Kite", "MCX Crude Oil", 900)], True)):
+        ctx, pg = context(b)
+        pg.evaluate("t => localStorage.setItem('nsf_trades', JSON.stringify(t))", local)
+        pg.reload(); ready(pg); pg.wait_for_timeout(500)
+        settings()
+        puts = list(log["puts"])
+        pg.get_by_label("Passcode").fill(MEMBER_PASS); pg.get_by_role("button", name="Connect").click(); pg.wait_for_timeout(800)
+        dlg = pg.get_by_role("dialog").first.inner_text()
+        if want_other:
+            check(pg.locator("[data-other-journal]").count() == 1 and "the journal on this device" in dlg and pg.get_by_role("button", name=re.compile("Combine")).count() == 0,
+                  f"never synced, your Personal trade here: only Switch or Cancel ({dlg[:200]!r})")
+        else:
+            check(pg.get_by_role("button", name=re.compile("Combine")).count() == 1 and "This passcode opens Bhai's journal" in dlg, f"never synced, prop trades only: the usual choice, saying whose it is ({dlg[:200]!r})")
+        pg.keyboard.press("Escape"); pg.wait_for_timeout(300)
+        pg.reload(); ready(pg); pg.wait_for_timeout(500)
+        check(pg.evaluate("localStorage.getItem('nsf_data_whose')") is None and pg.locator(".world-switch").count() >= 1 and log["puts"] == puts and ids_now(pg) == [local[0]["id"]],
+              f"left unanswered: nothing recorded, uploaded or switched ({'Personal' if want_other else 'prop'} trade)")
+        ctx.close()
+    log["puts"].clear()
 
     # ── On a phone: the three tabs fit beside the logo; the names sit above the tab bar ──
     for w, h in ((390, 844), (360, 740)):

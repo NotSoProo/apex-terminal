@@ -234,7 +234,7 @@ export const buildKitePositions = (fills) => {
   const orders = {};
   fills.forEach(f => {
     const k = `${f.sym}|${f.orderId}|${f.side}`;
-    const o = orders[k] = orders[k] || { sym: f.sym, side: f.side, qty: 0, val: 0, date: f.date, time: f.time, ts: f.ts, keys: [], segment: f.segment, exchange: f.exchange, expiry: f.expiry || '', oc: undefined, carried: !!f.carried };
+    const o = orders[k] = orders[k] || { sym: f.sym, side: f.side, qty: 0, val: 0, date: f.date, time: f.time, ts: f.ts, keys: [], segment: f.segment, exchange: f.exchange, expiry: f.expiry || '', oc: undefined, carried: !!f.carried, atExpiry: !!f.atExpiry };
     if (!o.expiry && f.expiry) o.expiry = f.expiry;
     o.qty += f.qty; o.val += f.qty * f.price; o.keys.push(f.key);
     // every fill of the order must carry the charges, or the order counts as estimated
@@ -250,7 +250,8 @@ export const buildKitePositions = (fills) => {
     let pos = null;
     const expiryOf = () => [...legs].map(l => l.expiry).find(Boolean) || expiryFromSymbol(sym);
     const r2 = n => Math.round(n * 100) / 100;
-    const legOut = l => ({ qty: l.qty, price: r2(l.price), date: l.date, time: l.carried ? '' : l.time, ...(l.carried ? { carried: true } : {}) });
+    // settling at expiry (entered on the dashboard) isn't an order: no brokerage on it (charges.js)
+    const legOut = l => ({ qty: l.qty, price: r2(l.price), date: l.date, time: l.carried ? '' : l.time, ...(l.carried ? { carried: true } : {}), ...(l.atExpiry ? { atExpiry: true } : {}) });
     // This position's share of its orders' exact charges: entries scaled to the quantity it closed, exits as used
     const exactOf = (entryLegs, exitLegs, qty) => {
       const legs = [...entryLegs, ...exitLegs];
@@ -269,10 +270,11 @@ export const buildKitePositions = (fills) => {
       date: entryLegs[0].date, entryTime: entryLegs[0].carried ? '' : entryLegs[0].time, carriedIn: entryLegs[0].carried ? true : undefined,
       exitDate: exitLegs.length ? exitLegs[exitLegs.length - 1].date : '',
       market: sym, stockName: sym, segment: kiteIsOpt(sym) ? 'FO' : (entryLegs[0].segment || 'COM'), exchange: entryLegs[0].exchange || '',
-      direction: dir, entry: String(r2(avgE)), exitPrice: avgX ? String(r2(avgX)) : '',
+      // an exit at 0 (an option that expired worthless) is still an exit: the whole premium is the result
+      direction: dir, entry: String(r2(avgE)), exitPrice: exitLegs.length ? String(r2(avgX)) : '',
       qty: String(r2(qty)), openQty: open ? r2(open) : 0, multiplier: lot,
       status: open ? 'Open' : 'Closed',
-      pnl: avgX ? r2((dir === 'Long' ? avgX - avgE : avgE - avgX) * (open ? 0 : qty) * lot) : 0,
+      pnl: exitLegs.length ? r2((dir === 'Long' ? avgX - avgE : avgE - avgX) * (open ? 0 : qty) * lot) : 0,
       isOption: kiteIsOpt(sym), source: 'kite_import', platform: 'Kite', expiry: expiryOf(),
       entryLegs: entryLegs.map(legOut), exitLegs: exitLegs.map(legOut),
       exactCharges: open ? undefined : exactOf(entryLegs, exitLegs, qty),

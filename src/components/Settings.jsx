@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { SYNC_LABELS, cloudError } from "../lib/cloud.js";
+import { SYNC_LABELS, cloudError, whoseLabel } from "../lib/cloud.js";
 import { DISPLAY_MODES, DISPLAY_NAMES } from "../lib/constants.js";
 import { fmtDay, fmtClock, today } from "../lib/dates.js";
 import { reviewOn, reviewSinceOf } from "../lib/review.js";
@@ -105,17 +105,34 @@ export function SettingsModal({ member = false, cloudCtl, settings, capitalNow, 
   );
 }
 
+const nTrades = (n) => `${n} trade${n !== 1 ? "s" : ""}`;
 function CloudSection({ ctl, backup }) {
   const [pass, setPass] = useState("");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null); // { ok, error?, msg?, choice? }
-  const { cloud, sync, info } = ctl;
+  const { cloud, sync, info, viewing } = ctl;
   const run = async (fn) => { setBusy(true); const r = await fn(); setBusy(false); setResult(r); if (r?.ok && !r.choice) setPass(""); };
+  // The owner looking at a member's journal: nothing here may connect, upload or switch, so say why instead
+  if (viewing) {
+    return <p className="nsf-hint" style={{ fontSize: 13, margin: 0 }} data-viewing-note>You're looking at <b>{memberName(viewing)}</b>'s journal, read-only. Cloud sync is for your own journal: go back to yours to change it.</p>;
+  }
+  // The passcode opens a different person's journal from the one on this device: never combined, only swapped
+  if (result?.choice?.other) {
+    const ch = result.choice;
+    return (
+      <div className="stack" style={{ gap: 10 }} data-other-journal>
+        <Alert color={C.amber} icon="alert" role="alert"><b>This passcode opens {whoseLabel(ch.theirs)}</b>{ch.data ? ` (${nTrades(ch.cloudCount)})` : ", which is empty so far"}. This device holds {whoseLabel(ch.mine)} ({nTrades(ch.localCount)}). Two people's journals are never combined, and nothing has been uploaded.</Alert>
+        <Btn variant="ghost" icon="download" disabled={busy} onClick={() => run(() => ctl.choose(ch, "swap"))}>Switch this device to {whoseLabel(ch.theirs)}</Btn>
+        <Btn variant="accent" disabled={busy} onClick={() => setResult(null)}>Cancel, keep {whoseLabel(ch.mine)}</Btn>
+        <p className="nsf-hint">Switching replaces what's on this device with theirs. A backup file of this device's journal downloads first.</p>
+      </div>
+    );
+  }
   if (result?.choice) {
     const ch = result.choice;
     return (
       <div className="stack" style={{ gap: 10 }}>
-        <Alert color={C.amber} icon="cloud"><b>Both have data.</b> The cloud has {ch.cloudCount} trades{ch.updatedAt ? ` (updated ${fmtDay(ch.updatedAt.slice(0, 10))} ${fmtClock(Date.parse(ch.updatedAt))})` : ""}; this device has {ch.localCount}. How should they come together?</Alert>
+        <Alert color={C.amber} icon="cloud"><b>Both have data.</b> {ch.whose ? <>This passcode opens <b>{whoseLabel(ch.whose)}</b>. </> : null}The cloud has {ch.cloudCount} trades{ch.updatedAt ? ` (updated ${fmtDay(ch.updatedAt.slice(0, 10))} ${fmtClock(Date.parse(ch.updatedAt))})` : ""}; this device has {ch.localCount}. How should they come together?</Alert>
         <Btn variant="accent" icon="check" disabled={busy} onClick={() => run(() => ctl.choose(ch, "merge"))}>Combine both (recommended)</Btn>
         <div className="row" style={{ flexWrap: "wrap" }}>
           <Btn variant="ghost" disabled={busy} onClick={() => run(() => ctl.choose(ch, "cloud"))} style={{ flex: "1 1 180px" }}>Use cloud only ({ch.cloudCount})</Btn>

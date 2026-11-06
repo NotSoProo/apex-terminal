@@ -243,7 +243,68 @@ test("bad requests", async () => {
   assert.equal((await call("PUT"))[0], 400, "empty body");
   const bomb = gzipSync(Buffer.alloc(70_000_000, 32)); // 70 MB of spaces, ~70 KB compressed
   const r = await handle(new Request("http://x/api/data", { method: "PUT", headers: { "x-nsf-passcode": PASS }, body: bomb }), opts());
-  assert.equal(r.status, 400, "oversized after decompression → refused");
+  assert.equal(r.status, 413, "oversized after decompression → refused");
+});
+
+test("wrong or missing passcodes can't run up storage reads", async () => {
+  const { MISS_RELOAD_MS } = await import("../../api/_lib/sync.js");
+  // a member exists, so the member list is a real file to read
+  assert.equal((await call("POST", { query: "?members", body: { id: "bhai", passcode: "brother-passphrase-1" } }))[0], 200);
+  _resetForTests(); store.ops.reads = 0;
+  // no passcode at all: never reads anything
+  for (let i = 0; i < 30; i++) { clock += 31 * 60e3; await handle(new Request("http://x/api/data"), opts()); }
+  assert.equal(store.ops.reads, 0, "no passcode: no reads");
+  // a wrong guess every 61 seconds for a day stays under the per-address lockout; reads stay near one an hour
+  resetPasscodeLimiter();
+  for (let i = 0; i < 1416; i++) { clock += 61e3; assert.equal((await call("GET", { pass: "guess-" + i }))[0], 401); }
+  const hours = 1416 * 61e3 / 3600e3;
+  assert.ok(store.ops.reads <= Math.ceil(hours * 3600e3 / MISS_RELOAD_MS) + 1, `${store.ops.reads} reads over ${hours.toFixed(0)} hours of guessing`);
+  // the member still gets in, and a member just added on another instance waits at most an hour
+  assert.equal((await call("GET", { pass: "brother-passphrase-1" }))[0], 200);
+});
+
+test("a burst of wrong passcodes at a fresh instance reads the member list once", async () => {
+  assert.equal((await call("POST", { query: "?members", body: { id: "bhai", passcode: "brother-passphrase-1" } }))[0], 200);
+  _resetForTests(); resetPasscodeLimiter(); // a new instance: nothing in memory
+  const before = store.ops.reads;
+  const many = await Promise.all(Array.from({ length: 30 }, (_, i) =>
+    handle(new Request("http://x/api/data", { headers: { "x-nsf-passcode": `wrong-guess-${i}`, "x-forwarded-for": `10.0.0.${i}` } }), opts())));
+  assert.ok(many.every(r => r.status === 401));
+  assert.equal(store.ops.reads - before, 1, "one read shared by all of them");
+  const [s] = await call("GET", { pass: "brother-passphrase-1" });
+  assert.equal(s, 200, "and the member still gets in");
+});
+
+test("a member's upload can't unpack into a huge copy", async () => {
+  const { MAX_DATA } = await import("../../api/_lib/sync.js");
+  assert.equal((await call("POST", { query: "?members", body: { id: "bhai", passcode: "brother-passphrase-1" } }))[0], 200);
+  const filler = "x".repeat(MAX_DATA.member + 1000);
+  const body = gzipSync(JSON.stringify({ data: { trades: [], fills: [], ignored: [], settings: { pad: filler } }, baseVersion: null }));
+  assert.ok(body.length < 200_000, "a small upload");
+  let r = await handle(new Request("http://x/api/data", { method: "PUT", headers: { "x-nsf-passcode": "brother-passphrase-1" }, body }), opts());
+  assert.equal(r.status, 413, "a member's copy: over 16 MB unpacked is refused");
+  r = await handle(new Request("http://x/api/data", { method: "PUT", headers: { "x-nsf-passcode": PASS }, body }), opts());
+  assert.equal(r.status, 200, "your own copy has more room");
+});
+
+test("an upload names whose journal it carries, and lands nowhere else", async () => {
+  assert.equal((await call("POST", { query: "?members", body: { id: "bhai", passcode: "brother-passphrase-1" } }))[0], 200);
+  const D = (n) => ({ trades: [{ id: "t" + n }], fills: [], ignored: [], settings: {}, reviews: {} });
+  const asBhai = (body) => call("PUT", { pass: "brother-passphrase-1", body });
+  // the owner's journal on a device that now holds the member's passcode: refused, nothing written
+  const before = store.ops.writes;
+  let [s, j] = await asBhai({ data: D(1), baseVersion: null, expect: "owner" });
+  assert.deepEqual([s, j.role, j.member], [412, "member", "bhai"], "says whose journal the passcode opens");
+  assert.equal(store.ops.writes, before, "nothing written");
+  assert.ok(!store.mem.has("nsf/members/bhai/state.json"));
+  // checked before the version: a stale or forced upload is refused the same way, and the reply carries no data
+  [s, j] = await asBhai({ data: D(1), baseVersion: "stale", force: true, expect: "member:gf" });
+  assert.deepEqual([s, j.data], [412, undefined]);
+  assert.equal((await put(D(2), null, { expect: "member:bhai" }))[0], 412, "and the other way round");
+  // the right journal, or an older app that doesn't say: as before
+  assert.equal((await asBhai({ data: D(3), baseVersion: null, expect: "member:bhai" }))[0], 200);
+  assert.equal((await put(D(4), null, { expect: "owner" }))[0], 200);
+  assert.equal((await put(D(5), null, { force: true }))[0], 200, "no expect: an older app");
 });
 
 test("members: added in the app, their own passcode and data (Prop only); the owner can look, read-only", async () => {

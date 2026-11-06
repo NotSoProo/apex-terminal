@@ -8,6 +8,7 @@
 // one side but edited on the other is kept, so an edit is never silently lost (except on Kite positions, below).
 
 import { KITE_COMPUTED } from "./kite.js";
+import { countKeys, goneFpPrefix, IMPORTED, isImportedProp, keysToForget, ticketsGone } from "./mt5.js";
 
 const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 
@@ -76,6 +77,36 @@ const userPart = (t) => {
 };
 const tradeUnchanged = (x, b) => deepEqual(userPart(x), userPart(b));
 
+// A prop trade deleted on one device while the other imported it again (the report, or a paste of the same ticket or
+// fingerprint, mt5.js): the delete wins, because the import only brought back what you threw away. Only for records
+// one side doesn't have (that side deleted it, or the other imported it) and that are new or changed since the two
+// copies last matched; a trade both still have is never touched, however a look-alike was deleted. And only with
+// that shared history (without it, as with Combine both, nothing counts as deleted). Your own review work on it since
+// (a grade, a note) keeps it, as with any record edited on one side and deleted on the other, and then the keys that
+// kept it out are forgotten, so a later sync doesn't take it away. Stop, target and exit type don't count as review
+// work: an import fills those in too.
+const REVIEW_SKIP = new Set(["id", "behaviourFlags", "stopLoss", "target", "exitType", ...IMPORTED]);
+const reviewPart = (t) => Object.fromEntries(Object.entries(t).filter(([k]) => !REVIEW_SKIP.has(k)));
+const dropGone = (trades, ignored, base, local, remote) => {
+  const gone = ignored.filter(k => String(k).startsWith("gone:"));
+  if (!gone.length) return { trades, ignored };
+  const set = new Set(gone), B = new Map(base.map(t => [t?.id, t])), fpLeft = new Map(), forget = new Set(), out = [];
+  const L = new Set(local.map(t => t?.id)), R = new Set(remote.map(t => t?.id));
+  for (const t of trades) {
+    const was = isObj(t) ? B.get(t.id) : undefined;
+    if (!isObj(t) || !isImportedProp(t) || (L.has(t.id) && R.has(t.id)) || (was && deepEqual(t, was))) { out.push(t); continue; }
+    let hit = ticketsGone(t, set);
+    const fpp = hit ? "" : goneFpPrefix(t);
+    if (fpp) {
+      if (!fpLeft.has(fpp)) fpLeft.set(fpp, countKeys(gone, fpp));
+      if (fpLeft.get(fpp) > 0) { fpLeft.set(fpp, fpLeft.get(fpp) - 1); hit = true; }
+    }
+    if (!hit) { out.push(t); continue; }
+    if (was && !deepEqual(reviewPart(t), reviewPart(was))) { out.push(t); keysToForget(t, ignored).forEach(k => forget.add(k)); }
+  }
+  return { trades: out, ignored: forget.size ? ignored.filter(k => !forget.has(k)) : ignored };
+};
+
 // Sets of strings (ignored fill keys): added on either side stays; removed on either side goes.
 export const mergeSets = (base, local, remote, keepLocal = false) => {
   const B = base ? new Set(base) : null, L = new Set(local), R = new Set(remote);
@@ -118,10 +149,13 @@ export const mergeData = (base, local, remote, { keepLocal = false } = {}) => {
     ? mergeFields(obj(b.settings), obj(local.settings), obj(remote.settings))
     : mergeFields(null, obj(remote.settings), obj(local.settings));
   const lk = local.kiteLive, rk = remote.kiteLive;
+  const merged = mergeRecords(b ? arr(b.trades) : null, arr(local.trades), arr(remote.trades), t => t.id, tradeUnchanged, keepLocal);
+  const sets = mergeSets(b ? arr(b.ignored) : null, arr(local.ignored), arr(remote.ignored), keepLocal);
+  const { trades, ignored } = b && !keepLocal ? dropGone(merged, sets, arr(b.trades), arr(local.trades), arr(remote.trades)) : { trades: merged, ignored: sets };
   return {
-    trades: mergeRecords(b ? arr(b.trades) : null, arr(local.trades), arr(remote.trades), t => t.id, tradeUnchanged, keepLocal),
+    trades,
     fills: mergeRecords(b ? arr(b.fills) : null, arr(local.fills), arr(remote.fills), f => f.key, deepEqual, keepLocal),
-    ignored: mergeSets(b ? arr(b.ignored) : null, arr(local.ignored), arr(remote.ignored), keepLocal),
+    ignored,
     settings,
     reviews: mergeMap(b ? obj(b.reviews) : null, obj(local.reviews), obj(remote.reviews), laterReview),
     kiteLive: (rk?.syncedAt || 0) > (lk?.syncedAt || 0) ? rk : lk ?? rk ?? null,

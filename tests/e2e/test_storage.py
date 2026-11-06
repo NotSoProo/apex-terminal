@@ -137,6 +137,35 @@ with sync_playwright() as p:
     check(len(ts) == before + 2 and nsf(pg3, "settings").get("totalCapital") == cap, "two trades added, nothing else changed")
     pg3.locator("input[type=file][accept*=json]").set_input_files(add); pg3.wait_for_timeout(300)
     check(pg3.get_by_role("button", name="Nothing new").count() == 1, "the same file again adds nothing")
+    pg3.get_by_role("alert").filter(has_text="this file only adds").get_by_role("button", name="Cancel").click(); pg3.wait_for_timeout(150)
+    # 5a'. A prop trade dated another way (03/11/2026, with a time) is left out and counted, and the app keeps working
+    odd = [{"id": "odd_fmt", "source": "manual", "platform": "FundingPips", "market": "XAUUSD", "stockName": "XAUUSD", "direction": "Long", "cur": "$",
+            "entry": "2400", "exitPrice": "2399", "qty": "0.1", "multiplier": 100, "pnl": -10, "status": "Closed", "date": "03/11/2026", "entryTime": "10:00",
+            "exitDate": "03/11/2026", "exitTime": "11:00"},
+           {"id": "ok_fmt", "source": "manual", "platform": "FundingPips", "market": "XAUUSD", "stockName": "XAUUSD", "direction": "Long", "cur": "$",
+            "entry": "2400", "exitPrice": "2401", "qty": "0.1", "multiplier": 100, "pnl": 10, "status": "Closed", "date": "2026-11-03", "entryTime": "10:00",
+            "exitDate": "2026-11-03", "exitTime": "11:00"}]
+    oddf = tmp_path("odd.json"); json.dump({"nsf": "add-trades", "trades": odd}, open(oddf, "w"))
+    pg3.on("pageerror", lambda e: errs.append(str(e)))
+    n_err = len(errs)
+    pg3.locator("input[type=file][accept*=json]").set_input_files(oddf); pg3.wait_for_timeout(300)
+    msg = pg3.get_by_role("alert").filter(has_text="Add 1 trade").inner_text() if pg3.get_by_role("alert").filter(has_text="Add 1 trade").count() else ""
+    check("1 trade in the file is left out" in msg and "YYYY-MM-DD" in msg, f"the badly dated one is left out, and it says so ({msg[:200]!r})")
+    pg3.get_by_role("button", name="Add 1 trade").click(); pg3.wait_for_timeout(400)
+    ids = [t["id"] for t in nsf(pg3, "trades")]
+    check("ok_fmt" in ids and "odd_fmt" not in ids, "only the readable one is added")
+    pg3.reload(); ready(pg3); pg3.wait_for_timeout(500)
+    pg3.locator("nav").get_by_role("button", name="Dashboard").click(); pg3.wait_for_timeout(400)
+    check(len(errs) == n_err and pg3.locator("main").count() == 1, f"the app opens fine afterwards ({errs[n_err:]})")
+    # …and one that got in anyway (an older version, another device) can't crash the cockpit
+    pg3.evaluate("""t => { const all = JSON.parse(localStorage.getItem('nsf_trades') || '[]'); localStorage.setItem('nsf_trades', JSON.stringify([t, ...all]));
+      const s = JSON.parse(localStorage.getItem('nsf_settings') || '{}');  // a sized, funded account, so its cockpit works the trade out
+      localStorage.setItem('nsf_settings', JSON.stringify({ ...s, accounts: { ...(s.accounts || {}), FundingPips: { size: 10000, phase: 'funded', program: 'fp-2step' } } })); }""", odd[0])
+    pg3.reload(); ready(pg3); pg3.wait_for_timeout(600)
+    pg3.locator('[aria-label="World"]').first.get_by_role("button", name="Prop", exact=True).click(); pg3.wait_for_timeout(600)
+    check(len(errs) == n_err and pg3.locator("main").count() == 1 and pg3.get_by_text("Something broke on this screen").count() == 0, f"a badly dated trade already saved: the Prop dashboard still opens ({errs[n_err:]})")
+    pg3.locator('[aria-label="World"]').first.get_by_role("button", name="Personal", exact=True).click(); pg3.wait_for_timeout(300)
+    pg3.locator("nav").get_by_role("button", name="Settings").click(); pg3.wait_for_timeout(200)
     pg3.keyboard.press("Escape"); pg3.wait_for_timeout(200)
     pg3.locator("nav").get_by_role("button", name=re.compile("^Trades")).first.click(); pg3.wait_for_timeout(300)
     row = pg3.locator("[data-trade-row]").filter(has_text="MCX Silver").first

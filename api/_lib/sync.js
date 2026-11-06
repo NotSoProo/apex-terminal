@@ -11,6 +11,10 @@ export const MEMBERS_PATH = "nsf/members.json";
 export const MAX_MEMBERS = 4;
 export const BACKUP_PREFIX = "nsf/backups/";
 const MAX_BYTES = 4_000_000; // stay under Vercel's 4.5 MB request limit (the app uploads gzip, so ~40 MB of data)
+// What an upload may unpack to: about 1 KB a trade or fill, so the owner's 60 MB (what the server could always unpack)
+// holds years of heavy F&O fills and a member's prop-only 16 MB about 16,000 trades. A small gzip can't make a member's
+// copy hold (and every sync move) far more.
+export const MAX_DATA = { owner: 60_000_000, member: 16_000_000 };
 
 // Vercel Blob's free plan allows 2,000 writes a month, and going over locks the store for 30 days. Every write this
 // server makes is counted per India day inside the state itself (no extra writes). Over a rolling 30 days: past
@@ -52,24 +56,34 @@ const listBackups = async (store, prefix = BACKUP_PREFIX) => {
   catch { return []; }
 };
 // The member list, kept in memory so it costs few reads: your own requests look again at most every six hours (for
-// how many members share the allowance), members' every 30 minutes, and while managing members every minute. A
-// passcode nobody has looks again at most once a minute (a member just added elsewhere), so wrong guesses can't run
-// up reads. The instance that adds or removes a member knows at once; others within those times.
-let registryCache = null, lastMissReload = 0;
+// how many members share the allowance), a member's every 30 minutes, and while managing members every minute. A
+// request with no passcode never reads it. A passcode it doesn't know (a wrong guess, or a member just added on
+// another instance) is first checked against the copy in memory, and the list is read again for one at most once an
+// hour, so wrong guesses can't run up reads however they're paced. The instance that adds or removes a member knows
+// at once; a member added elsewhere can wait up to an hour on a warm instance (a cold one reads the list anyway).
+export const MEMBER_FRESH_MS = 30 * 60e3, MISS_RELOAD_MS = 60 * 60e3;
+let registryCache = null, lastMissReload = 0, registryLoading = null, registryGen = 0;
 const loadRegistry = async (store, t, maxAge) => {
   if (registryCache && t - registryCache.at < maxAge) return registryCache.members;
-  pendingReads++;
-  let members = {};
-  try {
-    const r = await store.read(MEMBERS_PATH);
-    if (r?.status === 200) { const o = JSON.parse(bytesToText(r.bytes)); if (o?.members && typeof o.members === "object") members = o.members; }
-  } catch { members = registryCache?.members || {}; }
-  registryCache = { at: t, members };
-  return members;
+  // Requests arriving together (a burst at a fresh instance) share one read instead of each making their own
+  if (registryLoading) return registryLoading;
+  const gen = registryGen;
+  registryLoading = (async () => {
+    pendingReads++;
+    let members = {};
+    try {
+      const r = await store.read(MEMBERS_PATH);
+      if (r?.status === 200) { const o = JSON.parse(bytesToText(r.bytes)); if (o?.members && typeof o.members === "object") members = o.members; }
+    } catch { members = registryCache?.members || {}; }
+    if (gen !== registryGen) return registryCache.members; // the list was saved here meanwhile: that copy is newer
+    registryCache = { at: t, members };
+    return members;
+  })().finally(() => { registryLoading = null; });
+  return registryLoading;
 };
 const saveRegistry = async (store, members, t) => {
   await store.write(MEMBERS_PATH, Buffer.from(JSON.stringify({ members })));
-  registryCache = { at: t, members }; forgetMembers();
+  registryGen++; registryCache = { at: t, members }; forgetMembers();
 };
 const memberList = (members) => Object.entries(members).map(([id, m]) => ({ id, addedAt: m.addedAt || null })).sort((a, b) => a.id.localeCompare(b.id));
 
@@ -89,16 +103,25 @@ let conditionalOffUntil = 0;
  *      x-nsf-etag   → { unchanged: true, etag, role, … } when the cloud copy hasn't changed since that etag (nothing downloaded;
  *                     still says whose passcode it is, so a device learns it without waiting for a change)
  *      ?backups     → { days: ["2026-10-12", …] } newest first      ?backup=YYYY-MM-DD → { data, updatedAt }
- * PUT  { data, baseVersion, force?, device? } (JSON, or gzip of it) → { version, updatedAt, etag, usage }
+ * PUT  { data, baseVersion, force?, device?, expect? } (JSON, or gzip of it) → { version, updatedAt, etag, usage }
+ *      412 { error, role, member? } when expect ("owner" | "member:<id>", whose journal the device holds) isn't whose
+ *          journal this passcode opens: nothing is written, so one person's journal never lands in another's
  *      409 { error: "conflict", data, version, updatedAt } when the cloud moved on since baseVersion
  *      429 { error, usage } when the 30-day write allowance is nearly used up
  */
 export async function handle(request, { store, passcode, denyDelayMs = 600, now = Date.now }) {
   const url = new URL(request.url), got = request.headers.get("x-nsf-passcode") || "", t0 = now();
   const owner = !!passcode && samePasscode(passcode, got), managing = url.searchParams.has("members") || url.searchParams.has("member");
-  let members = passcode ? await loadRegistry(store, t0, owner ? (managing ? 60e3 : 6 * 3600e3) : 30 * 60e3) : {};
-  if (passcode && !owner && got && !lockedOut(request, t0) && !memberOf(got, members) && t0 - lastMissReload >= 60e3) {
-    lastMissReload = t0; members = await loadRegistry(store, t0, 0);
+  let members = {};
+  if (passcode && owner) members = await loadRegistry(store, t0, managing ? 60e3 : 6 * 3600e3);
+  else if (passcode && got && !lockedOut(request, t0)) {
+    members = await loadRegistry(store, t0, Infinity); // the copy in memory (a cold instance reads it once)
+    if (memberOf(got, members)) {
+      // a member: keep the list fresh, so a removed member or an old passcode stops working
+      if (t0 - registryCache.at >= MEMBER_FRESH_MS) members = await loadRegistry(store, t0, 0);
+    } else if (t0 - lastMissReload >= MISS_RELOAD_MS && t0 - registryCache.at >= 60e3) {
+      lastMissReload = t0; members = await loadRegistry(store, t0, 0);
+    }
   }
   const { who, denied } = await checkAccess(request, passcode, members, { denyDelayMs, now });
   if (denied) return denied;
@@ -172,9 +195,15 @@ export async function handle(request, { store, passcode, denyDelayMs = 600, now 
     if (request.method === "PUT") {
       const raw = Buffer.from(await request.arrayBuffer());
       if (raw.length > MAX_BYTES) return json({ error: "Too much data for one sync" }, 413);
-      let body;
-      try { body = JSON.parse(bytesToText(raw)); } catch { return json({ error: "Bad JSON" }, 400); }
+      let body, text;
+      try { text = bytesToText(raw, who.role === "member" ? MAX_DATA.member : MAX_DATA.owner); }
+      catch { return json({ error: "Too much data for one sync" }, 413); }
+      try { body = JSON.parse(text); } catch { return json({ error: "Bad JSON" }, 400); }
       if (!isState(body?.data)) return json({ error: "Missing trades" }, 400);
+      const whoseHere = who.role === "member" ? `member:${who.id}` : "owner";
+      if (body.expect != null && String(body.expect) !== whoseHere) {
+        return json({ error: "This passcode opens a different journal from the one on this device", role: who.role, ...(who.role === "member" ? { member: who.id } : {}) }, 412);
+      }
       const cur = await readState();
       if (!body.force && cur && cur.obj.version !== (body.baseVersion ?? null)) return conflict(cur);
 
@@ -228,4 +257,4 @@ export async function handle(request, { store, passcode, denyDelayMs = 600, now 
   }
 }
 
-export const _resetForTests = () => { conditionalOffUntil = 0; pendingReads = 0; registryCache = null; lastMissReload = 0; forgetMembers(); };
+export const _resetForTests = () => { conditionalOffUntil = 0; pendingReads = 0; registryCache = null; lastMissReload = 0; registryLoading = null; forgetMembers(); };

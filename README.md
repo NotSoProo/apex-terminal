@@ -54,7 +54,7 @@ between devices and to keep daily backups.
 | `trades` | `[{ id, source, platform, market, stockName, direction, entry, exitPrice, qty, multiplier, pnl, status, date, exitDate, entryTime, segment, … review fields }]` | `source: "manual"` (quick add), `"kite_import"` (built from fills) or `"plan"` (below). `platform` is the account id; trades on accounts you add in $ carry `cur: "$"`. Review fields: `grade` (A+, A, B, C), `setupTag`, `mistakeTag`, `mood`, `exitType`, `liquidity` (clear draw on liquidity: Yes/No), `dailyBias`/`ltfBias` (Bullish \| Bearish \| Neutral) with `dailyNote`/`ltfNote`, `failed` (`["Macro", "Weekly", "Daily", "LTF"]` or `["None"]`), the checklist `planVsImpulse` (Plan \| Impulse), `filterBroken`, `filterAvoid` (losers), `managed`, `profitsOk` (winners), `takeAgain` (Yes \| No), `stopLoss`, `target`, `plannedTarget`, `whatLearned` (key lesson), `chart`; older trades may also carry `whyEntered`, `whatWentWrong`, `riskFollowed`, `entryTiming` (no longer asked; the two notes still show), `checklist`, `flagAnswers` (`{ "Revenge trade": { a: "yes" \| "no", why } }`, by flag label; older `dismissedFlags` read as "no"), `afterExit` (after an early exit price hit: `target` \| `stop` \| `neither`), `reviewSkipped`, `planId` (+ `edits`: stop/target changes with their time)… Orders combined into one trade share a `groupId`; the first carries `groupPrimary` and the review |
 | plans (in `trades`) | `{ id: "p_…", source: "plan", status: "Planned" \| "Filled" \| "Cancelled", platform, stockName, market, direction, entry, stopLoss, target, qty, confidence, plannedAt, history: [{ at, …numbers }], tradeId?, cancelReason? }` | Locked from the calculator. Nothing is frozen: every save adds to `history` with its time. Kite positions link themselves (same instrument and direction, entered after the plan, only when unambiguous); other accounts link when you log the entry from the plan |
 | `fills` | `[{ key, sym, side, qty, price, date, time, ts, orderId, exchange, segment, expiry, oc? }]` | One per broker fill, keyed `kite:EXCH:trade_id`, so CSV uploads and daily syncs never double count. Kite positions are **rebuilt** from fills (FIFO per symbol) and inherit review work by id or shared fill. `oc`: Zerodha's exact charges for the fill's order, shared over positions by quantity |
-| `ignored` | `["kite:NFO:…"]` | Fill keys of Kite trades you deleted, so they stay deleted on re-import |
+| `ignored` | `["kite:NFO:…", "mt5:<login>:<position>", "paste:<account>:<row>", "gone:<account>:t:<ticket>", "gone:<account>:f:<mt5\|paste>:<fingerprint>"]` | What you deleted, so it stays deleted on re-import: Kite fill keys, and for prop trades the way they came in plus `gone:` keys that keep them out when they come back the other way (report ↔ paste), on any device: their MT5 tickets (a trade stays out only when every ticket in it was deleted), and where no ticket can tell (FundingPips' table) a counted fingerprint (instrument, side, open minute, size; `#1`, `#2`…), so only as many look-alikes stay out as you deleted. Kite's *Restore deleted* and *Clear Kite imports* leave the prop keys alone |
 | `settings` | `{ totalCapital, accounts, ledger, weeklyCeilingPct, defaultRiskPct, maxRiskPct, stopPresets, … }` | `totalCapital` is the **starting** capital of your ₹ accounts. `accounts: { [id]: { name, kind: "broker" \| "prop", cur, size, split, archived, … } }` (the four originals keep their old names as ids); a prop account is one MT5 login with `firm, program, phase (p1 \| p2 \| funded), status, login, start, run, risk, myDaily, commission, tz, rules`; a ₹ account has `startCapital, risk, add` (and `lotFee`). Every account can carry `riskLog: [{ from, risk, add }]`, the days its risk changed (`from: "0000"` for before the first change). `ledger: { [id]: { date, type: deposit \| withdrawal \| payout \| fee, account, amount (₹), usd? } }`. `bias: { [Monday]: { [instrument]: { macro, macroNote, weekly, weeklyNote } } }` (the weekly bias, below). Maps, so each account, entry and bias merges on its own |
 | `reviews` | `{ "2026-09": {…}, "week_2026-10-05": {…} }` | Weekly and monthly reviews |
 | `kiteLive` | `{ syncedAt, positions, missing }` | Last Kite snapshot (floating P&L, never counted in stats) |
@@ -98,7 +98,10 @@ trades' net P&L, personal capital is their sum (`totalCapital` follows), and on 
 returns use that account's capital (the weekly ceiling and drawdown mode stay on all your own money). Prop: what the
 firms paid you, your prop accounts (each with the challenge fee you paid, kept as its `l_fee_<id>` ledger entry) and
 their payouts and fees. A file of `{ "nsf": "add-trades", "trades": [...] }` given to Restore backup only adds the
-trades you don't have (past trades known by P&L alone: `pnlOnly`, no prices, shown "P&L only").
+trades you don't have (past trades known by P&L alone: `pnlOnly`, no prices, shown "P&L only"). Restore and add-trades
+leave out trades whose dates aren't written `YYYY-MM-DD` (03/11/2026 could be either day) and say how many; a date
+written another way that got in some other route shows as written and never stops the app (`trades.js tradeDatesOk`,
+`dates.js isDay`, `fmtDay`; a prop account's cockpit that still can't be worked out is left empty).
 
 **Investments and pledged margin.** Your demat holdings are long-term investments, not trades. Each Kite sync also reads
 `/portfolio/holdings` (quantity incl. T+1, pledged and MTF shares, which Kite leaves out of `quantity`: a fully pledged
@@ -248,8 +251,11 @@ Prop's Accounts & capital shows prop money (payouts less fees); your personal ca
 own DecompressionStream; MT5 writes its XML as UTF-16), takes the stop and target each order was placed with, and
 builds trades flat to flat per instrument and direction: orders sent together are one entry, adds while open are
 scale-ins, partial closes are exit legs. Re-importing updates in place (keyed by position ids), keeps your review
-work, matches trades you added by hand, never brings back a deleted trade, and records withdrawals as payouts waiting
-for the ₹ amount.
+work, matches trades you added by hand, never brings back a deleted trade (nor a paste of it: `mt5.js` gone keys), and
+records withdrawals as payouts waiting for the ₹ amount. An account set up before its trades came in starts with the
+report's deposit, or with the first trade pasted; pasting a long history page by page, newest first, moves it back
+again for each older page while the start is the day its earliest trade opened (`prop.js startToInclude`). A start on
+any other day was set on purpose and stays.
 
 **Pasting from the firm's dashboard** (`paste.js`), the phone route: copy the trade history table on the firm's website
 and paste it under Prop → Import. Rows are grouped into trades exactly as the report's are; the profit column (after
@@ -268,12 +274,22 @@ separate rows into the one trade.
 ## Cloud sync
 
 - **Turning it on:** Settings → Cloud sync → passcode (the `APP_PASSCODE` set in Vercel). A device that already has data
-  is offered **Combine both** (recommended), *Use cloud only* or *Use this device only*.
+  is offered **Combine both** (recommended), *Use cloud only* or *Use this device only*, and told whose journal the
+  passcode opens. Nothing about whose journal it is (nor a member's Prop-only app) is recorded until the choice is made.
+- **Whose journal:** each device remembers whose journal it holds (`nsf_data_whose`: `owner` or `member:<id>`, from
+  the cloud's replies; on a device that never synced, Personal trades, Kite fills or your own capital say it's the
+  owner's). A passcode that opens someone else's (connecting your phone with your brother's) is never
+  combined with or uploaded over: the only choice is to switch the device to theirs, after yours downloads as a file.
+  Every upload carries `expect` and the server answers 412 without writing when the passcode opens a different journal;
+  a download from one isn't applied, and a new passcode for the same journal must open the same journal. While you look
+  at a member, Settings has no cloud actions.
 - **Versions:** the cloud copy carries a version id. An upload names the version it was based on; if the cloud moved on,
   the server answers 409 with its copy and the app **merges** (`src/lib/merge.js`): a three-way merge against the
   copy both sides last agreed on (kept in IndexedDB). A change on one side wins; the same field changed on both → this
   device wins; deleted on one side and untouched on the other → deleted; deleted vs edited → the edit is kept (for a
-  Kite position the delete wins, since its fills stay ignored). Values the app computes (behaviour flags, a Kite
+  Kite position the delete wins, since its fills stay ignored; for a prop trade deleted on one device while another
+  imported it again, the delete wins unless its review changed, and then it stays kept on every later sync). Combine
+  both, having no shared history, keeps everything. Values the app computes (behaviour flags, a Kite
   position's prices and P&L) don't count as edits. Kite positions are rebuilt from the combined fills. Writes are
   conditional (`ifMatch`), so two racing uploads can't silently overwrite each other. A reply that can't be read is
   an error — never mistaken for an empty cloud.
@@ -327,7 +343,9 @@ on the next rebuild. A missing exit is never guessed: Kite's snapshot only flags
 Open positions row takes the exit (Close) or deletes the copy ("Already logged it by hand? Delete this copy").
 
 Exits added by hand (an expiry settlement, a close outside the synced days, or the exit of the trade you logged
-yourself) are stand-ins (`via: "settlement" | "logged"`). Real fills win: once an upload brings the fill that closes the
+yourself) are stand-ins (`via: "settlement" | "logged"`). A settlement can be at 0 (an option that expired worthless:
+the whole premium is the result); settling at expiry isn't an order, so it carries no brokerage (`atExpiry`), while an
+exit you add for a position closed outside the synced days was one and keeps its ₹20. Real fills win: once an upload brings the fill that closes the
 position, the stand-in steps aside (or keeps only the part still open), so a position is never closed twice and the
 second exit never opens a phantom one. A stand-in only closes a position that was open by its time.
 
@@ -345,6 +363,11 @@ Open positions row shows both and asks: Merge, or keep only yours.
   Wrong guesses wait 600 ms each; an address gets 20 wrong guesses a minute, and 200 a minute across all
   addresses close the door for everyone for that minute. To change it: set the new value in Vercel, redeploy, then on
   each device Settings → Cloud sync shows "Passcode rejected" with a field for the new one (no reconnecting needed).
+- Uploads are capped twice: 4 MB as sent, and once unpacked 60 MB for yours, 16 MB for a member's (413), so a small
+  gzip can't become a huge stored copy.
+- The Zerodha callback checks the login's signed `state` before anything else: a forged or stale one gets "Tap Log in
+  again" with no storage read and no call to Zerodha. Callbacks without a state (older links) are allowed only for the
+  linked account, which is read from storage at most every 15 minutes, and at most 10 a minute reach Zerodha.
 - Content Security Policy (`security.config.js`, sent by `vercel.json` and baked into the built page): only this site's
   scripts, styles, fonts and API; no inline scripts; no framing. Plus nosniff, `Referrer-Policy: no-referrer`,
   a restrictive `Permissions-Policy` and COOP. Fonts are bundled, so the app makes no third-party requests.
@@ -379,7 +402,10 @@ change it.
 - **Free plan:** Vercel Blob's allowance is per account, so members share it: each member's copy stops uploading at 250
   writes in 30 days and yours 250 earlier for each member (1,300 with two). The member list costs few reads: your
   requests look at it at most every 6 hours, members' every 30 minutes, and an unknown passcode at most once a minute.
-  A member added or removed on one server instance reaches the others within those times.
+  A member added or removed on one server instance reaches the others within those times. Wrong passcodes can't run the
+  reads up: a member's passcode reloads the list only when the copy in memory is 30 minutes old, and one that matches
+  nobody reloads it at most once an hour per server instance; requests with no passcode never read it, and a burst
+  at a fresh instance shares one read.
 
 ### Environment variables (Vercel)
 

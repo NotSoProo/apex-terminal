@@ -1,4 +1,5 @@
-"""Kite engine cases behind a P&L gap: partial closes, expired contracts, positions closed outside the uploaded dates."""
+"""Kite engine cases behind a P&L gap: partial closes, expired contracts (one settled at 0), positions closed outside the
+uploaded dates."""
 import datetime as dt
 from playwright.sync_api import sync_playwright
 from _nsf import BASE, check, finish, launch, tmp_path, reset
@@ -11,6 +12,7 @@ rows = [
     "DLF26SEPFUT,,2026-09-03,NFO,FO,,buy,false,7600,685.92,9102,8102,2026-09-03T10:00:00,2026-09-29",
     "DLF26SEPFUT,,2026-09-10,NFO,FO,,sell,false,5000,700,9103,8103,2026-09-10T11:00:00,2026-09-29",
     f"{LIVE},,2026-09-11,NFO,FO,,buy,false,400,13094.88,9104,8104,2026-09-11T10:00:00,{LIVE_EXPIRY}",
+    "CRUDEOIL26SEP5800CE,,2026-09-10,MCX,COM,,buy,false,100,50,9105,8105,2026-09-10T10:00:00,2026-09-16",  # expires worthless
 ]
 csv_path = tmp_path("engine_case.csv"); open(csv_path, "w").write(H + "\n" + "\n".join(rows) + "\n")
 with sync_playwright() as p:
@@ -48,6 +50,19 @@ with sync_playwright() as p:
     cof = [t for t in tr if t["stockName"] == "COFORGE26SEPFUT"]
     check(len(cof) == 1 and cof[0]["status"] == "Closed" and abs(cof[0]["pnl"] - round((2100 - 1992.9) * 2375, 2)) < 0.01, f"Coforge settled: {cof and cof[0]['pnl']}")
     check(cof[0]["exitDate"] == "2026-09-29", "settled on expiry date")
+    # an option that expired worthless: settled at 0, the whole premium is the loss, and no brokerage on the settlement
+    row = pg.locator("#open-positions .list-row").filter(has_text="CRUDEOIL")
+    row.get_by_role("button", name="Close").click()
+    pg.get_by_label("Settlement price").fill("0")
+    check(row.get_by_role("button", name="Close trade").is_enabled(), "0 is a price you can settle at")
+    pg.get_by_label("Settlement price").fill("-1")
+    check(not row.get_by_role("button", name="Close trade").is_enabled(), "a negative one isn't")
+    pg.get_by_label("Settlement price").fill("0")
+    row.get_by_role("button", name="Close trade").click(); pg.wait_for_timeout(500)
+    crude = [t for t in pg.evaluate("window.__nsf.data().trades") if t["stockName"] == "CRUDEOIL26SEP5800CE"]
+    check(len(crude) == 1 and crude[0]["status"] == "Closed" and crude[0]["exitPrice"] == "0" and crude[0]["pnl"] == -5000, f"settled at 0: −₹5,000, not ₹0 ({crude and crude[0]['pnl']})")
+    check(crude[0]["exitLegs"][0].get("atExpiry") is True, "its exit is marked as settled at expiry (not an order: no brokerage)")
+    check(pg.locator("#open-positions .list-row").filter(has_text="CRUDEOIL").count() == 0, "and it leaves the open positions")
     # re-upload the same CSV: settlement survives, nothing duplicates
     pg.locator("nav").get_by_role("button", name="Import").click()
     pg.set_input_files("input[type=file][accept*=csv]", csv_path); pg.wait_for_timeout(300)

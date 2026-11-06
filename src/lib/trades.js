@@ -1,6 +1,13 @@
 import { calcCharges } from "./charges.js";
 import { CONTRACT_MULTIPLIERS, USD_PLATFORMS } from "./constants.js";
 import { USD_INR } from "./money.js";
+import { isDay } from "./dates.js";
+
+// A trade from a file is usable only with dates the app can place on a day: "YYYY-MM-DD" (and the server times an
+// import writes, "YYYY-MM-DD HH:MM:SS"). One written another way (03/11/2026) is left out rather than guessed at.
+const dayPart = (v) => v == null || v === "" || isDay(String(v).slice(0, 10));
+export const tradeDatesOk = (t) => !!t && isDay(t.date) && dayPart(t.exitDate) && dayPart(t.srvOpen) && dayPart(t.srvClose);
+export const readableTrades = (list) => { const ok = list.filter(tradeDatesOk); return { ok, bad: list.length - ok.length }; };
 
 // A trade is in $ when its account is: prop firms (and the old Exness account). Trades on accounts you add later
 // carry their currency (cur: "$") since the account list lives in settings.
