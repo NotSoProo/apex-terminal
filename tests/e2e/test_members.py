@@ -145,6 +145,14 @@ with sync_playwright() as p:
     g = pg.locator(".trade.open").get_by_role("button", name="A", exact=True)
     if g.count(): g.first.click(); pg.wait_for_timeout(1500)
     check("bhai" not in log["puts"], f"nothing uploaded from the view ({log['puts']})")
+    # A change in their journal gets no "saved" message that sounds kept (D13)
+    pg.locator("nav").get_by_role("button", name="Settings").click(); pg.wait_for_timeout(300)
+    pg.get_by_role("dialog").get_by_role("button", name="Accounts & capital").first.click(); pg.wait_for_timeout(300)
+    pg.get_by_role("dialog", name="Accounts & capital").get_by_role("button", name=re.compile("^(Archive|Restore)$")).first.click(); pg.wait_for_timeout(200)
+    toast = pg.locator(".toast").inner_text() if pg.locator(".toast").count() else ""
+    check(re.search("(archived|restored)", toast) is not None and toast.endswith("Not kept: this is Bhai's journal, read-only."), f"the message says it isn't kept ({toast!r})")
+    pg.keyboard.press("Escape"); pg.wait_for_timeout(300)
+    check("bhai" not in log["puts"], "and still nothing uploaded")
     # One tap switches member
     pg.locator("[data-member-chip=gf]").click(); wait_view(pg, "gf")
     check(pg.locator("[data-member-chip=gf][aria-pressed=true]").count() == 1 and ids_now(pg) == [] and "hasn't synced anything yet" in note(pg), f"one tap: gf's, who hasn't synced yet ({note(pg)!r})")
@@ -160,12 +168,16 @@ with sync_playwright() as p:
     check(pg.locator("[data-member-chip=gf][aria-pressed=true]").count() == 1, "Members opens the one you looked at last (gf)")
     world_tab(pg, "Personal").click(); wait_home(pg)
     check(pg.locator(".shell[data-world=personal]").count() == 1, "Personal: back to yours, on Personal")
-    # Settings → View still opens one directly
+    # Settings → View still opens one directly, and keeps a change made in Settings before it (D13)
     pg.locator("nav").get_by_role("button", name="Settings").click(); pg.wait_for_timeout(300)
+    risk0 = pg.evaluate("window.__nsf.data().settings.defaultRiskPct")
+    pg.get_by_label("Default risk per trade (%)").fill("0.8")
     pg.locator("[data-members] [data-member=bhai]").get_by_role("button", name="View").click(); wait_view(pg, "bhai")
     check(bar(pg).count() == 1 and ids_now(pg) == ["b1", "b2"] and pg.locator("[data-member-chip=bhai][aria-pressed=true]").count() == 1, "Settings → View opens their journal")
     world_tab(pg, "Personal").click(); wait_home(pg)
     check(bar(pg).count() == 0 and ids_now(pg) == ["own1"], "and Personal brings you back")
+    risk1 = pg.evaluate("window.__nsf.data().settings.defaultRiskPct")
+    check(float(risk1) == 0.8 and float(risk0) != 0.8, f"the risk changed in Settings just before View was saved ({risk0} → {risk1})")
 
     # ── When it can't load: it says why, with Try again ──
     pg.goto(BASE + "?view=ghost"); ready(pg); pg.wait_for_timeout(700)
@@ -301,6 +313,14 @@ with sync_playwright() as p:
     check(pg.locator("[data-viewing].err").count() == 1 and "only the owner's app" in note(pg) and ids_now(pg) == [] and pg.locator(".world-switch").count() == 0,
           f"a member opening a view link: told only the owner can, nothing shown ({note(pg)!r})")
     check(pg.get_by_role("button", name="Back to mine").count() == 1, "with a way back")
+    # Turned off on his browser, it's an ordinary app again, not stuck on Prop only (D13)
+    pg.goto(BASE); ready(pg); pg.wait_for_timeout(600)
+    pg.locator("nav").get_by_role("button", name="Settings").click(); pg.wait_for_timeout(300)
+    pg.get_by_role("button", name="Turn off on this device").click(); pg.wait_for_timeout(300)
+    pg.keyboard.press("Escape"); pg.wait_for_timeout(300)
+    check(pg.locator(".world-switch").count() == 1, "sync turned off: Personal and Prop again")
+    pg.reload(); ready(pg); pg.wait_for_timeout(600)
+    check(pg.locator(".world-switch").count() == 1 and pg.evaluate("JSON.parse(localStorage.getItem('nsf_cloud_info') || 'null')?.role ?? null") is None, "and after a reload (no member role kept)")
     ctx.close()
 
     # ── Her device (gf, nothing synced yet): her prop accounts are hers, none of your FundingPips or FundedNext ──

@@ -28,6 +28,13 @@ export const store = {
     if (v == null) return fallback;
     try { return JSON.parse(v); } catch { return v; } // a few old keys were saved as plain strings
   },
+  /** This device's own value, even while a member's journal is on screen (the crash screen's backup is yours) */
+  own(key, fallback) {
+    let v;
+    try { v = localStorage.getItem(key); } catch { return fallback; }
+    if (v == null) return fallback;
+    try { return JSON.parse(v); } catch { return v; }
+  },
   // Returns false when the browser refused (storage full or blocked), so callers can say so.
   set(key, value) { if (viewing) return true; try { localStorage.setItem(key, JSON.stringify(value)); return true; } catch { return false; } },
 };

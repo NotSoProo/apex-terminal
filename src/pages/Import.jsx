@@ -63,7 +63,7 @@ export function Import({ world, settings, onImportMt5, onImportPaste, currentAcc
       <Card title="Kite daily sync" sub="Pulls today's trades and your open positions straight from Zerodha."
         aside={kite.live?.syncedAt ? <Badge color={C.green}>{fmtDay(new Date(kite.live.syncedAt).toISOString().slice(0, 10))} · {fmtClock(kite.live.syncedAt)}</Badge> : <Badge>Not synced yet</Badge>}>
         {!kite.cloudOn ? (
-          <Alert color={C.blue} icon="cloud">Kite sync uses your cloud-sync passcode. <button type="button" onClick={openSettings} style={{ background: "none", border: 0, padding: 0, color: C.accent, textDecoration: "underline", font: "inherit", cursor: "pointer" }}>Turn on cloud sync</button> first.</Alert>
+          <Alert color={C.blue} icon="cloud">Kite sync uses your cloud-sync passcode. <button type="button" className="link-btn" onClick={openSettings}>Turn on cloud sync</button> first.</Alert>
         ) : (
           <div className="stack" style={{ gap: 12 }}>
             <Btn variant="primary" icon="refresh" onClick={kite.sync} disabled={kite.busy} style={{ alignSelf: "flex-start" }}>{kite.busy ? "Syncing…" : "Sync Kite now"}</Btn>

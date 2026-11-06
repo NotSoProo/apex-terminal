@@ -149,12 +149,42 @@ with sync_playwright() as p:
     pd.get_by_role("button", name="Daily cloud backups").click(); pd.wait_for_timeout(300)
     pd.get_by_role("button", name="10 Oct").click(); pd.wait_for_timeout(300)
     check(pd.get_by_text("Go back to").count() == 1, "restoring a cloud backup asks first")
+    # Meanwhile another device uploads a trade this one hasn't seen: going back must still replace everything (D7)
+    cloud.state["data"]["trades"] = cloud.state["data"]["trades"] + [{**own, "id": "late1"}]
+    cloud.state["version"] = "v-late"; cloud.state["etag"] = '"late"'
     with pd.expect_download() as dl:
         pd.get_by_role("button", name="Bring back").click()
     check("before-restore" in dl.value.suggested_filename, "current data downloads first")
     pd.wait_for_timeout(1500)
     check(len(trades(pd)) == snap_n, f"backup restored on this device ({len(trades(pd))} of {snap_n})")
     check(len(cloud.state["data"]["trades"]) == snap_n, "and uploaded to the cloud")
+    check("late1" not in cloud_by_id() and "late1" not in by_id(trades(pd)), "the other device's later trade doesn't survive the restore: it replaces the cloud copy")
+
+    # A cloud check that answers after an upload moved the sync point mustn't set it back (D9)
+    pd.keyboard.press("Escape"); pd.wait_for_timeout(800)
+    held = []
+    def hold(route, request):
+        if request.method == "GET" and "?" not in request.url and not held:
+            held.append((route, json.loads(json.dumps(cloud.state)))); return
+        route.fallback()
+    pd.route("**/api/data*", hold)
+    pd.evaluate("window.dispatchEvent(new Event('online'))"); pd.wait_for_timeout(300)
+    check(len(held) == 1, "a cloud check is on its way (held back)")
+    gid_d = grade(pd, 0, "C"); settle(pd)
+    check(gid_d and cloud_by_id()[gid_d].get("grade") == "C", "an edit uploads meanwhile")
+    route_d, stale = held[0]
+    route_d.fulfill(json={"data": stale["data"], "version": stale["version"], "updatedAt": stale["updatedAt"], "etag": stale["etag"], "usage": cloud._usage()})
+    pd.wait_for_timeout(600); pd.unroute("**/api/data*", hold)
+    mine = pd.evaluate("JSON.parse(localStorage.getItem('nsf_cloud')).version")
+    check(mine == cloud.state["version"] and by_id(trades(pd))[gid_d].get("grade") == "C", f"the late answer is ignored: the sync point stays the upload's ({mine} vs {cloud.state['version']})")
+
+    # Back online again and again (a flaky connection): no more cloud checks than coming back to the app makes (D13)
+    pd.evaluate("localStorage.setItem('nsf_sync_timing', JSON.stringify({ push: 400, pull: 600000, kite: 0 }))"); pd.reload(); ready(pd); pd.wait_for_timeout(900)
+    g0 = cloud.gets
+    for _ in range(5): pd.evaluate("window.dispatchEvent(new Event('online'))"); pd.wait_for_timeout(100)
+    pd.wait_for_timeout(400)
+    check(cloud.gets == g0, f"five reconnects within minutes of the last check: no extra checks ({cloud.gets - g0})")
+    pd.evaluate(fast_sync_js())
 
     # Connecting must never mistake an unreadable or empty-looking reply for an empty cloud
     trap = {"mode": "garbage"}

@@ -108,7 +108,6 @@ export const accountById = (settings, id) => accountsOf(settings).find(a => a.id
 export const accountName = (settings, id) => accountById(settings, id)?.name || id || "Kite";
 /** Accounts to pick from when adding a trade or a plan. */
 export const activeAccounts = (settings) => accountsOf(settings).filter(a => !a.archived);
-export const isPropAccount = (settings, id) => accountById(settings, id)?.kind === "prop";
 /** Which world an account lives in: Personal (₹, your money) or Prop ($, the firms' money) */
 export const worldOfAccount = (a) => !a ? "personal" : a.kind === "prop" ? "prop" : a.world === "personal" ? "personal" : a.cur === "$" ? "prop" : "personal";
 export const worldOfTrade = (t) => isUsd(t) && !isOwnUsdTrade(t) ? "prop" : "personal";

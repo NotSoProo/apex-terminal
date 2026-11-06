@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useState, useId } from "react";
+import { memo, useCallback, useState, useId } from "react";
 import { TradePlan } from "../components/Plans.jsx";
 import { accountName, accountsOf, isOwnUsd } from "../lib/accounts.js";
 import { riskLimits, tradeCapital } from "../lib/capital.js";
@@ -54,57 +54,34 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
   const split = useCallback((groupId) => reflag(prev => ungroup(prev, groupId)), [reflag]);
   const remove = useCallback((t) => { setExpanded(null); onDelete(t); }, [onDelete]);
 
-  const closedTrades = trades.filter(t => isClosed(t) && view.has(t));
-  const openCount = trades.filter(t => isOpen(t) && view.has(t)).length;
-  const limitsOf = useMemo(() => riskLimits(settings), [settings]);
-  // Risk % against the capital behind each trade at the time (capital.js), worked out once per change
-  // and what each made in R (1% of that same capital, so the % risked is also the R risked)
-  const riskPct = useMemo(() => {
-    const capOf = tradeCapital(settings, capital);
-    return new Map(trades.filter(isClosed).map(t => [t.id, riskPctOf(t, capOf)]));
-  }, [trades, settings, capital]);
-  const made = useMemo(() => new Map(trades.filter(isClosed).map(t => [t.id, rOf(t)])), [trades, settings, capital]); // eslint-disable-line react-hooks/exhaustive-deps
-  const overDefault = (t) => { const r = riskPct.get(t.id); return r != null && r > limitsOf(t).def + 0.05; };
-  const plansById = useMemo(() => new Map(trades.filter(isPlan).map(p => [p.id, p])), [trades]);
+  // Everything that walks the whole history is remembered (see lastOf): not redone on a redraw (opening a row, a quick
+  // grade) or when you come back from the dashboard to the same trades
+  const closedTrades = closedIn(trades, view);
+  const openCount = openIn(trades, view);
+  const limitsOf = limitsFor(settings);
+  const { riskPct, made } = riskOf(trades, settings, capital);
+  const overDefault = overDefaultOf(riskPct, limitsOf);
+  const plansById = plansOf(trades);
   // Each row in its own currency: ₹ rows as the view shows them, prop rows as % of their own account's size
-  const usdDisps = useMemo(() => new Map(accountsOf(settings).filter(a => a.cur === "$").map(a => [a.id, { ...udisp, cap: isOwnUsd(a) ? capital.of(a.id).now() : a.size || 0 }])), [udisp, settings, capital]);
+  const usdDisps = usdDispsOf(udisp, settings, capital);
   const dispOf = (t) => !isUsd(t) || view.cur === "$" ? disp : usdDisps.get(platformOf(t)) || udisp;
-  // Totals: one per currency (the "All accounts" list has both)
-  const total = (list) => {
-    const inr = list.filter(t => !isUsd(t)).reduce((s, t) => s + netOf(t), 0), usd = list.filter(isUsd).reduce((s, t) => s + netOf(t), 0);
-    const hasInr = list.some(t => !isUsd(t)), hasUsd = list.some(isUsd);
-    const parts = [hasInr && [inr, amt(inr, disp, { signed: true, cur: "₹" })], hasUsd && [usd, amt(usd, view.cur === "$" ? disp : udisp, { signed: true, cur: "$" })]].filter(Boolean);
-    return parts.length ? parts.map(([v, s], i) => <span key={i} className="tnum" style={{ color: tone(v) }}>{i ? " · " : ""}{s}</span>) : <span className="tnum">{amt(0, disp)}</span>;
-  };
-  const waiting = useMemo(() => openPlansOf(trades), [trades]);
+  const usdDisp = view.cur === "$" ? disp : udisp;
+  const total = (list) => totalOf(list, disp, usdDisp);
+  const waiting = waitingOf(trades);
 
   const q = search.trim().toLowerCase();
   const [from, to] = periodRange(period, range);
-  const list = closedTrades.filter(t => {
-    if (q && !nameOf(t).toLowerCase().includes(q)) return false;
-    if (filterSetup !== "All" && (t.setupTag || "") !== (filterSetup === "None" ? "" : filterSetup)) return false;
-    if (filterResult === "Win" && netOf(t) <= 0) return false;
-    if (filterResult === "Loss" && netOf(t) >= 0) return false;
-    if (filterFlag !== "All" && !activeFlagsOf(t).some(f => flagLabel(f) === filterFlag)) return false;
-    if (reviewOnly && !needsReview(t) && t.id !== expanded) return false; // the one you just finished stays until you close it
-    if (overRiskOnly && !overDefault(t)) return false;
-    if (noStopOnly && +t.stopLoss > 0) return false;
-    if (since && closedDate(t) < since) return false;
-    if (closedDate(t) < from || closedDate(t) > to) return false;
-    return true;
-  }).sort((a, b) => cmp(closedDate(b), closedDate(a)) || cmp(b.entryTime || "", a.entryTime || ""));
-
-  const needsReviewCount = closedTrades.filter(t => needsReview(t) && (!since || closedDate(t) >= since)).length;
-  const overRiskCount = closedTrades.filter(t => overDefault(t) && !isPremium(t)).length;
+  const keep = reviewOnly ? expanded : null; // the one you just finished stays in "Needs review" until you close it
+  const list = listOf(closedTrades, q, filterSetup, filterResult, filterFlag, reviewOnly, keep, overRiskOnly, overDefault, noStopOnly, since, from, to);
+  const listTotal = totalFor(list, disp, usdDisp);
+  const dayList = daysOf(list);
+  const needsReviewCount = reviewCountOf(closedTrades, since);
+  const { overRiskCount, noStopCount, allFlags, topMistakes } = countsOf(closedTrades, overDefault);
   // Orders that look like one trade split by size limits (manual and pasted ones; Kite and MT5 merge their own)
-  const suggestions = useMemo(() => groupSuggestions(trades.filter(t => view.has(t)), { dismissed: settings.groupDismissed || {} }), [trades, view, settings.groupDismissed]);
-  const pickedTrades = closedTrades.filter(t => picked.has(t.id));
+  const suggestions = suggestionsOf(trades, view, settings.groupDismissed);
+  const pickedTrades = picked.size ? closedTrades.filter(t => picked.has(t.id)) : NONE;
   const combineOk = canCombine(pickedTrades.flatMap(t => t.parts || [t]));
   const combine = (ids) => { reflag(prev => groupTrades(prev, ids)); setPicked(new Set()); setSelecting(false); };
-  const allFlags = [...new Set(closedTrades.flatMap(t => activeFlagsOf(t).map(flagLabel)))].sort();
-  const mistakeCounts = {};
-  closedTrades.forEach(t => { if (t.mistakeTag) mistakeCounts[t.mistakeTag] = (mistakeCounts[t.mistakeTag] || 0) + 1; });
-  const topMistakes = Object.entries(mistakeCounts).sort((a, b) => b[1] - a[1]).slice(0, 3);
   const filtersOn = q || filterSetup !== "All" || filterResult !== "All" || filterFlag !== "All" || reviewOnly || overRiskOnly || noStopOnly || since || period !== "all";
   const clearFilters = () => { setSearch(""); setFilterSetup("All"); setFilterResult("All"); setFilterFlag("All"); setReviewOnly(false); setOverRiskOnly(false); setNoStopOnly(false); setSince(""); setPeriod("all"); };
 
@@ -135,8 +112,6 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
   const shown = list.slice(0, limit);
   const groups = [];
   shown.forEach(t => { const d = closedDate(t); const g = groups[groups.length - 1]; if (g && g.date === d) g.items.push(t); else groups.push({ date: d, items: [t] }); });
-  const dayList = {};
-  list.forEach(t => { (dayList[closedDate(t)] = dayList[closedDate(t)] || []).push(t); });
 
   return (
     <div className="stack" style={{ gap: 12 }}>
@@ -207,14 +182,14 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
       <div className="between" style={{ flexWrap: "wrap", rowGap: 8 }}>
         <div className="row" style={{ flexWrap: "wrap" }}>
           <Chip on={reviewOnly} onClick={() => setReviewOnly(!reviewOnly)}>Needs review <span className="count">{needsReviewCount}</span></Chip>
-          <Chip on={noStopOnly} onClick={() => setNoStopOnly(!noStopOnly)}>No stop <span className="count">{closedTrades.filter(t => !(+t.stopLoss > 0)).length}</span></Chip>
+          <Chip on={noStopOnly} onClick={() => setNoStopOnly(!noStopOnly)}>No stop <span className="count">{noStopCount}</span></Chip>
           <Chip on={overRiskOnly} color={C.amber} onClick={() => setOverRiskOnly(!overRiskOnly)}>Over risk <span className="count">{overRiskCount}</span></Chip>
           {since && <Chip on aria-label={`Remove filter: closed since ${fmtDay(since)}`} onClick={() => setSince("")}>Since {fmtDay(since)} <Icon name="x" size={12} /></Chip>}
           {filtersOn && <Btn size="sm" variant="quiet" icon="x" onClick={clearFilters}>Clear</Btn>}
         </div>
-        <div className="faint" style={{ fontSize: 13 }} aria-live="polite">{list.length} trade{list.length !== 1 ? "s" : ""} · {total(list)}</div>
+        <div className="faint" style={{ fontSize: 13 }} aria-live="polite">{list.length} trade{list.length !== 1 ? "s" : ""} · {listTotal}</div>
       </div>
-      {openCount > 0 && <p className="nsf-hint">{openCount} open position{openCount !== 1 ? "s are" : " is"} on the <button type="button" onClick={() => go("dashboard")} style={{ background: "none", border: 0, padding: 0, color: C.accent, textDecoration: "underline", font: "inherit", cursor: "pointer" }}>Dashboard</button> until closed.</p>}
+      {openCount > 0 && <p className="nsf-hint">{openCount} open position{openCount !== 1 ? "s are" : " is"} on the <button type="button" className="link-btn" onClick={() => go("dashboard")}>Dashboard</button> until closed.</p>}
 
       {list.length === 0 ? (
         <Card><Empty icon="search" title="No trades match" action={<Btn onClick={clearFilters}>Clear filters</Btn>}>Try a different symbol or loosen the filters.</Empty></Card>
@@ -239,6 +214,72 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
       )}
     </div>
   );
+}
+
+// The journal's work over the whole history. Each remembers its last answer, so a redraw (opening a row, a quick grade)
+// or coming back from the dashboard to the same trades and filters doesn't walk years of trades again. They're pure:
+// an edit makes a new trades list (and new trade objects), which gets new answers.
+const lastOf = (fn) => {
+  let args = null, out;
+  return (...a) => {
+    if (!args || a.length !== args.length || a.some((x, i) => !Object.is(x, args[i]))) { out = fn(...a); args = a; }
+    return out;
+  };
+};
+const closedIn = lastOf((trades, view) => trades.filter(t => isClosed(t) && view.has(t)));
+const openIn = lastOf((trades, view) => trades.filter(t => isOpen(t) && view.has(t)).length);
+const limitsFor = lastOf(riskLimits);
+// Risk % against the capital behind each trade at the time (capital.js), and what each made in R (1% of that same
+// capital, so the % risked is also the R risked). Both redone when settings or capital change.
+const riskOf = lastOf((trades, settings, capital) => {
+  const capOf = tradeCapital(settings, capital), riskPct = new Map(), made = new Map();
+  for (const t of trades) if (isClosed(t)) { riskPct.set(t.id, riskPctOf(t, capOf)); made.set(t.id, rOf(t)); }
+  return { riskPct, made };
+});
+const overDefaultOf = lastOf((riskPct, limitsOf) => (t) => { const r = riskPct.get(t.id); return r != null && r > limitsOf(t).def + 0.05; });
+const plansOf = lastOf((trades) => new Map(trades.filter(isPlan).map(p => [p.id, p])));
+const waitingOf = lastOf(openPlansOf);
+const usdDispsOf = lastOf((udisp, settings, capital) => new Map(accountsOf(settings).filter(a => a.cur === "$").map(a => [a.id, { ...udisp, cap: isOwnUsd(a) ? capital.of(a.id).now() : a.size || 0 }])));
+const listOf = lastOf((closedTrades, q, filterSetup, filterResult, filterFlag, reviewOnly, keep, overRiskOnly, overDefault, noStopOnly, since, from, to) => closedTrades.filter(t => {
+  if (q && !nameOf(t).toLowerCase().includes(q)) return false;
+  if (filterSetup !== "All" && (t.setupTag || "") !== (filterSetup === "None" ? "" : filterSetup)) return false;
+  if (filterResult === "Win" && netOf(t) <= 0) return false;
+  if (filterResult === "Loss" && netOf(t) >= 0) return false;
+  if (filterFlag !== "All" && !activeFlagsOf(t).some(f => flagLabel(f) === filterFlag)) return false;
+  if (reviewOnly && !needsReview(t) && t.id !== keep) return false;
+  if (overRiskOnly && !overDefault(t)) return false;
+  if (noStopOnly && +t.stopLoss > 0) return false;
+  if (since && closedDate(t) < since) return false;
+  if (closedDate(t) < from || closedDate(t) > to) return false;
+  return true;
+}).sort((a, b) => cmp(closedDate(b), closedDate(a)) || cmp(b.entryTime || "", a.entryTime || "")));
+// Each day's trades (all of them, not only the ones shown), for the day's total
+const daysOf = lastOf((list) => {
+  const out = {};
+  list.forEach(t => { (out[closedDate(t)] = out[closedDate(t)] || []).push(t); });
+  return out;
+});
+const reviewCountOf = lastOf((closedTrades, since) => closedTrades.filter(t => needsReview(t) && (!since || closedDate(t) >= since)).length);
+const countsOf = lastOf((closedTrades, overDefault) => {
+  const mistakes = {};
+  closedTrades.forEach(t => { if (t.mistakeTag) mistakes[t.mistakeTag] = (mistakes[t.mistakeTag] || 0) + 1; });
+  return {
+    overRiskCount: closedTrades.filter(t => overDefault(t) && !isPremium(t)).length,
+    noStopCount: closedTrades.filter(t => !(+t.stopLoss > 0)).length,
+    allFlags: [...new Set(closedTrades.flatMap(t => activeFlagsOf(t).map(flagLabel)))].sort(),
+    topMistakes: Object.entries(mistakes).sort((a, b) => b[1] - a[1]).slice(0, 3),
+  };
+});
+const NO_DISMISSED = {};
+const suggestionsOf = lastOf((trades, view, dismissed) => groupSuggestions(trades.filter(t => view.has(t)), { dismissed: dismissed || NO_DISMISSED }));
+const totalFor = lastOf((list, disp, usdDisp) => totalOf(list, disp, usdDisp));
+
+// Totals: one per currency (the "All accounts" list has both)
+function totalOf(list, disp, usdDisp) {
+  let inr = 0, usd = 0, hasInr = false, hasUsd = false;
+  for (const t of list) { if (isUsd(t)) { usd += netOf(t); hasUsd = true; } else { inr += netOf(t); hasInr = true; } }
+  const parts = [hasInr && [inr, amt(inr, disp, { signed: true, cur: "₹" })], hasUsd && [usd, amt(usd, usdDisp, { signed: true, cur: "$" })]].filter(Boolean);
+  return parts.length ? parts.map(([v, s], i) => <span key={i} className="tnum" style={{ color: tone(v) }}>{i ? " · " : ""}{s}</span>) : <span className="tnum">{amt(0, disp)}</span>;
 }
 
 const NO_LIMITS = { def: 1, max: 2.5 };

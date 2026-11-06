@@ -231,7 +231,11 @@ export default function App({ big }) {
     const w = whoOf(res);
     if (w && !viewing) store.set(WHOSE_KEY, w);
   };
+  // Bumped whenever this device's sync point moves (an upload, a download, a merge): a cloud check that started before
+  // and answers after mustn't set an older one back (D9)
+  const syncGen = useRef(0);
   const setCloudVersion = (version, etag, synced = true) => {
+    syncGen.current++;
     setCloud(c => ({ ...c, version, etag: etag || null, ...(synced ? { syncedAt: Date.now() } : {}) }));
     if (latest.current) latest.current = { ...latest.current, cloud: { ...latest.current.cloud, version, etag: etag || null } };
   };
@@ -272,9 +276,11 @@ export default function App({ big }) {
     setCloudVersion(remote.version, remote.etag, false);
     return merged;
   };
-  const push = async (force = false) => {
+  const forceNextPush = useRef(false);
+  const push = async (forceIn = false) => {
     const cur = latest.current;
     if (!cur?.cloud.enabled || degraded) return;
+    const force = forceIn || forceNextPush.current;
     if (pushing.current) { pushAgain.current = true; return; }
     if (!force && cur.cloud.version && syncCore(cur.data) === lastPushedCore.current) { store.set("nsf_cloud_pending", false); setSync({ state: "ok" }); return; }
     pushing.current = true;
@@ -290,6 +296,7 @@ export default function App({ big }) {
     pushing.current = false;
     if (res.status !== 412) noteCloud(res); // a 412 names the other journal: it mustn't become this device's
     if (res.status === 200) {
+      if (force) forceNextPush.current = false;
       lastPushedCore.current = syncCore(data);
       keepLocalOnce.current = false;
       setBase(res.version, data);
@@ -308,12 +315,16 @@ export default function App({ big }) {
     if (auto && !autoAllowance("pull")) return;
     lastPullAt.current = Date.now();
     setSync({ state: "syncing" });
+    const gen = syncGen.current;
     // Knowing the cloud's etag, an unchanged cloud copy costs a tiny reply instead of a full download
     const res = await cloudCall("GET", cur.cloud.passcode, null, "/api/data", { etag: cur.cloud.version ? cur.cloud.etag : null });
+    // an upload (or another check) moved the sync point while this one was out: its answer is older than what's here
+    if (syncGen.current !== gen || pushing.current) return;
     if (res.status !== 200) { setSync({ state: res.status === 401 ? "auth" : "error", msg: cloudError(res) }); return; }
     const mine = whoseNow(), theirs = whoOf(res);
     if (mine && theirs && mine !== theirs) { setSync({ state: "error", msg: otherJournalMsg(theirs) }); return; }
     noteCloud(res);
+    if (forceNextPush.current) { syncFns.current.push(); return; } // a restore waiting to replace the cloud copy: not combined with it
     const pending = store.get("nsf_cloud_pending", false);
     if (res.unchanged || !res.version || res.version === cur.cloud.version) {
       if (!res.unchanged && res.version && !syncBase.current && !pending) setBase(res.version, res.data); // first sync since this update
@@ -369,7 +380,8 @@ export default function App({ big }) {
       if (Date.now() - lastPullAt.current >= (pushPolicy.current.slow ? SYNC_TIMING.pullSlow : PULL_MIN_GAP_MS)) await syncFns.current.pull({ auto: true });
       autoKite();
     };
-    const onOnline = () => syncFns.current.pull({ auto: true });
+    // back online: the same gap as coming back to the app, so a flaky connection can't use up the day's checks
+    const onOnline = () => { if (Date.now() - lastPullAt.current >= (pushPolicy.current.slow ? SYNC_TIMING.pullSlow : PULL_MIN_GAP_MS)) syncFns.current.pull({ auto: true }); };
     document.addEventListener("visibilitychange", onVis);
     window.addEventListener("online", onOnline);
     return () => { clearTimeout(t); document.removeEventListener("visibilitychange", onVis); window.removeEventListener("online", onOnline); };
@@ -490,7 +502,10 @@ export default function App({ big }) {
       setTimeout(() => syncFns.current.pull(), 0);
       return { ok: true, msg: "Passcode updated on this device." };
     },
-    disconnect: () => { setCloud({ enabled: false, passcode: "", version: null, syncedAt: null, etag: null }); setBase(null, null); lastPushedCore.current = null; setConflict(null); setSync({ state: "off" }); },
+    // Off: the member's Prop-only app goes with it (whose journal the device holds stays known, so connecting again
+    // with another person's passcode still only offers a switch)
+    disconnect: () => { setCloud({ enabled: false, passcode: "", version: null, syncedAt: null, etag: null }); setBase(null, null); lastPushedCore.current = null; setConflict(null); setSync({ state: "off" });
+      setCloudInfo(i => i ? { ...i, role: null, member: null, members: [], usage: null } : i); },
     loadBackups: () => cloudCall("GET", cloud.passcode, null, "/api/data?backups"),
     readBackup: (day) => cloudCall("GET", cloud.passcode, null, `/api/data?backup=${encodeURIComponent(day)}`),
   };
@@ -519,8 +534,10 @@ export default function App({ big }) {
     return () => document.removeEventListener("keydown", onKey);
   }, []);
 
+  // While a member's journal is on screen nothing is kept, so no message may sound like it was
   const notify = (msg, action) => {
     clearTimeout(toastTimer.current);
+    if (viewing) { msg = `${String(msg).replace(/[.!]$/, "")}. Not kept: this is ${memberName(viewing.id)}'s journal, read-only.`; action = undefined; }
     setToast({ msg, action, key: Date.now() });
     toastTimer.current = setTimeout(() => setToast(null), action ? 6000 : 2800);
   };
@@ -734,6 +751,9 @@ export default function App({ big }) {
       if (bt || bf) { setTrades(norm.trades); setFills(norm.fills); setIgnored(norm.ignored); }
       if (data.settings && typeof data.settings === "object") setSettings({ ...DEFAULT_SETTINGS, ...data.settings });
       if (data.reviews && typeof data.reviews === "object") setReviews(data.reviews);
+      // "Replace everything" means the cloud copy too: the next upload overwrites it rather than combining with it, so
+      // trades another device added since this one last synced don't survive the restore (D7)
+      if (latest.current?.cloud?.enabled) forceNextPush.current = true;
       notify("Backup restored. Your previous data downloaded first.");
     },
     // An add-only file: the trades it has that you don't, nothing else touched

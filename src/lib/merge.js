@@ -26,13 +26,21 @@ const blank = (v) => v === undefined || v === null || v === "" || (Array.isArray
 
 // One record, field by field. Nested objects (a trade's checklist, settings.propSizes) merge the same way.
 // Without a base, gaps on one side are filled from the other and `first` wins real disagreements.
+const datedLogs = (x, y) => Array.isArray(x) && Array.isArray(y) && [...x, ...y].every(e => isObj(e) && typeof e.from === "string");
+const unionDated = (first, second) => {
+  const by = new Map(second.map(e => [e.from, e]));
+  for (const e of first) by.set(e.from, e);
+  return [...by.values()].sort((p, q) => (p.from < q.from ? -1 : p.from > q.from ? 1 : 0));
+};
 export const mergeFields = (b, first, second) => {
   const out = {};
   for (const k of new Set([...Object.keys(first), ...Object.keys(second)])) {
     const fv = first[k], sv = second[k], bv = b ? b[k] : undefined;
     let v;
     if (deepEqual(fv, sv)) v = fv;
-    else if (!b) v = blank(fv) ? sv : fv;
+    // No shared history (Combine both): maps merge key by key, so what only one side has (a new account, a ledger
+    // entry, a day's log) is kept; dated logs ([{ from, … }]) keep every date; otherwise the first side wins
+    else if (!b) v = isObj(fv) && isObj(sv) ? mergeFields(null, fv, sv) : datedLogs(fv, sv) ? unionDated(fv, sv) : blank(fv) ? sv : fv;
     else if (deepEqual(fv, bv)) v = sv;   // only the other side changed it
     else if (deepEqual(sv, bv)) v = fv;   // only this side changed it
     else if (isObj(fv) && isObj(sv)) v = mergeFields(isObj(bv) ? bv : {}, fv, sv);

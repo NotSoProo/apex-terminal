@@ -4,7 +4,7 @@
 // answered ("Yes, it was" or "No, I had a reason"), and for an early exit you owned up to, what price did after you got
 // out. Or when you skipped it in the daily review (counted, never silent). The review always asks for the stop (it
 // shows what you risked, and lets the app see an exit before it) but a trade without one can still be finished.
-import { activeFlagsOf, allFlagsOf, closedDate, flagLabel, isClosed, rMultipleOf, rUnitOf, yourRiskOf } from "./trades.js";
+import { activeFlagsOf, allFlagsOf, closedDate, flagLabel, isClosed, remember, rMultipleOf, rUnitOf, yourRiskOf } from "./trades.js";
 
 export const GRADES = ["A+", "A", "B", "C"];
 // Extra size is for A+ setups. Before A+ existed, A was the top grade and meant exactly that, so trades closed before
@@ -43,8 +43,9 @@ export const pendingFlags = (t) => allFlagsOf(t).filter(f => !flagAnswer(t, f));
 /** Early exits you said yes to (or haven't answered): the trades the "after you got out" question is for */
 export const earlyExitFlag = (t) => activeFlagsOf(t).find(f => EARLY_FLAGS.has(flagLabel(f))) || null;
 
-/** What's still missing on a trade's review: [] when done */
-export const reviewGaps = (t) => {
+/** What's still missing on a trade's review: [] when done. Worked out once per trade object (an edit makes a new one);
+ * the journal asks for every trade's each time it opens. Read the list, don't change it. */
+export const reviewGaps = (t) => remember(t, "rg", () => {
   const gaps = [];
   if (!t.grade) gaps.push("grade");
   if (!t.setupTag) gaps.push("setup");
@@ -54,7 +55,7 @@ export const reviewGaps = (t) => {
   const early = earlyExitFlag(t);
   if (early && flagAnswer(t, early) === "yes" && !t.afterExit) gaps.push("after exit");
   return gaps;
-};
+});
 export const isReviewed = (t) => !!t.reviewSkipped || reviewGaps(t).length === 0;
 export const GAP_LABEL = { grade: "grade", setup: "setup", liquidity: "draw on liquidity", stop: "your stop", flags: "flags to answer", "after exit": "after you got out" };
 

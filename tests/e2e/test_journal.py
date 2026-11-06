@@ -248,8 +248,52 @@ with sync_playwright() as p:
     row(ph, "SILVERM").locator(".trade-toggle").click(); ph.wait_for_timeout(300)
     row(ph, "GOLDM").locator(".trade-toggle").click(); ph.wait_for_timeout(300)
     ph.get_by_role("group", name="Dates").get_by_role("button", name="Custom").click(); ph.wait_for_timeout(200)
+    small = ph.evaluate("[...document.querySelectorAll('.link-btn')].filter(e => e.offsetParent).map(e => [e.textContent.trim().slice(0, 30), Math.round(e.getBoundingClientRect().height)]).filter(([, h]) => h < 24)")
+    check(not small and ph.locator(".nsf-hint .link-btn").filter(has_text="Dashboard").count() == 1, f"[phone] text links are at least 24 px tall, the Dashboard one too {small}")
     ow = ph.evaluate("document.documentElement.scrollWidth - window.innerWidth")
     check(ow <= 0, f"[phone] no sideways scroll with the bar, a combined trade and the date range open ({ow}px)")
     ph.close()
+
+    # ── A long journal: rows away from the screen skip drawing until you scroll near them; what's worked out over the
+    # whole history is remembered between redraws and visits, and redone when a trade changes ──
+    MANY = [tr(100 + i, date=d(-i), exitDate=d(-i), stockName=f"LONG{i:02d}", exitPrice="72500" if i % 2 else "71500", pnl=5000 if i % 2 else -5000) for i in range(70)]
+    pg = b.new_page(viewport={"width": 1366, "height": 900})
+    pg.on("pageerror", lambda e: errs.append(str(e)))
+    pg.goto(BASE); reset(pg)
+    pg.evaluate("""(trades) => { localStorage.setItem('nsf_trades', JSON.stringify(trades)); localStorage.setItem('nsf_period', JSON.stringify('all'));
+      localStorage.setItem('nsf_settings', JSON.stringify({ totalCapital: 1000000, reviewSince: '2099-01-01', accounts: { Offline: { lotFee: '', share: 100 } } })); }""", MANY)
+    pg.reload(); pg.wait_for_timeout(900)
+    nav(pg, "Trades")
+    rows = pg.locator("[data-trade-row]")
+    check(rows.count() == 60, f"60 rows at a time ({rows.count()})")
+    look = """(i) => { const r = document.querySelectorAll('[data-trade-row]')[i]; return { cv: getComputedStyle(r).contentVisibility,
+      drawn: r.querySelector('.row-title').checkVisibility({ contentVisibilityAuto: true }), h: Math.round(r.getBoundingClientRect().height) }; }"""
+    top, far = pg.evaluate(look, 0), pg.evaluate(look, 55)
+    check(top["cv"] == "auto" and top["drawn"], f"a row on screen is drawn ({top})")
+    check(far["cv"] == "auto" and not far["drawn"] and 60 <= far["h"] <= 90, f"a row far below isn't drawn yet, but holds its place ({far})")
+    rows.nth(55).scroll_into_view_if_needed(); pg.wait_for_timeout(300)
+    far2 = pg.evaluate(look, 55)
+    check(far2["drawn"] and pg.locator("[data-trade-row]").nth(55).locator(".row-title").inner_text() == "LONG55", f"scrolled to: drawn ({far2})")
+    pg.evaluate("window.scrollTo(0, 0)"); pg.wait_for_timeout(200)
+    rows.nth(1).locator(".trade-toggle").click(); pg.wait_for_timeout(300)
+    check(pg.evaluate("getComputedStyle(document.querySelector('.trade.open')).contentVisibility") == "visible", "the open row is always drawn in full (its editors can reach outside it)")
+    rows.nth(1).locator(".trade-toggle").click(); pg.wait_for_timeout(200)
+    pg.evaluate("document.querySelectorAll('[data-trade-row] .trade-toggle')[3].focus()")
+    check(pg.evaluate("getComputedStyle(document.querySelectorAll('[data-trade-row]')[3]).contentVisibility") == "visible", "a row holding focus is drawn in full (its focus ring isn't clipped)")
+    # Remembered work, redone when it should be
+    count = lambda: pg.locator("[aria-live=polite]").filter(has_text="trades").first.inner_text().split(" ")[0]
+    check(count() == "70", f"70 trades listed ({count()})")
+    pg.get_by_label("Search by symbol").fill("LONG1"); pg.wait_for_timeout(300)
+    check(count() == "10" and rows.count() == 10, f"search: LONG1, LONG10–19 → 10 ({count()})")
+    nav(pg, "Dashboard"); nav(pg, "Trades")
+    check(count() == "70" and rows.count() == 60, f"back from the dashboard: the full list again ({count()})")
+    ungraded = pg.locator(".grade-group").count()
+    pg.locator(".grade-group").first.get_by_role("button", name="Grade B", exact=True).click(); pg.wait_for_timeout(300)
+    check(pg.locator(".grade-group").count() == ungraded - 1 and rows.first.get_by_text("Grade B").count() == 1, "a quick grade shows at once")
+    nav(pg, "Dashboard"); nav(pg, "Trades")
+    check(rows.first.get_by_text("Grade B").count() == 1, "and is still there after a visit to the dashboard")
+    pg.get_by_role("combobox", name="Filter by result").select_option("Win"); pg.wait_for_timeout(300)
+    check(count() == "35", f"wins only: 35 ({count()})")
+    pg.close()
     b.close()
 finish(errs)

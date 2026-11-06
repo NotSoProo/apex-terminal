@@ -14,7 +14,7 @@
 import { accountsOf, isOwnUsd } from "./accounts.js";
 import { rulesOf } from "./prop.js";
 import { riskOn } from "./risk.js";
-import { addDays, cmp, daysBetween, today } from "./dates.js";
+import { cmp, daysBetween, today } from "./dates.js";
 import { closedDate, isClosed, isOwnUsdTrade, isUsd, netOf, personalCapital, platformOf } from "./trades.js";
 
 export const LEDGER_TYPES = [["deposit", "Deposit"], ["withdrawal", "Withdrawal"], ["payout", "Prop payout"], ["fee", "Prop fee"]];
@@ -262,4 +262,3 @@ export const payoutRate = (settings, ids = null) => {
   return r >= 50 && r <= 150 ? r : PAYOUT_INR_DEFAULT; // a typo'd entry doesn't skew it
 };
 
-export const dayBefore = (d) => addDays(d, -1);
