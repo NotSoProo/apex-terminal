@@ -9,6 +9,22 @@ const dayPart = (v) => v == null || v === "" || isDay(String(v).slice(0, 10));
 export const tradeDatesOk = (t) => !!t && isDay(t.date) && dayPart(t.exitDate) && dayPart(t.srvOpen) && dayPart(t.srvClose);
 export const readableTrades = (list) => { const ok = list.filter(tradeDatesOk); return { ok, bad: list.length - ok.length }; };
 
+// Review work from trades that became part of one (a Kite position whose open part closed, a report that joins
+// positions): the trade keeps its own, and takes from the others what it doesn't have yet. What you wrote down in
+// words is kept from all of them. `skip`: the fields an import computes, which aren't review work.
+const blank = (v) => v == null || v === "" || (Array.isArray(v) && !v.length) || (typeof v === "object" && !Array.isArray(v) && !Object.keys(v).length);
+const JOIN_TEXT = ["whatLearned"];
+export const fillReview = (into, others, skip = []) => {
+  if (!others.length) return into;
+  const out = { ...into }, no = new Set(["id", ...skip]);
+  for (const o of others) for (const [k, v] of Object.entries(o || {})) {
+    if (no.has(k) || blank(v)) continue;
+    if (blank(out[k])) out[k] = v;
+    else if (JOIN_TEXT.includes(k) && typeof v === "string" && typeof out[k] === "string" && !out[k].includes(v)) out[k] = `${out[k]}\n\n${v}`;
+  }
+  return out;
+};
+
 // A trade is in $ when its account is: prop firms (and the old Exness account). Trades on accounts you add later
 // carry their currency (cur: "$") since the account list lives in settings.
 export const isUsd = (t) => t.cur === "$" || (!t.cur && USD_PLATFORMS.includes(t.platform));

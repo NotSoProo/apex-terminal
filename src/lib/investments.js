@@ -67,16 +67,22 @@ export const EXTRA_ORDER_ABOVE = 500000, EXTRA_ORDER_FEE = 20;
 // and only what they fund beyond the half is a shortfall, paying interest for each night it's held. Never more than
 // half the margin. Kite's stock_collateral field is the pledged margin itself, not what's in use, so it isn't read
 // here. A commodity segment that only repeats the equity one (one ledger) is counted once.
+// A negative cash balance (a debit) is money you owe: it isn't cash covering the half, so the shortfall grows by it,
+// and Zerodha charges interest on the debit itself (0.05% a day, no GST; support.zerodha.com, interest charges), shown
+// as debitPerDay.
+export const DEBIT_RATE = 0.0005;
 export const cashRule = (m) => {
-  const z = { fo: 0, cash: 0, ownCash: 0, liquid: 0, stockMargin: 0, collateralUsed: 0, cashNeeded: 0, shortfall: 0 };
+  const z = { fo: 0, cash: 0, ownCash: 0, liquid: 0, stockMargin: 0, collateralUsed: 0, cashNeeded: 0, shortfall: 0, debit: 0, debitPerDay: 0 };
   if (!m || typeof m !== "object") return z;
-  const n = (v) => Math.max(0, +v || 0), same = (a, b) => Math.abs(a - b) < 1;
+  const n = (v) => Math.max(0, +v || 0), same = (a, b) => Math.abs(a - b) < 1, signed = (v) => Number.isFinite(+v) ? +v : 0;
   const eqFo = n(m.span) + n(m.exposure), x = m.mcx && typeof m.mcx === "object" ? m.mcx : null;
   const mcxFo = x ? n(x.span) + n(x.exposure) : 0;
   const fo = eqFo + (x && !(same(n(x.span), n(m.span)) && same(n(x.exposure), n(m.exposure))) ? mcxFo : 0);
-  const ownCash = n(n(m.cash) - n(m.premium)) + (x && !same(n(x.cash), n(m.cash)) ? n(n(x.cash) - n(x.premium)) : 0);
+  const ownCash = (signed(m.cash) - n(m.premium)) + (x && !same(signed(x.cash), signed(m.cash)) ? signed(x.cash) - n(x.premium) : 0);
   const pledged = n(m.collateral), liquid = Math.min(pledged, n(m.liquidCollateral ?? m.liquidCollateralUsed));
   const stockMargin = pledged - liquid, cash = ownCash + liquid;
   const collateralUsed = Math.min(stockMargin, n(fo - cash)), cashNeeded = fo / 2;
-  return { fo, cash, ownCash, liquid, stockMargin, collateralUsed, cashNeeded, shortfall: n(collateralUsed - cashNeeded) };
+  const debit = n(-signed(m.cash)) + (x && !same(signed(x.cash), signed(m.cash)) ? n(-signed(x.cash)) : 0);
+  // pledged stocks fund the margin your cash doesn't (a debit too); what they fund beyond the half is the shortfall
+  return { fo, cash, ownCash, liquid, stockMargin, collateralUsed, cashNeeded, shortfall: n(collateralUsed - cashNeeded), debit, debitPerDay: debit * DEBIT_RATE };
 };
