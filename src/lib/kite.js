@@ -234,7 +234,7 @@ export const buildKitePositions = (fills) => {
   const orders = {};
   fills.forEach(f => {
     const k = `${f.sym}|${f.orderId}|${f.side}`;
-    const o = orders[k] = orders[k] || { sym: f.sym, side: f.side, qty: 0, val: 0, date: f.date, time: f.time, ts: f.ts, keys: [], segment: f.segment, exchange: f.exchange, expiry: f.expiry || '', oc: undefined, carried: !!f.carried, via: f.via === 'settlement' ? 'settlement' : undefined };
+    const o = orders[k] = orders[k] || { sym: f.sym, side: f.side, qty: 0, val: 0, date: f.date, time: f.time, ts: f.ts, keys: [], segment: f.segment, exchange: f.exchange, expiry: f.expiry || '', oc: undefined, carried: !!f.carried, atExpiry: !!f.atExpiry };
     if (!o.expiry && f.expiry) o.expiry = f.expiry;
     o.qty += f.qty; o.val += f.qty * f.price; o.keys.push(f.key);
     // every fill of the order must carry the charges, or the order counts as estimated
@@ -250,8 +250,8 @@ export const buildKitePositions = (fills) => {
     let pos = null;
     const expiryOf = () => [...legs].map(l => l.expiry).find(Boolean) || expiryFromSymbol(sym);
     const r2 = n => Math.round(n * 100) / 100;
-    // a settlement leg (expiry, entered on the dashboard) isn't an order: no brokerage on it (charges.js)
-    const legOut = l => ({ qty: l.qty, price: r2(l.price), date: l.date, time: l.carried ? '' : l.time, ...(l.carried ? { carried: true } : {}), ...(l.via ? { via: l.via } : {}) });
+    // settling at expiry (entered on the dashboard) isn't an order: no brokerage on it (charges.js)
+    const legOut = l => ({ qty: l.qty, price: r2(l.price), date: l.date, time: l.carried ? '' : l.time, ...(l.carried ? { carried: true } : {}), ...(l.atExpiry ? { atExpiry: true } : {}) });
     // This position's share of its orders' exact charges: entries scaled to the quantity it closed, exits as used
     const exactOf = (entryLegs, exitLegs, qty) => {
       const legs = [...entryLegs, ...exitLegs];

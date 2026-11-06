@@ -263,6 +263,18 @@ test("wrong or missing passcodes can't run up storage reads", async () => {
   assert.equal((await call("GET", { pass: "brother-passphrase-1" }))[0], 200);
 });
 
+test("a burst of wrong passcodes at a fresh instance reads the member list once", async () => {
+  assert.equal((await call("POST", { query: "?members", body: { id: "bhai", passcode: "brother-passphrase-1" } }))[0], 200);
+  _resetForTests(); resetPasscodeLimiter(); // a new instance: nothing in memory
+  const before = store.ops.reads;
+  const many = await Promise.all(Array.from({ length: 30 }, (_, i) =>
+    handle(new Request("http://x/api/data", { headers: { "x-nsf-passcode": `wrong-guess-${i}`, "x-forwarded-for": `10.0.0.${i}` } }), opts())));
+  assert.ok(many.every(r => r.status === 401));
+  assert.equal(store.ops.reads - before, 1, "one read shared by all of them");
+  const [s] = await call("GET", { pass: "brother-passphrase-1" });
+  assert.equal(s, 200, "and the member still gets in");
+});
+
 test("a member's upload can't unpack into a huge copy", async () => {
   const { MAX_DATA } = await import("../../api/_lib/sync.js");
   assert.equal((await call("POST", { query: "?members", body: { id: "bhai", passcode: "brother-passphrase-1" } }))[0], 200);

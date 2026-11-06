@@ -396,6 +396,9 @@ export default function App({ big }) {
     setCloudInfo(i => ({ ...(i || {}), members: (res.members || []).map(m => m.id) }));
     return { ok: true };
   };
+  // Something here only the owner's journal has: Personal trades, Kite fills, your capital or your own money in/out
+  const ownerDataHere = () => fills.length > 0 || trades.some(t => !isPlan(t) && worldOfTrade(t) === "personal")
+    || +settings.totalCapital !== DEFAULT_SETTINGS.totalCapital || Object.values(settings.ledger || {}).some(e => e?.type === "deposit" || e?.type === "withdrawal");
   const notHere = { ok: false, error: "You're looking at a member's journal. Go back to yours to change cloud sync." };
   const cloudCtl = {
     cloud, sync, info: cloudInfo, viewing: viewing?.id ?? null, // the member being looked at (read-only): no cloud actions
@@ -410,27 +413,35 @@ export default function App({ big }) {
       if (viewing) return notHere;
       const res = await cloudCall("GET", passcode);
       if (res.status !== 200) return { ok: false, error: cloudError(res) };
-      // Someone else's journal: never combined with or uploaded over from this device's
-      const theirs = whoOf(res), mine = whoseNow();
-      if (theirs && mine && theirs !== mine && (trades.length > 0 || fills.length > 0)) {
+      // Whose journal the passcode opens, and whose is here: known from this device's earlier syncs. On one that never
+      // synced, Personal trades, Kite fills or your own capital and money in/out can only be the owner's, so a member's
+      // passcode can't take them in either.
+      const theirs = whoOf(res);
+      const mine = whoseNow() || (theirs?.startsWith("member:") && ownerDataHere() ? "device" : null);
+      // Someone else's journal: never combined with or uploaded over from this device's (even with no trades here: its
+      // settings, accounts and capital are that person's too)
+      if (theirs && mine && theirs !== mine) {
         return { ok: true, choice: { other: true, theirs, mine, passcode, res, data: res.data || null, version: res.version || null, etag: res.etag || null,
           updatedAt: res.updatedAt || null, cloudCount: (res.data?.trades || []).length, localCount: trades.length } };
       }
-      noteCloud(res);
+      // Whose it is (and the member app, for a member's) is recorded only once the data here and there have come together,
+      // so a choice left unanswered changes nothing on this device
       if (!res.data || !res.version) {
         // Not forced: if the cloud does hold data after all, the server refuses (409) and the person chooses
         const up = await uploadAll(passcode, null, false);
-        if (up.status === 409 && up.data) return { ok: true, choice: { passcode, whose: theirs, data: up.data, version: up.version, etag: up.etag, updatedAt: up.updatedAt, cloudCount: (up.data.trades || []).length, localCount: trades.length } };
+        if (up.status === 409 && up.data) return { ok: true, choice: { passcode, whose: theirs, res, data: up.data, version: up.version, etag: up.etag, updatedAt: up.updatedAt, cloudCount: (up.data.trades || []).length, localCount: trades.length } };
         if (up.status !== 200) return { ok: false, error: cloudError(up) };
+        noteCloud(res);
         const n = trades.filter(t => !isPlan(t)).length;
         return { ok: true, msg: `Connected. Uploaded ${n} trade${n !== 1 ? "s" : ""} to the cloud.` };
       }
       if (trades.length === 0 && fills.length === 0) {
+        noteCloud(res);
         setCloud({ enabled: true, passcode, version: null, syncedAt: null, etag: null });
         applyRemote(res.data, res.version, res.etag);
         return { ok: true, msg: `Connected. Loaded ${res.data.trades.length} trades from the cloud.` };
       }
-      return { ok: true, choice: { passcode, whose: theirs, data: res.data, version: res.version, etag: res.etag, updatedAt: res.updatedAt, cloudCount: res.data.trades.length, localCount: trades.length } };
+      return { ok: true, choice: { passcode, whose: theirs, res, data: res.data, version: res.version, etag: res.etag, updatedAt: res.updatedAt, cloudCount: res.data.trades.length, localCount: trades.length } };
     },
     choose: async (choice, which) => {
       if (viewing) return notHere;
@@ -442,9 +453,10 @@ export default function App({ big }) {
         store.set(WHOSE_KEY, choice.theirs);
         setCloud({ enabled: true, passcode: choice.passcode, version: null, syncedAt: null, etag: null });
         applyRemote(choice.data || { trades: [], fills: [], ignored: [], settings: {}, reviews: {}, kiteLive: null }, choice.version, choice.etag);
-        return { ok: true, msg: `This device now holds ${whoseLabel(choice.theirs)}${choice.data ? ` (${choice.cloudCount} trades)` : ", empty so far"}. The journal that was here downloaded first.` };
+        return { ok: true, msg: `This device now holds ${whoseLabel(choice.theirs)}${choice.data ? ` (${choice.cloudCount} trade${choice.cloudCount !== 1 ? "s" : ""})` : ", empty so far"}. The journal that was here downloaded first.` };
       }
       if (which === "cloud") {
+        if (choice.res) noteCloud(choice.res);
         setCloud({ enabled: true, passcode: choice.passcode, version: null, syncedAt: null, etag: null });
         applyRemote(choice.data, choice.version, choice.etag);
         return { ok: true, msg: `Loaded ${choice.cloudCount} trades from the cloud.` };
@@ -456,11 +468,13 @@ export default function App({ big }) {
         latest.current = { ...latest.current, cloud: { enabled: true, passcode: choice.passcode, version: choice.version, etag: choice.etag || null } };
         const merged = mergeIn(choice, null);
         if (!merged) return { ok: false, error: "Couldn't read the cloud's copy" };
+        if (choice.res) noteCloud(choice.res);
         setTimeout(() => syncFns.current.push(), 0);
         return { ok: true, msg: `Combined: ${merged.trades.length} trades on every device.` };
       }
       const up = await uploadAll(choice.passcode, choice.version);
       if (up.status !== 200) return { ok: false, error: cloudError(up) };
+      if (choice.res) noteCloud(choice.res);
       return { ok: true, msg: `Cloud now matches this device (${trades.length} trades).` };
     },
     syncNow: () => pull(),
@@ -624,7 +638,12 @@ export default function App({ big }) {
     const { trades: prevTrades, ignored: prevIgnored } = latest.current.data;
     const list = t.parts || [t]; // a combined trade: every order in it
     // a prop trade is also kept out when it comes back the other way (report ↔ paste): mt5.js goneKeys
-    const keys = list.flatMap(x => x.source === "kite_import" ? x.fillKeys || [] : x.source === "mt5_import" ? [...(x.positions || []).map(p => ignoreKey(x.login, p)), ...goneKeys(x)] : x.source === "paste" ? [...(x.positions || []).map(p => pasteIgnoreKey(x.platform, p)), ...goneKeys(x)] : []);
+    const keys = [];
+    for (const x of list) {
+      if (x.source === "kite_import") keys.push(...(x.fillKeys || []));
+      else if (x.source === "mt5_import") keys.push(...(x.positions || []).map(p => ignoreKey(x.login, p)), ...goneKeys(x, [...prevIgnored, ...keys]));
+      else if (x.source === "paste") keys.push(...(x.positions || []).map(p => pasteIgnoreKey(x.platform, p)), ...goneKeys(x, [...prevIgnored, ...keys]));
+    }
     if (keys.length) setIgnored([...new Set([...prevIgnored, ...keys])]); // stays deleted on re-import
     const gone = new Set(list.map(x => x.id));
     setTrades(reflagAll(prevTrades.filter(x => !gone.has(x.id)), settingsRef.current));
@@ -636,11 +655,13 @@ export default function App({ big }) {
   const clearKite = () => { exportData("before-clear"); setFills(fills.filter(f => f.source !== "kite")); setIgnored(ignored.filter(isPropKey)); setTrades(trades.filter(t => t.source !== "kite_import")); };
   const clearAll = () => { exportData("before-clear"); setFills([]); setIgnored([]); setTrades([]); };
   // Adds the exit Kite never sent (expiry settlement, or a close outside the uploaded dates) as a fill, so the rebuild closes it
-  const settleKitePosition = (t, price, date) => {
+  // kind: "expired" (settled at expiry: no order, so no brokerage) or "gone" (closed outside the synced days: an order)
+  const settleKitePosition = (t, price, date, kind = "gone") => {
     if (String(price).trim() === "" || !(+price >= 0) || !isDay(date)) { notify("Enter a price of 0 or more and a date"); return; }
     const qty = t.openQty || +t.qty || 0;
     const f = { key: `settle:${(t.exchange || "").toUpperCase()}:${t.stockName}:${date}:${qty}`, source: "kite", sym: t.stockName, side: t.direction === "Long" ? "sell" : "buy",
-      qty, price: +price, date, time: "15:30", ts: `${date}T15:30:00`, orderId: `settle-${t.stockName}-${date}`, exchange: t.exchange || "", segment: t.segment || "", expiry: t.expiry || "", via: "settlement" };
+      qty, price: +price, date, time: "15:30", ts: `${date}T15:30:00`, orderId: `settle-${t.stockName}-${date}`, exchange: t.exchange || "", segment: t.segment || "", expiry: t.expiry || "", via: "settlement",
+      ...(kind === "expired" ? { atExpiry: true } : {}) };
     applyKiteFills([f]);
     notify(`${nameOf(t)} closed at ${price}`);
   };

@@ -234,6 +234,26 @@ with sync_playwright() as p:
     st = pg.get_by_role("dialog").first.inner_text()
     check("now opens the owner's journal" in st and "nothing was synced" in st, f"and Settings says why ({st[:300]!r})")
     ctx.close()
+    # A device that never synced: a member's passcode with only prop trades here asks first and records nothing until
+    # you choose; with your Personal trades here it's the journal on this device, never combined into theirs
+    for local, want_other in (([T("lp1", "FundingPips", "EURUSD", 50, "$")], False), ([T("lk1", "Kite", "MCX Crude Oil", 900)], True)):
+        ctx, pg = context(b)
+        pg.evaluate("t => localStorage.setItem('nsf_trades', JSON.stringify(t))", local)
+        pg.reload(); ready(pg); pg.wait_for_timeout(500)
+        settings()
+        puts = list(log["puts"])
+        pg.get_by_label("Passcode").fill(MEMBER_PASS); pg.get_by_role("button", name="Connect").click(); pg.wait_for_timeout(800)
+        dlg = pg.get_by_role("dialog").first.inner_text()
+        if want_other:
+            check(pg.locator("[data-other-journal]").count() == 1 and "the journal on this device" in dlg and pg.get_by_role("button", name=re.compile("Combine")).count() == 0,
+                  f"never synced, your Personal trade here: only Switch or Cancel ({dlg[:200]!r})")
+        else:
+            check(pg.get_by_role("button", name=re.compile("Combine")).count() == 1 and "This passcode opens Bhai's journal" in dlg, f"never synced, prop trades only: the usual choice, saying whose it is ({dlg[:200]!r})")
+        pg.keyboard.press("Escape"); pg.wait_for_timeout(300)
+        pg.reload(); ready(pg); pg.wait_for_timeout(500)
+        check(pg.evaluate("localStorage.getItem('nsf_data_whose')") is None and pg.locator(".world-switch").count() >= 1 and log["puts"] == puts and ids_now(pg) == [local[0]["id"]],
+              f"left unanswered: nothing recorded, uploaded or switched ({'Personal' if want_other else 'prop'} trade)")
+        ctx.close()
     log["puts"].clear()
 
     # ── On a phone: the three tabs fit beside the logo; the names sit above the tab bar ──

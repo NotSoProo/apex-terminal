@@ -54,7 +54,7 @@ export const cloudError = (res) => res.status === 0 ? res.error || "No internet 
 export const WHOSE_KEY = "nsf_data_whose";
 export const whoOf = (r) => r?.role === "owner" ? "owner" : r?.role === "member" && r.member ? `member:${r.member}` : null;
 const cap = (s) => s ? s[0].toUpperCase() + s.slice(1) : s;
-export const whoseLabel = (w) => w === "owner" ? "the owner's journal" : String(w || "").startsWith("member:") ? `${cap(w.slice(7))}'s journal` : "another journal";
+export const whoseLabel = (w) => w === "owner" ? "the owner's journal" : w === "device" ? "the journal on this device" : String(w || "").startsWith("member:") ? `${cap(w.slice(7))}'s journal` : "another journal";
 export const otherJournalMsg = (w) => `This passcode now opens ${whoseLabel(w)}, not the one on this device, so nothing was synced. Turn sync off and connect again to switch journals.`;
 export const deviceName = () => /iPhone|iPad|Android|Mobi/i.test(navigator.userAgent) ? "Phone" : "Computer";
 

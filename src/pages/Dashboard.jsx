@@ -188,7 +188,7 @@ function OpenPositions({ trades, settings, disp, onCloseManual, onEditManual, on
               {tw && <LoggedTwin pair={tw} onFold={onFoldLogged} onDelete={onDeleteTrade} />}
               {closing === t.id && (
                 <form className="stack" style={{ flexBasis: "100%", gap: 8, marginTop: 4 }}
-                  onSubmit={(e) => { e.preventDefault(); if (!pxOk(exitPx)) return; if (st) onSettle(t, exitPx, exitDt); else onCloseManual(t, exitPx, exitDt); setClosing(null); }}>
+                  onSubmit={(e) => { e.preventDefault(); if (!pxOk(exitPx)) return; if (st) onSettle(t, exitPx, exitDt, st.kind); else onCloseManual(t, exitPx, exitDt); setClosing(null); }}>
                   {st && <p className="nsf-hint">{st.kind === "expired" ? "Enter the final settlement price from your contract note or Console P&L. " : "If you closed it with a normal trade, uploading the tradebook CSV up to today fixes it exactly. Otherwise enter your exit here. "}This adds the missing exit.
                     {st.kind === "gone" && onDeleteTrade && <> Already logged it by hand? <button type="button" className="link-btn" onClick={() => { setClosing(null); onDeleteTrade(t); }}>Delete this copy</button></>}</p>}
                   <div className="row" style={{ flexWrap: "wrap", alignItems: "flex-end", gap: 8 }}>

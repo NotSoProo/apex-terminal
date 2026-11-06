@@ -105,6 +105,7 @@ export function SettingsModal({ member = false, cloudCtl, settings, capitalNow, 
   );
 }
 
+const nTrades = (n) => `${n} trade${n !== 1 ? "s" : ""}`;
 function CloudSection({ ctl, backup }) {
   const [pass, setPass] = useState("");
   const [busy, setBusy] = useState(false);
@@ -120,7 +121,7 @@ function CloudSection({ ctl, backup }) {
     const ch = result.choice;
     return (
       <div className="stack" style={{ gap: 10 }} data-other-journal>
-        <Alert color={C.amber} icon="alert" role="alert"><b>This passcode opens {whoseLabel(ch.theirs)}</b>{ch.data ? ` (${ch.cloudCount} trades)` : ", which is empty so far"}. This device holds {whoseLabel(ch.mine)} ({ch.localCount} trades). Two people's journals are never combined, and nothing has been uploaded.</Alert>
+        <Alert color={C.amber} icon="alert" role="alert"><b>This passcode opens {whoseLabel(ch.theirs)}</b>{ch.data ? ` (${nTrades(ch.cloudCount)})` : ", which is empty so far"}. This device holds {whoseLabel(ch.mine)} ({nTrades(ch.localCount)}). Two people's journals are never combined, and nothing has been uploaded.</Alert>
         <Btn variant="ghost" icon="download" disabled={busy} onClick={() => run(() => ctl.choose(ch, "swap"))}>Switch this device to {whoseLabel(ch.theirs)}</Btn>
         <Btn variant="accent" disabled={busy} onClick={() => setResult(null)}>Cancel, keep {whoseLabel(ch.mine)}</Btn>
         <p className="nsf-hint">Switching replaces what's on this device with theirs. A backup file of this device's journal downloads first.</p>

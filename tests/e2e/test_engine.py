@@ -61,7 +61,7 @@ with sync_playwright() as p:
     row.get_by_role("button", name="Close trade").click(); pg.wait_for_timeout(500)
     crude = [t for t in pg.evaluate("window.__nsf.data().trades") if t["stockName"] == "CRUDEOIL26SEP5800CE"]
     check(len(crude) == 1 and crude[0]["status"] == "Closed" and crude[0]["exitPrice"] == "0" and crude[0]["pnl"] == -5000, f"settled at 0: −₹5,000, not ₹0 ({crude and crude[0]['pnl']})")
-    check(crude[0]["exitLegs"][0].get("via") == "settlement", "its exit is marked as the settlement")
+    check(crude[0]["exitLegs"][0].get("atExpiry") is True, "its exit is marked as settled at expiry (not an order: no brokerage)")
     check(pg.locator("#open-positions .list-row").filter(has_text="CRUDEOIL").count() == 0, "and it leaves the open positions")
     # re-upload the same CSV: settlement survives, nothing duplicates
     pg.locator("nav").get_by_role("button", name="Import").click()

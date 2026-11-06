@@ -64,18 +64,20 @@ export const firmOpenDay = (t, tz = "ny") => {
 
 /**
  * Where an account's start should move so trades coming in from before it count, or null to leave it. `first` is the
- * day the incoming trades begin (the earliest one opened, or the report's deposit). The start only moves back while
- * nothing the account already holds closed before it: it was then just the day the account was added, or the first day
- * of a newer page of trades pasted earlier (pasting a long history page by page, newest first). Trades the start
- * already leaves out mean it was set after them on purpose, so it stays.
+ * day the incoming trades begin (the earliest one opened, or the report's deposit). The start moves back while the
+ * account has no trades yet (it was just the day the account was added), or when it is the day its earliest trade
+ * opened: an earlier import set it there, and this is an older page of the same history (pasted page by page, newest
+ * first). A start on any other day was set on purpose (after trades it leaves out, or before the first one), so it stays.
  */
 export const startToInclude = (acct, trades, first) => {
   if (!acct || !isDay(first)) return null;
   if (!acct.start) return first;
   if (first >= acct.start) return null;
   const tz = acct.tz || "ny";
-  const leftOut = trades.some(t => t && t.source !== "plan" && platformOf(t) === acct.id && firmCloseDay(t, tz) < acct.start);
-  return leftOut ? null : first;
+  const own = trades.filter(t => t && t.source !== "plan" && platformOf(t) === acct.id);
+  if (!own.length) return first;
+  const earliest = own.map(t => firmOpenDay(t, tz)).filter(Boolean).sort(cmp)[0];
+  return earliest === acct.start ? first : null;
 };
 
 // ── Instruments ──

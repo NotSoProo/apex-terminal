@@ -11,9 +11,10 @@ export const MEMBERS_PATH = "nsf/members.json";
 export const MAX_MEMBERS = 4;
 export const BACKUP_PREFIX = "nsf/backups/";
 const MAX_BYTES = 4_000_000; // stay under Vercel's 4.5 MB request limit (the app uploads gzip, so ~40 MB of data)
-// What an upload may unpack to: about 1 KB a trade, so the owner's 40 MB holds tens of thousands of trades and a
-// member's prop-only 16 MB about 16,000. A small gzip can't make the store hold (and every sync move) far more.
-export const MAX_DATA = { owner: 40_000_000, member: 16_000_000 };
+// What an upload may unpack to: about 1 KB a trade or fill, so the owner's 60 MB (what the server could always unpack)
+// holds years of heavy F&O fills and a member's prop-only 16 MB about 16,000 trades. A small gzip can't make a member's
+// copy hold (and every sync move) far more.
+export const MAX_DATA = { owner: 60_000_000, member: 16_000_000 };
 
 // Vercel Blob's free plan allows 2,000 writes a month, and going over locks the store for 30 days. Every write this
 // server makes is counted per India day inside the state itself (no extra writes). Over a rolling 30 days: past
@@ -61,21 +62,28 @@ const listBackups = async (store, prefix = BACKUP_PREFIX) => {
 // hour, so wrong guesses can't run up reads however they're paced. The instance that adds or removes a member knows
 // at once; a member added elsewhere can wait up to an hour on a warm instance (a cold one reads the list anyway).
 export const MEMBER_FRESH_MS = 30 * 60e3, MISS_RELOAD_MS = 60 * 60e3;
-let registryCache = null, lastMissReload = 0;
+let registryCache = null, lastMissReload = 0, registryLoading = null, registryGen = 0;
 const loadRegistry = async (store, t, maxAge) => {
   if (registryCache && t - registryCache.at < maxAge) return registryCache.members;
-  pendingReads++;
-  let members = {};
-  try {
-    const r = await store.read(MEMBERS_PATH);
-    if (r?.status === 200) { const o = JSON.parse(bytesToText(r.bytes)); if (o?.members && typeof o.members === "object") members = o.members; }
-  } catch { members = registryCache?.members || {}; }
-  registryCache = { at: t, members };
-  return members;
+  // Requests arriving together (a burst at a fresh instance) share one read instead of each making their own
+  if (registryLoading) return registryLoading;
+  const gen = registryGen;
+  registryLoading = (async () => {
+    pendingReads++;
+    let members = {};
+    try {
+      const r = await store.read(MEMBERS_PATH);
+      if (r?.status === 200) { const o = JSON.parse(bytesToText(r.bytes)); if (o?.members && typeof o.members === "object") members = o.members; }
+    } catch { members = registryCache?.members || {}; }
+    if (gen !== registryGen) return registryCache.members; // the list was saved here meanwhile: that copy is newer
+    registryCache = { at: t, members };
+    return members;
+  })().finally(() => { registryLoading = null; });
+  return registryLoading;
 };
 const saveRegistry = async (store, members, t) => {
   await store.write(MEMBERS_PATH, Buffer.from(JSON.stringify({ members })));
-  registryCache = { at: t, members }; forgetMembers();
+  registryGen++; registryCache = { at: t, members }; forgetMembers();
 };
 const memberList = (members) => Object.entries(members).map(([id, m]) => ({ id, addedAt: m.addedAt || null })).sort((a, b) => a.id.localeCompare(b.id));
 
@@ -249,4 +257,4 @@ export async function handle(request, { store, passcode, denyDelayMs = 600, now 
   }
 }
 
-export const _resetForTests = () => { conditionalOffUntil = 0; pendingReads = 0; registryCache = null; lastMissReload = 0; forgetMembers(); };
+export const _resetForTests = () => { conditionalOffUntil = 0; pendingReads = 0; registryCache = null; lastMissReload = 0; registryLoading = null; forgetMembers(); };

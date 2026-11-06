@@ -55,7 +55,7 @@ export const calcCharges = (t) => {
   // Brokerage is per executed order. Kite trades keep one leg per order; manual trades count one order a side.
   // Settling at expiry isn't an order, so it carries none.
   const legs = [...(t.entryLegs || []), ...(t.exitLegs || [])];
-  const orders = legs.length ? legs.filter(l => l?.via !== "settlement").map(l => (+l.qty || 0) * (+l.price || 0) * mult) : [entryVal, exitVal].filter(v => v > 0);
+  const orders = legs.length ? legs.filter(l => !l?.atExpiry).map(l => (+l.qty || 0) * (+l.price || 0) * mult) : [entryVal, exitVal].filter(v => v > 0);
   const perOrder = (cap) => orders.reduce((s, v) => s + Math.min(v * 0.0003, cap), 0);
   let brokerage, stt, exchange, stampRate, dp = 0;
 

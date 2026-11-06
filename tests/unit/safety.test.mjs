@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { otherJournalMsg, whoOf, whoseLabel } from "../../src/lib/cloud.js";
 import { fmtDay, isDay } from "../../src/lib/dates.js";
-import { goneKeys, isGone, isPropKey, mergeMt5 } from "../../src/lib/mt5.js";
+import { goneKeys, isPropKey, mergeMt5, ticketsGone } from "../../src/lib/mt5.js";
 import { mergeData } from "../../src/lib/merge.js";
 import { accountState, firmCloseDay, firmOpenDay, startToInclude } from "../../src/lib/prop.js";
 import { buildKitePositions } from "../../src/lib/kite.js";
@@ -36,8 +36,10 @@ const pasted = (over = {}) => ({ id: "paste_x", source: "paste", platform: ACCT,
 
 test("deleting a prop trade records its tickets and a fingerprint", () => {
   const k = goneKeys(report());
-  assert.deepEqual(k, ["gone:fn1:t:900111", "gone:fn1:f:mt5:XAUUSD|Long|2026-11-03 10:01|0.50"]);
-  assert.deepEqual(goneKeys(pasted({ tickets: undefined })), ["gone:fn1:f:paste:XAUUSD|Long|2026-11-03 10:01|0.50"], "a pasted row without a ticket: its fingerprint");
+  assert.deepEqual(k, ["gone:fn1:t:900111", "gone:fn1:f:mt5:XAUUSD|Long|2026-11-03 10:01|0.50#1"]);
+  assert.deepEqual(goneKeys(pasted({ tickets: undefined })), ["gone:fn1:f:paste:XAUUSD|Long|2026-11-03 10:01|0.50#1"], "a pasted row without a ticket: its fingerprint");
+  assert.deepEqual(goneKeys(pasted({ tickets: undefined }), ["gone:fn1:f:paste:XAUUSD|Long|2026-11-03 10:01|0.50#1"]), ["gone:fn1:f:paste:XAUUSD|Long|2026-11-03 10:01|0.50#2"],
+    "a second trade like it deleted: counted");
   assert.deepEqual(goneKeys(pasted({ tickets: undefined, srvOpen: "", entryTime: "" })), [], "only its day known: nothing beyond its own key");
   assert.deepEqual(goneKeys({ source: "manual", platform: ACCT, positions: ["1"] }), [], "only imported trades");
   assert.ok(isPropKey("mt5:5550001:900111") && isPropKey("paste:fn1:row-1") && isPropKey("gone:fn1:t:1"));
@@ -63,7 +65,32 @@ test("a deleted report trade isn't brought back by a paste, nor a deleted paste 
   r = mergeMt5([], [pasted({ id: "paste_twin", positions: ["row-2"], tickets: undefined })], { account: ACCT, ignored });
   assert.equal(r.added, 1);
   // another account's deletions don't count here
-  assert.equal(isGone(report(), new Set(["gone:fn2:t:900111"])), false);
+  assert.equal(ticketsGone(report(), new Set(["gone:fn2:t:900111"])), false);
+});
+
+test("deleting one trade never keeps out a different one", () => {
+  // two quick trades opened in the same minute with the same size, pasted from a table without tickets; you delete one
+  const A = pasted({ id: "pa", positions: ["row-a"], tickets: undefined }), B = pasted({ id: "pb", positions: ["row-b"], tickets: undefined });
+  const ignored = ["paste:fn1:row-a", ...goneKeys(A)];
+  // the report brings both (separate positions): only one stays out; the other matches the pasted one you kept
+  let r = mergeMt5([B], [report({ id: "m1", positions: ["900111"] }), report({ id: "m2", positions: ["900112"] })], { account: ACCT, ignored });
+  assert.deepEqual([r.added, r.matched, r.skipped], [0, 1, 1], "one kept out, one matched to the trade you kept");
+  // delete both and both stay out
+  const both = ["paste:fn1:row-a", ...goneKeys(A), "paste:fn1:row-b"]; both.push(...goneKeys(B, both));
+  r = mergeMt5([], [report({ id: "m1", positions: ["900111"] }), report({ id: "m2", positions: ["900112"] })], { account: ACCT, ignored: both });
+  assert.deepEqual([r.added, r.skipped], [0, 2]);
+  // re-importing the same report later still keeps it out (the count isn't used up)
+  const one = mergeMt5([], [report({ id: "m1", positions: ["900111"] })], { account: ACCT, ignored });
+  assert.deepEqual([one.added, one.skipped], [0, 1]);
+  // a trade already in the journal is updated as usual and doesn't use up the count
+  r = mergeMt5([report({ id: "m2", positions: ["900112"] })], [report({ id: "m2b", positions: ["900112"] }), report({ id: "m1", positions: ["900111"] })], { account: ACCT, ignored });
+  assert.deepEqual([r.added, r.skipped, r.trades.map(t => t.id)], [0, 1, ["m2"]]);
+  // the report joins the deleted ticket with one you kept: it comes in, as itself
+  const del = ["paste:fn1:row-1", ...goneKeys(pasted())];
+  assert.deepEqual(del, ["paste:fn1:row-1", "gone:fn1:t:900111"], "a pasted row with its ticket goes by the ticket alone");
+  r = mergeMt5([], [report({ id: "joined", positions: ["900111", "900112"] })], { account: ACCT, ignored: del });
+  assert.equal(r.added, 1);
+  assert.ok(!ticketsGone(report({ positions: ["900111", "900112"] }), new Set(del)) && ticketsGone(report(), new Set(del)));
 });
 
 test("deleted on the phone while the computer imported it again: the delete wins on sync", () => {
@@ -90,16 +117,48 @@ test("deleted on the phone while the computer imported it again: the delete wins
   assert.deepEqual(m.trades.map(t => t.id).sort(), ["kite_1", "mt5_other"]);
 });
 
+test("a trade kept for its review stays kept on every later sync", () => {
+  const P = pasted();
+  const base = { trades: [P], fills: [], ignored: [], settings: {}, reviews: {} };
+  const phone = { ...base, trades: [], ignored: ["paste:fn1:row-1", ...goneKeys(P)] };
+  const graded = { ...P, grade: "A", whatLearned: "waited for the retest" };
+  const computer = { ...base, trades: [graded] };
+  // first sync: the review keeps it, and the keys that kept it out are forgotten
+  const m1 = mergeData(base, phone, computer);
+  assert.deepEqual(m1.trades.map(t => t.id), [P.id]);
+  assert.ok(!m1.ignored.some(k => k.includes("900111") || k.startsWith("paste:fn1:row-1") || k.includes("|0.50#")), `nothing keeps it out any more (${m1.ignored})`);
+  // the next sync, with unrelated changes on both sides, keeps it (it used to be dropped here, review and all)
+  const base2 = { ...m1 };
+  const phone2 = { ...m1, trades: [...m1.trades, report({ id: "x2", positions: ["900333"], srvOpen: "2026-11-05 09:00:00" })] };
+  const computer2 = { ...m1, settings: { weeklyCeilingPct: 3 } };
+  const m2 = mergeData(base2, phone2, computer2);
+  assert.deepEqual(m2.trades.map(t => t.id).sort(), [P.id, "x2"]);
+  assert.equal(m2.trades.find(t => t.id === P.id).grade, "A");
+  // and the report bringing it again matches it, as any import would
+  const r = mergeMt5(m2.trades, [report({ id: "again" })], { account: ACCT, ignored: m2.ignored });
+  assert.equal(r.added, 0);
+});
+
+test("Combine both (no shared history) keeps everything, gone keys or not", () => {
+  const P = pasted();
+  const local = { trades: [], fills: [], ignored: ["paste:fn1:row-1", ...goneKeys(P)], settings: {}, reviews: {} };
+  const cloud = { trades: [{ ...P, grade: "B" }], fills: [], ignored: [], settings: {}, reviews: {} };
+  assert.deepEqual(mergeData(null, local, cloud).trades.map(t => t.id), [P.id]);
+  assert.deepEqual(mergeData({ trades: [P], ignored: [] }, local, cloud, { keepLocal: true }).trades.map(t => t.id), [P.id], "nor after a rollback (keepLocal)");
+});
+
 // ── An account's start ──
 test("an account's start moves back for an older page pasted after a newer one", () => {
   const acct = { id: ACCT, start: "2026-11-02", tz: "ny" };
   const T = (id, day) => ({ id, source: "paste", platform: ACCT, status: "Closed", date: day, exitDate: day, srvOpen: `${day} 10:00:00`, srvClose: `${day} 11:00:00` });
   assert.equal(startToInclude(acct, [], "2026-10-20"), "2026-10-20", "set up today, nothing in yet: back to its first trade");
-  assert.equal(startToInclude(acct, [T("a", "2026-11-03")], "2026-10-20"), "2026-10-20", "newer page already in: still moves back (it used to stay)");
-  assert.equal(startToInclude(acct, [T("a", "2026-11-03")], "2026-11-05"), null, "trades after the start: nothing to do");
+  const fromPaste = { ...acct, start: "2026-11-03" }; // where the newer page put it: the day its first trade opened
+  assert.equal(startToInclude(fromPaste, [T("a", "2026-11-03"), T("b", "2026-11-04")], "2026-10-20"), "2026-10-20", "newer page already in: still moves back (it used to stay)");
+  assert.equal(startToInclude(acct, [T("a", "2026-11-03")], "2026-10-20"), null, "a start you set before its first trade stays where you put it");
+  assert.equal(startToInclude(fromPaste, [T("a", "2026-11-03")], "2026-11-05"), null, "trades after the start: nothing to do");
   assert.equal(startToInclude(acct, [T("old", "2026-10-25"), T("a", "2026-11-03")], "2026-10-20"), null,
     "the start already leaves trades out (set after them on purpose): it stays");
-  assert.equal(startToInclude(acct, [T("p", "2026-10-25"), { ...T("x", "2026-10-25"), platform: "other" }].slice(1), "2026-10-20"), "2026-10-20", "other accounts' trades don't count");
+  assert.equal(startToInclude(acct, [{ ...T("x", "2026-10-25"), platform: "other" }], "2026-10-20"), "2026-10-20", "other accounts' trades don't count");
   assert.equal(startToInclude(acct, [{ ...T("plan", "2026-10-25"), source: "plan" }], "2026-10-20"), "2026-10-20", "nor plans");
   assert.equal(startToInclude({ id: ACCT, start: "" }, [], "2026-10-20"), "2026-10-20", "no start yet");
   assert.equal(startToInclude(acct, [], "20/10/2026"), null, "a day it can't read: left alone");
@@ -110,12 +169,15 @@ test("an account's start moves back for an older page pasted after a newer one",
 test("an option settled at 0 at expiry: the whole premium is the result, and no brokerage on the settlement", () => {
   const F = (key, side, qty, price, date, extra = {}) => ({ key, source: "kite", sym: "CRUDEOIL26NOV5800CE", side, qty, price, date, time: "10:00", ts: `${date}T10:00:00`, orderId: key, exchange: "MCX", segment: "", ...extra });
   const buy = F("kite:MCX:1", "buy", 100, 50, "2026-11-10");
-  const settle = F("settle:MCX:CRUDEOIL26NOV5800CE:2026-11-17:100", "sell", 100, 0, "2026-11-17", { time: "15:30", ts: "2026-11-17T15:30:00", via: "settlement" });
+  const settle = F("settle:MCX:CRUDEOIL26NOV5800CE:2026-11-17:100", "sell", 100, 0, "2026-11-17", { time: "15:30", ts: "2026-11-17T15:30:00", via: "settlement", atExpiry: true });
   let [p] = buildKitePositions([buy, settle]);
   assert.deepEqual([p.status, p.exitPrice, p.pnl, p.exitDate], ["Closed", "0", -5000, "2026-11-17"], "−₹5,000, not ₹0");
-  assert.equal(p.exitLegs[0].via, "settlement");
+  assert.equal(p.exitLegs[0].atExpiry, true);
   const c = calcCharges(p);
   assert.equal(c.brokerage, 20, "the buy was an order (₹20); the settlement wasn't");
+  // an exit added by hand for a position closed outside the synced days was a real order: it keeps its brokerage
+  [p] = buildKitePositions([buy, { ...settle, atExpiry: undefined, price: 40 }]);
+  assert.deepEqual([p.pnl, calcCharges(p).brokerage], [-1000, 40]);
   // a writer: sold at 50, settled at 0
   [p] = buildKitePositions([F("kite:MCX:2", "sell", 100, 50, "2026-11-10"), { ...settle, side: "buy" }]);
   assert.deepEqual([p.direction, p.exitPrice, p.pnl], ["Short", "0", 5000]);

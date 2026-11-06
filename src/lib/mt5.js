@@ -285,11 +285,14 @@ const IMPORTS = new Set(["mt5_import", "paste"]);
 export const isImportedProp = (t) => IMPORTS.has(t?.source);
 
 // ── A deleted prop trade stays deleted, whichever way it comes back ──
-// Deleting an imported prop trade records its own source's keys (above), and also "gone" keys any import can check:
+// Deleting an imported prop trade records, besides its own source's keys (above), "gone" keys any import can check:
 //  · its MT5 tickets: the report's position ids, and the trade IDs FundedNext's and BrightFunded's tables show (the
-//    same numbers), so the report and a paste block each other
-//  · a fingerprint (instrument, side, open minute on the server clock, size) for rows without a ticket. It only
-//    blocks the other way in: two such trades in one minute from the same source are told apart by their own keys.
+//    same numbers), so the report and a paste block each other. Like the report's own keys, a trade stays out only
+//    when every ticket in it was deleted (one joined with a position you kept comes back, as itself)
+//  · a fingerprint (instrument, side, open minute on the server clock, size) where a ticket can't tell: a report's
+//    trade against table rows without one (FundingPips'), counted (#1, #2…), so it keeps out only as many trades
+//    like it as you deleted, and only ones coming in the other way (two such trades from one source are told apart by
+//    their own keys). A pasted row with a ticket goes by the ticket alone.
 // Ignored keys sync like the rest, so a delete on one device also keeps out the copy another device imported.
 export const isPropKey = (k) => /^(mt5|paste|gone):/.test(String(k));
 const fpOf = (t) => {
@@ -297,17 +300,34 @@ const fpOf = (t) => {
   return /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(open) && sym && t.direction && +t.qty > 0 ? `${sym}|${t.direction}|${open}|${(+t.qty).toFixed(2)}` : "";
 };
 const viaOf = (t) => t.source === "paste" ? "paste" : "mt5";
+const ticketed = (t) => t.source === "paste" && (t.tickets || []).length > 0; // a pasted row that carries its ticket
 const ticketsOf = (t) => [...new Set([...(t.source === "mt5_import" ? t.positions || [] : []), ...(t.tickets || [])].map(String).filter(Boolean))];
-export const goneKeys = (t, account = t.platform) => {
+const fpPrefix = (account, via, fp) => `gone:${account}:f:${via}:${fp}#`;
+export const countKeys = (keys, prefix) => { let n = 0; for (const k of keys) if (String(k).startsWith(prefix)) n++; return n; };
+/** The gone keys deleting t adds, given the ignored keys already there (a second trade like it gets the next count) */
+export const goneKeys = (t, have = [], account = t.platform) => {
   if (!account || !isImportedProp(t)) return [];
-  const fp = fpOf(t);
-  return [...ticketsOf(t).map(k => `gone:${account}:t:${k}`), ...(fp ? [`gone:${account}:f:${viaOf(t)}:${fp}`] : [])];
+  const fp = ticketed(t) ? "" : fpOf(t), tickets = ticketsOf(t).map(k => `gone:${account}:t:${k}`);
+  if (!fp) return tickets;
+  const pre = fpPrefix(account, viaOf(t), fp);
+  return [...tickets, `${pre}${countKeys(have, pre) + 1}`];
 };
-export const isGone = (t, set, account = t.platform) => {
-  if (!account || !set?.size) return false;
-  if (ticketsOf(t).some(k => set.has(`gone:${account}:t:${k}`))) return true;
-  const fp = fpOf(t);
-  return !!fp && set.has(`gone:${account}:f:${viaOf(t) === "paste" ? "mt5" : "paste"}:${fp}`);
+/** Every ticket in t was deleted */
+export const ticketsGone = (t, set, account = t.platform) => {
+  const tk = ticketsOf(t);
+  return !!account && tk.length > 0 && tk.every(k => set.has(`gone:${account}:t:${k}`));
+};
+/** The prefix of fingerprint keys that would keep t out (deleted copies of it that came in the other way), or "" */
+export const goneFpPrefix = (t, account = t.platform) => { const fp = ticketed(t) ? "" : fpOf(t); return account && fp ? fpPrefix(account, viaOf(t) === "paste" ? "mt5" : "paste", fp) : ""; };
+/** The keys to forget when a trade they keep out is kept after all (your review work on it won over a delete) */
+export const keysToForget = (t, keys, account = t.platform) => {
+  const out = new Set(ticketsOf(t).map(k => `gone:${account}:t:${k}`));
+  for (const p of t.positions || []) { out.add(ignoreKey(t.login, p)); out.add(pasteIgnoreKey(account, p)); }
+  for (const pre of [goneFpPrefix(t, account), fpOf(t) ? fpPrefix(account, viaOf(t), fpOf(t)) : ""].filter(Boolean)) {
+    const last = keys.filter(k => String(k).startsWith(pre)).sort((a, b) => +a.slice(pre.length) - +b.slice(pre.length)).pop();
+    if (last) out.add(last);
+  }
+  return out;
 };
 
 /**
@@ -326,14 +346,15 @@ export const mergeMt5 = (trades, built, { account, ignored = [] }) => {
   const skip = new Set(ignored);
   const pasted = built[0]?.source === "paste";
   const ign = (b, p) => pasted ? pasteIgnoreKey(account, p) : ignoreKey(b.login, p);
-  const fresh = built.filter(b => !b.positions.every(p => skip.has(ign(b, p))) && !isGone(b, skip, account));
+  const fresh = built.filter(b => !b.positions.every(p => skip.has(ign(b, p))) && !ticketsGone(b, skip, account));
   const skipped = built.length - fresh.length;
   const byPos = new Map();
   for (const t of trades) if (IMPORTS.has(t.source) && (t.login || t.source === "paste")) for (const p of t.positions || []) byPos.set(posKey(t, p), t);
   const used = new Set();
   const replace = new Map(); // old id → new record (null: folded into another)
   const additions = [];
-  let added = 0, updated = 0, matched = 0, unchanged = 0, known = 0;
+  let added = 0, updated = 0, matched = 0, unchanged = 0, known = 0, goneSkipped = 0;
+  const fpLeft = new Map();
   const manual = trades.filter(t => (t.source === "manual" || (!pasted && t.source === "paste")) && t.platform === account && !t.isPaper);
   const reported = pasted ? trades.filter(t => t.source === "mt5_import" && t.platform === account) : [];
   const near = (t, b, mins) => canonSymbol(t.stockName || t.market) === b.stockName && t.direction === b.direction && t.date === b.date
@@ -361,6 +382,12 @@ export const mergeMt5 = (trades, built, { account, ignored = [] }) => {
       continue;
     }
     if (pasted && reported.some(t => isKnown(t, b))) { known++; continue; }
+    // a trade like one you deleted after it came in the other way (no ticket to tell): as many as you deleted stay out
+    const fpp = goneFpPrefix(b, account);
+    if (fpp) {
+      if (!fpLeft.has(fpp)) fpLeft.set(fpp, countKeys(ignored, fpp));
+      if (fpLeft.get(fpp) > 0) { fpLeft.set(fpp, fpLeft.get(fpp) - 1); goneSkipped++; continue; }
+    }
     // The report's trade may be several pasted ones: by FundedNext's trade IDs, or day-only rows entered at its prices
     const byTicket = pasted ? [] : manual.filter(t => !used.has(t.id) && ticketed(t, b.positions.map(String)));
     let room = b.qty * 1.01 - byTicket.reduce((s, t) => s + (+t.qty || 0), 0);
@@ -398,7 +425,7 @@ export const mergeMt5 = (trades, built, { account, ignored = [] }) => {
     const r = replace.get(t.id);
     if (r) out.push(r);
   }
-  return { trades: additions.length || replace.size ? [...additions, ...out] : trades, added, updated, matched, unchanged, skipped, known };
+  return { trades: additions.length || replace.size ? [...additions, ...out] : trades, added, updated, matched, unchanged, skipped: skipped + goneSkipped, known };
 };
 
 /** Money taken out of the account (payouts), as ledger entries keyed by the deal, so re-imports never repeat them.
