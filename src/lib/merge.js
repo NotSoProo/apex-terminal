@@ -135,19 +135,24 @@ const laterReview = (l, r) => String(r?.completedAt || "") > String(l?.completed
 const arr = (v) => Array.isArray(v) ? v : [];
 const obj = (v) => isObj(v) ? v : {};
 
-// Settings kept as maps of records, by id or by date
-const KEYED = ["accounts", "ledger", "mtfLog", "pledgedLog", "mtf", "bias", "optionPresets", "propSizes", "groupDismissed"];
+// Settings kept as maps of records, by id or by date: how many levels down a record sits (bias: week → instrument)
+const KEYED = { accounts: 1, ledger: 1, mtfLog: 1, pledgedLog: 1, mtf: 1, bias: 2, optionPresets: 1, propSizes: 1, groupDismissed: 1 };
+const addMissing = (cloud, device, depth) => {
+  const out = { ...cloud };
+  for (const [id, v] of Object.entries(device)) {
+    if (!Object.hasOwn(cloud, id)) out[id] = v;
+    else if (depth > 1 && isObj(cloud[id]) && isObj(v)) out[id] = addMissing(cloud[id], v, depth - 1);
+  }
+  return out;
+};
 /** Combine both (no shared history) for settings: field by field the cloud wins and gaps are filled (mergeFields), and
  * in the maps of records a record only one side has (an account made on this device, a ledger entry, a day of the MTF
- * or pledged-margin log, a week's bias) is kept too. A record both have is the cloud's, whole: an MTF day is a snapshot
- * (a symbol missing from it was sold), and an account's fields (status, archived, risk and its log) go together. */
+ * or pledged-margin log, an instrument's bias for a week) is kept too. A record both have is the cloud's, whole: an MTF
+ * day is a snapshot (a symbol missing from it was sold), and an account's fields (status, archived, risk and its log)
+ * go together. */
 export const combineSettings = (cloud, device) => {
   const out = mergeFields(null, cloud, device);
-  for (const k of KEYED) {
-    if (!isObj(cloud[k]) || !isObj(device[k])) continue;
-    const add = Object.entries(device[k]).filter(([id]) => !Object.hasOwn(cloud[k], id));
-    if (add.length) out[k] = { ...cloud[k], ...Object.fromEntries(add) };
-  }
+  for (const [k, depth] of Object.entries(KEYED)) if (isObj(cloud[k]) && isObj(device[k])) out[k] = addMissing(cloud[k], device[k], depth);
   return out;
 };
 

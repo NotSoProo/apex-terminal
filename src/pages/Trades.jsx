@@ -1,4 +1,4 @@
-import { memo, useCallback, useState, useId } from "react";
+import { memo, useCallback, useRef, useState, useId } from "react";
 import { TradePlan } from "../components/Plans.jsx";
 import { accountName, accountsOf, isOwnUsd } from "../lib/accounts.js";
 import { riskLimits, tradeCapital } from "../lib/capital.js";
@@ -31,6 +31,7 @@ const DATE_CHOICES = [["all", "All"], ["today", "Today"], ["week", "Week"], ["mo
 
 export function Journal({ preset, trades, view, capital, setTrades, reflag, settings, setSettings, disp, udisp, plans, onDelete, onEdit, onAdd, onWeekly, go }) {
   const [period, setPeriod] = useState("all");
+  const aim = useRef(0); // which "Next to review" tap the page is still lining up for
   const [range, setRange] = useState({ from: "", to: "" });
   const [selecting, setSelecting] = useState(false);
   const [picked, setPicked] = useState(() => new Set());
@@ -107,12 +108,18 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
     if (i >= limit) setLimit(i + 1);
     setExpanded(nextId);
     // Rows passed on the way that were never drawn only had a guessed height (content-visibility), so the first aim can
-    // land a little off once they're drawn: when the scroll ends, line up again (no movement if it's already right)
-    const go = () => document.querySelector(`[data-trade-id="${nextId}"]`)?.scrollIntoView({ block: "start", behavior: "smooth" });
+    // land a little off once they're drawn: when the scroll ends, line up again (no movement if it's already right).
+    // Only for the latest tap, and not once you scroll or type yourself.
+    const n = ++aim.current;
+    const go = () => { if (aim.current === n) document.querySelector(`[data-trade-id="${nextId}"]`)?.scrollIntoView({ block: "start", behavior: "smooth" }); };
+    const yours = ["wheel", "touchstart", "keydown"];
+    const stop = () => { if (aim.current === n) aim.current++; off(); };
+    const off = () => yours.forEach(e => window.removeEventListener(e, stop));
     requestAnimationFrame(() => {
       go();
-      let again = setTimeout(() => { again = null; go(); }, 700);
-      window.addEventListener("scrollend", () => { if (again) { clearTimeout(again); again = null; go(); } }, { once: true });
+      yours.forEach(e => window.addEventListener(e, stop, { passive: true }));
+      let again = setTimeout(() => { again = null; go(); off(); }, 700);
+      window.addEventListener("scrollend", () => { if (again) { clearTimeout(again); again = null; go(); off(); } }, { once: true });
     });
   };
   // Group the visible slice by close date

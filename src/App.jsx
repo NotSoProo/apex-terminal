@@ -293,12 +293,15 @@ export default function App({ big }) {
     let data = cur.data, baseVersion = cur.cloud.version, res;
     for (let attempt = 0; attempt < 3; attempt++) {
       res = await cloudCall("PUT", cur.cloud.passcode, { data, baseVersion, force, device: deviceName(), expect: whoseNow() || undefined });
-      if (res.status !== 409 || force) break;
+      if (res.status !== 409) break;
+      if (force) continue; // another device's write landed mid-way: a forced upload just goes again
+      if (forceNextPush.current) break; // a restore came in meanwhile: it replaces the cloud copy, never combined with it
       const merged = mergeIn(res); // another device uploaded first: combine, then try again
       if (!merged) { res = { status: 0, error: "Couldn't read the cloud's copy" }; break; }
       data = merged; baseVersion = res.version;
     }
     pushing.current = false;
+    if (res.status === 409 && !force && forceNextPush.current) { pushAgain.current = false; syncFns.current.push(); return; } // (above) now the restore, forced
     if (res.status !== 412) noteCloud(res); // a 412 names the other journal: it mustn't become this device's
     if (res.status === 200) {
       if (forceGen && forceNextPush.current === forceGen) setForce(0);
@@ -313,14 +316,15 @@ export default function App({ big }) {
     } else if (res.status === 409) { pushAgain.current = false; setConflict(res); setSync({ state: "conflict" }); }
     else if (res.status === 429 && res.usage) setSync({ state: "paused", msg: res.error });
     else setSync({ state: res.status === 401 ? "auth" : "error", msg: res.status === 412 ? otherJournalMsg(whoOf(res)) : cloudError(res) });
-    // A restore the cloud refuses for good (too big, another person's journal): stop holding back other devices'
-    // changes for it, and sync as usual. Offline, a server hiccup, the passcode or the write limit: try again later.
-    if (forceGen && res.status >= 400 && res.status < 500 && ![401, 408, 429].includes(res.status) && forceNextPush.current === forceGen) setForce(0);
+    // A restore the cloud refuses for good (unreadable, another person's journal, too big): stop holding back other
+    // devices' changes for it, and sync as usual. Anything else (offline, a server hiccup, the passcode, the write
+    // limit, a write that raced it): try again later.
+    if (forceGen && [400, 412, 413].includes(res.status) && forceNextPush.current === forceGen) setForce(0);
   };
   const pull = async ({ auto = false } = {}) => {
     const cur = latest.current;
     if (!cur?.cloud.enabled || pushing.current || degraded) return;
-    if (forceNextPush.current) { syncFns.current.push(); return; } // a restore waiting to replace the cloud copy: no need to read it
+    if (forceNextPush.current) { lastPullAt.current = Date.now(); syncFns.current.push(); return; } // a restore waiting to replace the cloud copy: no need to read it
     if (auto && !autoAllowance("pull")) return;
     lastPullAt.current = Date.now();
     setSync({ state: "syncing" });

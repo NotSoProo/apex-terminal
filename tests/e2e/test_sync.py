@@ -194,7 +194,16 @@ with sync_playwright() as p:
     cloud.state["data"]["trades"] = cloud.state["data"]["trades"] + [{**own, "id": "late2"}]
     cloud.state["version"] = "v-late2"; cloud.state["etag"] = '"late2"'
     pd.unroute("**/api/data*", no_put)
+    # …and when it goes, another device's write races it once (the server answers 409 even to a forced upload then)
+    raced = []
+    def race(route, request):
+        if request.method == "PUT" and not raced:
+            raced.append(1); return cloud._data(route, request, {"error": "conflict", **cloud.state}, 409)
+        route.fallback()
+    pd.route("**/api/data*", race)
     pd.reload(); ready(pd); pd.wait_for_timeout(1500)
+    pd.unroute("**/api/data*", race)
+    check(raced == [1], "the first try was answered 409")
     check(force() == 0 and "late2" not in cloud_by_id() and len(cloud.state["data"]["trades"]) == snap_n and len(trades(pd)) == snap_n,
           f"after a reload it goes up and replaces the cloud copy, the other device's later trade included ({len(cloud.state['data']['trades'])} of {snap_n})")
 

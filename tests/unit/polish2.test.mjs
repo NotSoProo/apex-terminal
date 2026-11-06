@@ -39,7 +39,7 @@ test("D6: a record both sides have stays the cloud's, whole", () => {
   const local = core({
     accounts: { FundingPips: { name: "FundingPips", status: "failed", archived: true }, Kite: { risk: 2, riskLog: [{ from: "2026-10-20", risk: 2 }] } },
     mtfLog: { "2026-10-02": { INFY: 50000, TCS: 80000 } },
-    bias: { "2026-10-26": { GOLD: { macro: "Bull" } }, "2026-11-02": { GOLD: { macro: "Bear" } } },
+    bias: { "2026-10-26": { GOLD: { macro: "Bull" }, SILVER: { macro: "Bull" } }, "2026-11-02": { GOLD: { macro: "Bear" } } },
   });
   const remote = core({
     accounts: { FundingPips: { name: "FundingPips", status: "active" }, Kite: { risk: 0.5 } },
@@ -50,7 +50,8 @@ test("D6: a record both sides have stays the cloud's, whole", () => {
   assert.deepEqual(s.accounts.FundingPips, { name: "FundingPips", status: "active" }, "not an active account that's also archived");
   assert.deepEqual(s.accounts.Kite, { risk: 0.5 }, "the cloud's risk without this device's risk log (they go together)");
   assert.deepEqual(s.mtfLog["2026-10-02"], { INFY: 50000 }, "a day of the MTF log is a snapshot: TCS (sold, in the cloud's) doesn't come back");
-  assert.deepEqual(s.bias["2026-10-26"], { GOLD: { macro: "Bear", weekly: "Bear" } }, "a week both have: the cloud's");
+  assert.deepEqual(s.bias["2026-10-26"], { GOLD: { macro: "Bear", weekly: "Bear" }, SILVER: { macro: "Bull" } },
+    "a week both have: each instrument's bias is a record (GOLD the cloud's, whole; SILVER only here, kept)");
   assert.deepEqual(s.bias["2026-11-02"], { GOLD: { macro: "Bear" } }, "a week only this device has: kept");
 });
 
