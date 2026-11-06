@@ -369,16 +369,24 @@ export const mergeMt5 = (trades, built, { account, ignored = [] }) => {
     const alias = n > 1 ? `${k}#${n}` : k;
     if (!byPos.has(posKey(t, alias))) byPos.set(posKey(t, alias), t);
   }
-  // A row deleted under an older key (no day): keeps out one row like it per import, among those not already in the
-  // journal (the one you kept is matched first)
+  // Rows deleted under an older key (no day: "x", "x#2"…): as many rows like them stay out per import as were deleted,
+  // among those not already in the journal (the ones you kept are matched first)
   const legacyLeft = new Map();
-  const legacyDeleted = (p) => {
-    if (!pasted || !isFnRow(p)) return false;
-    const old = pasteIgnoreKey(account, String(p).split("@")[0]);
-    if (!skip.has(old)) return false;
-    const n = legacyLeft.has(old) ? legacyLeft.get(old) : 1;
-    if (n <= 0) return false;
-    legacyLeft.set(old, n - 1); return true;
+  const baseOf = (p) => String(p).split("@")[0];
+  const budget = (base) => {
+    if (!legacyLeft.has(base)) {
+      const key = pasteIgnoreKey(account, base);
+      legacyLeft.set(base, ignored.filter(k => k === key || String(k).startsWith(`${key}#`)).length);
+    }
+    return legacyLeft.get(base);
+  };
+  const legacyDeleted = (b) => {
+    if (!pasted || !b.positions.length || !b.positions.every(p => isFnRow(p) && String(p).includes("@"))) return false;
+    const need = new Map();
+    for (const p of b.positions) need.set(baseOf(p), (need.get(baseOf(p)) || 0) + 1);
+    if (![...need].every(([base, n]) => budget(base) >= n)) return false;
+    for (const [base, n] of need) legacyLeft.set(base, legacyLeft.get(base) - n);
+    return true;
   };
   // Details read on the firm's clock name the day a trade closed; an overnight trade from the table may sit on the day
   // it opened: either finds it
@@ -422,7 +430,7 @@ export const mergeMt5 = (trades, built, { account, ignored = [] }) => {
       continue;
     }
     if (pasted && reported.some(t => isKnown(t, b))) { known++; continue; }
-    if (b.positions.every(legacyDeleted)) { goneSkipped++; continue; }
+    if (legacyDeleted(b)) { goneSkipped++; continue; }
     // a trade like one you deleted after it came in the other way (no ticket to tell): as many as you deleted stay out
     const fpp = goneFpPrefix(b, account);
     if (fpp) {

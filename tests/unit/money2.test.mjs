@@ -247,6 +247,9 @@ test("a review isn't copied onto the part still open when ids shift (D5)", () =>
   const open = after.find(t => t.status === "Open"), closed = after.find(t => t.status === "Closed");
   assert.equal(closed.grade, "A");
   assert.ok(!open.grade && !open.setupTag, "the open part doesn't take the closed part's grade");
+  // and on the next rebuild, with nothing new, it still doesn't
+  const again = rebuildKite(after, [...carried, F("kite:MCX:30", "buy", 10, 90000, "2026-11-02"), F("kite:MCX:31", "sell", 5, 91000, "2026-11-03")], [], {});
+  assert.ok(!again.find(t => t.status === "Open").grade && again.find(t => t.status === "Closed").grade === "A");
 });
 
 test("a report that joins trades keeps every one's review (D8)", () => {
@@ -308,5 +311,10 @@ test("FundedNext rows identical but on different days are two trades; older past
   const fresh = mergeMt5([], now, { account: "fn", ignored: ["paste:fn:XAUUSD|buy|1|2500|2510"] });
   assert.equal(fresh.added, 1, "one deleted under the old key keeps out one, not every day's");
   assert.ok(!legacyPasteId("a|b@2026-09-02#2").includes("@"));
+  // the 10 Sep row deleted under its old "#2" key, 2 Sep kept: re-pasting brings nothing back; both deleted: both stay out
+  const kept2 = mergeMt5([legacy[0]], now, { account: "fn", ignored: ["paste:fn:XAUUSD|buy|1|2500|2510#2"] });
+  assert.deepEqual([kept2.added, kept2.trades.length], [0, 1]);
+  const bothGone = mergeMt5([], now, { account: "fn", ignored: ["paste:fn:XAUUSD|buy|1|2500|2510", "paste:fn:XAUUSD|buy|1|2500|2510#2"] });
+  assert.equal(bothGone.added, 0);
   assert.equal(netOf(second.trades[0]) > 0, true);
 });

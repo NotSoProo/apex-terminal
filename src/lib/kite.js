@@ -336,8 +336,19 @@ const mergeKitePositions = (trades, rebuilt) => {
   const byKey = {}, allByKey = new Map();
   oldKite.forEach(t => t.fillKeys.forEach(k => { byKey[k] = t; if (!allByKey.has(k)) allByKey.set(k, []); allByKey.get(k).push(t); }));
   const byId = new Map(oldKite.map(t => [t.id, t]));
-  // Each rebuilt position's own old record: same id first, otherwise any old position sharing a fill
-  const prevOf = rebuilt.map(p => byId.get(p.id) || p.fillKeys.map(k => byKey[k]).find(Boolean));
+  // Each rebuilt position's own old record: same id first; otherwise the old position (not already some position's by
+  // id) sharing the most of its fills, an open one for an open one and a closed one for a closed one; else, as before,
+  // any old position sharing a fill (a position splitting for the first time: both parts inherit its review)
+  const claimed = new Set(rebuilt.map(p => byId.get(p.id)).filter(Boolean));
+  const prevOf = rebuilt.map(p => {
+    const same = byId.get(p.id);
+    if (same) return same;
+    const n = new Map();
+    for (const k of p.fillKeys) for (const o of allByKey.get(k) || []) if (!claimed.has(o)) n.set(o, (n.get(o) || 0) + 1);
+    let best = null, score = -1;
+    for (const [o, c] of n) { const s = c * 2 + (o.status === p.status ? 1 : 0); if (s > score) { score = s; best = o; } }
+    return best || p.fillKeys.map(k => byKey[k]).find(Boolean);
+  });
   const someonesOwn = new Set(prevOf.filter(Boolean));
   const used = new Set();
   const merged = rebuilt.map((p, i) => {
