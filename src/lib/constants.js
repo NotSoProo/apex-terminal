@@ -63,9 +63,7 @@ export const REVIEW_KEYS = ["liquidity", "exitType", "dailyBias", "dailyNote", "
   ...CHECKS.map(c => c.key), "riskFollowed", "entryTiming", "whyEntered", "whatWentWrong"];
 export const OLD_NOTES = [["whyEntered", "Why did you enter?"], ["whatWentWrong", "What went wrong or right?"]];
 
-// Kite & Offline are INR accounts; prop firms report in USD, converted at a fixed ₹100.
-export const PLATFORMS = ["Kite", "Offline", "FundingPips", "FundedNext"];
-export const PROP_PLATFORMS = ["FundingPips", "FundedNext"];
+// Prop firms report in USD (the old Exness account too)
 export const USD_PLATFORMS = ["FundingPips", "FundedNext", "Exness"]; // Exness kept only for legacy trades
 // R is your unit, 1% of capital (Kite: capital plus pledged margin, the base its risk is sized on): an amount in R is
 // the same number as its % of that capital

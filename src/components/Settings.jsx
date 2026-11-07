@@ -86,7 +86,8 @@ export function SettingsModal({ member = false, cloudCtl, settings, capitalNow, 
         </Group>
 
         <h3 className="sub-head">Cloud sync</h3>
-        <CloudSection ctl={cloudCtl} backup={backup} />
+        {/* looking at a member leaves Settings: what you changed here is saved first, as for Accounts & capital */}
+        <CloudSection ctl={cloudCtl} backup={backup} beforeView={() => { if (riskBad) onClose(); else save(); }} />
 
         <h3 className="sub-head">Display</h3>
         <Group label="Show amounts as" hint={member ? "Switches instantly. R is your unit, 1% of the account's size: +$2,500 on a $100K account reads +2.5R." : "Switches instantly. R is your unit, 1% of the selected account's capital: +₹25K on ₹10L reads +2.5R."}>
@@ -106,7 +107,7 @@ export function SettingsModal({ member = false, cloudCtl, settings, capitalNow, 
 }
 
 const nTrades = (n) => `${n} trade${n !== 1 ? "s" : ""}`;
-function CloudSection({ ctl, backup }) {
+function CloudSection({ ctl, backup, beforeView }) {
   const [pass, setPass] = useState("");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null); // { ok, error?, msg?, choice? }
@@ -161,7 +162,7 @@ function CloudSection({ ctl, backup }) {
           </div>
         )}
         {info?.role === "member" && <p className="nsf-hint" style={{ margin: 0 }} data-member-of>Signed in as <b>{memberName(info.member)}</b>: your own journal, Prop only.</p>}
-        {info?.role === "owner" && <MembersPanel ctl={ctl} onView={ctl.members.view} />}
+        {info?.role === "owner" && <MembersPanel ctl={ctl} onView={(id) => { beforeView?.(); ctl.members.view(id); }} />}
         {sync.state === "auth" && <UpdatePasscode ctl={ctl} onDone={setResult} />}
         {result && <Alert color={result.ok ? C.green : C.red} icon={result.ok ? "check" : "alert"} role="status">{result.msg || result.error}</Alert>}
         <div className="row" style={{ flexWrap: "wrap" }}>

@@ -48,7 +48,8 @@ export function Cockpit({ acct, st, disp, actions }) {
   const m = (n, o) => amt(n, d, { cur: "$", ...o });
   const status = statusOf(acct, st);
   const next = nextName(acct);
-  const head = `${acct.firm ? acct.firm + " " : ""}${program.name} · ${phaseName(acct)}${acct.size ? ` · ${fmt(acct.size, "$")}` : ""}${acct.login ? ` · #${acct.login}` : ""}`;
+  // Hide mode hides the size too (it says what the account is worth)
+  const head = `${acct.firm ? acct.firm + " " : ""}${program.name} · ${phaseName(acct)}${acct.size && disp?.mode !== "hidden" ? ` · ${fmt(acct.size, "$")}` : ""}${acct.login ? ` · #${acct.login}` : ""}`;
   if (!st) {
     return (
       <Card title={acct.name} sub={head} aside={<Badge color={status.color}>{status.label}</Badge>}>
@@ -187,8 +188,8 @@ export function RunsCard({ accounts, ledger, disp, onView, openAccounts }) {
       {shown.map(run => (
         <div key={run.id} className="run-row">
           <div style={{ minWidth: 0 }}>
-            <div className="row-title">{run.firm || run.last.name} {run.program.name}{run.size ? ` · ${fmt(run.size, "$")}` : ""}</div>
-            <div className="row-meta">{run.start ? `Started ${day(run.start)}` : "Start date not set"}{run.fees ? ` · fee ${m(run.fees)}` : ""}{run.payouts ? ` · paid ${m(run.payouts)}` : run.payoutsUsd ? ` · $${run.payoutsUsd.toLocaleString("en-US")} paid out` : ""}</div>
+            <div className="row-title">{run.firm || run.last.name} {run.program.name}{run.size && disp?.mode !== "hidden" ? ` · ${fmt(run.size, "$")}` : ""}</div>
+            <div className="row-meta">{run.start ? `Started ${day(run.start)}` : "Start date not set"}{run.fees ? ` · fee ${m(run.fees)}` : ""}{run.payouts ? ` · paid ${m(run.payouts)}` : run.payoutsUsd ? ` · ${disp?.mode === "hidden" ? "•••" : `$${run.payoutsUsd.toLocaleString("en-US")}`} paid out` : ""}</div>
           </div>
           <Badge color={run.status === "failed" ? C.red : run.status === "funded" ? C.green : C.amber}>{run.status === "failed" ? "Failed" : run.status === "funded" ? "Funded" : run.status === "passed" ? "Passed" : "In progress"}</Badge>
           <div className="run-phases">

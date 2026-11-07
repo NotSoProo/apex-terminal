@@ -23,7 +23,6 @@ export const OPT_INSTRUMENTS = [
   { id: "BANKNIFTY", name: "BankNifty", ex: "NSE", lot: 30, step: 100, tick: 0.05, time: "15:30", market: "BankNifty Options", fut: "BankNifty" },
   { id: "STOCK", name: "Stock", ex: "NSE", lot: 0, step: 0, tick: 0.05, time: "15:30", market: "Stock Options", fut: "Stock Futures", custom: true },
 ];
-export const PRESET_KEYS = ["lot", "step", "tick", "time", "margin"];
 /** An instrument with your saved changes on top (settings.optionPresets[id]). */
 export const presetOf = (settings, id) => {
   const base = OPT_INSTRUMENTS.find(i => i.id === id) || OPT_INSTRUMENTS[0];

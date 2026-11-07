@@ -44,7 +44,7 @@ export const curOf = (t) => isUsd(t) ? "$" : "₹";
 // as long as the object lives. The dashboard asks for each trade's net P&L dozens of times per render; with years of
 // history that was most of the time spent drawing it.
 let memo = new WeakMap();
-const remember = (t, key, fn) => {
+export const remember = (t, key, fn) => {
   if (!t || typeof t !== "object") return fn();
   let m = memo.get(t);
   if (!m) memo.set(t, m = {});
@@ -105,7 +105,6 @@ export const usdCostsOf = (t) => -((+t.commission || 0) + (+t.swap || 0)) * mone
 export const costsOf = (t) => isUsd(t) ? usdCostsOf(t) : chargesInr(t);
 export const netOf = (t) => remember(t, "no", () => grossOf(t) - costsOf(t));
 // Converted to ₹ at the fixed rate: only where a sign or a ratio is needed across accounts (behaviour flags)
-export const grossInr = (t) => grossOf(t) * fxOf(t);
 export const netInr = (t) => netOf(t) * fxOf(t);
 export const personalCapital = (s) => +s.totalCapital || +s.inrCapital || 0; // starting capital, before the ledger
 // Money at risk at the stop, in the trade's own currency. A stop on the wrong side of the entry (above a long's,
@@ -117,7 +116,6 @@ export const riskOf = (t) => {
   if ((t.direction === "Long" && sl >= entry) || (t.direction === "Short" && sl <= entry)) return null;
   return Math.abs(entry - sl) * qty * mult;
 };
-export const riskInrOf = (t) => { const r = riskOf(t); return r == null ? null : r * fxOf(t); };
 /** Your money at the stop: the whole position's, at your share of the account */
 export const yourRiskOf = (t) => { const r = riskOf(t); return r == null ? null : r * shareOf(t); };
 /** Risk as % of the capital behind the trade. capOf(t) gives that capital in the trade's currency (capital.js). */

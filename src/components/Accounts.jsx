@@ -9,7 +9,7 @@ import { defaultProgram, defaultTz, firmOf, FIRMS, nextPhase, PAYOUT_PLANS, PHAS
 import { investmentsOf, pledgedMarginOf } from "../lib/investments.js";
 import { Alert, Badge, Btn, IconBtn, Input, Modal, Segmented, Select } from "../ui/kit.jsx";
 import { InvestmentsPanel } from "./Investments.jsx";
-import { C, tone } from "../ui/theme.js";
+import { C, cx, tone } from "../ui/theme.js";
 
 // Accounts & capital, for the world you're in. Personal: your own money, one tab per ₹ account (Kite, Offline…) with
 // its own starting capital and money in and out. Prop: what the firms paid you, your prop accounts (with what each
@@ -291,7 +291,7 @@ function AccountsSection({ accounts, used, ledger, settings, trades, setAccount,
           const has = used.has(a.id) || ledger.some(e => e.account === a.id);
           const next = a.kind === "prop" && a.status === "active" ? nextPhase(a) : null;
           return (
-            <div key={a.id} id={`acct-${a.id}`} className="list-row" style={{ flexWrap: "wrap", opacity: a.archived && editing !== a.id ? 0.65 : 1 }}>
+            <div key={a.id} id={`acct-${a.id}`} className={cx("list-row", a.archived && editing !== a.id && "is-archived")} style={{ flexWrap: "wrap" }}>
               <div style={{ minWidth: 0, flex: "1 1 220px" }}>
                 <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
                   <span className="row-title">{a.name}</span>

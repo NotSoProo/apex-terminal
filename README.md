@@ -315,18 +315,26 @@ separate rows into the one trade.
   device wins; deleted on one side and untouched on the other → deleted; deleted vs edited → the edit is kept (for a
   Kite position the delete wins, since its fills stay ignored; for a prop trade deleted on one device while another
   imported it again, the delete wins unless its review changed, and then it stays kept on every later sync). Combine
-  both, having no shared history, keeps everything. Values the app computes (behaviour flags, a Kite
+  both, having no shared history, keeps everything: every trade from both sides, and in settings what only one side
+  has (an account, a ledger entry, a day of the MTF or pledged-margin log, a week's bias); where both have the same
+  setting or record, the cloud's wins, whole (an MTF day is a snapshot, an account's fields go together). Values the app computes (behaviour flags, a Kite
   position's prices and P&L) don't count as edits. Kite positions are rebuilt from the combined fills. Writes are
   conditional (`ifMatch`), so two racing uploads can't silently overwrite each other. A reply that can't be read is
-  an error — never mistaken for an empty cloud.
+  an error — never mistaken for an empty cloud. A cloud check that answers after an upload (or another check) moved
+  the device's sync point is dropped, so a late, older answer can't set it back.
 - **Timing:** uploads go 10 s after you stop editing (or straight away when you leave the app); pulls happen on open
-  and then at most every 5 minutes; an unchanged cloud answers "unchanged" (etag) without sending data.
+  and then at most every 5 minutes, coming back to the app or back online alike (a flaky connection can't use up the
+  day's checks; edits made offline go up as soon as it's back); an unchanged cloud answers "unchanged" (etag) without sending data.
 - **Size:** uploads and large replies are gzip (≈10× smaller), so many years of fills stay far inside Vercel's 4.5 MB
   request/response limits. The live copy is stored as plain JSON so an older deployment (a rollback, or a preview that
   shares the store) can still read it; daily backups are gzip.
 - **Backups:** the first upload of each India day archives the previous day's final state to
   `nsf/backups/YYYY-MM-DD.json`. Settings → Cloud sync → *Daily cloud backups* lists and restores them (two steps; your
-  current data downloads first). Export a file backup any time from Settings.
+  current data downloads first). Export a file backup any time from Settings. Restoring either kind replaces the cloud
+  copy too (a forced upload), even on a device that's behind it: trades another device added since aren't merged back
+  in. If that upload fails (offline) it waits on the device, across a reload, until it goes through; choosing the
+  cloud's copy or turning sync off drops it, and so does a refusal that won't change (another person's journal, too
+  big).
 
 ### Staying inside Vercel's free plan
 
@@ -421,9 +429,11 @@ change it.
   Their whole journal opens in this same tab (`/?view=<id>`, a reload of about a second; an iPhone home-screen app
   can't share its sign-in with a new tab), read-only: their data loads into memory and nothing there is saved on your
   device or uploaded (`storage.js startViewing`); the server refuses any write to a member's copy. The bar says when
-  they last synced ("hasn't synced anything yet" until they do). *Personal* or *Prop* takes you back to yours, on that
+  they last synced ("hasn't synced anything yet" until they do). A change made while looking (a grade, an account) is
+  never kept, and its message says so. *Personal* or *Prop* takes you back to yours, on that
   world (on a computer, *Back to mine* too); your pending edits are saved on this device before you go. *View* in
-  Settings opens one directly. If it can't load (offline, cloud sync off on this device, a member since removed) the
+  Settings opens one directly (saving what you changed in Settings first). Turning sync off on a member's browser
+  forgets their role, so it's an ordinary app again. A crash while looking backs up your own data, not theirs. If it can't load (offline, cloud sync off on this device, a member since removed) the
   bar says why, with *Try again*. Each look is one read, so checking daily costs next to nothing.
 - **Free plan:** Vercel Blob's allowance is per account, so members share it: each member's copy stops uploading at 250
   writes in 30 days and yours 250 earlier for each member (1,300 with two). The member list costs few reads: your
@@ -458,6 +468,10 @@ change it.
 - **Recovering data:** Settings → Restore backup (file) or Daily cloud backups; on a crash the recovery screen offers
   a backup download straight from the device's storage. If a device can't read its saved data at all, it says so and
   neither saves nor syncs until a reload works, so it can't overwrite the real data with an empty journal.
+- **Speed:** the journal shows 60 trades at a time; rows away from the screen skip style, layout and paint until you
+  scroll near them (`content-visibility`, not on the open row or one holding focus), and the work over the whole
+  history (filters, counts, risk and R per trade, review gaps) is remembered until a trade or setting changes, so
+  opening a row or coming back from the dashboard doesn't redo it.
 - **Debugging:** `window.__nsf.data()` (live data), `await window.__nsf.flush()` (save now), `await window.__nsf.sync()`
   (upload now). `localStorage.nsf_sync_timing = '{"push":500}'` shortens sync timings (milliseconds) for testing.
 

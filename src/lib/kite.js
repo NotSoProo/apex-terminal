@@ -231,7 +231,6 @@ export const parseKiteCsv = (csvText) => {
   });
   return { fills, skipped, missing: [] };
 };
-export const parseKiteCsvFills = (csvText) => parseKiteCsv(csvText).fills;
 
 // Exact charges for one order (from Kite's charges API) arrive on its fills as `oc`. A position's share of an order's
 // charges follows the quantity it used from that order.

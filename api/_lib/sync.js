@@ -19,7 +19,7 @@ export const MAX_DATA = { owner: 60_000_000, member: 16_000_000 };
 // Vercel Blob's free plan allows 2,000 writes a month, and going over locks the store for 30 days. Every write this
 // server makes is counted per India day inside the state itself (no extra writes). Over a rolling 30 days: past
 // WRITES_SLOW devices upload less often; at WRITES_STOP uploads pause until older days roll out of the window.
-export const WRITE_ALLOWANCE = 2000, WRITES_SLOW = 1200, WRITES_STOP = 1800;
+export const WRITES_SLOW = 1200, WRITES_STOP = 1800;
 const DAY = 864e5;
 const istDay = (ms) => new Date(ms + 5.5 * 3600e3).toISOString().slice(0, 10); // the trading day in India
 // Reads (10,000 a month on the free plan) are counted too, roughly: this instance tallies them in memory and adds

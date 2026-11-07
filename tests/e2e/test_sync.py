@@ -149,12 +149,79 @@ with sync_playwright() as p:
     pd.get_by_role("button", name="Daily cloud backups").click(); pd.wait_for_timeout(300)
     pd.get_by_role("button", name="10 Oct").click(); pd.wait_for_timeout(300)
     check(pd.get_by_text("Go back to").count() == 1, "restoring a cloud backup asks first")
+    # Meanwhile another device uploads a trade this one hasn't seen: going back must still replace everything (D7)
+    cloud.state["data"]["trades"] = cloud.state["data"]["trades"] + [{**own, "id": "late1"}]
+    cloud.state["version"] = "v-late"; cloud.state["etag"] = '"late"'
     with pd.expect_download() as dl:
         pd.get_by_role("button", name="Bring back").click()
     check("before-restore" in dl.value.suggested_filename, "current data downloads first")
     pd.wait_for_timeout(1500)
     check(len(trades(pd)) == snap_n, f"backup restored on this device ({len(trades(pd))} of {snap_n})")
     check(len(cloud.state["data"]["trades"]) == snap_n, "and uploaded to the cloud")
+    check("late1" not in cloud_by_id() and "late1" not in by_id(trades(pd)), "the other device's later trade doesn't survive the restore: it replaces the cloud copy")
+
+    # A cloud check that answers after an upload moved the sync point mustn't set it back (D9)
+    pd.keyboard.press("Escape"); pd.wait_for_timeout(800)
+    held = []
+    def hold(route, request):
+        if request.method == "GET" and "?" not in request.url and not held:
+            held.append((route, json.loads(json.dumps(cloud.state)))); return
+        route.fallback()
+    pd.route("**/api/data*", hold)
+    pd.evaluate("window.dispatchEvent(new Event('online'))"); pd.wait_for_timeout(300)
+    check(len(held) == 1, "a cloud check is on its way (held back)")
+    gid_d = grade(pd, 0, "C"); settle(pd)
+    check(gid_d and cloud_by_id()[gid_d].get("grade") == "C", "an edit uploads meanwhile")
+    route_d, stale = held[0]
+    route_d.fulfill(json={"data": stale["data"], "version": stale["version"], "updatedAt": stale["updatedAt"], "etag": stale["etag"], "usage": cloud._usage()})
+    pd.wait_for_timeout(600); pd.unroute("**/api/data*", hold)
+    mine = pd.evaluate("JSON.parse(localStorage.getItem('nsf_cloud')).version")
+    check(mine == cloud.state["version"] and by_id(trades(pd))[gid_d].get("grade") == "C", f"the late answer is ignored: the sync point stays the upload's ({mine} vs {cloud.state['version']})")
+
+    # A restore whose upload fails waits for the next try, even across a reload, and then still replaces the cloud copy
+    def no_put(route, request):
+        if request.method == "PUT": return route.abort()
+        route.fallback()
+    pd.route("**/api/data*", no_put)
+    open_settings(pd)
+    pd.get_by_role("button", name="Daily cloud backups").click(); pd.wait_for_timeout(300)
+    pd.get_by_role("button", name="10 Oct").click(); pd.wait_for_timeout(300)
+    with pd.expect_download():
+        pd.get_by_role("button", name="Bring back").click()
+    pd.wait_for_timeout(1200); pd.keyboard.press("Escape")
+    force = lambda: pd.evaluate("+JSON.parse(localStorage.getItem('nsf_cloud_force') || '0')")
+    check(force() >= 1 and len(trades(pd)) == snap_n, f"the upload failed: the restore waits to replace the cloud copy ({force()})")
+    cloud.state["data"]["trades"] = cloud.state["data"]["trades"] + [{**own, "id": "late2"}]
+    cloud.state["version"] = "v-late2"; cloud.state["etag"] = '"late2"'
+    pd.unroute("**/api/data*", no_put)
+    # …and when it goes, another device's write races it once (the server answers 409 even to a forced upload then)
+    raced = []
+    def race(route, request):
+        if request.method == "PUT" and not raced:
+            raced.append(1); return cloud._data(route, request, {"error": "conflict", **cloud.state}, 409)
+        route.fallback()
+    pd.route("**/api/data*", race)
+    pd.reload(); ready(pd); pd.wait_for_timeout(1500)
+    pd.unroute("**/api/data*", race)
+    check(raced == [1], "the first try was answered 409")
+    check(force() == 0 and "late2" not in cloud_by_id() and len(cloud.state["data"]["trades"]) == snap_n and len(trades(pd)) == snap_n,
+          f"after a reload it goes up and replaces the cloud copy, the other device's later trade included ({len(cloud.state['data']['trades'])} of {snap_n})")
+
+    # Back online again and again (a flaky connection): no more cloud checks than coming back to the app makes (D13)
+    pd.evaluate("localStorage.setItem('nsf_sync_timing', JSON.stringify({ push: 400, pull: 600000, kite: 0 }))"); pd.reload(); ready(pd); pd.wait_for_timeout(900)
+    g0 = cloud.gets
+    for _ in range(5): pd.evaluate("window.dispatchEvent(new Event('online'))"); pd.wait_for_timeout(100)
+    pd.wait_for_timeout(400)
+    check(cloud.gets == g0, f"five reconnects within minutes of the last check: no extra checks ({cloud.gets - g0})")
+    # …but an edit made while offline goes up as soon as the connection is back
+    pd.route("**/api/data*", no_put)
+    gid_o = grade(pd, 0, "B"); settle(pd, 900)
+    check(pd.evaluate("JSON.parse(localStorage.getItem('nsf_cloud_pending'))") is True and cloud_by_id()[gid_o].get("grade") != "B", "an edit while offline waits on the device")
+    pd.unroute("**/api/data*", no_put)
+    p0 = cloud.puts
+    pd.evaluate("window.dispatchEvent(new Event('online'))"); settle(pd, 900)
+    check(cloud.puts == p0 + 1 and cloud_by_id()[gid_o].get("grade") == "B", "back online: it uploads at once")
+    pd.evaluate(fast_sync_js())
 
     # Connecting must never mistake an unreadable or empty-looking reply for an empty cloud
     trap = {"mode": "garbage"}
