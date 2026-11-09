@@ -1,4 +1,5 @@
-import { useEffect, useRef, useId } from "react";
+import { createContext, useContext, useEffect, useRef, useId, useState } from "react";
+import { showFirstError } from "./focus.js";
 import { C, cx } from "./theme.js";
 
 const ICONS = {
@@ -159,11 +160,42 @@ export const Group = ({ label, hint, children, className, style }) => {
 };
 
 // Accessible dialog: focus moves in, Tab stays in, Esc closes, focus returns, page doesn't scroll behind.
-export function Modal({ title, eyebrow, onClose, children, footer, width = 560 }) {
+// unsaved: { dirty(), save() } — closing (Escape, the x, a tap outside) with edits not saved asks first: save them,
+// drop them, or keep editing. save() returns false when something typed isn't valid (its form shows why).
+// The one way every dialog leaves with edits not saved: save them, drop them, or keep editing (ST1).
+// save is left out where what's typed can't be saved yet (a trade half entered, a value that isn't valid).
+export function UnsavedBar({ msg = "You have changes that aren't saved.", onSave, onDiscard, onKeep, className = "dialog-foot" }) {
+  return (
+    <div className={`${className} unsaved-bar`} data-unsaved>
+      <span role="alert" className="unsaved-msg">{msg}</span>
+      {onSave && <Btn variant="primary" autoFocus onClick={onSave}>Save</Btn>}
+      <Btn variant={onSave ? "ghost" : "primary"} autoFocus={!onSave} onClick={onDiscard}>Discard</Btn>
+      <Btn variant="quiet" onClick={onKeep}>Keep editing</Btn>
+    </div>
+  );
+}
+
+// unsaved.canSave(): false while what's typed isn't valid, so the bar offers Discard and Keep editing only.
+// A <CloseButton> in the footer (a Later button, say) closes the way Escape does: asking first.
+const CloseCtx = createContext(null);
+export function CloseButton({ children, ...rest }) {
+  const close = useContext(CloseCtx);
+  return <Btn {...rest} onClick={() => close?.()}>{children}</Btn>;
+}
+export function Modal({ title, eyebrow, onClose, children, footer, width = 560, unsaved = null }) {
   const id = useId();
   const ref = useRef(null);
-  const closeRef = useRef(onClose);
-  useEffect(() => { closeRef.current = onClose; });
+  const [asking, setAsking] = useState(false);
+  const wasOn = useRef(null); // where you were when the bar asked: Keep editing puts you back there
+  const keep = () => { setAsking(false); requestAnimationFrame(() => (wasOn.current?.isConnected ? wasOn.current : ref.current)?.focus?.()); };
+  // Escape while asking = keep editing: a second Escape never drops what you typed
+  const tryClose = () => {
+    if (asking) keep();
+    else if (unsaved?.dirty()) { wasOn.current = document.activeElement; setAsking(true); }
+    else onClose();
+  };
+  const closeRef = useRef(tryClose);
+  useEffect(() => { closeRef.current = tryClose; });
   useEffect(() => {
     const prev = document.activeElement;
     const el = ref.current;
@@ -174,6 +206,7 @@ export function Modal({ title, eyebrow, onClose, children, footer, width = 560 }
       const f = [...el.querySelectorAll("button, [href], input, select, textarea, [tabindex]:not([tabindex='-1'])")].filter(n => !n.disabled && n.offsetParent !== null);
       if (!f.length) return;
       const first = f[0], last = f[f.length - 1];
+      if (!el.contains(document.activeElement)) { e.preventDefault(); (e.shiftKey ? last : first).focus(); return; } // focus lost: back inside
       if (e.shiftKey && (document.activeElement === first || document.activeElement === el)) { e.preventDefault(); last.focus(); }
       else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
     };
@@ -183,14 +216,18 @@ export function Modal({ title, eyebrow, onClose, children, footer, width = 560 }
     return () => { document.removeEventListener("keydown", onKey); document.body.style.overflow = ov; prev?.focus?.(); };
   }, []);
   return (
-    <div className="overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+    <div className="overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) tryClose(); }}>
       <div ref={ref} className="dialog" role="dialog" aria-modal="true" aria-labelledby={id} tabIndex={-1} style={{ maxWidth: width }}>
         <div className="dialog-head">
           <div>{eyebrow && <div className="dialog-eyebrow">{eyebrow}</div>}<h2 id={id} className="dialog-title">{title}</h2></div>
-          <IconBtn icon="x" label="Close" onClick={onClose} />
+          <IconBtn icon="x" label="Close" onClick={tryClose} />
         </div>
         <div className="dialog-body">{children}</div>
-        {footer && <div className="dialog-foot">{footer}</div>}
+        {asking ? (
+          <UnsavedBar onSave={unsaved.canSave?.() === false ? null : () => { setAsking(false); if (unsaved.save() !== false) onClose(); else showFirstError(); }}
+            msg={unsaved.canSave?.() === false ? "You have changes that aren't saved, and one isn't valid." : undefined}
+            onDiscard={() => { setAsking(false); onClose(); }} onKeep={keep} />
+        ) : footer && <div className="dialog-foot"><CloseCtx.Provider value={tryClose}>{footer}</CloseCtx.Provider></div>}
       </div>
     </div>
   );

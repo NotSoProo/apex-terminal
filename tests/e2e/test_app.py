@@ -54,10 +54,14 @@ with sync_playwright() as p:
         navto(pg, "Import"); pg.set_input_files("input[type=file][accept*=csv]", CSV); pg.wait_for_timeout(300)
         navto(pg, "Trades")
         check(pg.locator("[data-trade-row]").count() == n0 - 1, f"[{tag}] deleted Kite trade stays deleted after re-upload")
+        # restoring lives with the rest of your data, in Settings (LG6); Import points there
         navto(pg, "Import")
-        rb = pg.get_by_role("button", name="Restore 1 deleted Kite trade")
+        check(pg.locator("[data-data-pointer]").count() == 1 and pg.get_by_role("button", name="Restore 1 deleted Kite trade").count() == 0, f"[{tag}] Import only imports, and says where the rest went")
+        pg.locator("[data-data-pointer]").get_by_role("button").click(); pg.wait_for_timeout(300)
+        rb = pg.get_by_role("dialog", name="Settings").get_by_role("button", name="Restore 1 deleted Kite trade")
         check(rb.count() == 1, f"[{tag}] restore button offered")
-        rb.click(); pg.wait_for_timeout(200); navto(pg, "Trades")
+        rb.click(); pg.wait_for_timeout(200)
+        pg.get_by_role("dialog", name="Settings").get_by_role("button", name="Close").click(); pg.wait_for_timeout(250); navto(pg, "Trades")
         check(pg.locator("[data-trade-row]").count() == n0, f"[{tag}] restore brings it back")
 
         # ── Quick add (closed manual Offline trade) ──

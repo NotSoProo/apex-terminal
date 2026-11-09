@@ -41,8 +41,11 @@ export function PlanEditor({ plan, account, onSave, onClose }) {
   const stopWrong = +f.stopLoss > 0 && +f.entry > 0 && (long ? +f.stopLoss >= +f.entry : +f.stopLoss <= +f.entry);
   const up = (k) => (e) => setF(prev => ({ ...prev, [k]: e.target.value }));
   const r = riskAt({ ...plan, ...f });
+  const [init] = useState(f);
+  const valid = +f.entry > 0 && !stopWrong;
+  const unsaved = { dirty: () => JSON.stringify(f) !== JSON.stringify(init), canSave: () => valid, save: () => { if (!valid) return false; onSave(f); return true; } };
   return (
-    <Modal title={`Plan · ${nameOf(plan)} ${plan.direction.toLowerCase()}`} eyebrow={account?.name || plan.platform} onClose={onClose} footer={<>
+    <Modal title={`Plan · ${nameOf(plan)} ${plan.direction.toLowerCase()}`} eyebrow={account?.name || plan.platform} onClose={onClose} unsaved={unsaved} footer={<>
       <Btn variant="ghost" size="lg" onClick={onClose} style={{ flex: 1 }}>Cancel</Btn>
       <Btn variant="primary" size="lg" type="submit" form="plan-edit" disabled={!(+f.entry > 0) || stopWrong} style={{ flex: 2 }}>Save plan</Btn>
     </>}>

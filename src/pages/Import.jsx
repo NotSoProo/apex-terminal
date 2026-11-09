@@ -1,28 +1,19 @@
-import { useState, useEffect, useRef } from "react";
+import { useState } from "react";
 import { fmtDay, fmtClock } from "../lib/dates.js";
 import { parseKiteCsv, buildKitePositions } from "../lib/kite.js";
 import { px, fmt } from "../lib/money.js";
-import { Icon, Btn, Badge, Card, Stat, Alert } from "../ui/kit.jsx";
+import { Icon, Btn, Badge, Card, Alert } from "../ui/kit.jsx";
 import { C, cx, tone } from "../ui/theme.js";
 import { Mt5Import } from "../components/Mt5Import.jsx";
-import { RestoreBackup } from "../components/RestoreBackup.jsx";
 
-export function Import({ world, settings, onImportMt5, onImportPaste, currentAccount, disp, kite, openSettings, trades, fills, ignored, onImportFills, onReflag, onRestore, onClearKite, onClearAll, onExport, backup, notify }) {
+export function Import({ world, settings, onImportMt5, onImportPaste, currentAccount, disp, kite, openSettings, trades, fills, ignored, onImportFills, notify }) {
   const [status, setStatus] = useState(null); // { tone: "ok"|"warn"|"err", text }
   const [pending, setPending] = useState(null); // { fills, newCount, preview, fileName }
   const [drag, setDrag] = useState(false);
-  const [confirming, setConfirming] = useState(null);
-  const confirmTimer = useRef(null);
-  useEffect(() => () => clearTimeout(confirmTimer.current), []);
 
   const kiteFills = fills.filter(f => f.source === "kite");
   const legacyCount = trades.filter(t => t.source === "kite_import" && !t.fillKeys).length;
-  const kiteTrades = trades.filter(t => t.source === "kite_import").length;
-  const manualTrades = trades.filter(t => t.source === "manual").length;
-  const mt5Trades = trades.filter(t => t.source === "mt5_import").length;
-  const tradeCount = trades.filter(t => t.source !== "plan").length; // plans aren't trades
   const latest = kiteFills.map(f => f.date).sort().pop();
-  const hiddenPositions = ignored.length ? buildKitePositions(kiteFills.filter(f => ignored.includes(f.key))).length : 0;
 
   const readFile = (file) => {
     if (!file) return;
@@ -53,7 +44,6 @@ export function Import({ world, settings, onImportMt5, onImportPaste, currentAcc
     setPending(null);
     notify(`${pending.preview.length} position${pending.preview.length !== 1 ? "s" : ""} imported`);
   };
-  const armConfirm = (which) => { setConfirming(which); clearTimeout(confirmTimer.current); confirmTimer.current = setTimeout(() => setConfirming(null), 5000); };
   const statusColor = status ? { ok: C.green, warn: C.amber, err: C.red }[status.tone] : null;
 
   return (
@@ -117,31 +107,8 @@ export function Import({ world, settings, onImportMt5, onImportPaste, currentAcc
       <Mt5Import personal settings={settings} trades={trades} ignored={ignored} onImport={onImportMt5} currentAccount={currentAccount} notify={notify} disp={disp} />
       </>}
 
-      <Card title="Your data" sub="Stored in this browser on this device.">
-        <div className="g3-fixed" style={{ marginBottom: 16 }}>
-          <div className="inset"><Stat size="sm" label="Trades" value={tradeCount} /></div>
-          <div className="inset"><Stat size="sm" label={world === "prop" ? "From MT5" : "From Kite"} value={world === "prop" ? mt5Trades : kiteTrades} color="var(--accent)" /></div>
-          <div className="inset"><Stat size="sm" label="Added by hand" value={manualTrades} /></div>
-        </div>
-        <div className="row btn-row" style={{ flexWrap: "wrap" }}>
-          <Btn icon="refresh" onClick={onReflag}>Re-check behaviour flags</Btn>
-          <Btn icon="download" onClick={onExport}>Export backup</Btn>
-          <RestoreBackup backup={backup} notify={notify} />
-          {hiddenPositions > 0 && <Btn icon="undo" variant="accent" onClick={onRestore}>Restore {hiddenPositions} deleted Kite trade{hiddenPositions !== 1 ? "s" : ""}</Btn>}
-        </div>
-      </Card>
-
-      <Card title="Danger zone" toneColor={C.red}>
-        <div className="row" style={{ flexWrap: "wrap" }}>
-          {world !== "prop" && <Btn variant="danger" disabled={!kiteTrades && !kiteFills.length} onClick={() => { if (confirming === "kite") { onClearKite(); setConfirming(null); setStatus({ tone: "ok", text: "Kite trades cleared." }); } else armConfirm("kite"); }}>
-            {confirming === "kite" ? `Tap again to delete ${kiteTrades} Kite trades` : "Clear Kite imports"}
-          </Btn>}
-          <Btn variant="danger" disabled={!trades.length} onClick={() => { if (confirming === "all") { onClearAll(); setConfirming(null); setStatus({ tone: "ok", text: "All trades cleared." }); } else armConfirm("all"); }}>
-            {confirming === "all" ? `Tap again to delete all ${tradeCount} trades and your plans` : "Clear everything"}
-          </Btn>
-        </div>
-        <p className="nsf-hint" style={{ marginTop: 10 }}>Can't be undone. Export a backup first. Settings and reviews are kept.</p>
-      </Card>
+      {/* Import only imports: backups, re-checking flags and clearing trades are in Settings → Your data (LG6) */}
+      <p className="nsf-hint" data-data-pointer style={{ margin: 0 }}>Backups, re-checking behaviour flags and clearing trades are in <button type="button" className="link-btn" onClick={() => openSettings("data")}>Settings → Your data</button>.</p>
     </div>
   );
 }

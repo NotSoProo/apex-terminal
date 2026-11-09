@@ -41,10 +41,12 @@ with sync_playwright() as p:
     needs = pg.locator(".nsf-card").filter(has_text="Needs you").inner_text()
     print(needs.replace("\n", " | "))
     # each world has its own to-do list: the Personal one counts only your own accounts' trades. None of these is fully
-    # reviewed (grade, setup, draw on liquidity, flags answered), graded or not.
+    # reviewed (grade, setup, draw on liquidity, flags answered), graded or not. The review bar is its one place on
+    # screen; Needs you leaves it out (DB1)
     due = sum(1 for t in seed if t["exitDate"] >= SINCE and t["platform"] in ("Kite", "Offline"))
-    check(f"Review {due} trades" in needs, f"Needs you counts the daily review ({due}), not all {len(seed)}")
-    pg.locator(".need-row").filter(has_text="Review").click(); pg.wait_for_timeout(700)
+    reviewbar = pg.locator("[data-review-bar]").inner_text()
+    check(f"Review {due} trades" in reviewbar and "Review" not in needs.split("Needs you", 1)[1], f"the review bar counts the daily review ({due}), not all {len(seed)}; Needs you doesn't repeat it")
+    pg.locator("[data-review-bar]").get_by_role("button", name="Review").click(); pg.wait_for_timeout(700)
     main = pg.inner_text("main")
     check(f"{due} trade" in main and "OLD" not in main, "Review opens exactly those trades")
     chip = pg.get_by_role("button", name="Remove filter: closed since", exact=False)
@@ -66,6 +68,9 @@ with sync_playwright() as p:
 
     # ── Weekly ceiling: limit 20K, realised −5K + this week's small wins, open −12K ──
     pg.locator("nav").get_by_role("button", name="Dashboard").click(); pg.wait_for_timeout(900)
+    # with your capital hidden the ceiling reads in R (ST4); shown, in rupees
+    check("₹20.0K" not in pg.locator(".nsf-card").filter(has_text="Weekly loss ceiling").inner_text(), "capital hidden: no rupee limit beside the %")
+    pg.locator("nav.sidebar").get_by_role("button", name="Show capital").click(); pg.wait_for_timeout(200)
     card = pg.locator(".nsf-card").filter(has_text="Weekly loss ceiling").inner_text()
     print(card.replace("\n", " | "))
     week_inr = [t for t in seed if t["exitDate"] >= d(mon) and t["platform"] in ("Kite", "Offline")]

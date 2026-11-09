@@ -1,7 +1,7 @@
 import { calcCharges } from "./charges.js";
 import { CONTRACT_MULTIPLIERS, REVIEW_KEYS, USD_PLATFORMS } from "./constants.js";
 import { USD_INR } from "./money.js";
-import { isDay } from "./dates.js";
+import { cmp, isDay } from "./dates.js";
 
 // A trade from a file is usable only with dates the app can place on a day: "YYYY-MM-DD" (and the server times an
 // import writes, "YYYY-MM-DD HH:MM:SS"). One written another way (03/11/2026) is left out rather than guessed at.
@@ -157,6 +157,8 @@ export const chartOf = (url) => {
 export const closedDate = (t) => t.exitDate || t.date || "";
 export const isClosed = (t) => t.status === "Closed" && !t.isPaper;
 export const isOpen = (t) => t.status === "Open" && !t.isPaper;
+/** Open positions without a stop: their risk isn't zero, it's unknown (LG1) */
+export const noStopOf = (open) => open.filter(t => !(+t.stopLoss > 0));
 
 // Scaling discipline flags from a trade's own entry/exit ladders
 export const scalingFlagsOf = (t) => {
@@ -187,6 +189,26 @@ export const scalingFlagsOf = (t) => {
   return flags;
 };
 export const activeFlagsOf = (t) => remember(t, "f", () => activeFlagsUncached(t));
+/** When on its close day a trade closed: its last exit order's time (Kite fills carry it), else the exit time typed,
+ *  else its entry time ("00:00" is "not known") */
+export const closedAt = (t) => {
+  const legs = Array.isArray(t.exitLegs) ? t.exitLegs : [];
+  const ok = (x) => x && x !== "00:00" ? x : "";
+  return ok(legs.length ? legs[legs.length - 1]?.time : "") || ok(t.exitTime) || ok(t.entryTime);
+};
+/** Closed trades, newest first: by close date, then the time each closed. The one order every streak and run reads (DB3) */
+export const newestFirst = (closed) => [...closed].sort((a, b) => cmp(closedDate(b), closedDate(a)) || cmp(closedAt(b), closedAt(a)));
+/** Clean trades in a row, from the newest back: no active behaviour flag */
+export const cleanStreakOf = (closed) => { let n = 0; for (const t of newestFirst(closed)) { if (activeFlagsOf(t).length) break; n++; } return n; };
+/** Your last result and how many in a row went the same way: { win, n }, or null with no closed trades */
+export const resultRunOf = (closed) => {
+  const recent = newestFirst(closed);
+  if (!recent.length) return null;
+  const win = netOf(recent[0]) > 0;
+  let n = 0;
+  for (const t of recent) { if ((netOf(t) > 0) !== win) break; n++; }
+  return { win, n };
+};
 // A flag you answered "No, I had a reason" (or dismissed before flags were questions) no longer counts
 const activeFlagsUncached = (t) => {
   const dis = new Set((t.dismissedFlags || []).map(flagLabel)), ans = t.flagAnswers || {};

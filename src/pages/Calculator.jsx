@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { AddStop } from "../components/AddStop.jsx";
 import { ConfidenceBadge } from "../components/Plans.jsx";
 import { OptionsCalc } from "./OptionsCalc.jsx";
 import { worldAccounts } from "../lib/accounts.js";
@@ -8,12 +9,12 @@ import { MARKETS_INR, MARKETS_USD, USD_MULTIPLIERS, CONTRACT_MULTIPLIERS, WHOLE_
 import { today } from "../lib/dates.js";
 import { px, amt } from "../lib/money.js";
 import { store } from "../lib/storage.js";
-import { platformOf, netOf, isClosed, isOpen, calcMetrics } from "../lib/trades.js";
+import { platformOf, netOf, isClosed, isOpen, calcMetrics, noStopOf } from "../lib/trades.js";
 import { usePersisted } from "../ui/hooks.js";
 import { Btn, Chip, Segmented, Card, Stat, Alert, Empty, Input, Select, Group } from "../ui/kit.jsx";
 import { C, tone } from "../ui/theme.js";
 
-export function Calculator({ settings, setSettings, trades, disp, capital, pledged = 0, isMobile, ddScale = 1, onLogTrade, onLockPlan, openAccounts }) {
+export function Calculator({ settings, setSettings, trades, disp, capital, pledged = 0, isMobile, ddScale = 1, onLogTrade, onLockPlan, openAccounts, onSetStop }) {
   const [calcMode, setCalcMode] = usePersisted("nsf_calc_tab", "size");
   const accounts = worldAccounts(settings, "personal"); // prop accounts size in the Prop world's calculator
   const [platformRaw, setPlatform] = useState(() => { let p = store.get("nsf_calc_platform", "Kite"); if (p === "AB") p = "Kite"; return p; });
@@ -111,9 +112,13 @@ export function Calculator({ settings, setSettings, trades, disp, capital, pledg
   const openRisk = openTrades.reduce((a, t) => a + calcMetrics(t).riskAmt, 0);
   const openRiskPct = capAcct > 0 ? openRisk / capAcct * 100 : 0;
   const newTotalRiskPct = openRiskPct + (ready ? actualRiskPct : 0);
+  // A position without a stop is unknown risk, not zero: said so in amber, with its stop a tap away (LG1)
+  const noStop = noStopOf(openTrades);
+  const allUnknown = noStop.length > 0 && noStop.length === openTrades.length;
+  const [addingStops, setAddingStops] = useState(false);
   const todayNet = trades.filter(t => isClosed(t) && platformOf(t) === platform && t.exitDate === today()).reduce((a, t) => a + netOf(t), 0);
   const dailyLimit = settings.dailyDDLimit || 3;
-  const dailyRoom = dayStart * dailyLimit / 100 + Math.min(0, todayNet);
+  const dailyRoom = capAcct * dailyLimit / 100 + Math.min(0, todayNet); // on the base you size on, as R is
   const sameMarketOpen = openTrades.filter(t => t.market === c.market).length;
   const cd = { ...disp, cur, cap: capAcct };
   const m$ = (n, o) => amt(n, cd, { cur, ...o });
@@ -150,7 +155,7 @@ export function Calculator({ settings, setSettings, trades, disp, capital, pledg
               <div style={{ textAlign: "right" }}>
                 <div className="nsf-stat-label">Risk</div>
                 <div className="tnum" style={{ fontSize: 24, fontWeight: 700, color: riskColor }}>{m$(actualRisk)}</div>
-                <div className="tnum" style={{ fontSize: 13, color: riskColor }}>{actualRiskPct.toFixed(2)}% <span className="faint">of {m$(capAcct)}</span></div>
+                <div className="tnum" style={{ fontSize: 13, color: riskColor }}>{actualRiskPct.toFixed(2)}% <span className="faint">of {disp.capHidden || disp.mode === "hidden" ? `${acct.name}'s capital` : m$(capAcct)}</span></div>
                 {share < 1 && <div style={{ fontSize: 12, marginTop: 2 }} className="faint" data-share-risk>your {Math.round(share * 100)}%: <span className="tnum">{m$(actualRisk * share)}</span></div>}
               </div>
             </div>
@@ -158,7 +163,7 @@ export function Calculator({ settings, setSettings, trades, disp, capital, pledg
           </>
         ) : (
           <Empty icon="calc" title={stopWrongSide ? "Stop is on the wrong side" : qty <= 0 && riskPerLot > 0 ? "Stop too wide for this risk" : "Enter entry and stop"}>
-            {stopWrongSide ? `For a ${direction.toLowerCase()} the stop must be ${isLong ? "below" : "above"} entry.` : qty <= 0 && riskPerLot > 0 ? `One ${lotWord === "shares" ? "share" : "lot"} risks ${m$(riskPerLot)} — more than your ${riskPct}% budget of ${m$(riskBudget)}.` : capAcct > 0 ? `Sizing ${riskPct}% of ${m$(capAcct)} on ${acct.name}${acct.kind === "prop" ? "" : capAcct > dayStart ? ` (its capital at today's start ${m$(dayStart)} + ${m$(capAcct - dayStart)} pledged margin)` : " (its capital at today's start)"}.${share < 1 ? ` The whole position; ${Math.round(share * 100)}% of it is yours.` : ""}` : <>Set {acct.kind === "prop" ? `${acct.name}'s account size` : `${acct.name}'s starting capital`} in <button type="button" className="link-btn" onClick={openAccounts}>Accounts &amp; capital</button> first.</>}
+            {stopWrongSide ? `For a ${direction.toLowerCase()} the stop must be ${isLong ? "below" : "above"} entry.` : qty <= 0 && riskPerLot > 0 ? `One ${lotWord === "shares" ? "share" : "lot"} risks ${m$(riskPerLot)} — more than your ${riskPct}% budget of ${m$(riskBudget)}.` : capAcct > 0 ? `Sizing ${riskPct}% of ${disp.capHidden ? `${acct.name}'s capital at today's start` : `${m$(capAcct)} on ${acct.name}${acct.kind === "prop" ? "" : capAcct > dayStart ? ` (its capital at today's start ${m$(dayStart)} + ${m$(capAcct - dayStart)} pledged margin)` : " (its capital at today's start)"}`}.${share < 1 ? ` The whole position; ${Math.round(share * 100)}% of it is yours.` : ""}` : <>Set {acct.kind === "prop" ? `${acct.name}'s account size` : `${acct.name}'s starting capital`} in <button type="button" className="link-btn" onClick={openAccounts}>Accounts &amp; capital</button> first.</>}
           </Empty>
         )}
       </Card>
@@ -166,22 +171,37 @@ export function Calculator({ settings, setSettings, trades, disp, capital, pledg
       {ready && (
         <div className="g2-fixed" style={{ gap: 8 }}>
           <div className="inset"><Stat size="sm" label="Target profit" value={calcTarget > 0 ? m$(actualRisk * effectiveRR, { signed: true }) : "—"} color={C.green} sub={calcTarget > 0 ? `@ ${px(calcTarget, isProp)} · 1:${+effectiveRR.toFixed(1)}${capAcct > 0 ? ` · +${+(actualRisk * effectiveRR / capAcct * 100).toFixed(1)}R` : ""}${share < 1 ? ` · your ${Math.round(share * 100)}% ${m$(actualRisk * effectiveRR * share)}` : ""}` : null} /></div>
-          <div className="inset"><Stat size="sm" label={isProp ? "Notional" : "Capital needed"} value={m$(capitalReq)} sub={leverage ? `${leverage.toFixed(1)}× leverage` : isProp ? "prop leverage applies" : "add margin per lot for leverage"} /></div>
+          <div className="inset" data-stat="contract"><Stat size="sm" label={isProp ? "Notional" : marginPerLot > 0 ? "Margin needed" : "Contract value"} value={m$(capitalReq)}
+            sub={leverage ? `contract value ${m$(notional)} · ${leverage.toFixed(1)}× leverage` : isProp ? "prop leverage applies" : "enter the margin per lot to see what it ties up"} /></div>
           <div className="inset"><Stat size="sm" label="1R level" value={oneR > 0 ? px(oneR, isProp) : "—"} color={C.green} sub="Move stop to breakeven here" /></div>
           <div className="inset"><Stat size="sm" label="60% partial" value={partial > 0 ? px(partial, isProp) : "—"} color={C.amber} sub="First scale-out level" /></div>
         </div>
       )}
 
       <div className="g2-fixed" style={{ gap: 8 }}>
-        <div className="inset" style={{ border: `1px solid ${newTotalRiskPct > maxRisk ? C.red + "70" : "transparent"}` }}>
-          <Stat size="sm" label={`Open risk · ${acct.name}`} value={<>{openRiskPct.toFixed(1)}%{ready && <span style={{ color: C.accent }}> + {actualRiskPct.toFixed(1)}%</span>}</>}
-            color={newTotalRiskPct > maxRisk ? C.red : newTotalRiskPct > maxRisk * 0.7 ? C.amber : C.text}
-            sub={<>{newTotalRiskPct > maxRisk ? `${newTotalRiskPct.toFixed(1)}% total — over ${maxRisk}%` : `${newTotalRiskPct.toFixed(1)}% total`}{sameMarketOpen > 0 ? ` · ${sameMarketOpen} ${c.market.replace("MCX ", "")} already open` : ""}</>} />
+        <div className="inset" data-open-risk style={{ border: `1px solid ${newTotalRiskPct > maxRisk ? C.red + "70" : noStop.length ? C.amber + "70" : "transparent"}` }}>
+          <Stat size="sm" label={`Open risk · ${acct.name}`}
+            value={<>{allUnknown ? "Unknown" : `${openRiskPct.toFixed(1)}%${noStop.length ? "+" : ""}`}{ready && <span style={{ color: C.accent }}> + {actualRiskPct.toFixed(1)}%</span>}</>}
+            color={newTotalRiskPct > maxRisk ? C.red : noStop.length || newTotalRiskPct > maxRisk * 0.7 ? C.amber : C.text}
+            sub={<>
+              {noStop.length > 0 && <>{onSetStop
+                ? <button type="button" className="link-btn" data-no-stop={noStop.length} aria-expanded={addingStops} style={{ color: C.amber }} onClick={() => setAddingStops(v => !v)}>{noStop.length} open, no stop: risk unknown</button>
+                : <span data-no-stop={noStop.length} style={{ color: C.amber }}>{noStop.length} open, no stop: risk unknown</span>}<br /></>}
+              {allUnknown && !ready ? null : newTotalRiskPct > maxRisk ? `${noStop.length ? "at least " : ""}${newTotalRiskPct.toFixed(1)}% total — over ${maxRisk}%` : `${noStop.length ? "at least " : ""}${newTotalRiskPct.toFixed(1)}% total`}{sameMarketOpen > 0 ? `${allUnknown && !ready ? "" : " · "}${sameMarketOpen} ${c.market.replace("MCX ", "")} already open` : ""}
+            </>} />
         </div>
         <div className="inset">
-          <Stat size="sm" label="Today, net" value={todayNet === 0 ? "—" : amt(todayNet, cd, { signed: true })} color={tone(todayNet)} sub={<>{amt(Math.max(0, dailyRoom), cd)} left of the {dailyLimit}% daily limit</>} />
+          <Stat size="sm" label={`Today · ${acct.name}`} value={todayNet === 0 ? "—" : amt(todayNet, cd, { signed: true })} color={tone(todayNet)} sub={<>{amt(Math.max(0, dailyRoom), cd)} left of {acct.name}'s {dailyLimit}% daily limit</>} />
         </div>
       </div>
+
+      {addingStops && noStop.length > 0 && onSetStop && (
+        <Card title="Add the stops" sub="Each position's risk counts in the total once it has a stop. The journal keeps it when the trade closes." toneColor={C.amber}>
+          <div className="stack" style={{ gap: 12 }}>
+            {noStop.map((t, i) => <AddStop key={t.id} t={t} onSave={onSetStop} autoFocus={i === 0} />)}
+          </div>
+        </Card>
+      )}
 
       {ready && (
         <Card title="Lock a plan" sub="Before you enter: the plan is saved with its time, so the journal can compare it with what you do.">

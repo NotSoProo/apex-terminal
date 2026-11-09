@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { SYNC_LABELS, cloudError, whoseLabel } from "../lib/cloud.js";
 import { DISPLAY_MODES, DISPLAY_NAMES } from "../lib/constants.js";
 import { fmtDay, fmtClock, today } from "../lib/dates.js";
@@ -7,11 +7,13 @@ import { fmt } from "../lib/money.js";
 import { Icon, Btn, Segmented, Alert, Input, Group, Modal } from "../ui/kit.jsx";
 import { C, syncColor } from "../ui/theme.js";
 import { RestoreBackup } from "./RestoreBackup.jsx";
+import { DataTools } from "./DataTools.jsx";
+import { showFirstError } from "../ui/focus.js";
 import { MembersPanel } from "./Members.jsx";
 import { memberName } from "../lib/members.js";
 import { CapitalToggle } from "./RiskBar.jsx";
 
-export function SettingsModal({ member = false, cloudCtl, settings, capitalNow, weekCapital, onSave, hideMode, setHideMode, onClose, onExport, backup, notify, openAccounts, capShown, setCapShown }) {
+export function SettingsModal({ at = null, member = false, cloudCtl, settings, capitalNow, oneR = null, data = null, weekCapital, onSave, hideMode, setHideMode, onClose, onExport, backup, notify, openAccounts, capShown, setCapShown }) {
   const str = (v) => v == null || v === 0 ? "" : String(v);
   const [init] = useState(() => ({
     weeklyCeilingPct: str(settings.weeklyCeilingPct),
@@ -20,13 +22,17 @@ export function SettingsModal({ member = false, cloudCtl, settings, capitalNow, 
     reviewReminder: reviewOn(settings) ? "on" : "off",
   }));
   const [s, setS] = useState(init);
+  // Opened at a section (Import's link to Your data): that section in view
+  useEffect(() => { if (at === "data") requestAnimationFrame(() => document.getElementById("your-data")?.scrollIntoView({ block: "start" })); }, [at]);
   const up = (k) => (e) => setS({ ...s, [k]: e.target.value });
   const presets = s.stopPresets.split(",").map(x => parseFloat(x.trim())).filter(x => !isNaN(x) && x > 0).slice(0, 4);
   const riskBad = +s.defaultRiskPct > +s.maxRiskPct;
   const per = +s.defaultRiskPct > 0 ? +s.defaultRiskPct : 1;
   const add = s.addRiskPct === "" ? per : +s.addRiskPct || 0;
+  // Rupees beside a % of your capital only while your capital is shown (ST4); 1R is the sidebar's: at the open (ST3)
+  const rupees = hideMode !== "hidden" && capShown && oneR?.amount > 0;
   // Only send the fields you changed, so a cloud update that landed while this was open isn't overwritten
-  const save = () => {
+  const commit = () => {
     const ch = (k) => s[k] !== init[k];
     const patch = {};
     if (ch("weeklyCeilingPct")) patch.weeklyCeilingPct = +s.weeklyCeilingPct || 0;
@@ -37,10 +43,14 @@ export function SettingsModal({ member = false, cloudCtl, settings, capitalNow, 
     // Turned back on: it counts from today, not from everything that closed while it was off
     if (ch("reviewReminder")) Object.assign(patch, s.reviewReminder === "on" ? { reviewReminder: true, reviewSince: today() } : { reviewReminder: false });
     onSave(patch);
-    onClose();
   };
+  const save = () => { commit(); onClose(); };
+  // Escape, the x or a tap outside with changes typed: ask (Cancel stays an explicit "drop them")
+  const unsaved = { dirty: () => JSON.stringify(s) !== JSON.stringify(init), canSave: () => !riskBad, save: () => { if (riskBad) return false; commit(); return true; } };
+  // Leaving for Accounts & capital saves what's typed; with a risk that isn't valid you stay, and it says why
+  const toAccounts = () => { if (riskBad) { showFirstError(); return; } save(); openAccounts(); };
   return (
-    <Modal title="Settings" eyebrow="NSF² · v3.1" onClose={onClose} footer={<>
+    <Modal title="Settings" eyebrow="NSF² · v3.1" onClose={onClose} unsaved={unsaved} footer={<>
       <Btn variant="ghost" size="lg" onClick={onClose} style={{ flex: 1 }}>Cancel</Btn>
       <Btn variant="primary" size="lg" onClick={save} disabled={riskBad} style={{ flex: 2 }}>Save settings</Btn>
     </>}>
@@ -49,7 +59,7 @@ export function SettingsModal({ member = false, cloudCtl, settings, capitalNow, 
           <h3 className="sub-head" style={{ marginTop: 0 }}>Prop accounts</h3>
           <div className="inset between" style={{ flexWrap: "wrap", gap: 10 }}>
             <p className="nsf-hint" style={{ margin: 0, flex: "1 1 200px" }}>Your prop accounts, their rules, payouts and fees live in Accounts &amp; capital.</p>
-            <Btn variant="ghost" icon="layers" onClick={() => { if (riskBad) onClose(); else save(); openAccounts(); }}>Accounts &amp; capital</Btn>
+            <Btn variant="ghost" icon="layers" onClick={toAccounts}>Accounts &amp; capital</Btn>
           </div>
         </> : <>
         <h3 className="sub-head" style={{ marginTop: 0 }}>Capital</h3>
@@ -58,20 +68,20 @@ export function SettingsModal({ member = false, cloudCtl, settings, capitalNow, 
               <div className="nsf-stat-label">Capital now · your money</div>
               <CapitalToggle capital={capitalNow} shown={capShown} setShown={setCapShown} hidden={hideMode === "hidden"} compact />
             </div>
-            <Btn variant="ghost" icon="layers" onClick={() => { if (riskBad) onClose(); else save(); openAccounts(); }}>Accounts &amp; capital</Btn>
+            <Btn variant="ghost" icon="layers" onClick={toAccounts}>Accounts &amp; capital</Btn>
           </div>
           <p className="nsf-hint" style={{ marginTop: -6 }}>Starting capital, deposits and withdrawals, prop accounts, payouts and fees live in Accounts &amp; capital.</p>
           <Input label={<>Weekly loss ceiling (%) <span className="opt">· optional</span></>} type="number" value={s.weeklyCeilingPct} onChange={up("weeklyCeilingPct")} placeholder="e.g. 2"
-            hint={+s.weeklyCeilingPct > 0 && weekCapital > 0 ? (hideMode === "hidden" ? "Of your capital on Monday" : `= ${fmt(weekCapital * s.weeklyCeilingPct / 100)} this week (of your capital on Monday)`) : "Leave empty to hide the card"} />
+            hint={+s.weeklyCeilingPct > 0 && weekCapital > 0 ? (hideMode === "hidden" || !capShown ? "Of your capital on Monday" : `= ${fmt(weekCapital * s.weeklyCeilingPct / 100)} this week (of your capital on Monday)`) : "Leave empty to hide the card"} />
         </>}
 
         <h3 className="sub-head">Risk per trade</h3>
         <p className="nsf-hint" style={{ marginTop: -6 }}>{member ? "Each prop account (every phase) can have its own risk per trade, in Accounts & capital (above). These are the defaults for accounts without their own: % of the account's size. 1R = 1%, so 2.5% is 2.5R." : <>Kite, Offline and each prop account (every phase) can have their own risk per trade, changed whenever you like, in Accounts &amp; capital (above). These are the defaults for accounts without their own. 1R = 1% of capital, so 2.5% is 2.5R.</>}</p>
         <div className="g2-fixed" style={{ gap: 14 }}>
           <Input label="Default risk per trade (%)" type="number" value={s.defaultRiskPct} onChange={up("defaultRiskPct")} placeholder="1" aria-invalid={riskBad}
-            hint={member ? "Of each prop account's size" : hideMode === "hidden" ? "Of your capital now" : `= ${fmt(capitalNow * per / 100)} of your capital now`} />
+            hint={member ? "Of each prop account's size" : !oneR ? "Of your capital at the open" : rupees ? `= ${fmt(oneR.amount * per)} a trade · 1R today ${fmt(oneR.amount)} (${oneR.name} at the open)` : `Of ${oneR.name}'s capital at the open · 1R = 1%`} />
           <Input label={<>Default per add (%) <span className="opt">· optional</span></>} type="number" value={s.addRiskPct} onChange={up("addRiskPct")} placeholder={String(per)}
-            hint={add > 0 ? `Each add risks ${+add.toFixed(2)}% more${hideMode === "hidden" || member ? "" : ` (${fmt(capitalNow * add / 100)})`}` : "0 = you don't add"} />
+            hint={add > 0 ? `Each add risks ${+add.toFixed(2)}% more${!rupees || member ? "" : ` (${fmt(oneR.amount * add)})`}` : "0 = you don't add"} />
           <Input label="Max risk (%)" type="number" value={s.maxRiskPct} onChange={up("maxRiskPct")} placeholder="2.5" aria-invalid={riskBad}
             hint="A single entry over this is flagged red. Each add allows its own share on top." />
         </div>
@@ -87,19 +97,21 @@ export function SettingsModal({ member = false, cloudCtl, settings, capitalNow, 
 
         <h3 className="sub-head">Cloud sync</h3>
         {/* looking at a member leaves Settings: what you changed here is saved first, as for Accounts & capital */}
-        <CloudSection ctl={cloudCtl} backup={backup} beforeView={() => { if (riskBad) onClose(); else save(); }} />
+        <CloudSection ctl={cloudCtl} backup={backup} beforeView={() => { if (riskBad) { showFirstError(); return false; } save(); return true; }} />
 
         <h3 className="sub-head">Display</h3>
         <Group label="Show amounts as" hint={member ? "Switches instantly. R is your unit, 1% of the account's size: +$2,500 on a $100K account reads +2.5R." : "Switches instantly. R is your unit, 1% of the selected account's capital: +₹25K on ₹10L reads +2.5R."}>
           <Segmented label="Show amounts as" options={DISPLAY_MODES.map(([k]) => [k, member && k === "numbers" ? "Dollars" : member && k === "R" ? "R (1% of the account)" : DISPLAY_NAMES[k]])} value={hideMode} onChange={setHideMode} />
         </Group>
 
-        <h3 className="sub-head">Backup</h3>
-        <div className="row" style={{ flexWrap: "wrap" }}>
-          <Btn icon="download" onClick={onExport} style={{ flex: "1 1 160px" }}>Export backup</Btn>
-          <RestoreBackup backup={backup} notify={notify} style={{ flex: "1 1 160px" }} />
-        </div>
-        <p className="nsf-hint" style={{ marginTop: -6 }}>Your data lives in this browser. Export a backup before clearing browser data or switching phones. The cloud also keeps a copy of each day.</p>
+        <h3 className="sub-head" id="your-data">Your data</h3>
+        {data ? <DataTools {...data} onExport={onExport} backup={backup} notify={notify} readOnly={!!cloudCtl?.viewing} member={member} /> : <>
+          <div className="row" style={{ flexWrap: "wrap" }}>
+            <Btn icon="download" onClick={onExport} style={{ flex: "1 1 160px" }}>Export backup</Btn>
+            <RestoreBackup backup={backup} notify={notify} style={{ flex: "1 1 160px" }} />
+          </div>
+          <p className="nsf-hint" style={{ marginTop: -6 }}>Your data lives in this browser. Export a backup before clearing browser data or switching phones. The cloud also keeps a copy of each day.</p>
+        </>}
         <button type="submit" hidden />
       </form>
     </Modal>
@@ -162,7 +174,7 @@ function CloudSection({ ctl, backup, beforeView }) {
           </div>
         )}
         {info?.role === "member" && <p className="nsf-hint" style={{ margin: 0 }} data-member-of>Signed in as <b>{memberName(info.member)}</b>: your own journal, Prop only.</p>}
-        {info?.role === "owner" && <MembersPanel ctl={ctl} onView={(id) => { beforeView?.(); ctl.members.view(id); }} />}
+        {info?.role === "owner" && <MembersPanel ctl={ctl} onView={(id) => { if (beforeView?.() === false) return; ctl.members.view(id); }} />}
         {sync.state === "auth" && <UpdatePasscode ctl={ctl} onDone={setResult} />}
         {result && <Alert color={result.ok ? C.green : C.red} icon={result.ok ? "check" : "alert"} role="status">{result.msg || result.error}</Alert>}
         <div className="row" style={{ flexWrap: "wrap" }}>

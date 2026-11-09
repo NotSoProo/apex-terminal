@@ -46,7 +46,7 @@ with sync_playwright() as p:
     dlg.get_by_label("Exness starting capital ($)").fill("1000"); dlg.locator('[data-capital="ExnessUSD"]').get_by_role("button", name="Save").click(); pg.wait_for_timeout(250)
     check(nsf(pg, "settings")["accounts"]["ExnessUSD"]["startCapital"] == 1000 and nsf(pg, "settings")["totalCapital"] == 1000000, "its starting capital is saved apart; your ₹ total doesn't move")
     check(dlg.get_by_label("Exness risk per trade (%)").input_value() == "1", "Exness starts at 1% a trade (1R)")
-    check("= $10.10 now · 1R" in dlg.inner_text(), "…$10.10 on $1,010 of capital")
+    check("= $10.10 a trade (1R) · 1R today $10.10 (at the open)" in dlg.inner_text(), "…$10.10 on $1,010 of capital, at the open")
     axe(pg, "accounts · Exness")
     dlg.get_by_label("Type", exact=True).select_option("deposit")
     dlg.get_by_label("Date").fill(d(0)); dlg.get_by_label("Amount ($)").fill("4000")
@@ -66,7 +66,10 @@ with sync_playwright() as p:
     check(made == ["-0.98", "2.00"], f"+$20 on $1,000 = +2R; −$10 on $1,020 ≈ −0.98R ({made})")
     check("$" in rows.first.inner_text() and "₹" not in rows.first.inner_text(), "amounts in $")
     side = pg.inner_text("nav.sidebar")
-    check("Risk per trade · Exness" in side and "$50.1" in side, f"sidebar: Exness's 1% of its capital now ({side[:80]!r})")
+    check("Risk per trade · Exness" in side and "1%" in side and "$50.1" not in side, f"sidebar, capital hidden: Exness's 1% ({side[:80]!r})")
+    pg.locator("nav.sidebar").get_by_role("button", name="Show capital").click(); pg.wait_for_timeout(150)
+    side = pg.inner_text("nav.sidebar")
+    check("$50.1" in side, f"sidebar: Exness's 1% of its capital ({side[:80]!r})")
     check(side != side0, "the sidebar follows the Exness chip")
 
     # ── MT5 report from Personal → Import goes to Exness, and you stay in Personal ──
@@ -101,6 +104,9 @@ with sync_playwright() as p:
       localStorage.setItem('nsf_settings', JSON.stringify({ totalCapital: 1000000, accounts: { ExnessUSD: { startCapital: 1000 } }, reviewSince: '2099-01-01' })); }""", [SEED])
     ph.reload(); ph.wait_for_timeout(900)
     chip(ph, "Exness")
+    strip = ph.locator("[data-risk=strip]").inner_text()
+    check("Risk 1%" in strip and "$10" not in strip, f"[phone] capital hidden: Exness's risk as 1% ({strip!r})")
+    ph.locator("[data-risk=strip]").get_by_role("button", name="Show capital").click(); ph.wait_for_timeout(150)
     strip = ph.locator("[data-risk=strip]").inner_text()
     check("$10" in strip, f"[phone] the risk strip shows Exness's 1% in $ ({strip!r})")
     for label in ["Dashboard", "Trades"]:

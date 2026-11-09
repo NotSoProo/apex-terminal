@@ -141,7 +141,12 @@ def sweep(pg, trades, label):
         pick(pg, acct)
         for period in ["Today", "Week", "Month", "3M", "YTD", "All"]:
             pg.locator('[aria-label="Period"]').get_by_role("button", name=period, exact=True).click()
-            got, exp = read_dash(pg), expected(trades, period, acct)
+            exp = expected(trades, period, acct)
+            if exp["Trades"] == "0":   # nothing closed: one line, not a page of dashes (DB6)
+                pg.wait_for_timeout(300)
+                check(pg.locator("[data-empty-period]").count() == 1 and pg.locator(".hero-value").count() == 0, f"[{label}] {acct} · {period}: a quiet period is one line")
+                continue
+            got = read_dash(pg)
             for k in exp:
                 check(got[k] == exp[k], f"[{label}] {acct} · {period} · {k}: app {got[k]!r} vs expected {exp[k]!r}")
     pick(pg, "Personal")
@@ -157,6 +162,9 @@ def secondary(pg, trades, label):
     wk = sum(net(t) for t in personal if t["date"] >= PSTART["Week"])
     limit = (CAP + sum(net(t) for t in personal if t["date"] < PSTART["Week"])) * 0.02
     card = pg.locator('section[aria-labelledby]').filter(has_text="Weekly loss ceiling").first.inner_text()
+    check(f"{amt(limit)}" not in card, f"[{label}] capital hidden: the ceiling reads in R, never rupees beside its % (ST4)")
+    pg.locator("nav.sidebar").get_by_role("button", name="Show capital").click(); pg.wait_for_timeout(150)
+    card = pg.locator('section[aria-labelledby]').filter(has_text="Weekly loss ceiling").first.inner_text()
     if wk < 0:
         exp = f"{round(max(0, -wk) / limit * 100)}% used"
         check(exp in card, f"[{label}] ceiling {exp!r} in {card!r}")
@@ -171,11 +179,11 @@ def secondary(pg, trades, label):
     m_net = sum(net(t) for t in personal if t["date"] >= PSTART["Month"])
     m_pct = m_net / (CAP + sum(net(t) for t in personal if t["date"] < PSTART["Month"])) * 100
     rpct = 1 if m_pct > -4 else 0.5 if m_pct > -7 else 0.25
-    check(fmt_abs(cap_start * rpct / 100) in side, f"[{label}] risk per trade {fmt_abs(cap_start * rpct / 100)} ({rpct}% of capital at today's start) in the sidebar")
-    check(fmt_abs(cap_now) not in side and "••••••" in side, f"[{label}] capital hidden until tapped")
-    pg.locator("nav.sidebar").get_by_role("button", name="Show capital").click(); pg.wait_for_timeout(150)
-    check(fmt_abs(cap_now) in pg.inner_text("nav.sidebar"), f"[{label}] sidebar capital {fmt_abs(cap_now)} after a tap")
+    check(fmt_abs(cap_start * rpct / 100) in side and fmt_abs(cap_start / 100) in side, f"[{label}] risk per trade {fmt_abs(cap_start * rpct / 100)} ({rpct}% of capital at today's start) in the sidebar, with 1R")
+    check(fmt_abs(cap_now) in side, f"[{label}] sidebar capital {fmt_abs(cap_now)} once tapped")
     pg.locator("nav.sidebar").get_by_role("button", name=re.compile("Tap to hide")).click(); pg.wait_for_timeout(150)
+    side = pg.inner_text("nav.sidebar")
+    check(fmt_abs(cap_now) not in side and "••••••" in side and fmt_abs(cap_start * rpct / 100) not in side, f"[{label}] hidden again, the rupee risk with it")
     # calendar cell for today (screen-reader text carries the full amount)
     day_net = sum(net(t) for t in personal if t["date"] == TODAY.isoformat())
     cal = pg.locator(".cal-day.today .sr-only").inner_text()
@@ -191,11 +199,14 @@ def secondary(pg, trades, label):
     eq, peak, dd = 0.0, 0.0, 0.0
     for t in sorted(personal, key=when):
         eq += net(t); peak = max(peak, eq); dd = max(dd, peak - eq)
+    # the equity curve follows the period picked (Month here): its All time switch shows the whole history (DB2)
+    pg.get_by_role("group", name="Equity curve range").get_by_role("button", name="All time").click(); pg.wait_for_timeout(300)
     line = pg.locator('[data-stat="Max drawdown"]')
     if dd > 0.5:
         check(line.count() == 1 and amt(-dd) in line.inner_text(), f"[{label}] max drawdown {amt(-dd)} in {line.inner_text() if line.count() else None!r}")
     else:
         check(line.count() == 0, f"[{label}] no drawdown line when equity never fell")
+    pg.get_by_role("group", name="Equity curve range").get_by_role("button", name="This month").click(); pg.wait_for_timeout(200)
     # trades page totals: Personal in ₹; the Prop world in $ (never mixed)
     pg.locator("nav").get_by_role("button", name="Trades").first.click(); pg.wait_for_timeout(400)
     pick(pg, "Personal"); pg.wait_for_timeout(300)
