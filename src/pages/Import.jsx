@@ -108,7 +108,7 @@ export function Import({ world, settings, onImportMt5, onImportPaste, currentAcc
       </>}
 
       {/* Import only imports: backups, re-checking flags and clearing trades are in Settings → Your data (LG6) */}
-      <p className="nsf-hint" data-data-pointer style={{ margin: 0 }}>Backups, re-checking behaviour flags and clearing trades are in <button type="button" className="link-btn" onClick={openSettings}>Settings → Your data</button>.</p>
+      <p className="nsf-hint" data-data-pointer style={{ margin: 0 }}>Backups, re-checking behaviour flags and clearing trades are in <button type="button" className="link-btn" onClick={() => openSettings("data")}>Settings → Your data</button>.</p>
     </div>
   );
 }

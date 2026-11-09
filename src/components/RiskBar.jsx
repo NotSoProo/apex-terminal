@@ -49,12 +49,14 @@ export function RiskSummary({ risk, capital, allTime, shown, setShown, hideMode 
 /**
  * One line under the header (phone): today, the room left before your daily limit, and your risk per trade, with your
  * capital behind the eye (PH1). Tap the day to open today on the dashboard. With your capital hidden (or amounts as R)
- * the money that follows from it reads in R, so the line never gives your capital away (ST4).
+ * the money that follows from it reads in R, so the line never gives your capital away (ST4). Today and the room are
+ * your own money together, so their R is of the same base the header and R mode use (rCap); risk per trade is the
+ * sidebar's, as a %.
  */
-export function RiskStrip({ risk, capital, shown, setShown, hideMode, today, room, onOpenDay }) {
+export function RiskStrip({ risk, capital, shown, setShown, hideMode, today, room, rCap, onOpenDay }) {
   const hidden = hideMode === "hidden", cur = risk.cur || "₹";
   const inR = !shown || hideMode !== "numbers";
-  const sd = { mode: hidden ? "hidden" : inR ? "R" : "numbers", cur, cap: risk.oneR * 100 };
+  const sd = { mode: hidden ? "hidden" : inR ? "R" : "numbers", cur, cap: rCap || risk.oneR * 100 };
   const roomCol = room == null ? C.textD : room <= 0 ? C.red : risk.oneR > 0 && room < risk.oneR * 1.5 ? C.amber : C.text;
   const dayText = `Today ${today.count ? amt(today.net, sd, { signed: true }) : "no closed trades"}${room != null ? `, ${room <= 0 ? "daily limit hit" : `${amt(room, sd)} room before your daily limit`}` : ""}`;
   return (
@@ -63,7 +65,7 @@ export function RiskStrip({ risk, capital, shown, setShown, hideMode, today, roo
         <span><span className="faint">Today </span><b className="tnum" style={{ color: today.count ? tone(today.net) : C.textD }}>{today.count ? amt(today.net, sd, { signed: true }) : "—"}</b></span>
         {room != null && <span data-strip-room><span className="faint">Room </span><b className="tnum" style={{ color: roomCol }}>{room <= 0 ? "limit hit" : amt(room, sd)}</b></span>}
       </button>
-      <span data-strip-risk><span className="faint">Risk </span><b className="tnum" style={{ color: risk.drawdown ? C.amber : C.text }}>{hidden ? "•••" : inR ? `${+risk.pct.toFixed(2)}R` : fmt(risk.amount, cur)}</b></span>
+      <span data-strip-risk><span className="faint">Risk </span><b className="tnum" style={{ color: risk.drawdown ? C.amber : C.text }}>{hidden ? "•••" : inR ? `${+risk.pct.toFixed(2)}%` : fmt(risk.amount, cur)}</b></span>
       <CapitalToggle capital={capital} shown={shown} setShown={setShown} hidden={hidden} compact cur={cur} />
     </div>
   );

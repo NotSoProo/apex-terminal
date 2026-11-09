@@ -93,6 +93,18 @@ with sync_playwright() as p:
     dlg.get_by_label("Kite risk per trade (%)").fill("1")
     dlg.get_by_role("button", name="Done").click(); pg.wait_for_timeout(300)
     check(nsf(pg, "settings")["accounts"]["Kite"]["risk"] == 1, "ST1: fixed, Done saves it")
+    # An emptied starting capital isn't ₹0; a ledger entry typed on Kite's tab is saved as Kite's when you switch tabs,
+    # never carried over to the next account
+    pg.locator("nav.sidebar").get_by_role("button", name="Accounts & capital").click(); pg.wait_for_timeout(300)
+    dlg = pg.get_by_role("dialog", name="Accounts & capital")
+    dlg.get_by_label("Kite starting capital (₹)").fill("")
+    dlg.get_by_label("Amount (₹)").fill("50000")
+    dlg.get_by_role("group", name="Account", exact=True).get_by_role("button", name="Offline").click(); pg.wait_for_timeout(300)
+    led = list((nsf(pg, "settings").get("ledger") or {}).values())
+    check(len(led) == 1 and led[0]["account"] == "Kite" and led[0]["amount"] == 50000, f"ST1: switching tabs saves the Kite deposit typed, as Kite's ({led})")
+    check(dlg.get_by_label("Amount (₹)").input_value() == "", "ST1: the Offline tab starts with an empty form")
+    dlg.get_by_role("button", name="Done").click(); pg.wait_for_timeout(300)
+    check(nsf(pg, "settings")["accounts"]["Kite"]["startCapital"] == 2100000, "ST1: an emptied starting capital isn't saved as ₹0")
 
     # Settings: Escape with a change asks; Save saves; Cancel stays an explicit discard
     nav(pg, "Settings")
@@ -107,6 +119,16 @@ with sync_playwright() as p:
     dlg.get_by_label("Max risk (%)").fill("4")
     dlg.get_by_role("button", name="Cancel").click(); pg.wait_for_timeout(300)
     check(pg.get_by_role("dialog", name="Settings").count() == 0 and nsf(pg, "settings")["maxRiskPct"] == 3, "ST1: Cancel is still a plain drop")
+    # Not valid: the bar offers no Save, and Keep editing puts you back where you were
+    nav(pg, "Settings")
+    dlg = pg.get_by_role("dialog", name="Settings")
+    dlg.get_by_label("Max risk (%)").fill("0.5")
+    pg.keyboard.press("Escape"); pg.wait_for_timeout(200)
+    bar_ = dlg.locator("[data-unsaved]")
+    check(bar_.get_by_role("button", name="Save").count() == 0 and "isn't valid" in bar_.inner_text(), "ST1: with a value that isn't valid, no Save to press")
+    bar_.get_by_role("button", name="Keep editing").click(); pg.wait_for_timeout(200)
+    check(pg.evaluate("document.activeElement?.getAttribute('aria-invalid') === 'true' || document.activeElement?.labels?.[0]?.textContent.includes('Max risk')"), "ST1: Keep editing puts the focus back on the field")
+    dlg.get_by_role("button", name="Cancel").click(); pg.wait_for_timeout(200)
 
     # Weekly review: Later with an answer typed asks; the answer survives switching weeks
     pg.locator("nav.sidebar").get_by_role("button", name="Weekly review").click(); pg.wait_for_timeout(300)
@@ -239,7 +261,9 @@ with sync_playwright() as p:
     nav(pg, "Import")
     main = pg.inner_text("main")
     check("Danger zone" not in main and "Export backup" not in main and "Re-check behaviour flags" not in main, "LG6: no backup or clearing on Import")
-    pg.locator("[data-data-pointer]").get_by_role("button").click(); pg.wait_for_timeout(300)
+    pg.locator("[data-data-pointer]").get_by_role("button").click(); pg.wait_for_timeout(500)
+    top = pg.evaluate("document.getElementById('your-data').getBoundingClientRect().top")
+    check(0 <= top < 1000 - 250, f"LG6: the link opens Settings at Your data, in view ({top:.0f}px)")
     dt_ = pg.locator("[data-data-tools]")
     nums = [int(x) for x in re.findall(r"\n(\d+)\n?", "\n" + dt_.locator(".g4").inner_text() + "\n")]
     check(len(nums) >= 3 and nums[0] == sum(nums[1:]), f"LG6: the counts add up ({nums})")
@@ -276,13 +300,16 @@ with sync_playwright() as p:
     check(re.search(r"Today\s*[−+]₹", st) and re.search(r"Room\s*₹", st) and re.search(r"Risk\s*₹", st), f"PH1: shown, in rupees ({st!r})")
     sw_ = ph.locator("[data-strip-day]").bounding_box()
     check(sw_["x"] + sw_["width"] <= 390 and ph.evaluate("document.documentElement.scrollWidth") <= 390, "PH1: the strip fits a 390px phone")
+    saved = ph.evaluate("localStorage.getItem('nsf_period')")
     ph.locator("[data-strip-day]").click(); ph.wait_for_timeout(400)
     check(ph.get_by_role("group", name="Period").locator("[aria-pressed='true']").inner_text() == "Today", "PH1: tapping the day opens today")
+    check(ph.evaluate("localStorage.getItem('nsf_period')") == saved, "PH1: …without changing the period the dashboard remembers")
     hs = ph.evaluate("""() => ({ world: Math.min(...[...document.querySelectorAll('.topbar .world-switch button')].map(b => b.getBoundingClientRect().height)),
       seg: Math.min(...[...document.querySelectorAll('[aria-label="Period"] button')].map(b => b.getBoundingClientRect().height)),
       icon: Math.min(...[...document.querySelectorAll('.topbar .nsf-icon-btn')].map(b => b.getBoundingClientRect().height)) })""")
     check(all(v >= 44 for v in hs.values()), f"PH3: 44px on the phone ({hs})")
     ph.locator(".tabbar").get_by_role("button", name="Trades").click(); ph.wait_for_timeout(300)
+    check(ph.evaluate("document.documentElement.scrollWidth") <= 390, "PH3/JR7: the journal's seven period buttons fit the phone")
     chips = ph.evaluate("Math.min(...[...document.querySelectorAll('main .nsf-chip')].map(b => b.getBoundingClientRect().height))")
     check(chips >= 44, f"PH3: chips 44px ({chips})")
     ph.close()

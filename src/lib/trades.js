@@ -189,8 +189,10 @@ export const scalingFlagsOf = (t) => {
   return flags;
 };
 export const activeFlagsOf = (t) => remember(t, "f", () => activeFlagsUncached(t));
-/** Closed trades, newest first: by close date, then entry time. The one order every streak and run reads (DB3) */
-export const newestFirst = (closed) => [...closed].sort((a, b) => cmp(closedDate(b), closedDate(a)) || cmp(b.entryTime || "", a.entryTime || ""));
+/** Closed trades, newest first: by close date, then the time it closed (its entry time when that isn't known). The one
+ *  order every streak and run reads (DB3) */
+const closedAt = (t) => t.exitTime || t.entryTime || "";
+export const newestFirst = (closed) => [...closed].sort((a, b) => cmp(closedDate(b), closedDate(a)) || cmp(closedAt(b), closedAt(a)));
 /** Clean trades in a row, from the newest back: no active behaviour flag */
 export const cleanStreakOf = (closed) => { let n = 0; for (const t of newestFirst(closed)) { if (activeFlagsOf(t).length) break; n++; } return n; };
 /** Your last result and how many in a row went the same way: { win, n }, or null with no closed trades */

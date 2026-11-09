@@ -72,7 +72,13 @@ export function QuickAdd({ settings, prefill, editing, fromPlan, onSave, onClose
   const [init] = useState(f);
   // Escape or the x with something entered asks first, like every dialog (ST1); Cancel on the first step stays a plain "drop it"
   const [asking, setAsking] = useState(false);
-  const tryClose = () => { if (asking) setAsking(false); else if (JSON.stringify(f) !== JSON.stringify(init)) setAsking(true); else onClose(); };
+  const wasOn = useRef(null); // where you were when it asked: Keep editing puts you back there
+  const keep = () => { setAsking(false); requestAnimationFrame(() => (wasOn.current?.isConnected ? wasOn.current : headRef.current)?.focus?.()); };
+  const tryClose = () => {
+    if (asking) keep();
+    else if (JSON.stringify(f) !== JSON.stringify(init)) { wasOn.current = document.activeElement; setAsking(true); }
+    else onClose();
+  };
   const headRef = useRef(null);
   const closeRef = useRef(tryClose);
   useEffect(() => { closeRef.current = tryClose; });
@@ -241,7 +247,7 @@ export function QuickAdd({ settings, prefill, editing, fromPlan, onSave, onClose
 
       {asking ? (
         <UnsavedBar className="qa-inner qa-foot" msg={editing ? "Your changes to this trade aren't saved." : complete ? "This trade isn't saved yet." : "This trade isn't saved yet, and isn't complete."}
-          onSave={complete ? () => { setAsking(false); save(); } : null} onDiscard={() => { setAsking(false); onClose(); }} onKeep={() => setAsking(false)} />
+          onSave={complete ? () => { setAsking(false); save(); } : null} onDiscard={() => { setAsking(false); onClose(); }} onKeep={keep} />
       ) : (
       <div className="qa-inner" style={{ display: "flex", gap: 10, padding: "12px 20px 18px" }}>
         <Btn variant="ghost" size="lg" onClick={back} style={{ flex: 1 }}>{step === 0 ? "Cancel" : "Back"}</Btn>

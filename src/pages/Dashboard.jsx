@@ -123,18 +123,19 @@ function NeedsYou({ items, onAction, besideBar = false }) {
 
 // Charges by account: Zerodha's itemised charges for each Zerodha account, and an account's own commission (Offline's,
 // per lot) on its own line, never under Zerodha's Brokerage (DB8)
-function ChargesCard({ trades, settings, money, sub, totalGross, totalCharges, totalNet }) {
+function ChargesCard({ trades, settings, money, sub, totalGross, totalCharges, totalNet, hiddenAmt = false }) {
   const by = new Map();
   for (const t of trades) {
     const c = chargesOf(t);
     if (!c) continue;
-    const id = platformOf(t);
-    const g = by.get(id) || { id, parts: Object.fromEntries(CHARGE_PARTS.map(([k]) => [k, 0])), total: 0, n: 0, exact: 0, flat: false };
+    // One group per account and kind: an account's own per-lot commission apart from Zerodha's itemised charges, so
+    // its older trades charged on the rate card keep their breakdown
+    const id = platformOf(t), flat = !!c.flat, key = `${id}|${flat}`;
+    const g = by.get(key) || { key, id, parts: Object.fromEntries(CHARGE_PARTS.map(([k]) => [k, 0])), total: 0, n: 0, exact: 0, flat };
     CHARGE_PARTS.forEach(([k]) => { g.parts[k] += c[k] || 0; });
     g.total += c.totalInr || 0; g.n++;
     if (c.exact) g.exact++;
-    if (c.flat) g.flat = true;
-    by.set(id, g);
+    by.set(key, g);
   }
   const groups = [...by.values()].filter(g => g.n).sort((a, b) => b.total - a.total);
   return (
@@ -147,12 +148,12 @@ function ChargesCard({ trades, settings, money, sub, totalGross, totalCharges, t
       {groups.map(g => {
         const fee = g.flat ? accountsOf(settings).find(a => a.id === g.id)?.lotFee : null;
         return (
-          <div key={g.id} data-charges-account={g.id} style={{ marginTop: 14 }}>
+          <div key={g.key} data-charges-account={g.id} data-charges-kind={g.flat ? "own" : "zerodha"} style={{ marginTop: 14 }}>
             <div className="between" style={{ fontSize: 13, fontWeight: 650 }}>
               <span>{accountName(settings, g.id)} <span className="faint" style={{ fontWeight: 500 }}>· {g.flat ? "its own commission" : g.exact === g.n ? "exact from Zerodha" : "Zerodha rate card"}</span></span>
               <span className="tnum">{money(g.total)}</span>
             </div>
-            {g.flat ? <p className="nsf-hint" style={{ margin: "4px 0 0" }}>{+fee > 0 ? `${money(+fee)} a lot` : "Per lot"}, set in Accounts &amp; capital. No Zerodha charges on it.</p> : <>
+            {g.flat ? <p className="nsf-hint" style={{ margin: "4px 0 0" }}>{+fee > 0 ? `${hiddenAmt ? "•••" : fmt(+fee)} a lot` : "Per lot"}, set in Accounts &amp; capital. No Zerodha charges on it.</p> : <>
               <dl className="charge-list">
                 {CHARGE_PARTS.filter(([k]) => k !== "dp" || g.parts.dp > 0).map(([k, label]) => (
                   <div key={k} className="between"><dt>{label}</dt><dd className="tnum">{money(g.parts[k])}</dd></div>
@@ -390,8 +391,11 @@ function MoneyCard({ pm, view, totalNet, pName, disp, openAccounts }) {
   );
 }
 
-export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, settings, setSettings, disp, view, capital, allCapital = capital, setAccount, needs = [], plans, onCloseManual, onEditManual, onSettle, onNeed, go, onAdd, openAccounts, propStates = [], propActions, twins, onFoldLogged, onDeleteTrade, onSetStop, mtfBuys = [], reviewBar = false }) {
-  const [period, setPeriod] = usePersisted("nsf_period", "month");
+export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, settings, setSettings, disp, view, capital, allCapital = capital, setAccount, needs = [], plans, onCloseManual, onEditManual, onSettle, onNeed, go, onAdd, openAccounts, propStates = [], propActions, twins, onFoldLogged, onDeleteTrade, onSetStop, mtfBuys = [], reviewBar = false, startPeriod = null }) {
+  // startPeriod: opened on a period for this visit only (the phone strip's Today), leaving the remembered one alone
+  const [savedPeriod, setSavedPeriod] = usePersisted("nsf_period", "month");
+  const [period, setPeriodNow] = useState(() => startPeriod || savedPeriod);
+  const setPeriod = (p) => { setPeriodNow(p); setSavedPeriod(p); };
   const [range, setRange] = usePersisted("nsf_range", { from: monthStart(), to: today() });
   const [tab, setTab] = usePersisted("nsf_dash_tab", "overview");
   const [eqAll, setEqAll] = usePersisted("nsf_eq_all", false); // the equity curve: the period above, or all time (DB2)
@@ -722,7 +726,8 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
       {showTab === "overview" && (() => {
         // In a quiet period, the cards with nothing to show stay out (DB6); a card left without a partner spans the row (VD3)
         const showEq = !quiet || (eqWhole && equityData.length > 0), showCal = !quiet || monthDays.length > 0, showWeeks = !quiet || weeks.some(x => x.n);
-        const right = [showWeeks && "weeks", "streaks"].filter(Boolean);
+        const showStreaks = chrono.length > 0; // no closed trades at all: no "0 wins" card
+        const right = [showWeeks && "weeks", showStreaks && "streaks"].filter(Boolean);
         return (
         <div className="g2">
           {showEq && <Card className="span-all" title="Equity curve" sub={`Cumulative ${usdView ? "account" : "net"} P&L · ${eqWhole ? "all time" : pName}${view.id !== "All" ? ` · ${view.label}` : ""}`}
@@ -803,13 +808,13 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
               </div>
             </Card>}
             {/* In words: L means lakh everywhere else in the app (DB4) */}
-            <Card title="Streaks" sub="All time, this account">
+            {showStreaks && <Card title="Streaks" sub="All time, this account">
               <div className="g3-fixed">
                 <Stat size="sm" label="Current" value={chrono.length ? runWords(Math.abs(curStreak), curStreak > 0) : "—"} color={curStreak > 0 ? C.green : curStreak < 0 ? C.red : C.textD} />
                 <Stat size="sm" label="Best run" value={runWords(maxWin, true)} color={C.green} />
                 <Stat size="sm" label="Worst run" value={runWords(maxLoss, false)} color={C.red} />
               </div>
-            </Card>
+            </Card>}
           </div>
         </div>
         );
@@ -955,7 +960,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
                 </Card>
               );
             }
-            if (!usdView) cells.push(<ChargesCard key="charges" trades={filtered} settings={settings} money={money} sub={cap1(pName)} totalGross={totalGross} totalCharges={totalCharges} totalNet={totalNet} />);
+            if (!usdView) cells.push(<ChargesCard key="charges" trades={filtered} settings={settings} money={money} hiddenAmt={disp.mode === "hidden"} sub={cap1(pName)} totalGross={totalGross} totalCharges={totalCharges} totalNet={totalNet} />);
             if (months.length >= 2) cells.push(
               <Card key="months" title="Monthly consistency" sub={`${profitableMonths} of ${months.length} months profitable · all time`}>
                 <div className="between">

@@ -62,7 +62,7 @@ with sync_playwright() as p:
     check(f"Review {PERSONAL_DUE} trades" in t, f"bar counts the {PERSONAL_DUE} personal trades closed since the review started")
     check("today 3" in t and "yesterday 4" in t, "bar splits them by day (today 3 · yesterday 4 · …)")
     check("1 in Prop" in t, "bar mentions the prop trade waiting")
-    check(pg.locator("nav.sidebar").get_by_role("button", name="Trades").inner_text().strip().endswith(str(PERSONAL_DUE)), "Trades in the menu shows the same count")
+    check(pg.locator("nav.sidebar").get_by_role("button", name="Trades").inner_text().strip() == "Trades", "the menu doesn't repeat the count the bar shows (DB1)")
     bell = pg.locator("[data-bell]")
     # The bar is the review's one place on screen: the bell counts what isn't there (DB1)
     n_bell = int(bell.get_attribute("data-bell"))

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { SYNC_LABELS, cloudError, whoseLabel } from "../lib/cloud.js";
 import { DISPLAY_MODES, DISPLAY_NAMES } from "../lib/constants.js";
 import { fmtDay, fmtClock, today } from "../lib/dates.js";
@@ -8,11 +8,12 @@ import { Icon, Btn, Segmented, Alert, Input, Group, Modal } from "../ui/kit.jsx"
 import { C, syncColor } from "../ui/theme.js";
 import { RestoreBackup } from "./RestoreBackup.jsx";
 import { DataTools } from "./DataTools.jsx";
+import { showFirstError } from "../ui/focus.js";
 import { MembersPanel } from "./Members.jsx";
 import { memberName } from "../lib/members.js";
 import { CapitalToggle } from "./RiskBar.jsx";
 
-export function SettingsModal({ member = false, cloudCtl, settings, capitalNow, oneR = null, data = null, weekCapital, onSave, hideMode, setHideMode, onClose, onExport, backup, notify, openAccounts, capShown, setCapShown }) {
+export function SettingsModal({ at = null, member = false, cloudCtl, settings, capitalNow, oneR = null, data = null, weekCapital, onSave, hideMode, setHideMode, onClose, onExport, backup, notify, openAccounts, capShown, setCapShown }) {
   const str = (v) => v == null || v === 0 ? "" : String(v);
   const [init] = useState(() => ({
     weeklyCeilingPct: str(settings.weeklyCeilingPct),
@@ -21,6 +22,8 @@ export function SettingsModal({ member = false, cloudCtl, settings, capitalNow, 
     reviewReminder: reviewOn(settings) ? "on" : "off",
   }));
   const [s, setS] = useState(init);
+  // Opened at a section (Import's link to Your data): that section in view
+  useEffect(() => { if (at === "data") requestAnimationFrame(() => document.getElementById("your-data")?.scrollIntoView({ block: "start" })); }, [at]);
   const up = (k) => (e) => setS({ ...s, [k]: e.target.value });
   const presets = s.stopPresets.split(",").map(x => parseFloat(x.trim())).filter(x => !isNaN(x) && x > 0).slice(0, 4);
   const riskBad = +s.defaultRiskPct > +s.maxRiskPct;
@@ -43,7 +46,9 @@ export function SettingsModal({ member = false, cloudCtl, settings, capitalNow, 
   };
   const save = () => { commit(); onClose(); };
   // Escape, the x or a tap outside with changes typed: ask (Cancel stays an explicit "drop them")
-  const unsaved = { dirty: () => JSON.stringify(s) !== JSON.stringify(init), save: () => { if (riskBad) return false; commit(); return true; } };
+  const unsaved = { dirty: () => JSON.stringify(s) !== JSON.stringify(init), canSave: () => !riskBad, save: () => { if (riskBad) return false; commit(); return true; } };
+  // Leaving for Accounts & capital saves what's typed; with a risk that isn't valid you stay, and it says why
+  const toAccounts = () => { if (riskBad) { showFirstError(); return; } save(); openAccounts(); };
   return (
     <Modal title="Settings" eyebrow="NSF² · v3.1" onClose={onClose} unsaved={unsaved} footer={<>
       <Btn variant="ghost" size="lg" onClick={onClose} style={{ flex: 1 }}>Cancel</Btn>
@@ -54,7 +59,7 @@ export function SettingsModal({ member = false, cloudCtl, settings, capitalNow, 
           <h3 className="sub-head" style={{ marginTop: 0 }}>Prop accounts</h3>
           <div className="inset between" style={{ flexWrap: "wrap", gap: 10 }}>
             <p className="nsf-hint" style={{ margin: 0, flex: "1 1 200px" }}>Your prop accounts, their rules, payouts and fees live in Accounts &amp; capital.</p>
-            <Btn variant="ghost" icon="layers" onClick={() => { if (riskBad) onClose(); else save(); openAccounts(); }}>Accounts &amp; capital</Btn>
+            <Btn variant="ghost" icon="layers" onClick={toAccounts}>Accounts &amp; capital</Btn>
           </div>
         </> : <>
         <h3 className="sub-head" style={{ marginTop: 0 }}>Capital</h3>
@@ -63,7 +68,7 @@ export function SettingsModal({ member = false, cloudCtl, settings, capitalNow, 
               <div className="nsf-stat-label">Capital now · your money</div>
               <CapitalToggle capital={capitalNow} shown={capShown} setShown={setCapShown} hidden={hideMode === "hidden"} compact />
             </div>
-            <Btn variant="ghost" icon="layers" onClick={() => { if (riskBad) onClose(); else save(); openAccounts(); }}>Accounts &amp; capital</Btn>
+            <Btn variant="ghost" icon="layers" onClick={toAccounts}>Accounts &amp; capital</Btn>
           </div>
           <p className="nsf-hint" style={{ marginTop: -6 }}>Starting capital, deposits and withdrawals, prop accounts, payouts and fees live in Accounts &amp; capital.</p>
           <Input label={<>Weekly loss ceiling (%) <span className="opt">· optional</span></>} type="number" value={s.weeklyCeilingPct} onChange={up("weeklyCeilingPct")} placeholder="e.g. 2"
@@ -92,7 +97,7 @@ export function SettingsModal({ member = false, cloudCtl, settings, capitalNow, 
 
         <h3 className="sub-head">Cloud sync</h3>
         {/* looking at a member leaves Settings: what you changed here is saved first, as for Accounts & capital */}
-        <CloudSection ctl={cloudCtl} backup={backup} beforeView={() => { if (riskBad) onClose(); else save(); }} />
+        <CloudSection ctl={cloudCtl} backup={backup} beforeView={() => { if (riskBad) { showFirstError(); return false; } save(); return true; }} />
 
         <h3 className="sub-head">Display</h3>
         <Group label="Show amounts as" hint={member ? "Switches instantly. R is your unit, 1% of the account's size: +$2,500 on a $100K account reads +2.5R." : "Switches instantly. R is your unit, 1% of the selected account's capital: +₹25K on ₹10L reads +2.5R."}>
@@ -169,7 +174,7 @@ function CloudSection({ ctl, backup, beforeView }) {
           </div>
         )}
         {info?.role === "member" && <p className="nsf-hint" style={{ margin: 0 }} data-member-of>Signed in as <b>{memberName(info.member)}</b>: your own journal, Prop only.</p>}
-        {info?.role === "owner" && <MembersPanel ctl={ctl} onView={(id) => { beforeView?.(); ctl.members.view(id); }} />}
+        {info?.role === "owner" && <MembersPanel ctl={ctl} onView={(id) => { if (beforeView?.() === false) return; ctl.members.view(id); }} />}
         {sync.state === "auth" && <UpdatePasscode ctl={ctl} onDone={setResult} />}
         {result && <Alert color={result.ok ? C.green : C.red} icon={result.ok ? "check" : "alert"} role="status">{result.msg || result.error}</Alert>}
         <div className="row" style={{ flexWrap: "wrap" }}>

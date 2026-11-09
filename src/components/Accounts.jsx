@@ -8,6 +8,7 @@ import { platformOf } from "../lib/trades.js";
 import { defaultProgram, defaultTz, firmOf, FIRMS, nextPhase, PAYOUT_PLANS, PHASE_LABEL, phaseName, programOf, PROGRAMS, programsFor, rulesOf, SERVER_TZ, STATUSES } from "../lib/prop.js";
 import { investmentsOf, pledgedMarginOf } from "../lib/investments.js";
 import { Alert, Badge, Btn, IconBtn, Input, Modal, Segmented, Select } from "../ui/kit.jsx";
+import { showFirstError } from "../ui/focus.js";
 import { InvestmentsPanel } from "./Investments.jsx";
 import { C, cx, tone } from "../ui/theme.js";
 
@@ -17,6 +18,12 @@ function usePending(dirty, flush) {
   const reg = useContext(Pending), id = useId();
   useEffect(() => { if (!reg) return; reg.set(id, { dirty, flush }); return () => { reg.delete(id); }; });
 }
+// Save every form with something typed; false (and the first error in view) when one isn't valid
+const flushAll = (reg) => {
+  const ok = [...reg.values()].filter(p => p.dirty).map(p => p.flush()).every(x => x !== false);
+  if (!ok) showFirstError();
+  return ok;
+};
 
 // Accounts & capital, for the world you're in. Personal: your own money, one tab per ₹ account (Kite, Offline…) with
 // its own starting capital and money in and out. Prop: what the firms paid you, your prop accounts (with what each
@@ -28,7 +35,7 @@ export function AccountsModal({ settings, trades, capital, kiteLive = null, mtfB
   const [pending] = useState(() => new Map());
   const dirty = () => [...pending.values()].some(p => p.dirty);
   // Every form with something typed saves; one that isn't valid keeps the dialog open and shows why
-  const saveAll = () => [...pending.values()].filter(p => p.dirty).map(p => p.flush()).every(ok => ok !== false);
+  const saveAll = () => flushAll(pending);
   const setAccount = (id, fields) => onChange(prev => ({ ...prev, accounts: { ...(prev.accounts || {}), [id]: { ...(prev.accounts?.[id] || {}), ...fields } } }));
   const setEntry = (id, entry) => onChange(prev => {
     const next = { ...(prev.ledger || {}) };
@@ -80,6 +87,9 @@ function PersonalSection({ settings, accounts, used, ledger, capital, kiteLive, 
   const tabs = [...own, ...usd];
   const [seg, setSeg] = useState(focus === "investments" ? INV : tabs.some(x => x.id === focus) ? focus : own[0]?.id || "Kite");
   const a = seg === INV ? null : tabs.find(x => x.id === seg) || own[0];
+  // Another tab: what's typed on this one is saved first, as Done would, and never carried over to the next account
+  const reg = useContext(Pending);
+  const pickTab = (id) => { if (!reg || flushAll(reg)) setSeg(id); };
   return (
     <section className="stack" style={{ gap: 12 }} aria-labelledby="acc-capital">
       <h3 id="acc-capital" className="sub-head" style={{ marginTop: 0 }}>Personal capital</h3>
@@ -89,13 +99,13 @@ function PersonalSection({ settings, accounts, used, ledger, capital, kiteLive, 
         <div className="nsf-hint tnum" style={{ marginTop: 4 }}>{own.map(x => `${x.name} ${fmt(capital.account(x.id).now())}`).join(" · ")}</div>
       </div>
       {!capital.split && <p className="nsf-hint" style={{ margin: 0 }}>Your starting capital is all Kite's for now. Give each account its own below and each is tracked apart: its capital, risk per trade and returns.</p>}
-      <Segmented label="Account" options={[...tabs.map(x => [x.id, x.name]), [INV, "Investments"]]} value={a?.id || INV} onChange={setSeg} />
+      <Segmented label="Account" options={[...tabs.map(x => [x.id, x.name]), [INV, "Investments"]]} value={a?.id || INV} onChange={pickTab} />
       {!a && <InvestmentsPanel inv={investmentsOf(kiteLive, { settings, fills: mtfBuys })} settings={settings}
         onMtf={(sym, patch) => onChange(s => ({ ...s, mtf: { ...(s.mtf || {}), [sym]: { ...(s.mtf?.[sym] || {}), ...patch } } }))} />}
       {a && isOwnUsd(a) && <p className="nsf-hint" style={{ margin: 0 }} data-own-usd={a.id}>Your own money in $, kept apart: it never counts in your ₹ capital, risk per trade or weekly ceiling. 1R is 1% of its own capital on the day of each trade, so add deposits below (not by changing the starting capital) and your R stays comparable.</p>}
       {a && <AccountCapital key={a.id} account={a} model={capital.account(a.id)} start={isOwnUsd(a) ? +a.startCapital || 0 : capital.starts[a.id] || 0} onChange={onChange} notify={notify} />}
       {a && <AccountRisk key={"r" + a.id} settings={settings} account={a} capitalOpen={capital.of(a.id).on(today()) + (a.id === "Kite" ? pledgedMarginOf(kiteLive) : 0)} onChange={onChange} notify={notify} />}
-      {a && <LedgerSection accounts={accounts} ledger={ledger} setEntry={setEntry} notify={notify} world="personal" account={a.id} />}
+      {a && <LedgerSection key={"l" + a.id} accounts={accounts} ledger={ledger} setEntry={setEntry} notify={notify} world="personal" account={a.id} />}
     </section>
   );
 }
@@ -114,7 +124,8 @@ function AccountCapital({ account, model, start, onChange, notify }) {
     notify(`${account.name} starting capital saved`);
     return true;
   };
-  usePending(Math.max(0, +v || 0) !== start, save);
+  // An emptied field (or "12,00,000", which a number field reads as empty) is not "₹0": Done leaves it alone
+  usePending(v.trim() !== "" && Math.max(0, +v || 0) !== start, save);
   return (
     <div className="stack" style={{ gap: 10 }} data-capital={account.id}>
       <div className="inset">
@@ -255,9 +266,10 @@ function LedgerSection({ accounts, ledger, setEntry, notify, world, focus, accou
 // A payout found in an MT5 report: the $ taken out is known, the ₹ that reached your bank isn't yet
 function RupeesFor({ e, setEntry, notify }) {
   const [v, setV] = useState("");
+  const [err, setErr] = useState("");
   const save = (ev) => {
     ev?.preventDefault();
-    if (!(+v > 0)) return false;
+    if (!(+v > 0)) { setErr("Enter the rupees received, or clear it."); return false; }
     const { id, ...entry } = e;
     setEntry(id, { ...Object.fromEntries(Object.entries(entry).filter(([, x]) => x !== "")), amount: +v });
     notify(`Payout of ${fmt(+v)} saved`);
@@ -265,9 +277,10 @@ function RupeesFor({ e, setEntry, notify }) {
   };
   usePending(v !== "", save);
   return (
-    <form className="row" style={{ gap: 6 }} onSubmit={save} noValidate>
-      <Input aria-label={`Rupees received for the $${e.usd} payout`} type="number" value={v} onChange={ev => setV(ev.target.value)} placeholder="₹ received" className="compact" style={{ width: 120 }} />
+    <form className="row" style={{ gap: 6, flexWrap: "wrap" }} onSubmit={save} noValidate>
+      <Input aria-label={`Rupees received for the $${e.usd} payout`} type="number" value={v} onChange={ev => { setV(ev.target.value); setErr(""); }} placeholder="₹ received" className="compact" style={{ width: 120 }} aria-invalid={!!err} />
       <Btn size="sm" type="submit" variant="accent" disabled={!(+v > 0)}>Save</Btn>
+      {err && <span role="alert" className="nsf-hint" style={{ color: C.red, flexBasis: "100%" }}>{err}</span>}
     </form>
   );
 }
@@ -363,6 +376,7 @@ const BUILT_IN_IDS = { Kite: 1, Offline: 1, ExnessUSD: 1, FundingPips: 1, Funded
 
 function AccountForm({ initial, lockKind, nameTaken, onSave, onCancel, riskHistory: riskHist = "" }) {
   const [v, setV] = useState(initial);
+  const [opened] = useState(initial); // what the form opened with: "edited" means changed from this, not from a later sync
   // A new prop account takes its firm from its name ("FundedNext 200K") until you pick the firm or program yourself
   const [firmPicked, setFirmPicked] = useState(!!lockKind);
   const firmFromName = (name) => {
@@ -397,7 +411,7 @@ function AccountForm({ initial, lockKind, nameTaken, onSave, onCancel, riskHisto
     return true;
   };
   const submit = (e) => { e.preventDefault(); commit(); };
-  usePending(JSON.stringify(v) !== JSON.stringify(initial), commit);
+  usePending(JSON.stringify(v) !== JSON.stringify(opened), commit);
   const firmOpts = [...FIRMS, ...(v.firm && !FIRMS.includes(v.firm) ? [v.firm] : []), ""].map(f => ({ value: f, label: f || "Another firm" }));
   return (
     <form className="inset stack" style={{ gap: 12, flexBasis: "100%", marginTop: 8 }} onSubmit={submit} aria-label={lockKind ? "Edit account" : "New account"} noValidate>

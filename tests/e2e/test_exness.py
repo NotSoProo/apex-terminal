@@ -105,7 +105,7 @@ with sync_playwright() as p:
     ph.reload(); ph.wait_for_timeout(900)
     chip(ph, "Exness")
     strip = ph.locator("[data-risk=strip]").inner_text()
-    check("Risk 1R" in strip and "$10" not in strip, f"[phone] capital hidden: Exness's risk as 1R ({strip!r})")
+    check("Risk 1%" in strip and "$10" not in strip, f"[phone] capital hidden: Exness's risk as 1% ({strip!r})")
     ph.locator("[data-risk=strip]").get_by_role("button", name="Show capital").click(); ph.wait_for_timeout(150)
     strip = ph.locator("[data-risk=strip]").inner_text()
     check("$10" in strip, f"[phone] the risk strip shows Exness's 1% in $ ({strip!r})")

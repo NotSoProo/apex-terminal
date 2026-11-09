@@ -17,6 +17,10 @@ test("DB3: the clean streak reads the same however same-day trades arrive", () =
     assert.deepEqual(newestFirst(order).map(t => t.id), ["b", "a", "c"], "newest first: by close date, then entry time");
   }
   assert.equal(cleanStreakOf([]), 0);
+  // Overlapping trades: in at 09:20 and out at 15:00 (flagged) is newer than in at 10:00 and out at 10:30
+  const long = { ...tr("l", "2026-11-05", "09:20", -50, ["SL not followed"]), exitTime: "15:00" }, quick = { ...tr("q", "2026-11-05", "10:00", 50), exitTime: "10:30" };
+  assert.equal(cleanStreakOf([quick, long]), 0, "the last to close was flagged: no clean streak");
+  assert.deepEqual(newestFirst([quick, long]).map(t => t.id), ["l", "q"], "ordered by when they closed");
   assert.equal(cleanStreakOf([b, c]), 2, "both clean");
 });
 

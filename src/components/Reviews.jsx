@@ -7,7 +7,7 @@ import { amt, fmt, pct } from "../lib/money.js";
 import { curOf, isOwnUsdTrade, isUsd, netInr, netOf, riskPctOf, rOf, nameOf, closedDate, isClosed, activeFlagsOf, flagLabel } from "../lib/trades.js";
 import { isPremium, pendingFlags, reviewGaps } from "../lib/review.js";
 
-import { Icon, Btn, Segmented, Stat, Alert, Empty, Textarea, Modal, Toggle, Input } from "../ui/kit.jsx";
+import { Icon, Btn, CloseButton, Segmented, Stat, Alert, Empty, Textarea, Modal, Toggle, Input } from "../ui/kit.jsx";
 import { C, tone } from "../ui/theme.js";
 
 // Money is your own (every ₹ account; prop P&L shown on its own, in $). Discipline counts every trade.
@@ -53,8 +53,8 @@ function useReviewDrafts(questions, reviews, key, onSave, onClose) {
   const submit = () => { typed().filter(k => k !== key).forEach(k => onSave(k, drafts[k])); onSave(key, form); onClose(); };
   return { form, onField, submit, unsaved: { dirty: () => typed().length > 0, save: saveTyped } };
 }
-const reviewFooter = (formId, label) => ({ close }) => <>
-  <Btn variant="ghost" size="lg" onClick={close} style={{ flex: 1 }}>Later</Btn>
+const reviewFooter = (formId, label) => <>
+  <CloseButton variant="ghost" size="lg" style={{ flex: 1 }}>Later</CloseButton>
   <Btn variant="primary" size="lg" type="submit" form={formId} style={{ flex: 2 }}>{label}</Btn>
 </>;
 
