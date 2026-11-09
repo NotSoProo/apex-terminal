@@ -189,9 +189,14 @@ export const scalingFlagsOf = (t) => {
   return flags;
 };
 export const activeFlagsOf = (t) => remember(t, "f", () => activeFlagsUncached(t));
-/** Closed trades, newest first: by close date, then the time it closed (its entry time when that isn't known). The one
- *  order every streak and run reads (DB3) */
-const closedAt = (t) => t.exitTime || t.entryTime || "";
+/** When on its close day a trade closed: its last exit order's time (Kite fills carry it), else the exit time typed,
+ *  else its entry time ("00:00" is "not known") */
+export const closedAt = (t) => {
+  const legs = Array.isArray(t.exitLegs) ? t.exitLegs : [];
+  const ok = (x) => x && x !== "00:00" ? x : "";
+  return ok(legs.length ? legs[legs.length - 1]?.time : "") || ok(t.exitTime) || ok(t.entryTime);
+};
+/** Closed trades, newest first: by close date, then the time each closed. The one order every streak and run reads (DB3) */
 export const newestFirst = (closed) => [...closed].sort((a, b) => cmp(closedDate(b), closedDate(a)) || cmp(closedAt(b), closedAt(a)));
 /** Clean trades in a row, from the newest back: no active behaviour flag */
 export const cleanStreakOf = (closed) => { let n = 0; for (const t of newestFirst(closed)) { if (activeFlagsOf(t).length) break; n++; } return n; };

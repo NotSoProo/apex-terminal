@@ -118,7 +118,7 @@ export function Calculator({ settings, setSettings, trades, disp, capital, pledg
   const [addingStops, setAddingStops] = useState(false);
   const todayNet = trades.filter(t => isClosed(t) && platformOf(t) === platform && t.exitDate === today()).reduce((a, t) => a + netOf(t), 0);
   const dailyLimit = settings.dailyDDLimit || 3;
-  const dailyRoom = dayStart * dailyLimit / 100 + Math.min(0, todayNet);
+  const dailyRoom = capAcct * dailyLimit / 100 + Math.min(0, todayNet); // on the base you size on, as R is
   const sameMarketOpen = openTrades.filter(t => t.market === c.market).length;
   const cd = { ...disp, cur, cap: capAcct };
   const m$ = (n, o) => amt(n, cd, { cur, ...o });

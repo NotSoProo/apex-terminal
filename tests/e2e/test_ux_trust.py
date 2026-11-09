@@ -103,6 +103,13 @@ with sync_playwright() as p:
     led = list((nsf(pg, "settings").get("ledger") or {}).values())
     check(len(led) == 1 and led[0]["account"] == "Kite" and led[0]["amount"] == 50000, f"ST1: switching tabs saves the Kite deposit typed, as Kite's ({led})")
     check(dlg.get_by_label("Amount (₹)").input_value() == "", "ST1: the Offline tab starts with an empty form")
+    # A tab saves only its own forms: an account half added further down stays as it is, unsaved
+    dlg.get_by_role("button", name="Add an account").click(); pg.wait_for_timeout(200)
+    dlg.get_by_label("Name", exact=True).fill("Groww")
+    dlg.get_by_role("group", name="Account", exact=True).get_by_role("button", name="Kite").click(); pg.wait_for_timeout(300)
+    names = [a.get("name") for a in (nsf(pg, "settings").get("accounts") or {}).values()]
+    check("Groww" not in names and dlg.get_by_label("Name", exact=True).input_value() == "Groww", "ST1: switching tabs leaves the account form below alone")
+    dlg.get_by_role("button", name="Cancel").click(); pg.wait_for_timeout(200)
     dlg.get_by_role("button", name="Done").click(); pg.wait_for_timeout(300)
     check(nsf(pg, "settings")["accounts"]["Kite"]["startCapital"] == 2100000, "ST1: an emptied starting capital isn't saved as ₹0")
 

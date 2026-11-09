@@ -15,7 +15,7 @@ import { cmp, pad2, today, addDays, weekStart, monthStart, shiftMonth, fmtDay, f
 import { fmt, fmtAbs, px, amt, axisAmt, pct } from "../lib/money.js";
 import { periodRange, periodName } from "../lib/periods.js";
 import { maxDrawdown, thinSeries } from "../lib/series.js";
-import { isUsd, platformOf, chargesOf, cleanStreakOf, costsOf, grossOf, netOf, rOf, riskedROf, nameOf, closedDate, isClosed, isOpen, activeFlagsOf, flagLabel } from "../lib/trades.js";
+import { isUsd, platformOf, chargesOf, cleanStreakOf, closedAt, costsOf, grossOf, netOf, rOf, riskedROf, nameOf, closedDate, isClosed, isOpen, activeFlagsOf, flagLabel } from "../lib/trades.js";
 import { underlyingOf } from "../lib/kite.js";
 import { isPlan, istStamp } from "../lib/plans.js";
 import { kiteSyncedToday, staleOf } from "../lib/needs.js";
@@ -522,7 +522,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
   const totalFear = leftOnTable + stopLeak + tiltLoss;
 
   // ── Streaks ──
-  const chrono = [...closedTrades].sort((a, b) => cmp(closedDate(a), closedDate(b)) || cmp(a.entryTime || "", b.entryTime || ""));
+  const chrono = [...closedTrades].sort((a, b) => cmp(closedDate(a), closedDate(b)) || cmp(closedAt(a), closedAt(b))); // as the sidebar's runs (DB3)
   let maxWin = 0, maxLoss = 0, w = 0, l = 0;
   chrono.forEach(t => { if (net(t) > 0) { w++; l = 0; maxWin = Math.max(maxWin, w); } else { l++; w = 0; maxLoss = Math.max(maxLoss, l); } });
   const curStreak = w > 0 ? w : -l;
@@ -611,7 +611,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
 
   // Running net P&L inside the selected period, for the hero sparkline
   const periodCurve = [];
-  [...filtered].sort((a, b) => cmp(closedDate(a), closedDate(b)) || cmp(a.entryTime || "", b.entryTime || ""))
+  [...filtered].sort((a, b) => cmp(closedDate(a), closedDate(b)) || cmp(closedAt(a), closedAt(b)))
     .forEach(t => periodCurve.push({ v: (periodCurve.length ? periodCurve[periodCurve.length - 1].v : 0) + net(t) }));
   if (periodCurve.length) periodCurve.unshift({ v: 0 });
   const retPct = capBase > 0 && filtered.length ? totalNet / capBase * 100 : null;

@@ -14,16 +14,29 @@ import { C, cx, tone } from "../ui/theme.js";
 
 // Edits typed but not yet saved, by form: Done saves them all, closing any other way asks first (ST1)
 const Pending = createContext(null);
+// Each entry: { dirty(), flush() }. A form registers itself; a scope (one account's tab, the account list) registers
+// its forms as one entry, so they can be saved on their own and still count for the dialog's Done.
 function usePending(dirty, flush) {
   const reg = useContext(Pending), id = useId();
-  useEffect(() => { if (!reg) return; reg.set(id, { dirty, flush }); return () => { reg.delete(id); }; });
+  useEffect(() => { if (!reg) return; reg.set(id, { dirty: () => dirty, flush }); return () => { reg.delete(id); }; });
 }
+const anyDirty = (reg) => [...reg.values()].some(p => p.dirty());
 // Save every form with something typed; false (and the first error in view) when one isn't valid
-const flushAll = (reg) => {
-  const ok = [...reg.values()].filter(p => p.dirty).map(p => p.flush()).every(x => x !== false);
-  if (!ok) showFirstError();
+const flushAll = (reg, show = true) => {
+  const ok = [...reg.values()].filter(p => p.dirty()).map(p => p.flush()).every(x => x !== false);
+  if (!ok && show) showFirstError();
   return ok;
 };
+function usePendingScope() {
+  const [scope] = useState(() => new Map());
+  const parent = useContext(Pending), id = useId();
+  useEffect(() => {
+    if (!parent) return;
+    parent.set(id, { dirty: () => anyDirty(scope), flush: () => flushAll(scope, false) });
+    return () => { parent.delete(id); };
+  }, [parent, id, scope]);
+  return scope;
+}
 
 // Accounts & capital, for the world you're in. Personal: your own money, one tab per ₹ account (Kite, Offline…) with
 // its own starting capital and money in and out. Prop: what the firms paid you, your prop accounts (with what each
@@ -33,7 +46,7 @@ export function AccountsModal({ settings, trades, capital, kiteLive = null, mtfB
   const ledger = ledgerOf(settings);
   const used = new Set(trades.map(platformOf));
   const [pending] = useState(() => new Map());
-  const dirty = () => [...pending.values()].some(p => p.dirty);
+  const dirty = () => anyDirty(pending);
   // Every form with something typed saves; one that isn't valid keeps the dialog open and shows why
   const saveAll = () => flushAll(pending);
   const setAccount = (id, fields) => onChange(prev => ({ ...prev, accounts: { ...(prev.accounts || {}), [id]: { ...(prev.accounts?.[id] || {}), ...fields } } }));
@@ -87,9 +100,10 @@ function PersonalSection({ settings, accounts, used, ledger, capital, kiteLive, 
   const tabs = [...own, ...usd];
   const [seg, setSeg] = useState(focus === "investments" ? INV : tabs.some(x => x.id === focus) ? focus : own[0]?.id || "Kite");
   const a = seg === INV ? null : tabs.find(x => x.id === seg) || own[0];
-  // Another tab: what's typed on this one is saved first, as Done would, and never carried over to the next account
-  const reg = useContext(Pending);
-  const pickTab = (id) => { if (!reg || flushAll(reg)) setSeg(id); };
+  // Another tab: what's typed on this one (its capital, risk and ledger forms) is saved first, as Done would, and never
+  // carried over to the next account. Forms elsewhere in the dialog are left alone.
+  const tab = usePendingScope();
+  const pickTab = (id) => { if (id === (a?.id || INV)) return; if (flushAll(tab)) setSeg(id); };
   return (
     <section className="stack" style={{ gap: 12 }} aria-labelledby="acc-capital">
       <h3 id="acc-capital" className="sub-head" style={{ marginTop: 0 }}>Personal capital</h3>
@@ -103,9 +117,11 @@ function PersonalSection({ settings, accounts, used, ledger, capital, kiteLive, 
       {!a && <InvestmentsPanel inv={investmentsOf(kiteLive, { settings, fills: mtfBuys })} settings={settings}
         onMtf={(sym, patch) => onChange(s => ({ ...s, mtf: { ...(s.mtf || {}), [sym]: { ...(s.mtf?.[sym] || {}), ...patch } } }))} />}
       {a && isOwnUsd(a) && <p className="nsf-hint" style={{ margin: 0 }} data-own-usd={a.id}>Your own money in $, kept apart: it never counts in your ₹ capital, risk per trade or weekly ceiling. 1R is 1% of its own capital on the day of each trade, so add deposits below (not by changing the starting capital) and your R stays comparable.</p>}
+      <Pending.Provider value={tab}>
       {a && <AccountCapital key={a.id} account={a} model={capital.account(a.id)} start={isOwnUsd(a) ? +a.startCapital || 0 : capital.starts[a.id] || 0} onChange={onChange} notify={notify} />}
       {a && <AccountRisk key={"r" + a.id} settings={settings} account={a} capitalOpen={capital.of(a.id).on(today()) + (a.id === "Kite" ? pledgedMarginOf(kiteLive) : 0)} onChange={onChange} notify={notify} />}
       {a && <LedgerSection key={"l" + a.id} accounts={accounts} ledger={ledger} setEntry={setEntry} notify={notify} world="personal" account={a.id} />}
+      </Pending.Provider>
     </section>
   );
 }
@@ -312,6 +328,9 @@ function AccountsSection({ accounts, used, ledger, settings, trades, setAccount,
   };
   const [editing, setEditing] = useState(focus === "ledger" ? null : focus); // id
   const [adding, setAdding] = useState(false);
+  // One account form open at a time: opening another saves the one you typed in first (or stays, saying why)
+  const forms = usePendingScope();
+  const openForm = (id) => { if (!flushAll(forms)) return; setEditing(id); setAdding(id == null); };
   useEffect(() => { if (focus) document.getElementById(`acct-${focus}`)?.scrollIntoView({ block: "start" }); }, [focus]);
   const money = propMoney(settings, trades);
   const mine = (a) => worldOfAccount(a) === world;
@@ -321,6 +340,7 @@ function AccountsSection({ accounts, used, ledger, settings, trades, setAccount,
   return (
     <section className="stack" style={{ gap: 10 }} aria-labelledby="acc-list">
       <h3 id="acc-list" className="sub-head">{world === "prop" ? "Prop accounts" : "Accounts"}</h3>
+      <Pending.Provider value={forms}>
       <div>
         {shown.map(a => {
           const pm = money.accounts.find(x => x.id === a.id);
@@ -342,7 +362,7 @@ function AccountsSection({ accounts, used, ledger, settings, trades, setAccount,
               </div>
               <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
                 {next && propActions && editing !== a.id && <Btn size="sm" variant="ghost" icon="check" onClick={() => propActions.pass(a, { phase: next, name: `${a.firm || a.name.split(" ")[0]} ${a.size >= 1000 ? Math.round(a.size / 1000) + "K " : ""}${PHASE_LABEL[next] === "Funded" ? "Funded" : PHASE_LABEL[next].replace("Phase ", "P")}` })}>Passed → {PHASE_LABEL[next]}</Btn>}
-                {a.id !== "Kite" && editing !== a.id && <Btn size="sm" variant="ghost" icon="edit" onClick={() => { setEditing(a.id); setAdding(false); }}>Edit</Btn>}
+                {a.id !== "Kite" && editing !== a.id && <Btn size="sm" variant="ghost" icon="edit" onClick={() => openForm(a.id)}>Edit</Btn>}
                 {a.id !== "Kite" && (
                   <Btn size="sm" variant="quiet" onClick={() => {
                     if (!a.archived || has || a.id in BUILT_IN_IDS) { setAccount(a.id, { archived: !a.archived }); notify(a.archived ? `${a.name} restored` : `${a.name} archived — its trades stay`); }
@@ -366,7 +386,8 @@ function AccountsSection({ accounts, used, ledger, settings, trades, setAccount,
           setAdding(false);
           notify(`${v.name} added`);
         }} />
-      ) : <Btn variant="ghost" icon="plus" onClick={() => { setAdding(true); setEditing(null); }} style={{ alignSelf: "flex-start" }}>{world === "prop" ? "Add a prop account" : "Add an account"}</Btn>}
+      ) : <Btn variant="ghost" icon="plus" onClick={() => openForm(null)} style={{ alignSelf: "flex-start" }}>{world === "prop" ? "Add a prop account" : "Add an account"}</Btn>}
+      </Pending.Provider>
       <p className="nsf-hint">{world === "prop" ? "One account per MT5 login: each challenge phase gets its own. Passing a phase archives it and opens the next one in the same challenge, so the Challenges card can show what each challenge cost and paid. Importing an MT5 report links its login for you." : "Archiving hides an account from the pickers; its trades and history stay. Broker accounts are part of your personal capital."}</p>
     </section>
   );

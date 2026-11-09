@@ -1,7 +1,7 @@
 // Part 1 of the November UI audit: numbers you can trust (one streak, one run, open positions without a stop)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cleanStreakOf, newestFirst, noStopOf, resultRunOf } from "../../src/lib/trades.js";
+import { cleanStreakOf, closedAt, newestFirst, noStopOf, resultRunOf } from "../../src/lib/trades.js";
 import { logEdit, withStop } from "../../src/lib/plans.js";
 
 const tr = (id, exitDate, entryTime, pnl, flags = []) => ({
@@ -22,6 +22,12 @@ test("DB3: the clean streak reads the same however same-day trades arrive", () =
   assert.equal(cleanStreakOf([quick, long]), 0, "the last to close was flagged: no clean streak");
   assert.deepEqual(newestFirst([quick, long]).map(t => t.id), ["l", "q"], "ordered by when they closed");
   assert.equal(cleanStreakOf([b, c]), 2, "both clean");
+  // Kite trades carry their exit times in their exit orders
+  const kite = { ...tr("k", "2026-11-05", "09:15", -40, ["Cut before stop"]), exitLegs: [{ qty: 1, price: 99, time: "11:10" }, { qty: 1, price: 98, time: "14:40" }] };
+  assert.equal(closedAt(kite), "14:40", "the last exit order's time");
+  assert.equal(closedAt({ entryTime: "00:00" }), "", "00:00 is a time not known");
+  assert.deepEqual(newestFirst([kite, quick]).map(t => t.id), ["k", "q"], "a Kite trade out at 14:40 is newer than one out at 10:30");
+  assert.equal(cleanStreakOf([quick, kite]), 0);
 });
 
 test("DB9: the last result and its run", () => {

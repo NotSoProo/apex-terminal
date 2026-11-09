@@ -837,8 +837,9 @@ export default function App({ big }) {
     const t = today();
     const todayNet = closed.filter(x => x.exitDate === t).reduce((a, x) => a + netOf(x), 0);
     const todayCount = closed.filter(x => x.exitDate === t).length;
-    // Room left today: your daily loss limit (a % of your own capital at the open) less today's losses (PH1)
-    const dayLimit = settings.dailyDDLimit || 3, dayBase = capital.on(t);
+    // Room left today: your daily loss limit less today's losses (PH1), a % of the same base as R (capital at the open
+    // plus pledged margin), so a 3% limit is 3R before the day's first loss
+    const dayLimit = settings.dailyDDLimit || 3, dayBase = capital.on(t) + pledgedToday;
     const roomToday = dayBase > 0 ? dayBase * dayLimit / 100 + Math.min(0, todayNet) : null;
     const allTimePersonal = closed.reduce((a, x) => a + netOf(x), 0);
     const m0 = monthStart();
@@ -857,7 +858,7 @@ export default function App({ big }) {
       resultRun: resultRunOf(all),
       openCount: trades.filter(isOpen).length,
     };
-  }, [trades, personalTrades, viewTrades, settings, capital]);
+  }, [trades, personalTrades, viewTrades, settings, capital, pledgedToday]);
   // Exness ($, your own) on its own: today in its own money
   const ownToday = useMemo(() => { const td = viewTrades.filter(x => isClosed(x) && x.exitDate === today()); return { net: td.reduce((a, x) => a + netOf(x), 0), count: td.length }; }, [viewTrades]);
   // Personal: what one trade may risk today, per account — its own risk % (Accounts & capital, lib/risk.js) of its
