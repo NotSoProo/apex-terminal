@@ -56,7 +56,7 @@ const formOf = (t) => {
 };
 
 // editing: a saved manual trade to change (its review — grade, notes, tags — is kept). prefill: fields to start a new one.
-export function QuickAdd({ settings, prefill, editing, fromPlan, onSave, onClose, isMobile, world = "personal", trades }) {
+export function QuickAdd({ settings, prefill, editing, fromPlan, onSave, onClose, onImport = null, isMobile, world = "personal", trades }) {
   const inWorld = worldAccounts(settings, world);
   const accounts = inWorld.length ? inWorld : activeAccounts(settings);
   const only = !prefill && !editing && accounts.length === 1 ? accounts[0].id : "";
@@ -163,6 +163,7 @@ export function QuickAdd({ settings, prefill, editing, fromPlan, onSave, onClose
             {accounts.map(a => <button key={a.id} type="button" className="choice" aria-pressed={f.platform === a.id} onClick={() => pick({ platform: a.id, ...((a.cur === "$") !== usd || !f.platform ? { instrument: "", market: "", multiplier: "", customPick: false } : {}) }, 1)}>{a.name}</button>)}
           </div>
           {f.platform === "Kite" && <Alert color={C.blue} icon="info" style={{ marginTop: 16 }}>Kite trades also arrive with your tradebook import. Log one here only if you won't import it, or it'll be counted twice.</Alert>}
+          {onImport && !editing && <p className="qa-hint" style={{ marginTop: 16 }} data-qa-import>Bringing in a {world === "prop" ? "MT5 report" : "Kite tradebook or an MT5 report"}? <button type="button" className="link-btn" onClick={onImport}>Import instead</button></p>}
         </>}
 
         {QA_STEPS[step] === "instrument" && <>

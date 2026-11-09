@@ -4,11 +4,12 @@ import { useDraft } from "../ui/hooks.js";
 import { today, addDays, weekStart, shiftMonth, fmtDay, istDayOfMonth, istWeekday } from "../lib/dates.js";
 import { riskLimits, tradeCapital } from "../lib/capital.js";
 import { amt, fmt, pct } from "../lib/money.js";
-import { curOf, isOwnUsdTrade, isUsd, netInr, netOf, riskPctOf, rOf, nameOf, closedDate, isClosed, activeFlagsOf, flagLabel } from "../lib/trades.js";
+import { curOf, isOwnUsdTrade, isUsd, netInr, netOf, riskPctOf, rOf, closedDate, isClosed, activeFlagsOf, flagLabel } from "../lib/trades.js";
 import { isPremium, pendingFlags, reviewGaps } from "../lib/review.js";
 
 import { Icon, Btn, CloseButton, Segmented, Stat, Alert, Empty, Textarea, Modal, Toggle, Input } from "../ui/kit.jsx";
 import { C, tone } from "../ui/theme.js";
+import { instrumentName, keyOfName, labelOf } from "../lib/instruments.js";
 
 // Money is your own (every ₹ account; prop P&L shown on its own, in $). Discipline counts every trade.
 const periodStats = (closed, capital, from, to) => {
@@ -107,7 +108,7 @@ function BiasWeek({ settings, setSettings, trades, wk }) {
   const set = (sym, patch) => setSettings(s => withBias(s, wk, sym, patch));
   const hasLast = Object.keys(settings?.bias?.[addDays(wk, -7)] || {}).length > 0;
   const done = syms.filter(s => { const b = biasFor(settings, s, wk); return b?.macro && b?.weekly; }).length;
-  const add = (e) => { e.preventDefault(); const s = adding.trim().toUpperCase(); if (s) setExtra(x => [...x, s]); setAdding(""); };
+  const add = (e) => { e.preventDefault(); const s = keyOfName(adding); if (s) setExtra(x => [...x, s]); setAdding(""); }; // "Gold Mini" is GOLDM
   return (
     <section className="inset bias-week" aria-label="Bias for the week" data-bias-week={wk} style={{ marginBottom: 16, padding: "14px 16px" }}>
       <div className="between" style={{ gap: 10, flexWrap: "wrap", marginBottom: 8 }}>
@@ -122,7 +123,7 @@ function BiasWeek({ settings, setSettings, trades, wk }) {
         const b = biasFor(settings, sym, wk), own = settings?.bias?.[wk]?.[sym] || {};
         return (
           <div key={sym} className="bias-sym" data-bias-sym={sym}>
-            <div className="bias-sym-name">{sym}</div>
+            <div className="bias-sym-name">{instrumentName(sym)}{instrumentName(sym) !== sym && <span className="faint bias-sym-key">{sym}</span>}</div>
             <div className="stack" style={{ gap: 8, minWidth: 0, flex: 1 }}>
               <BiasField label="Macro" value={b?.macro} carried={!own.macro && b?.macro ? b : null} note={own.macro ? own.macroNote || "" : ""} onPick={v => set(sym, { macro: v })}
                 onNote={v => set(sym, own.macro || !b?.macro ? { macroNote: v } : { macro: b.macro, macroNote: v })} placeholder="The bigger story, in one line" />
@@ -158,7 +159,7 @@ export function WeeklyReviewModal({ trades, settings, setSettings, disp, capital
 
   const sorted = [...closed].sort((a, b) => netInr(b) - netInr(a));
   const bestT = sorted[0], worstT = sorted.length > 1 ? sorted[sorted.length - 1] : null;
-  const tName = (t) => t ? `${nameOf(t)} ${amt(netOf(t), disp, { signed: true, cur: curOf(t) })}` : "—";
+  const tName = (t) => t ? `${labelOf(t)} ${amt(netOf(t), disp, { signed: true, cur: curOf(t) })}` : "—";
 
   const gapsOf = new Map(closed.map(t => [t.id, reviewGaps(t)]));
   // Skipping in the daily review lets a trade go quiet, never disappear: the week still counts it as open

@@ -2,7 +2,7 @@
 Cloud sync and Kite are mocked (see _nsf.Cloud); a TradingView snapshot is served as a tiny PNG."""
 import base64, datetime as dt, json, re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, PASSCODE as PASS, Cloud, check, finish, launch, ready, reset, fast_sync_js
+from _nsf import BASE, PASSCODE as PASS, Cloud, check, finish, launch, ready, reset, fast_sync_js, open_trade
 from _seed import future_contract
 
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
@@ -167,7 +167,7 @@ with sync_playwright() as p:
     check(len(pl) == 1 and pl[0]["status"] == "Planned" and pl[0]["confidence"] == 4 and pl[0]["stopLoss"] == "71800", "plan locked with its numbers and confidence")
     nav(pg, "Dashboard")
     pc = card(pg, "Plans · 1 open").inner_text()
-    check("Conf 4/5" in pc and "MCX Gold Mini" in pc, "plan shows on the dashboard")
+    check("Conf 4/5" in pc and "Gold Mini" in pc, "plan shows on the dashboard")
     card(pg, "Plans · 1 open").get_by_role("button", name=re.compile("^Edit plan")).click(); pg.wait_for_timeout(200)
     ed = pg.get_by_role("dialog")
     ed.get_by_label("Stop loss").fill("71850"); ed.get_by_role("button", name="Save plan").click(); pg.wait_for_timeout(300)
@@ -192,7 +192,7 @@ with sync_playwright() as p:
     check(abs(kt[0].get("exactCharges", {}).get("total", 0) - 140) < 0.01, "Zerodha's exact charges on the position")
     nav(pg, "Trades")
     row = pg.locator("[data-trade-row]").filter(has_text=GOLD).first
-    row.locator(".trade-toggle").click(); pg.wait_for_timeout(250)
+    open_trade(row)   # plan and charges: under More (JR2)
     body = row.inner_text()
     check("Planned before entry" in body and "Conf 4/5" in body, "trade card: planned before the entry, with its confidence")
     check("72,000 → 72,010" in body and "worse by ₹200" in body, "entry slippage against the plan")
@@ -204,7 +204,7 @@ with sync_playwright() as p:
     row.get_by_label("Link this trade to an open plan").select_option(index=1); pg.wait_for_timeout(300)
     check([t for t in trades(pg) if t.get("source") == "kite_import"][0].get("planId") == plans(pg)[0]["id"], "linked again by hand")
     # stop moved after the entry: kept with its time
-    row.get_by_label("Stop loss", exact=True).fill("71700"); row.get_by_label("Stop loss", exact=True).blur(); pg.wait_for_timeout(300)
+    stop = row.get_by_label(re.compile("^Stop loss")); stop.fill("71700"); stop.blur(); pg.wait_for_timeout(300)
     kt = [t for t in trades(pg) if t.get("source") == "kite_import"][0]
     check(kt["stopLoss"] == "71700" and kt.get("edits", [{}])[-1].get("f") == "stopLoss", "a moved stop is logged with its time")
     check("Stop moved wider" in row.inner_text(), "trade card says the stop moved wider")
@@ -275,7 +275,7 @@ with sync_playwright() as p:
     dlg.get_by_role("button", name="Done").click(); pg.wait_for_timeout(300)
     nav(pg, "Trades")
     row = pg.locator("[data-trade-row]").filter(has_text="LOSS").first
-    row.locator(".trade-toggle").click(); pg.wait_for_timeout(200)
+    open_trade(row)
     det = pg.locator(".trade.open").inner_text()
     check("commission ₹10.0K (flat per lot)" in det, f"the Offline trade pays ₹5,000 a side for its lot ({det[:200]!r})")
 

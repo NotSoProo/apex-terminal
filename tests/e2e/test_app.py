@@ -7,6 +7,11 @@ EXPECTED = sorted(round(t["pnl"]) for t in round_trips(read_tradebook(CSV)))
 errors = []
 
 def navto(pg, label):
+    # On a phone Import has no tab (PH2): it's in the + sheet ("Import instead") and in Settings → Your data
+    if label == "Import" and pg.locator("nav.tabbar").count():
+        pg.locator("nav.tabbar").get_by_role("button", name="Add a trade").click(); pg.wait_for_timeout(250)
+        pg.locator("[data-qa-import]").get_by_role("button", name="Import instead").click(); pg.wait_for_timeout(250)
+        return
     pg.evaluate("l => { const b = [...document.querySelectorAll('nav button')].find(b => b.textContent.trim().startsWith(l) || (l==='Calculator' && b.textContent.trim()==='Calc')); b.click(); }", label)
     pg.wait_for_timeout(250)
 
@@ -183,7 +188,7 @@ with sync_playwright() as p:
         check(pg.locator(".qa").count() == 0, f"[{tag}] Esc closes quick add")
         # horizontal overflow on phone
         if mobile:
-            for label in ["Dashboard", "Trades", "Calculator", "Import"]:
+            for label in ["Dashboard", "Trades", "Calculator", "Review", "Import"]:
                 navto(pg, label)
                 ow = pg.evaluate("document.documentElement.scrollWidth - window.innerWidth")
                 check(ow <= 0, f"[phone] no horizontal scroll on {label} ({ow}px)")

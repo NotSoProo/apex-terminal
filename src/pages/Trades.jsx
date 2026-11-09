@@ -1,11 +1,12 @@
-import { memo, useCallback, useRef, useState, useId } from "react";
+import { memo, useCallback, useEffect, useRef, useState, useId } from "react";
+import { FinishBlock } from "../components/Finish.jsx";
 import { PeriodTabs, RangeBar } from "../components/Period.jsx";
 import { TradePlan } from "../components/Plans.jsx";
 import { accountName, accountsOf, isOwnUsd } from "../lib/accounts.js";
 import { riskLimits, tradeCapital } from "../lib/capital.js";
 import { canCombine, groupSuggestions, groupTrades, ungroup } from "../lib/groups.js";
 import { periodRange } from "../lib/periods.js";
-import { AFTER_EXIT, EARLY_FLAGS, flagAnswer, flagWhy, GAP_LABEL, GRADES, isPremium, needsReview, pendingFlags, reviewGaps, reviewOn, reviewSinceOf } from "../lib/review.js";
+import { flagAnswer, GRADES, isPremium, needsReview, pendingFlags, reviewGaps, reviewOn, reviewSinceOf } from "../lib/review.js";
 import { isPlan, logEdit, openPlans as openPlansOf, planFits } from "../lib/plans.js";
 import { CHECKS, EXIT_TYPES, FAILED_PARTS, MOODS, MISTAKE_TAGS, NOTHING_FAILED, OLD_NOTES, SETUP_TAGS } from "../lib/constants.js";
 import { BIASES, biasFor, instrumentOf, sidesWith } from "../lib/bias.js";
@@ -13,16 +14,17 @@ import { cmp, today, fmtDay, daysBetween, weekStart as weekOf } from "../lib/dat
 import { px, amt } from "../lib/money.js";
 import { accountNetOf, chartOf, isUsd, platformOf, curOf, chargesOf, chargesInr, grossOf, netOf, shareOf, usdCostsOf, riskPctOf, rOf, fmtR, nameOf, closedDate, isClosed, isOpen, scalingFlagsOf, activeFlagsOf, allFlagsOf, flagLabel, flagText } from "../lib/trades.js";
 
-import { Icon, Btn, Chip, Badge, Card, Stat, Alert, Empty, Input, Select, Textarea, Group, Toggle } from "../ui/kit.jsx";
-import { useDraft, usePersisted } from "../ui/hooks.js";
+import { Icon, Btn, IconBtn, Chip, Badge, Card, Stat, Alert, Empty, Input, Select, Textarea, Group, Toggle } from "../ui/kit.jsx";
+import { useDraft, useIsMobile, usePersisted } from "../ui/hooks.js";
 import { C, GRADE_COLORS, cx, tone } from "../ui/theme.js";
+import { codeOf, instrumentName, labelOf } from "../lib/instruments.js";
 
 const PAGE_SIZE = 60;
 
 const NONE = [];
 
 
-export function Journal({ preset, trades, view, capital, setTrades, reflag, settings, setSettings, disp, udisp, plans, onDelete, onEdit, onAdd, onWeekly, go }) {
+export function Journal({ preset, trades, view, capital, setTrades, reflag, settings, setSettings, disp, udisp, plans, onDelete, onEdit, onAdd, onWeekly, go, onReviewMode = null, onReviewFilter = null }) {
   // The dashboard's period control, remembered on its own (JR7); opened for a review or for stops, it shows every date
   const [savedPeriod, setSavedPeriod] = usePersisted("nsf_trades_period", "all");
   const [period, setPeriodNow] = useState(() => preset?.reviewOnly || preset?.noStopOnly ? "all" : savedPeriod);
@@ -41,6 +43,13 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
   const [since, setSince] = useState(preset?.since || "");
   const [expanded, setExpanded] = useState(null);
   const [limit, setLimit] = useState(PAGE_SIZE);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const searchRef = useRef(null);
+  const filtersId = useId();
+  // While Needs review is on, the list is the review: the app's review bar steps aside here (JR5)
+  useEffect(() => { onReviewFilter?.(reviewOnly); }, [reviewOnly, onReviewFilter]);
+  useEffect(() => () => onReviewFilter?.(false), [onReviewFilter]);
 
   // Edits apply to the latest list (not the one this screen last drew), and these functions never change, so a
   // trade row redraws only when that trade does.
@@ -76,15 +85,46 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
   // The chip counts every trade; the review bar counts from the day the daily review began: the chip says both (DB1)
   const dailySince = reviewOn(settings) && !since ? reviewSinceOf(settings) : "";
   const dailyCount = dailySince ? dailyCountOf(closedTrades, dailySince) : null;
-  const { overRiskCount, noStopCount, allFlags, topMistakes } = countsOf(closedTrades, overDefault);
+  const { overRiskCount, noStopCount, allFlags } = countsOf(closedTrades, overDefault);
   // Orders that look like one trade split by size limits (manual and pasted ones; Kite and MT5 merge their own)
   const suggestions = suggestionsOf(trades, view, settings.groupDismissed);
   const pickedTrades = picked.size ? closedTrades.filter(t => picked.has(t.id)) : NONE;
   const combineOk = canCombine(pickedTrades.flatMap(t => t.parts || [t]));
   const combine = (ids) => { reflag(prev => groupTrades(prev, ids)); setPicked(new Set()); setSelecting(false); };
   const filtersOn = q || filterSetup !== "All" || filterResult !== "All" || filterFlag !== "All" || reviewOnly || overRiskOnly || noStopOnly || since || period !== "all";
+  // How many of the folded filters are on (Needs review and Since show on the bar themselves)
+  const activeFilters = [q, filterSetup !== "All", filterResult !== "All", filterFlag !== "All", overRiskOnly, noStopOnly, period !== "all"].filter(Boolean).length;
   const clearFilters = () => { setSearch(""); setFilterSetup("All"); setFilterResult("All"); setFilterFlag("All"); setReviewOnly(false); setOverRiskOnly(false); setNoStopOnly(false); setSince(""); setPeriod("all"); };
 
+
+  // Keys (AX1): j / k move between trades, Enter opens one, 1–4 grade it, s gives it the next setup, / searches.
+  // On the trade you're on: the one with focus, else the open one. Not while typing or with a dialog open.
+  const keysRef = useRef(null);
+  useEffect(() => {
+    keysRef.current = (e) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || selecting) return;
+      const tag = e.target?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || e.target?.isContentEditable || document.querySelector("[role=dialog], .qa")) return;
+      if (e.key === "/") { e.preventDefault(); setSearchOpen(true); requestAnimationFrame(() => searchRef.current?.focus()); return; }
+      const idOf = (el) => el?.closest?.("[data-trade-row]")?.getAttribute("data-trade-id") || null;
+      const cur = idOf(document.activeElement) || expanded;
+      if (e.key === "j" || e.key === "k") {
+        const toggles = [...document.querySelectorAll("[data-trade-row] .trade-toggle")];
+        if (!toggles.length) return;
+        e.preventDefault();
+        const at = toggles.findIndex(b => idOf(b) === cur);
+        const i = at < 0 ? 0 : e.key === "j" ? Math.min(toggles.length - 1, at + 1) : Math.max(0, at - 1);
+        toggles[i].focus(); toggles[i].scrollIntoView({ block: "nearest" });
+        return;
+      }
+      const t = cur ? list.find(x => x.id === cur) : null;
+      if (!t) return;
+      const g = { 1: 0, 2: 1, 3: 2, 4: 3 }[e.key];
+      if (g != null) { e.preventDefault(); update(t.id, { grade: GRADES[g] }); return; }
+      if (e.key === "s") { e.preventDefault(); const k = SETUP_TAGS.indexOf(t.setupTag); update(t.id, { setupTag: SETUP_TAGS[(k + 1) % SETUP_TAGS.length] }); }
+    };
+  });
+  useEffect(() => { const on = (e) => keysRef.current?.(e); document.addEventListener("keydown", on); return () => document.removeEventListener("keydown", on); }, []);
 
   if (closedTrades.length === 0) {
     return (
@@ -128,13 +168,6 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
 
   return (
     <div className="stack" style={{ gap: 12 }}>
-      {topMistakes.length > 0 && (
-        <Alert color={C.red} icon="alert">
-          <span style={{ fontWeight: 650, color: C.red }}>Top mistakes: </span>
-          {topMistakes.map(([tag, n], i) => <span key={tag}>{i > 0 && " · "}{tag} <span className="tnum faint">×{n}</span></span>)}
-        </Alert>
-      )}
-
       {suggestions.length > 0 && !selecting && (
         <Card title="Looks like one trade?" sub="Same instrument and direction, entered minutes apart: orders split by size limits are one trade.">
           <div data-suggest="groups">
@@ -143,7 +176,7 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
               return (
                 <div key={sg.key} className="list-row" style={{ flexWrap: "wrap" }}>
                   <div style={{ minWidth: 0 }}>
-                    <div className="row-title">{nameOf(first)} {first.direction} × {sg.trades.length}</div>
+                    <div className="row-title">{labelOf(first)} {first.direction} × {sg.trades.length}</div>
                     <div className="row-meta tnum">{accountName(settings, platformOf(first))} · {fmtDay(closedDate(first))}{times.length ? ` · ${times[0]}–${times[times.length - 1]}` : ""}</div>
                   </div>
                   <div className="row" style={{ gap: 6 }}>
@@ -157,11 +190,41 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
         </Card>
       )}
 
-      <div className="row" style={{ gap: 10, flexWrap: "wrap", alignItems: "center" }}>
-        <PeriodTabs label="Dates" value={period} onChange={(p) => { setPeriod(p); setLimit(PAGE_SIZE); }} />
-        <Btn size="sm" variant={selecting ? "accent" : "ghost"} icon="layers" aria-pressed={selecting} onClick={() => { setSelecting(!selecting); setPicked(new Set()); setExpanded(null); }}>{selecting ? "Done" : "Combine trades"}</Btn>
+      {/* One line before the trades (JR5): Needs review, Filters with how many are on, search behind an icon */}
+      <div className="journal-bar" role="toolbar" aria-label="Find trades">
+        <Chip on={reviewOnly} onClick={() => setReviewOnly(!reviewOnly)} data-needs-review={needsReviewCount}>Needs review <span className="count">{needsReviewCount}{dailyCount != null && dailyCount !== needsReviewCount ? ` · ${dailyCount} since ${fmtDay(dailySince)}` : ""}</span></Chip>
+        {since && <Chip on aria-label={`Remove filter: closed since ${fmtDay(since)}`} onClick={() => setSince("")}>Since {fmtDay(since)} <Icon name="x" size={12} /></Chip>}
+        <Btn size="sm" variant={filtersOpen || activeFilters ? "accent" : "ghost"} icon="sliders" aria-expanded={filtersOpen} aria-controls={filtersId} onClick={() => setFiltersOpen(o => !o)} data-filters={activeFilters}>
+          Filters{activeFilters ? ` · ${activeFilters}` : ""}
+        </Btn>
+        <IconBtn icon="search" label="Search trades" aria-expanded={searchOpen || !!q} onClick={() => { setSearchOpen(true); requestAnimationFrame(() => searchRef.current?.focus()); }} className={cx("sm", (searchOpen || q) && "on")} />
+        {filtersOn && <Btn size="sm" variant="quiet" icon="x" onClick={clearFilters}>Clear</Btn>}
+        <span className="journal-count faint tnum" aria-live="polite">{list.length} trade{list.length !== 1 ? "s" : ""} · {listTotal}</span>
       </div>
-      {period === "custom" && <RangeBar range={range} setRange={setRange} />}
+      {(searchOpen || q) && (
+        <div className="search" data-search>
+          <Icon name="search" size={16} />
+          <Input ref={searchRef} aria-label="Search by symbol" placeholder="Search a market or contract" value={search} onChange={e => { setSearch(e.target.value); setLimit(PAGE_SIZE); }} className="compact text" type="search"
+            onKeyDown={e => { if (e.key === "Escape") { e.stopPropagation(); setSearch(""); setSearchOpen(false); } }} />
+          <IconBtn icon="x" label="Close search" className="sm" onClick={() => { setSearch(""); setSearchOpen(false); }} />
+        </div>
+      )}
+      {filtersOpen && (
+        <div id={filtersId} className="filters-panel" data-filters-panel>
+          <PeriodTabs label="Dates" value={period} onChange={(p) => { setPeriod(p); setLimit(PAGE_SIZE); }} />
+          {period === "custom" && <RangeBar range={range} setRange={setRange} />}
+          <div className="filters">
+            <Select aria-label="Filter by setup" className="compact" value={filterSetup} onChange={e => setFilterSetup(e.target.value)} options={[{ value: "All", label: "All setups" }, ...SETUP_TAGS, { value: "None", label: "No setup" }]} />
+            <Select aria-label="Filter by result" className="compact" value={filterResult} onChange={e => setFilterResult(e.target.value)} options={[{ value: "All", label: "All results" }, { value: "Win", label: "Wins" }, { value: "Loss", label: "Losses" }]} />
+            {allFlags.length > 0 && <Select aria-label="Filter by flag" className="compact" value={filterFlag} onChange={e => setFilterFlag(e.target.value)} options={[{ value: "All", label: "All flags" }, ...allFlags]} />}
+          </div>
+          <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
+            <Chip on={noStopOnly} onClick={() => setNoStopOnly(!noStopOnly)}>No stop <span className="count">{noStopCount}</span></Chip>
+            <Chip on={overRiskOnly} color={C.amber} onClick={() => setOverRiskOnly(!overRiskOnly)}>Over risk <span className="count">{overRiskCount}</span></Chip>
+            <Btn size="sm" variant={selecting ? "accent" : "ghost"} icon="layers" aria-pressed={selecting} onClick={() => { setSelecting(!selecting); setPicked(new Set()); setExpanded(null); }} style={{ marginLeft: "auto" }}>{selecting ? "Done" : "Combine trades"}</Btn>
+          </div>
+        </div>
+      )}
       {selecting && (
         <Alert color={C.blue} icon="layers">
           <b>Pick the orders that were one trade.</b> Same account, instrument and direction. {pickedTrades.length ? `${pickedTrades.length} picked.` : ""}
@@ -171,26 +234,12 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
           </div>
         </Alert>
       )}
-
-      <div className="filters">
-        <div className="search">
-          <Icon name="search" size={16} />
-          <Input aria-label="Search by symbol" placeholder="Search symbol" value={search} onChange={e => { setSearch(e.target.value); setLimit(PAGE_SIZE); }} className="compact text" type="search" />
+      {reviewOnly && onReviewMode && list.some(needsReview) && (
+        <div className="review-start" data-review-start>
+          <span className="nsf-hint" style={{ margin: 0 }}>{list.filter(needsReview).length} to finish. One per screen is quicker.</span>
+          <Btn size="sm" variant="primary" icon="review" onClick={() => onReviewMode(list.filter(needsReview).map(t => t.id))}>Review one by one</Btn>
         </div>
-        <Select aria-label="Filter by setup" className="compact" value={filterSetup} onChange={e => setFilterSetup(e.target.value)} options={[{ value: "All", label: "All setups" }, ...SETUP_TAGS, { value: "None", label: "No setup" }]} />
-        <Select aria-label="Filter by result" className="compact" value={filterResult} onChange={e => setFilterResult(e.target.value)} options={[{ value: "All", label: "All results" }, { value: "Win", label: "Wins" }, { value: "Loss", label: "Losses" }]} />
-        {allFlags.length > 0 && <Select aria-label="Filter by flag" className="compact" value={filterFlag} onChange={e => setFilterFlag(e.target.value)} options={[{ value: "All", label: "All flags" }, ...allFlags]} />}
-      </div>
-      <div className="between" style={{ flexWrap: "wrap", rowGap: 8 }}>
-        <div className="row" style={{ flexWrap: "wrap" }}>
-          <Chip on={reviewOnly} onClick={() => setReviewOnly(!reviewOnly)} data-needs-review={needsReviewCount}>Needs review <span className="count">{needsReviewCount}{dailyCount != null && dailyCount !== needsReviewCount ? ` · ${dailyCount} since ${fmtDay(dailySince)}` : ""}</span></Chip>
-          <Chip on={noStopOnly} onClick={() => setNoStopOnly(!noStopOnly)}>No stop <span className="count">{noStopCount}</span></Chip>
-          <Chip on={overRiskOnly} color={C.amber} onClick={() => setOverRiskOnly(!overRiskOnly)}>Over risk <span className="count">{overRiskCount}</span></Chip>
-          {since && <Chip on aria-label={`Remove filter: closed since ${fmtDay(since)}`} onClick={() => setSince("")}>Since {fmtDay(since)} <Icon name="x" size={12} /></Chip>}
-          {filtersOn && <Btn size="sm" variant="quiet" icon="x" onClick={clearFilters}>Clear</Btn>}
-        </div>
-        <div className="faint" style={{ fontSize: 13 }} aria-live="polite">{list.length} trade{list.length !== 1 ? "s" : ""} · {listTotal}</div>
-      </div>
+      )}
       {openCount > 0 && <p className="nsf-hint">{openCount} open position{openCount !== 1 ? "s are" : " is"} on the <button type="button" className="link-btn" onClick={() => go("dashboard")}>Dashboard</button> until closed.</p>}
 
       {list.length === 0 ? (
@@ -243,7 +292,7 @@ const plansOf = lastOf((trades) => new Map(trades.filter(isPlan).map(p => [p.id,
 const waitingOf = lastOf(openPlansOf);
 const usdDispsOf = lastOf((udisp, settings, capital) => new Map(accountsOf(settings).filter(a => a.cur === "$").map(a => [a.id, { ...udisp, cap: isOwnUsd(a) ? capital.of(a.id).now() : a.size || 0 }])));
 const listOf = lastOf((closedTrades, q, filterSetup, filterResult, filterFlag, reviewOnly, keep, overRiskOnly, overDefault, noStopOnly, since, from, to) => closedTrades.filter(t => {
-  if (q && !nameOf(t).toLowerCase().includes(q)) return false;
+  if (q && ![nameOf(t), labelOf(t)].some(x => x.toLowerCase().includes(q))) return false; // the code or the market's name
   if (filterSetup !== "All" && (t.setupTag || "") !== (filterSetup === "None" ? "" : filterSetup)) return false;
   if (filterResult === "Win" && netOf(t) <= 0) return false;
   if (filterResult === "Loss" && netOf(t) >= 0) return false;
@@ -265,13 +314,10 @@ const countReview = (closedTrades, since) => closedTrades.filter(t => needsRevie
 const reviewCountOf = lastOf(countReview);
 const dailyCountOf = lastOf(countReview); // its own memory, so the two counts don't push each other out
 const countsOf = lastOf((closedTrades, overDefault) => {
-  const mistakes = {};
-  closedTrades.forEach(t => { if (t.mistakeTag) mistakes[t.mistakeTag] = (mistakes[t.mistakeTag] || 0) + 1; });
   return {
     overRiskCount: closedTrades.filter(t => overDefault(t) && !isPremium(t)).length,
     noStopCount: closedTrades.filter(t => !(+t.stopLoss > 0)).length,
     allFlags: [...new Set(closedTrades.flatMap(t => activeFlagsOf(t).map(flagLabel)))].sort(),
-    topMistakes: Object.entries(mistakes).sort((a, b) => b[1] - a[1]).slice(0, 3),
   };
 });
 const NO_DISMISSED = {};
@@ -308,13 +354,17 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, made = nul
   const overDef = riskPct != null && riskPct > defRisk + 0.05;
   const scaled = (t.entryLegs || []).length > 1 || (t.exitLegs || []).length > 1;
   const held = t.exitDate && t.date ? daysBetween(t.date, t.exitDate) : null;
-  const name = nameOf(t);
+  const name = labelOf(t), code = codeOf(t); // Silver Mini · Nov fut, with SILVERM26NOVFUT underneath (JR1)
   const isLong = (t.direction || "Long") === "Long";
   const logged = (f, v) => t.planId ? { [f]: v, edits: logEdit(t.edits, f, v) } : { [f]: v };
   const stopDraft = useDraft(t.stopLoss, v => updateAndReflag(t.id, logged("stopLoss", v)));
   const targetDraft = useDraft(t.target, v => updateAndReflag(t.id, logged("target", v)));
   const plannedDraft = useDraft(t.plannedTarget, v => update(t.id, { plannedTarget: v }));
   const chart = chartOf(t.chart);
+  // More opens by itself on a trade whose review is done (you're there for the rest); folded while answers are missing
+  const [more, setMore] = useState(() => gaps.length === 0);
+  const isMobile = useIsMobile();
+  const moreId = useId();
   // Reward:risk of a price from the entry, against the stop: "1:3" (null without a stop)
   const rrOf = (price) => {
     const e = +t.entry, s = +t.stopLoss, p = +price;
@@ -348,7 +398,7 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, made = nul
               {chart && <Badge color={C.textM} title="Has a chart">Chart</Badge>}
             </div>
             <div className="row-meta tnum" style={{ marginTop: 4 }}>
-              {accountName(settings, platformOf(t))}{share < 1 ? ` (${Math.round(share * 100)}% yours)` : ""} · {t.qty} @ {px(t.entry, isUsd(t))}{t.exitPrice ? ` → ${px(t.exitPrice, isUsd(t))}` : ""}{t.entryTime && t.entryTime !== "00:00" ? ` · ${t.entryTime}` : ""}{held ? ` · ${held}d held` : ""}
+              {code && <span data-code>{code} · </span>}{accountName(settings, platformOf(t))}{share < 1 ? ` (${Math.round(share * 100)}% yours)` : ""} · {t.qty} @ {px(t.entry, isUsd(t))}{t.exitPrice ? ` → ${px(t.exitPrice, isUsd(t))}` : ""}{t.entryTime && t.entryTime !== "00:00" ? ` · ${t.entryTime}` : ""}{held ? ` · ${held}d held` : ""}
             </div>
           </div>
           <div style={{ textAlign: "right", flexShrink: 0 }}>
@@ -371,20 +421,16 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, made = nul
 
       {open && !selecting && (
         <div id={bodyId} className="trade-body">
-          <h3 className="sub-head">Review</h3>
-          <ReviewStatus t={t} gaps={gaps} pending={pending.length} update={update} onNext={onNext} />
+          {/* Finish: the four answers that close the review, first; everything else under More (JR2) */}
+          <FinishBlock t={t} gaps={gaps} pending={pending.length} allFlags={allFlags} update={update} updateAndReflag={updateAndReflag} stopDraft={stopDraft}
+            settings={settings} riskPct={riskPct} yourRisk={yourRisk} share={share} onNext={onNext} docked={isMobile} />
+          <button type="button" className="more-toggle" aria-expanded={more} aria-controls={moreId} onClick={() => setMore(m => !m)} data-more>
+            <Icon name="chevD" size={16} style={{ transform: more ? "rotate(180deg)" : undefined }} />
+            {more ? "Less" : "More"}<span className="faint">{more ? "" : " · mistake, bias, execution, mood, exit, risk, notes"}</span>
+          </button>
+          {more && <div id={moreId}>
           <div className="review-grid">
             <div className="stack" style={{ gap: 18, minWidth: 0 }}>
-              <Group label={<Need on={gaps.includes("grade")}>Grade</Need>}>
-                <div className="row" style={{ gap: 6 }}>
-                  {GRADES.map(g => <button key={g} type="button" className="grade-btn" style={{ "--c": GRADE_COLORS[g], flex: 1, height: 44 }} aria-pressed={t.grade === g} onClick={() => update(t.id, { grade: t.grade === g ? null : g })}>{g}</button>)}
-                </div>
-              </Group>
-              <Group label={<Need on={gaps.includes("setup")}>Setup</Need>}>
-                <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
-                  {SETUP_TAGS.map(s => <Chip key={s} className="square fill" on={t.setupTag === s} color={C.blue} onClick={() => update(t.id, { setupTag: t.setupTag === s ? "" : s })}>{s}</Chip>)}
-                </div>
-              </Group>
               <Select label="Mistake" value={t.mistakeTag || ""} onChange={e => update(t.id, { mistakeTag: e.target.value || null })} options={[{ value: "", label: "None" }, ...MISTAKE_TAGS]} />
               {t.direction && <BiasBlock t={t} settings={settings} update={update} onWeekly={onWeekly} />}
               {t.direction && (
@@ -400,9 +446,9 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, made = nul
               <div role="group" aria-label="Execution">
                 <div className="nsf-label" style={{ marginBottom: 6 }}>Execution</div>
                 <div className="check-list">
-                  {CHECKS.filter(q => (!q.loss || net < 0) && (!q.win || net > 0)).map(q => (
+                  {CHECKS.filter(q => q.key !== "liquidity" && (!q.loss || net < 0) && (!q.win || net > 0)).map(q => (
                     <div key={q.key} className="check-row" data-check={q.key}>
-                      <span className="check-q"><Need on={q.key === "liquidity" && gaps.includes("liquidity")}>{q.label}</Need></span>
+                      <span className="check-q">{q.label}</span>
                       <Toggle label={q.label} value={t[q.key]} options={q.options} onChange={v => update(t.id, { [q.key]: v })} />
                     </div>
                   ))}
@@ -421,49 +467,21 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, made = nul
             </div>
           </div>
 
-          {allFlags.length > 0 && (
-            <>
-              <h3 className="sub-head">Flags · was it a mistake?</h3>
-              <div className="stack" style={{ gap: 10 }}>
-                {allFlags.map(f => <FlagQuestion key={f} t={t} f={f} update={update} />)}
-              </div>
-              <p className="nsf-hint" style={{ marginTop: 8 }}>A flag counts against your adherence until you say you had a reason.</p>
-            </>
-          )}
-
           <h3 className="sub-head">Risk</h3>
-          {(() => {
-            const entry = +t.entry || 0;
-            const presets = settings.stopPresets?.length ? settings.stopPresets : [0.25, 0.5, 1];
-            const curPct = entry && +stopDraft.value > 0 ? Math.abs(entry - +stopDraft.value) / entry * 100 : null;
-            const stopFor = (p) => Math.round((isLong ? entry * (1 - p / 100) : entry * (1 + p / 100)) * 100) / 100;
-            return (
-              <div className="stack" style={{ gap: 12 }}>
-                <div className="risk-fields">
-                  <Input label="Stop loss" type="number" {...stopDraft} placeholder="Your stop"
-                    hint={curPct != null ? `${curPct.toFixed(2)}% from entry${riskPct != null ? ` · risked ${fmtR(yourRisk, false)} (${share < 1 ? `your ${Math.round(share * 100)}%; the position ${riskPct.toFixed(2)}% of capital` : `${riskPct.toFixed(2)}% of capital`})` : ""}` : "Shows what you risked, in R"} />
-                  <Input label="Target" type="number" {...targetDraft} placeholder="Your target"
-                    hint={rrOf(t.target) ? `${rrOf(t.target)}${r != null ? ` · made ${fmtR(r)}` : ""}` : r != null ? `Made ${fmtR(r)} (1R = 1% of capital)` : "Used to spot early exits"} />
-                  <Input label="Planned target" type="number" {...plannedDraft} placeholder="Your plan"
-                    hint={rrOf(t.plannedTarget) ? `${rrOf(t.plannedTarget)} planned` : "Reward:risk once the stop is in"} />
-                </div>
-                {entry > 0 && (
-                  <Group label="Quick stop">
-                    <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
-                      {presets.map(p => <Chip key={p} className="square" on={+t.stopLoss > 0 && Math.abs(+t.stopLoss - stopFor(p)) < 0.01} onClick={() => updateAndReflag(t.id, { stopLoss: String(stopFor(p)) })}><span className="tnum">{p}%</span></Chip>)}
-                      {t.stopLoss && <Btn size="sm" variant="quiet" onClick={() => updateAndReflag(t.id, { stopLoss: "" })}>Clear stop</Btn>}
-                    </div>
-                  </Group>
-                )}
-                {overDef && (
-                  <Alert color={overMax ? C.red : C.amber}>
-                    <b>{share < 1 ? "The position " : ""}{overMax ? `${share < 1 ? "risked" : "Risked"} ${riskPct.toFixed(1)}% — over your ${maxRisk}% max${limits.adds ? ` with ${limits.adds} add${limits.adds > 1 ? "s" : ""}` : ""}.` : `${share < 1 ? "risked" : "Risked"} ${riskPct.toFixed(1)}% — over your ${defRisk}% ${limits.adds ? `(risk per trade + ${limits.adds} add${limits.adds > 1 ? "s" : ""})` : "risk per trade"}.`}</b>{" "}
-                    {premium ? `Graded ${t.grade}, so it counts as a premium setup.` : "Was this an A+ setup worth the extra size? If yes, grade it A+. If not, it's a discipline leak."}
-                  </Alert>
-                )}
-              </div>
-            );
-          })()}
+          <div className="stack" style={{ gap: 12 }}>
+            <div className="risk-fields">
+              <Input label="Target" type="number" {...targetDraft} placeholder="Your target"
+                hint={rrOf(t.target) ? `${rrOf(t.target)}${r != null ? ` · made ${fmtR(r)}` : ""}` : r != null ? `Made ${fmtR(r)} (1R = 1% of capital)` : "Used to spot early exits"} />
+              <Input label="Planned target" type="number" {...plannedDraft} placeholder="Your plan"
+                hint={rrOf(t.plannedTarget) ? `${rrOf(t.plannedTarget)} planned` : "Reward:risk once the stop is in"} />
+            </div>
+            {overDef && (
+              <Alert color={overMax ? C.red : C.amber}>
+                <b>{share < 1 ? "The position " : ""}{overMax ? `${share < 1 ? "risked" : "Risked"} ${riskPct.toFixed(1)}% — over your ${maxRisk}% max${limits.adds ? ` with ${limits.adds} add${limits.adds > 1 ? "s" : ""}` : ""}.` : `${share < 1 ? "risked" : "Risked"} ${riskPct.toFixed(1)}% — over your ${defRisk}% ${limits.adds ? `(risk per trade + ${limits.adds} add${limits.adds > 1 ? "s" : ""})` : "risk per trade"}.`}</b>{" "}
+                {premium ? `Graded ${t.grade}, so it counts as a premium setup.` : "Was this an A+ setup worth the extra size? If yes, grade it A+. If not, it's a discipline leak."}
+              </Alert>
+            )}
+          </div>
 
           <TradePlan t={t} plan={plan} candidates={candidates} disp={disp} onLink={plans.link} onUnlink={plans.unlink} onEditPlan={plans.edit} />
 
@@ -516,6 +534,7 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, made = nul
             ))}
           </div>
 
+          </div>}
           <div className="between" style={{ marginTop: 20, paddingTop: 16, borderTop: `1px solid ${C.border}` }}>
             <span className="nsf-hint">{parts ? `Combined from ${parts.length} orders. Deleting removes all ${parts.length}${parts.some(p => p.source !== "manual") ? " and keeps them out of future imports" : ""}.` : t.source === "kite_import" ? (t.carriedIn ? `Imported from Kite. Opened before your synced history: the entry is Kite's price for the position you carried into ${fmtDay(t.date)}. Upload your tradebook CSV for the exact entry and date. Deleting keeps it out of future imports.` : "Imported from Kite. Deleting keeps it out of future imports.") : t.source === "mt5_import" ? `From the MT5 report${t.positions?.length > 1 ? ` (${t.positions.length} positions)` : ""}. Deleting keeps it out of future imports.` : t.source === "paste" ? `Pasted from the firm's dashboard${t.entryTime ? "" : " (its day only: paste the trade's details for its times)"}; the next MT5 report fills in your original stop. Deleting keeps it out of future pastes.` : "Added manually."}</span>
             <div className="row" style={{ gap: 8 }}>
@@ -523,24 +542,18 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, made = nul
               <Btn size="sm" variant="danger" icon="trash" onClick={() => onDelete(t)}>Delete</Btn>
             </div>
           </div>
+          {/* phone: Next pinned above the tab bar while any of this trade is on screen (JR4) */}
+          {isMobile && onNext && !gaps.length && (
+            <div className="next-dock is-docked" data-next-dock>
+              <span className="review-status done" style={{ margin: 0 }}><Icon name="check" size={15} />Reviewed</span>
+              <Btn variant="accent" onClick={onNext} data-next-review>Next to review<Icon name="chevR" size={15} /></Btn>
+            </div>
+          )}
         </div>
       )}
     </article>
   );
 });
-
-// Where the review stands: what's left, skipped, or done
-function ReviewStatus({ t, gaps, pending, update, onNext }) {
-  // The stop is always asked for (it's what you risked) but never holds a review open
-  const ask = t.direction && !(+t.stopLoss > 0) ? <p className="nsf-hint" data-review-ask="stop" style={{ margin: "-8px 0 14px" }}>No stop yet: add it under Risk to see how many R you risked for what you made.</p> : null;
-  if (!gaps.length) return <><div className="between review-done-row"><p className="review-status done" data-review="done"><Icon name="check" size={15} />Reviewed</p>{onNext && <Btn size="sm" variant="accent" onClick={onNext} data-next-review>Next to review<Icon name="chevR" size={15} /></Btn>}</div>{ask}</>;
-  const left = gaps.map(g => g === "flags" ? `${pending} flag${pending !== 1 ? "s" : ""} to answer` : GAP_LABEL[g]).join(" · ");
-  if (t.reviewSkipped) return <><p className="review-status" data-review="skipped">Skipped in a daily review · still open: {left}. <button type="button" className="link-btn" onClick={() => update(t.id, { reviewSkipped: undefined })}>Back in the review</button></p>{ask}</>;
-  return <><p className="review-status" data-review="todo">To finish: {left}</p>{ask}</>;
-}
-
-// A label with an amber dot while it's still needed to finish the review
-const Need = ({ on, children }) => <>{children}{on && <><span className="review-need" aria-hidden="true" /><span className="sr-only"> (needed)</span></>}</>;
 
 // Your bias, top down. Macro and weekly come from the weekly review (set once for the instrument, Sundays); daily and
 // LTF are this trade's, with a line each. Each says whether it sided with the trade.
@@ -558,14 +571,14 @@ function BiasBlock({ t, settings, update, onWeekly }) {
       <div className="row bias-summary" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
         <span className="nsf-label" style={{ margin: 0 }}>Bias</span>
         {parts.length ? <span data-bias-summary style={{ fontSize: 14 }}>{parts.join(" · ")}</span>
-          : onWeekly ? <button type="button" className="link-btn" style={{ fontSize: 13 }} onClick={onWeekly} data-bias-set>Not set for {sym || "this instrument"}: set it in the weekly review</button>
-            : <span className="nsf-hint">Not set for {sym || "this instrument"}</span>}
+          : onWeekly ? <button type="button" className="link-btn" style={{ fontSize: 13 }} onClick={onWeekly} data-bias-set>Not set for {instrumentName(sym) || "this instrument"}: set it in the weekly review</button>
+            : <span className="nsf-hint">Not set for {instrumentName(sym) || "this instrument"}</span>}
         {side != null && <span className="bias-side" style={{ color: side ? C.green : C.amber }}>{side ? "✓ with the trade" : "against the trade"}</span>}
         <button type="button" className="link-btn" style={{ fontSize: 13, marginLeft: "auto" }} aria-expanded={more} onClick={() => setMore(m => !m)} data-bias-more>{more ? "Less" : "Notes, daily & LTF"}</button>
       </div>
       {more && (
         <div className="check-list" style={{ marginTop: 8 }}>
-          <BiasLine label="Macro" value={b?.macro} note={b?.macroNote} direction={t.direction} locked empty={`Not set for ${sym || "this instrument"}`} />
+          <BiasLine label="Macro" value={b?.macro} note={b?.macroNote} direction={t.direction} locked empty={`Not set for ${instrumentName(sym) || "this instrument"}`} />
           <BiasLine label="Weekly" value={b?.weekly} note={b?.weeklyNote} direction={t.direction} locked empty={`Not set for the week of ${fmtDay(t.date ? weekOf(t.date) : today())}`} />
           <BiasLine label="Daily" value={t.dailyBias} note={t.dailyNote} direction={t.direction} onPick={v => update(t.id, { dailyBias: v })} onNote={v => update(t.id, { dailyNote: v })} placeholder="Daily in one line" />
           <BiasLine label="LTF" value={t.ltfBias} note={t.ltfNote} direction={t.direction} onPick={v => update(t.id, { ltfBias: v })} onNote={v => update(t.id, { ltfNote: v })} placeholder="LTF in one line" />
@@ -588,45 +601,6 @@ function BiasLine({ label, value, note, direction, locked, empty, onPick, onNote
       </div>
       {locked ? (note ? <span className="bias-note">{note}</span> : null)
         : <input className="nsf-input text bias-input" type="text" aria-label={`${label} in one line`} placeholder={placeholder} {...d} />}
-    </div>
-  );
-}
-
-// One behaviour flag, asked: was it a mistake, or did you have a reason? Early exits also ask what price did next.
-function FlagQuestion({ t, f, update }) {
-  const label = flagLabel(f), a = flagAnswer(t, f), early = EARLY_FLAGS.has(label);
-  const save = (patch) => {
-    const answers = { ...(t.flagAnswers || {}) };
-    const next = { ...(a ? { a } : {}), ...(answers[label] || {}), ...patch };
-    if (next.a) answers[label] = next; else delete answers[label];
-    const fields = { flagAnswers: answers };
-    // An old "Not a mistake" (or tilt verdict) becomes this answer
-    if ((t.dismissedFlags || []).some(x => flagLabel(x) === label)) fields.dismissedFlags = t.dismissedFlags.filter(x => flagLabel(x) !== label);
-    if (label === "Tilt re-entry" && "a" in patch) fields.reentryVerdict = patch.a === "yes" ? "tilt" : patch.a === "no" ? "genuine" : undefined;
-    update(t.id, fields);
-  };
-  const why = useDraft(t.flagAnswers?.[label]?.why, v => save({ why: v.trim() }));
-  return (
-    <div className={cx("flag-q", a)} data-flag={label}>
-      <div className="between" style={{ gap: 8, alignItems: "flex-start" }}>
-        <div style={{ minWidth: 0 }}>
-          <div className="flag-q-title">{flagText(t, f)}</div>
-          <div className="nsf-hint" style={{ marginTop: 2 }}>{flagWhy(f)}{a ? "" : " Was it a mistake?"}</div>
-        </div>
-        {!a && <Badge color={C.amber}>To answer</Badge>}
-      </div>
-      <div className="row" role="group" aria-label={`${label}: was it a mistake?`} style={{ gap: 6, marginTop: 10, flexWrap: "wrap" }}>
-        <Chip className="square" on={a === "yes"} color={C.red} onClick={() => save({ a: a === "yes" ? null : "yes" })}>Yes, it was</Chip>
-        <Chip className="square" on={a === "no"} color={C.green} onClick={() => save({ a: a === "no" ? null : "no" })}>No, I had a reason</Chip>
-      </div>
-      {a === "no" && <Input label="The reason" className="text" {...why} placeholder="What made it the right call?" wrapStyle={{ marginTop: 10 }} />}
-      {a && early && (
-        <Group label={`After you got out, price…${a === "no" ? " (optional)" : ""}`} style={{ marginTop: 12 }}>
-          <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
-            {AFTER_EXIT.map(([k, l]) => <Chip key={k} className="square" on={t.afterExit === k} onClick={() => update(t.id, { afterExit: t.afterExit === k ? undefined : k })}>{l}</Chip>)}
-          </div>
-        </Group>
-      )}
     </div>
   );
 }

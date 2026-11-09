@@ -543,7 +543,7 @@ kbd { font-family: var(--font-mono); font-size: 11px; padding: 1px 6px; border-r
 .calc-results { position: sticky; top: 92px; }
 @media (max-width: 1099px) { .calc-grid { grid-template-columns: minmax(0, 1fr); } .calc-results { position: static; } }
 
-.filters { display: grid; grid-template-columns: minmax(0, 1fr) repeat(3, minmax(0, 170px)); gap: 8px; }
+.filters { display: grid; grid-template-columns: repeat(3, minmax(0, 200px)); gap: 8px; }
 .filters .nsf-select { width: 100%; }
 @media (max-width: 899px) {
   .filters { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -599,6 +599,7 @@ kbd { font-family: var(--font-mono); font-size: 11px; padding: 1px 6px; border-r
 /* a period with nothing closed: one line (DB6) */
 .danger-zone { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--red) 40%, transparent); border-radius: var(--radius-sm); }
 .eq-range { display: flex; justify-content: flex-end; margin: -6px 0 8px; }
+.bias-sym-key { display: block; font-size: 11px; font-weight: 500; letter-spacing: .02em; }
 .empty-period { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 14px 18px; font-size: 14px; }
 @media (max-width: 1099px) { .overview-grid, .overview-grid.no-open > .side-stack { grid-template-columns: minmax(0, 1fr); } }
 .need-row {
@@ -761,3 +762,44 @@ kbd { font-family: var(--font-mono); font-size: 11px; padding: 1px 6px; border-r
   .nsf-chip { min-height: 44px; }
   .topbar .nsf-icon-btn { width: 44px; height: 44px; }
 }
+
+/* The open trade: Finish first (JR2), Next at hand (JR4), the rest under More */
+.finish { margin: 14px 0 6px; padding: 14px 16px 16px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); }
+.finish.is-done { border-color: color-mix(in srgb, var(--green) 35%, var(--border)); }
+.finish-head { gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+.finish-head .review-status { margin: 0; }
+.finish-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 14px 22px; align-items: start; }
+.finish-liq { grid-column: 1 / -1; padding: 0; border: 0; }
+.finish-stop { display: flex; flex-wrap: wrap; gap: 10px 12px; align-items: flex-start; margin-top: 14px; }
+.next-dock { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
+.more-toggle { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; margin: 6px 0 2px; padding: 0 4px; border: 0; background: none; color: var(--text-2); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; border-radius: 8px; }
+.more-toggle:hover { color: var(--text); }
+.more-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* Next stays under your thumb, above the tab bar, while the open trade is on screen */
+.next-dock.is-docked { position: sticky; bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom, 0px)); z-index: 5; margin: 14px -16px -18px; padding: 10px 16px; background: var(--surface-2); border-top: 1px solid var(--border); box-shadow: 0 -8px 16px rgba(0,0,0,.35); }
+
+/* Review mode (BI1): one trade per screen */
+.review-mode .review-mode-body { flex: 1; overflow-y: auto; padding: 8px 20px 16px; }
+.review-card-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 4px; font-size: 20px; font-weight: 700; outline: none; }
+.review-chart { display: block; margin-top: 12px; }
+.review-chart img { width: 100%; max-height: 260px; object-fit: contain; border-radius: var(--radius-sm); }
+.review-mode-foot { display: flex; gap: 10px; padding: 12px 20px 10px; }
+.review-advancing { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 10px; padding: 10px 12px; border-radius: var(--radius-sm); background: color-mix(in srgb, var(--green) 12%, transparent); color: var(--green); font-size: 14px; font-weight: 600; }
+.review-advancing > span { display: inline-flex; align-items: center; gap: 6px; flex: 1 1 auto; }
+.review-finished { padding: 28px 0; }
+.review-keys { display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 0 20px 14px; margin: 0 auto; font-size: 12px; color: var(--text-3); }
+@media (max-width: 899px), (hover: none) { .review-keys { display: none; } }
+.keys-list { margin: 0; display: grid; gap: 8px; }
+.keys-list dt { display: flex; align-items: center; gap: 2px; }
+.keys-list dd { margin: 0; color: var(--text-2); font-size: 14px; }
+.keys-list kbd, .review-keys kbd { display: inline-block; min-width: 22px; padding: 1px 6px; border: 1px solid var(--border-strong); border-bottom-width: 2px; border-radius: 6px; font-family: var(--font-mono); font-size: 12px; text-align: center; color: var(--text); background: var(--surface-2); }
+
+/* The journal's one line before the trades (JR5) */
+.journal-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.journal-count { margin-left: auto; font-size: 13px; }
+.filters-panel { display: flex; flex-direction: column; gap: 12px; padding: 12px 14px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+.nsf-icon-btn.on { color: var(--accent); }
+.review-start { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 10px 14px; border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border)); border-radius: var(--radius); }
+.search[data-search] { display: flex; align-items: center; gap: 6px; }
+.search[data-search] > div, .search[data-search] .nsf-input { flex: 1; min-width: 0; }
+@media (max-width: 899px) { .desk-only { display: none; } }

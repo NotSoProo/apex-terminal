@@ -7,7 +7,7 @@ with payouts · DB8 best and worst, charges by account · DB9 the last result ·
 JR7 one period control · JR8 the bias line · LG4 whose number · LG6 import only imports · ST3 one 1R · VD3 no holes."""
 import datetime as dt, json, re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, check, finish, launch, nsf, ready, reset
+from _nsf import BASE, check, finish, launch, nsf, ready, reset, open_trade
 
 T = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=5, minutes=30)).date()   # the app's day is India's
 TODAY = T.isoformat()
@@ -191,18 +191,21 @@ with sync_playwright() as p:
     chip = pg.locator("[data-needs-review]").inner_text()
     check(re.search(r"\d+ · \d+ since ", chip) is not None, f"DB1: the chip says both counts ({chip!r})")
 
-    # ── JR7: the journal's period control is the dashboard's, remembered on its own ──
+    # ── JR7: the journal's period control is the dashboard's, remembered on its own (in Filters, JR5) ──
+    pg.locator("[data-filters]").click(); pg.wait_for_timeout(150)
     opts = pg.get_by_role("group", name="Dates").get_by_role("button").all_inner_texts()
     check(opts == ["Today", "Week", "Month", "3M", "YTD", "All", "Custom"], f"JR7: the same choices in the same order ({opts})")
     pg.get_by_role("group", name="Dates").get_by_role("button", name="Week").click(); pg.wait_for_timeout(200)
     nav(pg, "Dashboard"); nav(pg, "Trades")
+    check(pg.locator("[data-filters]").inner_text().strip() == "Filters · 1", "JR5: a period other than All counts as a filter on")
+    pg.locator("[data-filters]").click(); pg.wait_for_timeout(150)
     on = pg.get_by_role("group", name="Dates").locator("[aria-pressed='true']").inner_text()
     check(on == "Week", f"JR7: the journal remembers its own choice ({on})")
     pg.get_by_role("group", name="Dates").get_by_role("button", name="All").click(); pg.wait_for_timeout(200)
+    pg.locator("[data-filters]").click(); pg.wait_for_timeout(150)
 
     # ── JR8: one bias line on a trade, the rest a tap away ──
-    pg.locator("[data-trade-id='tb'] .trade-toggle").click(); pg.wait_for_timeout(300)
-    row = pg.locator("[data-trade-id='tb']")
+    row = open_trade(pg.locator("[data-trade-id='tb']"), wait=300)   # the bias: under More (JR2)
     check(row.locator("[data-bias-row]").count() == 0 and row.locator("[data-bias-more]").count() == 1, "JR8: the bias is one line, details folded")
     check(row.locator("[data-bias-set]").count() == 1, "JR8: nothing set: a link to the weekly review")
     row.locator("[data-bias-more]").click(); pg.wait_for_timeout(150)

@@ -79,6 +79,15 @@ def reset(pg):
     ready(pg)
     pg.evaluate("() => { localStorage.clear(); try { indexedDB.deleteDatabase('nsf'); } catch (e) {} }")
 
+def open_trade(row, more=True, wait=250):
+    """Open a trade row in the journal, and its More: Finish comes first and the rest (mistake, bias, execution,
+    plan, risk, details, notes) folds under More until the review is done (JR2). No-op on whatever is already open."""
+    t = row.locator(".trade-toggle")
+    if t.get_attribute("aria-expanded") != "true": t.click(); row.page.wait_for_timeout(wait)
+    m = row.locator("[data-more]")
+    if more and m.count() and m.get_attribute("aria-expanded") != "true": m.click(); row.page.wait_for_timeout(150)
+    return row
+
 def nsf(pg, key):
     """The app's live data (trades, fills, ignored, settings, reviews) via its read-only test hook."""
     return pg.evaluate("k => { const d = window.__nsf && window.__nsf.data(); return d ? d[k] : null; }", key)

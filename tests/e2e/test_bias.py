@@ -43,6 +43,9 @@ with sync_playwright() as p:
 
     # ── The losing trade ──
     loss.locator(".trade-toggle").click(); pg.wait_for_timeout(400)
+    # Finish first (JR2): the bias, what failed and the execution checks sit under More until the review is done
+    check(loss.locator("[data-more]").get_attribute("aria-expanded") == "false" and loss.locator("[data-bias]").count() == 0, "the bias waits under More while the review is open")
+    loss.locator("[data-more]").click(); pg.wait_for_timeout(200)
     bias = loss.locator("[data-bias]")
     check(bias.get_attribute("data-bias") == "GBPCHF", "the review knows the instrument")
     # One line on the trade (JR8): what's set and whether the trade went with it; notes, daily and LTF a tap away
@@ -67,7 +70,8 @@ with sync_playwright() as p:
 
     ex = loss.get_by_role("group", name="Execution")
     qs = [ex.locator("[data-check]").nth(i).get_attribute("data-check") for i in range(ex.locator("[data-check]").count())]
-    check(qs == ["liquidity", "planVsImpulse", "filterBroken", "filterAvoid", "managed", "takeAgain"], f"a losing trade: the filter question, no profits question ({qs})")
+    check(qs == ["planVsImpulse", "filterBroken", "filterAvoid", "managed", "takeAgain"], f"a losing trade: the filter question, no profits question ({qs})")
+    check(loss.locator("[data-finish] [data-check='liquidity']").count() == 1, "the draw on liquidity is asked in Finish, with the grade and setup")
     ex.get_by_role("group", name="Traded my plan, or impulse?").get_by_role("button", name="Impulse").click()
     ex.get_by_role("group", name="Broke a no-trade / low-probability filter?").get_by_role("button", name="Yes").click()
     ex.get_by_role("group", name="Would the filter have kept me out?").get_by_role("button", name="Yes").click(); pg.wait_for_timeout(250)
@@ -95,6 +99,7 @@ with sync_playwright() as p:
 
     # ── The winning trade: the profits question, its older note kept ──
     win.locator(".trade-toggle").click(); pg.wait_for_timeout(400)
+    win.locator("[data-more]").click(); pg.wait_for_timeout(200)
     ex = win.get_by_role("group", name="Execution")
     qs = [ex.locator("[data-check]").nth(i).get_attribute("data-check") for i in range(ex.locator("[data-check]").count())]
     check("profitsOk" in qs and "filterAvoid" not in qs, f"a winner: the profits question, not the filter one ({qs})")

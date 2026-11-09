@@ -33,7 +33,7 @@ with sync_playwright() as p:
     chips = pg.locator('[aria-label="Account filter"]').get_by_role("button").all_inner_texts()
     check(chips[:4] == ["All", "Kite", "Offline", "Exness"], f"Personal chips: All · Kite · Offline · Exness ({chips})")
     nav(pg, "Trades")
-    check("EURUSD" not in pg.inner_text("main") and "GOLDM" in pg.inner_text("main"), "Personal → All lists your ₹ trades only")
+    check("EURUSD" not in pg.inner_text("main") and "Gold Mini" in pg.inner_text("main"), "Personal → All lists your ₹ trades only")
     side0 = pg.inner_text("nav.sidebar")
 
     # ── Accounts & capital → Exness: $1,000 to start, then a $4,000 deposit, risk 1% ──

@@ -3,23 +3,26 @@
 // settings.bias = { [Monday "YYYY-MM-DD"]: { [instrument]: { macro, macroNote, weekly, weeklyNote } } }
 //   macro   the bigger story: carried forward week to week until you change it
 //   weekly  that week only
-// Instruments are named without the contract or the broker's suffix: CRUDEOIL26NOVFUT → CRUDEOIL, XAUUSD.r → XAUUSD.
+// Instruments are named by their key (lib/instruments.js): CRUDEOIL26NOVFUT, Crude Oil and CRUDE OIL are all CRUDEOIL,
+// XAUUSD.r is XAUUSD. A week saved before that under another name of the same market (GOLD MINI) still reads as it.
 // Nested objects merge field by field when two devices edit at once (merge.js), so a bias set on the phone and one
 // set on the laptop both stay.
 
 import { addDays, cmp, weekStart } from "./dates.js";
-import { underlyingOf } from "./kite.js";
-import { canonSymbol } from "./prop.js";
-import { isUsd } from "./trades.js";
+import { instrumentKey, keyOfName } from "./instruments.js";
 
 export const BIASES = [["Bullish", "Bull"], ["Bearish", "Bear"], ["Neutral", "Neutral"]];
 const OK = new Set(BIASES.map(([b]) => b));
 const isMonday = (d) => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d) && weekStart(d) === d;
 
-/** The instrument a trade is on, as the weekly bias names it */
-export const instrumentOf = (t) => {
-  const raw = t?.stockName || t?.market || "";
-  return (isUsd(t) ? canonSymbol(raw) : underlyingOf(raw).toUpperCase()).trim();
+/** The instrument a trade is on, as the weekly bias names it (JR1: one key per market) */
+export const instrumentOf = (t) => instrumentKey(t);
+// A week's entry for an instrument: under its key, else under an older name of the same market, merged (key wins)
+const entryOf = (week, key) => {
+  if (!week || !key) return null;
+  let out = null;
+  for (const [name, e] of Object.entries(week)) if (name !== key && keyOfName(name) === key && e && typeof e === "object") out = { ...out, ...e };
+  return week[key] ? { ...out, ...week[key] } : out;
 };
 
 /** The week a bias set today is for: Sunday's review sets next week's; any other day, this week's */
@@ -38,10 +41,10 @@ export const biasFor = (settings, sym, day) => {
   const weeks = weeksOf(settings).filter(w => w <= wk);
   let macro = null;
   for (let i = weeks.length - 1; i >= 0 && !macro; i--) {
-    const e = all[weeks[i]]?.[sym];
+    const e = entryOf(all[weeks[i]], sym);
     if (e && OK.has(e.macro)) macro = { macro: e.macro, macroNote: String(e.macroNote || ""), macroWeek: weeks[i] };
   }
-  const w = all[wk]?.[sym];
+  const w = entryOf(all[wk], sym);
   const weekly = w && OK.has(w.weekly) ? { weekly: w.weekly, weeklyNote: String(w.weeklyNote || "") } : null;
   return macro || weekly ? { macro: null, macroNote: "", macroWeek: null, weekly: null, weeklyNote: "", ...macro, ...weekly } : null;
 };
@@ -53,9 +56,10 @@ export const sidesWith = (bias, direction) => !OK.has(bias) || bias === "Neutral
 export const withBias = (settings, wk, sym, patch) => {
   const all = settings?.bias && typeof settings.bias === "object" ? settings.bias : {};
   const week = all[wk] || {};
-  const next = { ...(week[sym] || {}), ...patch };
+  const next = { ...(entryOf(week, sym) || {}), ...patch };
   for (const k of Object.keys(next)) if (next[k] === null || next[k] === undefined || next[k] === "") delete next[k];
-  const nweek = { ...week };
+  // saved under the key from now on: an older name of the same market folds into it
+  const nweek = Object.fromEntries(Object.entries(week).filter(([name]) => name === sym || keyOfName(name) !== sym));
   if (Object.keys(next).length) nweek[sym] = next; else delete nweek[sym];
   const nall = { ...all };
   if (Object.keys(nweek).length) nall[wk] = nweek; else delete nall[wk];
@@ -66,7 +70,7 @@ export const withBias = (settings, wk, sym, patch) => {
  *  weeks before it, most traded first */
 export const biasInstruments = (settings, trades, wk) => {
   const all = settings?.bias || {};
-  const set = new Set([...Object.keys(all[wk] || {}), ...Object.keys(all[addDays(wk, -7)] || {})]);
+  const set = new Set([...Object.keys(all[wk] || {}), ...Object.keys(all[addDays(wk, -7)] || {})].map(name => keyOfName(name)).filter(Boolean));
   const from = addDays(wk, -28), n = new Map();
   for (const t of trades || []) {
     if (t.source === "plan" || !t.direction || !t.date || t.date < from || t.date >= addDays(wk, 7)) continue;
@@ -81,8 +85,9 @@ export const biasInstruments = (settings, trades, wk) => {
 export const copyLastWeek = (settings, wk) => {
   const prev = settings?.bias?.[addDays(wk, -7)] || {};
   let out = settings;
-  for (const [sym, e] of Object.entries(prev)) {
-    const cur = settings?.bias?.[wk]?.[sym] || {};
+  for (const [name, e] of Object.entries(prev)) {
+    const sym = keyOfName(name);
+    const cur = entryOf(out?.bias?.[wk], sym) || {};
     const patch = {};
     if (!cur.weekly && e.weekly) { patch.weekly = e.weekly; if (e.weeklyNote) patch.weeklyNote = e.weeklyNote; }
     if (!cur.macro && e.macro) { patch.macro = e.macro; if (e.macroNote) patch.macroNote = e.macroNote; }
