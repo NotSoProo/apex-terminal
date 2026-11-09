@@ -11,6 +11,15 @@ import { underlyingOf } from "./kite.js";
 import { cmp, fmtDay, istYmd } from "./dates.js";
 import { isClosed, platformOf } from "./trades.js";
 
+// Changes to a planned trade's stop and target are kept with their time (quick edits within a minute count as one)
+export const logEdit = (edits, f, v, now = Date.now()) => {
+  const list = Array.isArray(edits) ? edits : [];
+  const last = list[list.length - 1];
+  if (last && last.f === f && now - last.at < 60e3) return [...list.slice(0, -1), { at: last.at, f, v }];
+  return [...list, { at: now, f, v }];
+};
+/** A trade's stop set to v: on a planned trade, logged with its time */
+export const withStop = (t, v) => ({ ...t, stopLoss: v, ...(t.planId ? { edits: logEdit(t.edits, "stopLoss", v) } : {}) });
 export const PLAN_FIELDS = ["entry", "stopLoss", "target", "qty", "confidence"];
 export const CANCEL_REASONS = ["Hesitated", "Price ran away", "Setup changed", "Other"];
 export const isPlan = (t) => t?.source === "plan";

@@ -7,6 +7,10 @@ import { Alert, Badge, Btn, Card, Meter } from "../ui/kit.jsx";
 import { platformOf } from "../lib/trades.js";
 import { C, cx, tone } from "../ui/theme.js";
 
+// Progress to the target as what you've made of it: "13.4% made of 8%" reads as a gain of 13.4%, not 168% (DB11)
+const madeOf = (st) => { const m = st.progress * st.rules.target; return `${Math.abs(m) < 0.05 ? "0.0" : Math.abs(m).toFixed(1)}% ${m < -0.05 ? "down" : "made"}`; };
+
+
 // Where a prop account stands against its firm's rules (lib/prop.js accountState). Closed trades only.
 
 const day = (d) => d ? fmtDay(d, { day: "numeric", month: "short" }) : "";
@@ -73,7 +77,7 @@ export function Cockpit({ acct, st, disp, actions }) {
       {st.tgtAmt != null && (
         <div className="cockpit-row" data-row="target">
           <span className="k">Target · {r.target}%</span>
-          <span className="v" style={{ color: st.progress >= 1 ? C.green : C.text }}>{Math.max(0, Math.round(st.progress * 100))}%</span>
+          <span className="v" data-made style={{ color: st.progress >= 1 ? C.green : C.text }}>{madeOf(st)} <span className="faint" style={{ fontSize: 12, fontWeight: 500 }}>of {r.target}% ({Math.max(0, Math.round(st.progress * 100))}%)</span></span>
           <Meter value={Math.max(0, st.progress * 100)} color={st.progress >= 1 ? C.green : "var(--accent)"} label={`Profit target ${Math.round(st.progress * 100)}% reached`} />
           <span className="s">Balance <span className="tnum">{m(st.balance)}</span> · {st.progress >= 1 ? "target reached" : <><span className="tnum">{m(st.size + st.tgtAmt - st.balance)}</span> to go</>}</span>
         </div>
@@ -160,7 +164,7 @@ export function CockpitMini({ acct, st, disp, onOpen }) {
     <button type="button" className="cockpit-mini" onClick={() => onOpen(acct.id)} aria-label={`${acct.name}: open its cockpit`}>
       <div className="between" style={{ gap: 8 }}><span className="row-title">{acct.name}</span><Badge color={status.color}>{status.label}</Badge></div>
       {!st ? <span className="nsf-hint">Account size not set</span> : <>
-        {st.tgtAmt != null && <div><div className="between nsf-hint"><span>Target {st.rules.target}%</span><span className="tnum">{Math.max(0, Math.round(st.progress * 100))}%</span></div><Meter value={Math.max(0, st.progress * 100)} color={st.progress >= 1 ? C.green : "var(--accent)"} label="Target reached" /></div>}
+        {st.tgtAmt != null && <div><div className="between nsf-hint"><span>Target {st.rules.target}%</span><span className="tnum">{madeOf(st)} ({Math.max(0, Math.round(st.progress * 100))}%)</span></div><Meter value={Math.max(0, st.progress * 100)} color={st.progress >= 1 ? C.green : "var(--accent)"} label="Target reached" /></div>}
         <div className="between" style={{ fontSize: 13 }}>
           <span><span className="faint">Today</span> <b className="tnum" style={{ color: st.lossesToday === 0 ? C.red : C.text }}>{st.roomToday == null ? "—" : m(Math.max(0, st.roomToday))}</b></span>
           <span><span className="faint">Max</span> <b className="tnum" style={{ color: st.lossesMax < 3 ? C.red : C.text }}>{m(Math.max(0, st.roomMax))}</b></span>
@@ -239,7 +243,7 @@ export function PropSide({ settings, trades, view, propStates, disp, onView, adh
       return { left: share > 0 ? `≈ ${r(share * rate)} pending` : "Nothing to pay out yet", right: when, bar: null };
     }
     const p = st.tgtAmt ? Math.max(0, st.progress) : null;
-    return { left: p != null ? `${Math.round(p * 100)}% to target` : "", right: `${m(Math.max(0, st.roomMax))} to max loss`, bar: p };
+    return { left: p != null ? `${madeOf(st)} of ${st.rules.target}%` : "", right: `${m(Math.max(0, st.roomMax))} to max loss`, bar: p };
   };
   return (
     <div data-prop="side">
@@ -271,7 +275,7 @@ export function PropSide({ settings, trades, view, propStates, disp, onView, adh
       ) : <p className="nsf-hint" style={{ margin: "6px 0 0" }}>No active accounts. Add one in Accounts &amp; capital.</p>}
 
       <div className="g2-fixed" style={{ marginTop: 12, gap: 8 }}>
-        <div><div className="nsf-stat-label">Adherence</div><div className="tnum" style={{ fontSize: 16, fontWeight: 650, marginTop: 4, color: adherence == null ? C.textD : adherence >= 80 ? C.green : adherence >= 60 ? C.amber : C.red }}>{adherence == null ? "—" : `${Math.round(adherence)}%`}</div></div>
+        <div><div className="nsf-stat-label">Adherence</div><div className="tnum" style={{ fontSize: 16, fontWeight: 650, marginTop: 4, color: adherence == null ? C.textD : adherence >= 80 ? C.green : adherence >= 60 ? C.amber : C.red }}>{adherence == null ? "—" : `${Math.round(adherence)}%`}</div><div className="nsf-stat-sub">all time</div></div>
         <div><div className="nsf-stat-label">Clean streak</div><div className="tnum" style={{ fontSize: 16, fontWeight: 650, marginTop: 4, color: streak >= 5 ? C.green : C.text }}>{streak}</div></div>
       </div>
     </div>

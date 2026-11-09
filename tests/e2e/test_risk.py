@@ -30,14 +30,22 @@ with sync_playwright() as p:
     pg.evaluate(f"localStorage.setItem('nsf_settings', {json.dumps(json.dumps(SETTINGS))})")
     pg.reload(); ready(pg); pg.wait_for_timeout(500)
 
-    # ── Set 2.5% per trade in Settings ──
-    check("₹12.0K" in side() and "1%" in side(), "risk per trade in sight: 1% of ₹12L by default")
+    # ── Capital hidden (the default): risk per trade as a %, never rupees beside it (ST4) ──
+    sd = side()
+    check("1%" in sd and "₹12.0K" not in sd and "1R = 1% of Kite at the open" in sd, f"capital hidden: risk per trade in sight as 1% ({sd[:200]!r})")
     pg.locator("nav").get_by_role("button", name="Settings").click(); pg.wait_for_timeout(200)
     dlg = pg.get_by_role("dialog", name="Settings")
-    check("₹12.00L" not in dlg.inner_text(), "capital hidden in Settings too")
+    check("₹12.00L" not in dlg.inner_text() and "Of Kite's capital at the open · 1R = 1%" in dlg.inner_text(), "capital hidden in Settings too: the risk hint has no rupees")
+    dlg.get_by_role("button", name="Cancel").click(); pg.wait_for_timeout(200)
+    pg.locator("nav.sidebar").get_by_role("button", name="Show capital").click(); pg.wait_for_timeout(150)
+    check("₹12.0K" in side() and "1R today ₹12.0K · Kite at the open" in side(), "shown: 1% of ₹12L, with its base")
+
+    # ── Set 2.5% per trade in Settings ──
+    pg.locator("nav").get_by_role("button", name="Settings").click(); pg.wait_for_timeout(200)
+    dlg = pg.get_by_role("dialog", name="Settings")
     dlg.get_by_label("Max risk (%)").fill("2.5")
     dlg.get_by_label("Risk per trade (%)").fill("2.5"); pg.wait_for_timeout(100)
-    check("= ₹30.0K of your capital now" in dlg.inner_text(), "the setting shows what 2.5% is in rupees")
+    check("= ₹30.0K a trade · 1R today ₹12.0K (Kite at the open)" in dlg.inner_text(), "the setting shows what 2.5% is in rupees, and 1R's base")
     check("Each add risks 2.5% more (₹30.0K)" in dlg.inner_text(), "adds default to the same 2.5%")
     dlg.get_by_label("Risk per trade (%)").press("Enter"); pg.wait_for_timeout(300)   # the keyboard's Go key, with a decimal typed last
     s = nsf(pg, "settings")
@@ -45,14 +53,15 @@ with sync_playwright() as p:
     sd = side()
     check("₹30.0K" in sd and "of your capital" not in sd and "Adding to a winner: +₹30.0K (2.5%)" in sd, f"sidebar: ₹30K a trade, +₹30K on an add, no % line ({sd[:200]!r})")
 
-    # ── Capital: hidden, a tap shows it, another hides it; Hide mode keeps it hidden ──
-    check("₹12.00L" not in sd and "••••••" in sd, "capital hidden")
-    pg.locator("nav.sidebar").get_by_role("button", name="Show capital").click(); pg.wait_for_timeout(150)
-    check("₹12.00L" in side(), "a tap shows the capital")
+    # ── Capital: a tap hides it, another shows it; Hide mode keeps it hidden ──
+    check("₹12.00L" in sd, "shown")
     size = pg.locator("nav.sidebar .cap-value").evaluate("e => parseFloat(getComputedStyle(e).fontSize)")
     check(size >= 22, f"shown, the capital is the big number ({size}px)")
     pg.locator("nav.sidebar").get_by_role("button", name=re.compile("Tap to hide")).click(); pg.wait_for_timeout(150)
-    check("₹12.00L" not in side(), "another tap hides it")
+    sd = side()
+    check("₹12.00L" not in sd and "••••••" in sd and "₹30.0K" not in sd and "2.5%" in sd, "a tap hides it, and the rupee risk with it")
+    pg.locator("nav.sidebar").get_by_role("button", name="Show capital").click(); pg.wait_for_timeout(150)
+    check("₹12.00L" in side(), "another tap shows the capital")
     pg.locator("nav.sidebar").get_by_role("button", name="Hide", exact=True).click(); pg.wait_for_timeout(200)
     check("₹30.0K" not in side() and "2.5%" in side(), "Hide mode hides the rupees, keeps the %")
     check(pg.locator("nav.sidebar").get_by_role("button", name="Capital hidden (Hide mode)").is_disabled(), "and the capital can't be shown")
@@ -85,6 +94,7 @@ with sync_playwright() as p:
     off = nsf(pg, "settings")["accounts"]["Offline"]
     check(off["risk"] == 1 and off["add"] == 0, "Offline: 1% a trade, no adds")
     pg.keyboard.press("Escape"); pg.wait_for_timeout(200)
+    if pg.locator("nav.sidebar").get_by_role("button", name="Show capital").count(): pg.locator("nav.sidebar").get_by_role("button", name="Show capital").click(); pg.wait_for_timeout(150)
     rs = pg.inner_text("[data-risk=summary]")
     # the trades' charges took the capital just under ₹12L: 2% ≈ ₹23.9K, 1% ≈ ₹11.9K
     check(re.search(r"Risk per trade · Kite\n₹2[34]\.\dK\n", rs) and "(2%)" in rs and re.search(r"Offline: ₹1[12]\.\dK \(1%\)", rs), f"sidebar: Kite's 2%, with Offline's own 1% under it ({rs[:160]!r})")
@@ -117,10 +127,12 @@ with sync_playwright() as p:
     m.reload(); ready(m); m.wait_for_timeout(400)
     m.locator("header").get_by_role("button", name="Personal", exact=True).click(); m.wait_for_timeout(300)
     strip = m.locator('[data-risk="strip"]')
-    check(strip.count() == 1 and "₹30.0K" in strip.inner_text() and "2.5%" in strip.inner_text() and "+₹30.0K" in strip.inner_text(), f"phone strip: risk and add ({strip.inner_text()!r})")
-    check("₹12.00L" not in strip.inner_text(), "phone: capital hidden")
+    st = strip.inner_text()
+    check(strip.count() == 1 and re.search(r"Risk\s*2\.5R", st) and re.search(r"Room\s*3\.00R", st) and "₹30.0K" not in st, f"phone strip, capital hidden: risk and room in R ({st!r})")
+    check("₹12.00L" not in st, "phone: capital hidden")
     strip.get_by_role("button", name="Show capital").click(); m.wait_for_timeout(150)
-    check("₹12.00L" in strip.inner_text(), "phone: a tap shows it")
+    st = strip.inner_text()
+    check("₹12.00L" in st and re.search(r"Risk\s*₹30\.0K", st) and re.search(r"Room\s*₹36\.0K", st), f"phone: a tap shows it, and the rupees ({st!r})")
     check(m.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1"), "phone: no sideways scroll with the capital shown")
     box = strip.get_by_role("button", name=re.compile("Tap to hide")).bounding_box()
     check(box and box["x"] + box["width"] <= 390, f"phone: the capital button fits on screen ({box})")

@@ -90,7 +90,7 @@ with sync_playwright() as p:
     c = ck.inner_text()
     check("Phase 1 · Student" in c and "#9900123" in c, "cockpit names the program, phase and login")
     sd = side(pg)
-    check("FundingPips 100K · Prop money · all time" in sd and "This account" in sd and "59% to target" in sd and "to max loss" in sd, f"sidebar: this account's money and where it stands (the target counts the $2K payout out) ({sd[:200]!r})")
+    check("FundingPips 100K · Prop money · all time" in sd and "This account" in sd and "4.7% made of 8%" in sd and "to max loss" in sd, f"sidebar: this account's money and where it stands (the target counts the $2K payout out) ({sd[:200]!r})")
     check("+$6.7K" not in sd, "no challenge P&L in the sidebar: it isn't money until it's paid out")
     check("Today · FundingPips 100K" in pg.inner_text(".topbar"), "the header's today follows the chip")
     tgt = ck.locator('[data-row="target"]').inner_text()
@@ -101,7 +101,11 @@ with sync_playwright() as p:
     check("$5.2K" in td and "5 losses" in td and "$2.5K left" in td and "IST" in td, f"today: 5% of the day's balance, your 2.5% stop ({td!r})")
     check(ck.locator('[data-row="days"]').inner_text().endswith("✓"), "minimum trading days done")
     check("Closest call" in c and "Worst day" in c, "closest call and worst day")
+    if pg.locator("[data-empty-period]").count():   # nothing closed this month: one line (DB6); all time has the figures
+        check("last on" in pg.locator("[data-empty-period]").inner_text(), "a quiet month says when the last trade was")
+        pg.locator("[data-empty-period]").get_by_role("button", name="Show all time").click(); pg.wait_for_timeout(400)
     check(pg.locator(".hero-value").count() == 1 and "commission" in pg.inner_text(".hero"), "account P&L after commission & swap")
+    pg.locator('[aria-label="Period"]').get_by_role("button", name="Month", exact=True).click(); pg.wait_for_timeout(200)
     axe(pg, "prop cockpit")
 
     # payout waiting for rupees: Needs you → Accounts
@@ -182,8 +186,8 @@ with sync_playwright() as p:
     shown = card(pg, "Challenges").inner_text() + "\n" + "\n".join(pg.locator(".cockpit-mini").all_inner_texts())
     sizes = re.findall(r"\$[\d,.]+[KM]?", shown)
     check(not sizes, f"hidden: no dollar amounts on the Challenges card or the cockpits {sizes[:4]}")
-    pg.get_by_role("button", name="₹", exact=True).click(); pg.wait_for_timeout(200)
-    check(re.search(r"\$[\d,.]+K", card(pg, "Challenges").inner_text()) is not None, "back on ₹: the sizes show again")
+    pg.get_by_role("button", name="$", exact=True).click(); pg.wait_for_timeout(200)   # Prop's amounts switch reads $ (DB10)
+    check(re.search(r"\$[\d,.]+K", card(pg, "Challenges").inner_text()) is not None, "back on $: the sizes show again")
     # An archived account reads as clearly as the rest: not dimmed below the contrast line (U4)
     pg.locator("nav.sidebar").get_by_role("button", name="Settings").click(); pg.wait_for_timeout(300)
     pg.get_by_role("dialog").get_by_role("button", name="Accounts & capital").first.click(); pg.wait_for_timeout(400)
@@ -198,7 +202,8 @@ with sync_playwright() as p:
     pg.reload(); ready(pg); pg.wait_for_timeout(500)
     check(pg.locator(".shell").get_attribute("data-world") == "prop", "the world is remembered")
     world(pg, "Personal")
-    check("$" not in pg.inner_text(".hero-value"), "Personal shows no prop money")
+    top = pg.inner_text(".hero-value") if pg.locator(".hero-value").count() else pg.inner_text("[data-empty-period]")
+    check("$" not in top, "Personal shows no prop money")
 
     # ── A FundingPips Zero account: the cushion, profitable days and the payout clock from the first trade ──
     z = b.new_page(viewport={"width": 1440, "height": 1000}); z.on("pageerror", lambda e: errs.append(str(e)))

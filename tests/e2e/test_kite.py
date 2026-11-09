@@ -1,7 +1,7 @@
 """Kite daily-sync flow against mocked /api/data, /api/kite/sync, /api/kite/start and a stand-in Zerodha login page."""
 import datetime as dt, re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, PASSCODE as PASS, Cloud, check, finish, launch, FAST_SYNC
+from _nsf import BASE, PASSCODE as PASS, Cloud, amt, check, finish, launch, FAST_SYNC
 from _seed import future_contract
 cloud_box = Cloud()
 class _CloudView:
@@ -111,6 +111,8 @@ with sync_playwright() as p:
     it = inv.inner_text()
     check("Add ₹30.0K in cash" in it and "₹1.10L funding trades" in it, f"₹50K cash pays first, pledged stocks fund ₹1.10L of ₹1.60L: ₹30K over the half ({it[:200]!r})")
     check("cash ₹50.0K" in it and "F&O margin in use ₹1.60L" in it, "the warning shows Kite's own numbers, to check against Kite's Funds page")
+    check("pledged" not in pg.inner_text("nav.sidebar [data-risk=summary]"), "capital hidden: no rupees of the risk base, pledged margin included (ST4)")
+    pg.locator("nav.sidebar").get_by_role("button", name="Show capital").click(); pg.wait_for_timeout(150)
     rs = pg.inner_text("nav.sidebar [data-risk=summary]")
     check("Includes ₹2.00L pledged margin" in rs and re.search(r"₹10\.[01]K", rs), f"risk per trade: 1% of (₹8L + the day's trading P&L) + ₹2L pledged ≈ ₹10.1K ({rs[:90]!r})")
     pg.locator("[data-investments=card]").get_by_role("button", name="Holdings").click(); pg.wait_for_timeout(300)
@@ -149,7 +151,7 @@ with sync_playwright() as p:
     check(f"₹3.38L holdings − ₹67.5K borrowed − ₹{paid} interest" in sm and "1.2× exposure" in sm, f"…shown as a sum you can check, with the exposure ({sm!r})")
     pnl = pg.locator("[data-investments=pnl]").inner_text()
     pct = (8000 - paid) / 262500 * 100
-    check("P&L after interest" in pnl and f"+{pct:.1f}%" in pnl and "on your ₹2.62L" in pnl and f"+₹{(8000 - paid) / 1e3:.1f}K" in pnl,
+    check("P&L after interest" in pnl and f"+{pct:.1f}%" in pnl and "on your ₹2.62L" in pnl and amt(8000 - paid, signed=True) in pnl,  # the app cuts (₹7,784 reads ₹7.7K), as _nsf.amt does
           f"P&L after interest, on your own ₹2.62L (₹2,62,500) ({pnl!r})")
     card = pg.locator("[data-mtf=card]").inner_text()
     check("MTF interest" in card and "₹27 a day" in card and "this month" in card, f"dashboard card: MTF interest a day, this month ({card!r})")

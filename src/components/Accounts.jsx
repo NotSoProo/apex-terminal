@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useId, useState } from "react";
 import { accountsOf, DEFAULT_SPLIT, isMemberApp, isOwnUsd, newAccountId, worldOfAccount } from "../lib/accounts.js";
 import { LEDGER_LABEL, LEDGER_TYPES, ledgerOf, newLedgerId, propMoney, withStartCapital } from "../lib/capital.js";
 import { addDays, fmtDay, today } from "../lib/dates.js";
@@ -11,6 +11,13 @@ import { Alert, Badge, Btn, IconBtn, Input, Modal, Segmented, Select } from "../
 import { InvestmentsPanel } from "./Investments.jsx";
 import { C, cx, tone } from "../ui/theme.js";
 
+// Edits typed but not yet saved, by form: Done saves them all, closing any other way asks first (ST1)
+const Pending = createContext(null);
+function usePending(dirty, flush) {
+  const reg = useContext(Pending), id = useId();
+  useEffect(() => { if (!reg) return; reg.set(id, { dirty, flush }); return () => { reg.delete(id); }; });
+}
+
 // Accounts & capital, for the world you're in. Personal: your own money, one tab per ₹ account (Kite, Offline…) with
 // its own starting capital and money in and out. Prop: what the firms paid you, your prop accounts (with what each
 // challenge cost) and their payouts and fees. Changes apply straight away (each one is its own synced record).
@@ -18,6 +25,10 @@ export function AccountsModal({ settings, trades, capital, kiteLive = null, mtfB
   const accounts = accountsOf(settings);
   const ledger = ledgerOf(settings);
   const used = new Set(trades.map(platformOf));
+  const [pending] = useState(() => new Map());
+  const dirty = () => [...pending.values()].some(p => p.dirty);
+  // Every form with something typed saves; one that isn't valid keeps the dialog open and shows why
+  const saveAll = () => [...pending.values()].filter(p => p.dirty).map(p => p.flush()).every(ok => ok !== false);
   const setAccount = (id, fields) => onChange(prev => ({ ...prev, accounts: { ...(prev.accounts || {}), [id]: { ...(prev.accounts?.[id] || {}), ...fields } } }));
   const setEntry = (id, entry) => onChange(prev => {
     const next = { ...(prev.ledger || {}) };
@@ -25,7 +36,9 @@ export function AccountsModal({ settings, trades, capital, kiteLive = null, mtfB
     return { ...prev, ledger: next };
   });
   return (
-    <Modal title="Accounts & capital" eyebrow="Your money" width={680} onClose={onClose} footer={<Btn variant="primary" size="lg" onClick={onClose} style={{ flex: 1 }}>Done</Btn>}>
+    <Modal title="Accounts & capital" eyebrow="Your money" width={680} onClose={onClose} unsaved={{ dirty, save: saveAll }}
+      footer={<Btn variant="primary" size="lg" onClick={() => { if (saveAll()) onClose(); }} style={{ flex: 1 }}>Done</Btn>}>
+      <Pending.Provider value={pending}>
       <div className="stack" style={{ gap: 18 }}>
         {world === "prop" ? <>
           <PropMoneySection settings={settings} trades={trades} />
@@ -36,6 +49,7 @@ export function AccountsModal({ settings, trades, capital, kiteLive = null, mtfB
           <AccountsSection accounts={accounts} used={used} ledger={ledger} settings={settings} trades={trades} setAccount={setAccount} setEntry={setEntry} onChange={onChange} notify={notify} focus={focus} world={world} propActions={propActions} />
         </>}
       </div>
+      </Pending.Provider>
     </Modal>
   );
 }
@@ -80,7 +94,7 @@ function PersonalSection({ settings, accounts, used, ledger, capital, kiteLive, 
         onMtf={(sym, patch) => onChange(s => ({ ...s, mtf: { ...(s.mtf || {}), [sym]: { ...(s.mtf?.[sym] || {}), ...patch } } }))} />}
       {a && isOwnUsd(a) && <p className="nsf-hint" style={{ margin: 0 }} data-own-usd={a.id}>Your own money in $, kept apart: it never counts in your ₹ capital, risk per trade or weekly ceiling. 1R is 1% of its own capital on the day of each trade, so add deposits below (not by changing the starting capital) and your R stays comparable.</p>}
       {a && <AccountCapital key={a.id} account={a} model={capital.account(a.id)} start={isOwnUsd(a) ? +a.startCapital || 0 : capital.starts[a.id] || 0} onChange={onChange} notify={notify} />}
-      {a && <AccountRisk key={"r" + a.id} settings={settings} account={a} capitalNow={capital.of(a.id).now() + (a.id === "Kite" ? pledgedMarginOf(kiteLive) : 0)} onChange={onChange} notify={notify} />}
+      {a && <AccountRisk key={"r" + a.id} settings={settings} account={a} capitalOpen={capital.of(a.id).on(today()) + (a.id === "Kite" ? pledgedMarginOf(kiteLive) : 0)} onChange={onChange} notify={notify} />}
       {a && <LedgerSection accounts={accounts} ledger={ledger} setEntry={setEntry} notify={notify} world="personal" account={a.id} />}
     </section>
   );
@@ -94,11 +108,13 @@ function AccountCapital({ account, model, start, onChange, notify }) {
   const save = (e) => {
     e?.preventDefault();
     const n = Math.max(0, +v || 0);
-    if (n === start) return;
+    if (n === start) return true;
     // Exness ($) is apart from your ₹ total: only its own starting capital changes
     onChange(prev => isOwnUsd(account) ? { ...prev, accounts: { ...(prev.accounts || {}), [account.id]: { ...(prev.accounts?.[account.id] || {}), startCapital: n } } } : withStartCapital(prev, account.id, n));
     notify(`${account.name} starting capital saved`);
+    return true;
   };
+  usePending(Math.max(0, +v || 0) !== start, save);
   return (
     <div className="stack" style={{ gap: 10 }} data-capital={account.id}>
       <div className="inset">
@@ -125,7 +141,8 @@ const riskHistoryText = (acct, withAdd = true) => riskHistory(acct).map(h => {
 }).join(" · ");
 
 // One personal account's risk per trade (and per add), as % of its capital; 1R = 1%. A change applies from today.
-function AccountRisk({ settings, account, capitalNow, onChange, notify }) {
+// capitalOpen: its capital at the start of today (Kite: plus pledged margin), the base the sidebar and calculator size on (ST3)
+function AccountRisk({ settings, account, capitalOpen, onChange, notify }) {
   const fmt = (n) => fmtMoney(n, account.cur);
   const saved = { risk: String(account.risk ?? ""), add: String(account.add ?? "") };
   const [v, setV] = useState(saved);
@@ -135,21 +152,23 @@ function AccountRisk({ settings, account, capitalNow, onChange, notify }) {
   const dirty = v.risk !== saved.risk || v.add !== saved.add;
   const save = (e) => {
     e?.preventDefault();
-    if ([v.risk, v.add].some(x => x !== "" && !(+x >= 0))) return setErr("Enter a % (e.g. 2.5), or leave it empty for your default.");
-    if (v.risk !== "" && !(+v.risk > 0)) return setErr("Risk per trade is more than 0%.");
+    if ([v.risk, v.add].some(x => x !== "" && !(+x >= 0))) { setErr("Enter a % (e.g. 2.5), or leave it empty for your default."); return false; }
+    if (v.risk !== "" && !(+v.risk > 0)) { setErr("Risk per trade is more than 0%."); return false; }
     const patch = riskChange(settings, account, v);
     onChange(prev => ({ ...prev, accounts: { ...(prev.accounts || {}), [account.id]: { ...(prev.accounts?.[account.id] || {}), ...patch } } }));
     notify(per === cur.per && add === cur.add ? `${account.name} risk saved` : `${account.name}: ${per}% a trade from today`);
+    return true;
   };
+  usePending(dirty, save);
   const hist = riskHistoryText(account);
   return (
     <form className="stack" style={{ gap: 10 }} onSubmit={save} noValidate data-risk-form={account.id}>
       <div className="nsf-stat-label" style={{ marginTop: 4 }}>{account.name} · risk per trade</div>
       <div className="g2-fixed" style={{ gap: 12 }}>
         <Input label={`${account.name} risk per trade (%)`} type="number" value={v.risk} onChange={e => { setV({ ...v, risk: e.target.value }); setErr(""); }} placeholder={String(d.per)}
-          hint={capitalNow > 0 ? `= ${fmt(capitalNow * per / 100)} now · ${per}R` : `${per}R`} />
+          hint={capitalOpen > 0 ? `= ${fmt(capitalOpen * per / 100)} a trade (${per}R) · 1R today ${fmt(capitalOpen / 100)} (at the open)` : `${per}R`} />
         <Input label={`Each add on ${account.name} (%)`} type="number" value={v.add} onChange={e => { setV({ ...v, add: e.target.value }); setErr(""); }} placeholder={String(+v.risk > 0 ? per : d.add)}
-          hint={add > 0 ? `+${fmt(capitalNow * add / 100)} on each add` : "0 = you don't add"} />
+          hint={add > 0 ? `+${fmt(capitalOpen * add / 100)} on each add` : "0 = you don't add"} />
       </div>
       {err && <Alert color={C.red} role="alert">{err}</Alert>}
       <div className="row" style={{ gap: 10, flexWrap: "wrap", alignItems: "center" }}>
@@ -177,15 +196,17 @@ function LedgerSection({ accounts, ledger, setEntry, notify, world, focus, accou
   const acct = choices.some(a => a.id === f.account) ? f.account : choices[0]?.id || "";
   const up = (patch) => { setF(prev => ({ ...prev, ...patch })); setErr(""); };
   const add = (e) => {
-    e.preventDefault();
-    if (!(+f.amount > 0)) return setErr(`Enter the amount in ${cur}.`);
-    if (!f.date || f.date > today()) return setErr("Pick a date up to today.");
-    if (isProp && !acct) return setErr("Add a prop account first (below).");
+    e?.preventDefault();
+    if (!(+f.amount > 0)) { setErr(`Enter the amount in ${cur}.`); return false; }
+    if (!f.date || f.date > today()) { setErr("Pick a date up to today."); return false; }
+    if (isProp && !acct) { setErr("Add a prop account first (below)."); return false; }
     const id = newLedgerId();
     setEntry(id, { type: f.type, account: acct, date: f.date, amount: +f.amount, ...(f.type === "payout" && +f.usd > 0 ? { usd: +f.usd } : {}), ...(f.note.trim() ? { note: f.note.trim() } : {}) });
     notify(`${LEDGER_LABEL[f.type]} of ${fmt(+f.amount)} added`);
     setF({ ...emptyEntry(), type: f.type, account: acct });
+    return true;
   };
+  usePending(f.amount !== "" || !!f.note.trim() || f.usd !== "", add);
   const nameOf = (id) => accounts.find(a => a.id === id)?.name || id;
   const sign = (t) => t === "deposit" || t === "payout" ? 1 : -1;
   const list = ledger.filter(e => PROP_TYPES.has(e.type) === isProp && (!fixed || (e.account || "Kite") === fixed)).reverse();
@@ -235,12 +256,14 @@ function LedgerSection({ accounts, ledger, setEntry, notify, world, focus, accou
 function RupeesFor({ e, setEntry, notify }) {
   const [v, setV] = useState("");
   const save = (ev) => {
-    ev.preventDefault();
-    if (!(+v > 0)) return;
+    ev?.preventDefault();
+    if (!(+v > 0)) return false;
     const { id, ...entry } = e;
     setEntry(id, { ...Object.fromEntries(Object.entries(entry).filter(([, x]) => x !== "")), amount: +v });
     notify(`Payout of ${fmt(+v)} saved`);
+    return true;
   };
+  usePending(v !== "", save);
   return (
     <form className="row" style={{ gap: 6 }} onSubmit={save} noValidate>
       <Input aria-label={`Rupees received for the $${e.usd} payout`} type="number" value={v} onChange={ev => setV(ev.target.value)} placeholder="₹ received" className="compact" style={{ width: 120 }} />
@@ -356,22 +379,25 @@ function AccountForm({ initial, lockKind, nameTaken, onSave, onCancel, riskHisto
   const upRule = (k, x) => setV(prev => ({ ...prev, rules: { ...(prev.rules || {}), [k]: x } }));
   const prog = PROGRAMS[v.program] || programOf({ firm: v.firm });
   const preset = v.kind === "prop" ? rulesOf({ ...v, rules: {} }) : null;
-  const submit = (e) => {
-    e.preventDefault();
+  const commit = () => {
     const name = v.name.trim();
-    if (!name) return setErr("Give the account a name.");
-    if (nameTaken(name)) return setErr("Another account already has that name.");
-    if (v.kind === "prop" && !(+v.split > 0 && +v.split <= 100)) return setErr("The profit split is a % between 1 and 100.");
-    if (v.kind === "prop" && v.size !== "" && !(+v.size >= 0)) return setErr("The account size is a number of dollars, e.g. 100000.");
-    if (v.kind === "prop" && v.fee !== "" && v.fee != null && !(+v.fee >= 0)) return setErr("The challenge fee is rupees, e.g. 45000, or empty.");
-    if (v.kind === "broker" && v.lotFee !== "" && v.lotFee != null && !(+v.lotFee >= 0)) return setErr("The commission is rupees per lot, e.g. 5000, or empty for Zerodha's charges.");
-    if (v.kind === "broker" && v.share !== "" && v.share != null && !(+v.share > 0 && +v.share <= 100)) return setErr("Your share is a % between 1 and 100 (100 if it's all yours).");
-    if (v.kind === "prop" && v.start > today()) return setErr("The start date can't be after today.");
+    const no = (msg) => { setErr(msg); return false; };
+    if (!name) return no("Give the account a name.");
+    if (nameTaken(name)) return no("Another account already has that name.");
+    if (v.kind === "prop" && !(+v.split > 0 && +v.split <= 100)) return no("The profit split is a % between 1 and 100.");
+    if (v.kind === "prop" && v.size !== "" && !(+v.size >= 0)) return no("The account size is a number of dollars, e.g. 100000.");
+    if (v.kind === "prop" && v.fee !== "" && v.fee != null && !(+v.fee >= 0)) return no("The challenge fee is rupees, e.g. 45000, or empty.");
+    if (v.kind === "broker" && v.lotFee !== "" && v.lotFee != null && !(+v.lotFee >= 0)) return no("The commission is rupees per lot, e.g. 5000, or empty for Zerodha's charges.");
+    if (v.kind === "broker" && v.share !== "" && v.share != null && !(+v.share > 0 && +v.share <= 100)) return no("Your share is a % between 1 and 100 (100 if it's all yours).");
+    if (v.kind === "prop" && v.start > today()) return no("The start date can't be after today.");
     const bad = v.kind === "prop" && [["Your risk per trade", v.risk], ["Your daily stop", v.myDaily], ["Commission per lot", v.commission], ...Object.entries(v.rules || {}).map(([k, x]) => [RULE_LABEL[k], x])]
       .find(([, x]) => x !== "" && x != null && !(+x >= 0));
-    if (bad) return setErr(`${bad[0]}: enter a number, or leave it empty.`);
+    if (bad) return no(`${bad[0]}: enter a number, or leave it empty.`);
     onSave({ ...v, name });
+    return true;
   };
+  const submit = (e) => { e.preventDefault(); commit(); };
+  usePending(JSON.stringify(v) !== JSON.stringify(initial), commit);
   const firmOpts = [...FIRMS, ...(v.firm && !FIRMS.includes(v.firm) ? [v.firm] : []), ""].map(f => ({ value: f, label: f || "Another firm" }));
   return (
     <form className="inset stack" style={{ gap: 12, flexBasis: "100%", marginTop: 8 }} onSubmit={submit} aria-label={lockKind ? "Edit account" : "New account"} noValidate>

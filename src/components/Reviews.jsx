@@ -27,25 +27,34 @@ const periodStats = (closed, capital, from, to) => {
     returnPct: cap > 0 && own.length ? net / cap * 100 : null,
   };
 };
-const ReviewStats = ({ st, disp }) => (
+const ReviewStats = ({ st, disp, period }) => (
   <div className="g4" style={{ gap: 8, marginBottom: 16 }}>
     <div className="inset"><Stat size="sm" label="Net P&L · your money" value={amt(st.net, disp, { signed: true })} color={tone(st.net)}
-      sub={<>{st.returnPct != null && disp.mode !== "hidden" ? `${st.returnPct >= 0 ? "+" : "−"}${Math.abs(st.returnPct).toFixed(2)}% of capital` : null}{st.propN ? <>{st.returnPct != null && disp.mode !== "hidden" ? " · " : ""}prop {disp.mode === "hidden" ? "•••" : `${st.propNet >= 0 ? "+" : "−"}${fmt(Math.abs(st.propNet), "$")}`}</> : null}</>} /></div>
+      sub={<>{st.returnPct != null && disp.mode !== "hidden" && !disp.capHidden ? `${st.returnPct >= 0 ? "+" : "−"}${Math.abs(st.returnPct).toFixed(2)}% of capital` : null}{st.propN ? <>{st.returnPct != null && disp.mode !== "hidden" && !disp.capHidden ? " · " : ""}prop {disp.mode === "hidden" ? "•••" : `${st.propNet >= 0 ? "+" : "−"}${fmt(Math.abs(st.propNet), "$")}`}</> : null}</>} /></div>
     <div className="inset"><Stat size="sm" label="Trades · win rate" value={`${st.n} · ${pct(st.winRate)}`} /></div>
     <div className="inset"><Stat size="sm" label="Avg result" value={st.avgR == null ? "—" : `${st.avgR >= 0 ? "+" : "−"}${Math.abs(st.avgR).toFixed(2)}R`} color={st.avgR == null ? C.textD : tone(st.avgR)} sub={st.avgR == null ? "Set your capital to see R" : "a trade, 1R = 1% of capital"} /></div>
-    <div className="inset"><Stat size="sm" label="Adherence" value={pct(st.adherence)} color={st.adherence == null ? C.textD : st.adherence >= 80 ? C.green : C.amber} /></div>
+    <div className="inset"><Stat size="sm" label={`Adherence · ${period}`} value={pct(st.adherence)} color={st.adherence == null ? C.textD : st.adherence >= 80 ? C.green : C.amber} /></div>
   </div>
 );
-const ReviewForm = ({ id, questions, initial, onSave }) => {
-  const [form, setForm] = useState(() => Object.fromEntries(questions.map(q => [q.key, initial?.[q.key] || ""])));
-  return (
-    <form id={id} className="stack" style={{ gap: 14 }} onSubmit={(e) => { e.preventDefault(); onSave(form); }}>
-      {questions.map(q => <Textarea key={q.key} label={q.label} value={form[q.key]} onChange={e => setForm({ ...form, [q.key]: e.target.value })} placeholder={q.placeholder} rows={2} />)}
-    </form>
-  );
-};
-const reviewFooter = (formId, onClose, label) => <>
-  <Btn variant="ghost" size="lg" onClick={onClose} style={{ flex: 1 }}>Later</Btn>
+const ReviewForm = ({ id, questions, form, onField, onSubmit }) => (
+  <form id={id} className="stack" style={{ gap: 14 }} onSubmit={(e) => { e.preventDefault(); onSubmit(); }}>
+    {questions.map(q => <Textarea key={q.key} label={q.label} value={form[q.key]} onChange={e => onField(q.key, e.target.value)} placeholder={q.placeholder} rows={2} />)}
+  </form>
+);
+// Answers typed for each week or month, kept while you switch between them: saving saves the one on screen and any
+// other you typed in; closing (Later, Escape, the x) with answers typed asks first (ST1)
+function useReviewDrafts(questions, reviews, key, onSave, onClose) {
+  const [drafts, setDrafts] = useState({});
+  const saved = (k) => Object.fromEntries(questions.map(q => [q.key, reviews[k]?.[q.key] || ""]));
+  const form = drafts[key] ?? saved(key);
+  const typed = () => Object.keys(drafts).filter(k => JSON.stringify(drafts[k]) !== JSON.stringify(saved(k)));
+  const onField = (field, v) => setDrafts(d => ({ ...d, [key]: { ...(d[key] ?? saved(key)), [field]: v } }));
+  const saveTyped = () => { typed().forEach(k => onSave(k, drafts[k])); return true; };
+  const submit = () => { typed().filter(k => k !== key).forEach(k => onSave(k, drafts[k])); onSave(key, form); onClose(); };
+  return { form, onField, submit, unsaved: { dirty: () => typed().length > 0, save: saveTyped } };
+}
+const reviewFooter = (formId, label) => ({ close }) => <>
+  <Btn variant="ghost" size="lg" onClick={close} style={{ flex: 1 }}>Later</Btn>
   <Btn variant="primary" size="lg" type="submit" form={formId} style={{ flex: 2 }}>{label}</Btn>
 </>;
 
@@ -66,12 +75,13 @@ export function MonthlyReviewModal({ trades, disp, capital, reviews, onSave, onC
     { key: "improvement", label: "One thing to improve next month", placeholder: "One concrete change, not a list" },
     { key: "notes", label: "Anything else", placeholder: "Anything worth capturing" },
   ];
+  const d = useReviewDrafts(QUESTIONS, reviews, month, onSave, onClose);
   return (
-    <Modal title={monthName(month)} eyebrow={reviews[month] ? "Monthly review · saved" : "Monthly review"} onClose={onClose} width={620} footer={reviewFooter(formId, onClose, "Save monthly review")}>
+    <Modal title={monthName(month)} eyebrow={reviews[month] ? "Monthly review · saved" : "Monthly review"} onClose={onClose} width={620} unsaved={d.unsaved} footer={reviewFooter(formId, "Save monthly review")}>
       <Segmented label="Month" options={[[shiftMonth(thisMonth, -1), "Last month"], [thisMonth, "This month"]]} value={month} onChange={setMonth} className="inline" />
       <div style={{ height: 16 }} />
-      <ReviewStats st={st} disp={disp} />
-      <ReviewForm key={month} id={formId} questions={QUESTIONS} initial={reviews[month]} onSave={(form) => { onSave(month, form); onClose(); }} />
+      <ReviewStats st={st} disp={disp} period={month === thisMonth ? "this month" : "last month"} />
+      <ReviewForm id={formId} questions={QUESTIONS} form={d.form} onField={d.onField} onSubmit={d.submit} />
     </Modal>
   );
 }
@@ -169,15 +179,16 @@ export function WeeklyReviewModal({ trades, settings, setSettings, disp, capital
     { key: "enforce", label: "One rule to enforce next week", placeholder: "One concrete change, not a list" },
     { key: "notes", label: "Anything else", placeholder: "Other observations" },
   ];
+  const d = useReviewDrafts(QUESTIONS, reviews, key, onSave, onClose);
   return (
-    <Modal title={`${fmtDay(ws)} – ${fmtDay(we)}`} eyebrow={reviews[key] ? "Weekly review · saved" : "Weekly review"} onClose={onClose} width={640} footer={reviewFooter(formId, onClose, "Save weekly review")}>
+    <Modal title={`${fmtDay(ws)} – ${fmtDay(we)}`} eyebrow={reviews[key] ? "Weekly review · saved" : "Weekly review"} onClose={onClose} width={640} unsaved={d.unsaved} footer={reviewFooter(formId, "Save weekly review")}>
       <Segmented label="Week" options={[[addDays(thisWeek, -7), "Last week"], [thisWeek, "This week"]]} value={ws} onChange={setWs} className="inline" />
       <div style={{ height: 16 }} />
       {closed.length === 0 ? (
         <Empty icon="calendar" title="No closed trades this week">Import your Kite tradebook or add trades, then come back to review.</Empty>
       ) : (
         <>
-          <ReviewStats st={st} disp={disp} />
+          <ReviewStats st={st} disp={disp} period={ws === thisWeek ? "this week" : "last week"} />
           <div className="inset" style={{ marginBottom: 16, padding: "14px 16px" }}>
             <div className="between" style={{ marginBottom: 6 }}>
               <div className="nsf-card-title">Review progress</div>
@@ -210,7 +221,7 @@ export function WeeklyReviewModal({ trades, settings, setSettings, disp, capital
         </>
       )}
       {setSettings && <BiasWeek settings={settings} setSettings={setSettings} trades={trades} wk={biasWeekToSet(today(), istWeekday())} />}
-      <ReviewForm key={ws} id={formId} questions={QUESTIONS} initial={reviews[key]} onSave={(form) => { onSave(key, form); onClose(); }} />
+      <ReviewForm id={formId} questions={QUESTIONS} form={d.form} onField={d.onField} onSubmit={d.submit} />
     </Modal>
   );
 }

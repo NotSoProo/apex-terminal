@@ -1,4 +1,4 @@
-import { fmt } from "../lib/money.js";
+import { amt, fmt } from "../lib/money.js";
 import { Icon } from "../ui/kit.jsx";
 import { C, cx, tone } from "../ui/theme.js";
 
@@ -22,28 +22,48 @@ export function CapitalToggle({ capital, allTime, shown, setShown, hidden, compa
   );
 }
 
+// Capital hidden (behind the eye): risk shows as a % and nothing pairs rupees with a % of capital, since either gives
+// your capital back in one step (ST4). The base of 1R is always said: the account's capital at the open (ST3).
+const baseOf = (risk) => `${risk.name} at the open`;
+
 /** Sidebar card (desktop) */
 export function RiskSummary({ risk, capital, allTime, shown, setShown, hideMode }) {
   const hidden = hideMode === "hidden", cur = risk.cur || "₹"; // Exness: its own $
+  const capHid = !shown || hidden;
+  const money = (n) => hidden ? "•••" : fmt(n, cur);
   return (
     <div data-risk="summary">
       <div className="nsf-stat-label">Risk per trade{risk.account ? ` · ${risk.account}` : ""}{risk.drawdown ? " · drawdown mode" : ""}</div>
-      <div className="tnum" title={risk.drawdown ? `${pctText(risk.pct)} until the month recovers (your ${pctText(risk.base)}, cut in drawdown)` : `${pctText(risk.pct)} of your capital`} style={{ fontSize: 22, fontWeight: 700, marginTop: 4, color: risk.drawdown ? C.amber : C.text }}>{hidden ? "•••" : fmt(risk.amount, cur)}</div>
-      {risk.add > 0 && <div className="nsf-hint" style={{ marginTop: 2 }}>Adding to a winner: <span className="tnum" style={{ color: C.text }}>{hidden ? "•••" : `+${fmt(risk.addAmount, cur)}`}</span> ({pctText(risk.add)})</div>}
-      {(risk.others || []).map(o => <div key={o.id} className="nsf-hint" style={{ marginTop: 2 }} data-risk-line={o.id}>{o.name}: <span className="tnum" style={{ color: C.text }}>{hidden ? "•••" : fmt(o.amount)}</span> ({pctText(o.pct)})</div>)}
-      {risk.pledged > 0 && <div className="nsf-hint" style={{ marginTop: 2 }}>Includes <span className="tnum" style={{ color: C.text }}>{hidden ? "•••" : fmt(risk.pledged)}</span> pledged margin</div>}
+      <div className="tnum" data-risk-value title={risk.drawdown ? `${pctText(risk.pct)} until the month recovers (your ${pctText(risk.base)}, cut in drawdown)` : `${pctText(risk.pct)} of ${baseOf(risk)}`} style={{ fontSize: 22, fontWeight: 700, marginTop: 4, color: risk.drawdown ? C.amber : C.text }}>
+        {hidden ? "•••" : capHid ? pctText(risk.pct) : fmt(risk.amount, cur)}
+      </div>
+      {!hidden && <div className="nsf-hint" style={{ marginTop: 2 }} data-one-r>{capHid ? `1R = 1% of ${baseOf(risk)}` : <>1R today <span className="tnum" style={{ color: C.text }}>{fmt(risk.oneR, cur)}</span> · {baseOf(risk)}</>}</div>}
+      {risk.add > 0 && <div className="nsf-hint" style={{ marginTop: 2 }}>Adding to a winner: <span className="tnum" style={{ color: C.text }}>{capHid ? `+${pctText(risk.add)}` : `+${money(risk.addAmount)}`}</span>{capHid ? "" : ` (${pctText(risk.add)})`}</div>}
+      {(risk.others || []).map(o => <div key={o.id} className="nsf-hint" style={{ marginTop: 2 }} data-risk-line={o.id}>{o.name}: <span className="tnum" style={{ color: C.text }}>{capHid ? pctText(o.pct) : money(o.amount)}</span>{capHid ? "" : ` (${pctText(o.pct)})`}</div>)}
+      {risk.pledged > 0 && !capHid && <div className="nsf-hint" style={{ marginTop: 2 }}>Includes <span className="tnum" style={{ color: C.text }}>{fmt(risk.pledged)}</span> pledged margin</div>}
       <CapitalToggle capital={capital} allTime={allTime} shown={shown} setShown={setShown} hidden={hidden} cur={cur} />
     </div>
   );
 }
 
-/** One line under the header (phone) */
-export function RiskStrip({ risk, capital, shown, setShown, hideMode }) {
+/**
+ * One line under the header (phone): today, the room left before your daily limit, and your risk per trade, with your
+ * capital behind the eye (PH1). Tap the day to open today on the dashboard. With your capital hidden (or amounts as R)
+ * the money that follows from it reads in R, so the line never gives your capital away (ST4).
+ */
+export function RiskStrip({ risk, capital, shown, setShown, hideMode, today, room, onOpenDay }) {
   const hidden = hideMode === "hidden", cur = risk.cur || "₹";
+  const inR = !shown || hideMode !== "numbers";
+  const sd = { mode: hidden ? "hidden" : inR ? "R" : "numbers", cur, cap: risk.oneR * 100 };
+  const roomCol = room == null ? C.textD : room <= 0 ? C.red : risk.oneR > 0 && room < risk.oneR * 1.5 ? C.amber : C.text;
+  const dayText = `Today ${today.count ? amt(today.net, sd, { signed: true }) : "no closed trades"}${room != null ? `, ${room <= 0 ? "daily limit hit" : `${amt(room, sd)} room before your daily limit`}` : ""}`;
   return (
     <div className="risk-strip" data-risk="strip">
-      <span><span className="faint">Risk </span><b className="tnum" style={{ color: risk.drawdown ? C.amber : C.text }}>{hidden ? "•••" : fmt(risk.amount, cur)}</b> <span className="faint tnum">{pctText(risk.pct)}</span></span>
-      {risk.add > 0 && <span className="hide-xs"><span className="faint">Add </span><b className="tnum">{hidden ? "•••" : `+${fmt(risk.addAmount, cur)}`}</b></span>}
+      <button type="button" className="strip-day" onClick={onOpenDay} aria-label={`${dayText}. Open today.`} data-strip-day>
+        <span><span className="faint">Today </span><b className="tnum" style={{ color: today.count ? tone(today.net) : C.textD }}>{today.count ? amt(today.net, sd, { signed: true }) : "—"}</b></span>
+        {room != null && <span data-strip-room><span className="faint">Room </span><b className="tnum" style={{ color: roomCol }}>{room <= 0 ? "limit hit" : amt(room, sd)}</b></span>}
+      </button>
+      <span data-strip-risk><span className="faint">Risk </span><b className="tnum" style={{ color: risk.drawdown ? C.amber : C.text }}>{hidden ? "•••" : inR ? `${+risk.pct.toFixed(2)}R` : fmt(risk.amount, cur)}</b></span>
       <CapitalToggle capital={capital} shown={shown} setShown={setShown} hidden={hidden} compact cur={cur} />
     </div>
   );

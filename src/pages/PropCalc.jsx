@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { ConfidenceBadge } from "../components/Plans.jsx";
 import { worldAccounts } from "../lib/accounts.js";
 import { amt, px } from "../lib/money.js";
@@ -12,11 +13,15 @@ const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "es"}`;
 
 // Position size on a prop account. Your risk per trade, but never more than what's left under your own daily stop, the
 // firm's daily limit and the max-loss line (prop.js), with the commission counted in the risk.
-export function PropCalc({ settings, propStates, trades, disp, isMobile, onLogTrade, onLockPlan, openAccounts, go }) {
+export function PropCalc({ settings, propStates, trades, disp, isMobile, onLogTrade, onLockPlan, openAccounts, go, viewIds = [] }) {
   const accounts = worldAccounts(settings, "prop").filter(a => a.kind === "prop");
   const [c, setC] = usePersisted("nsf_pcalc", { account: "", sym: "XAUUSD", direction: "Long", entry: "", sl: "", target: "", riskPct: "", custom: "", contract: "", confidence: "" });
   const up = (patch) => setC(prev => ({ ...prev, ...patch }));
-  const acct = accounts.find(a => a.id === c.account) || accounts[0];
+  // Opens on the account you're looking at (or one of the firm's), else the one you sized on last; a tap here changes it (LG2)
+  const [startOn] = useState(() => viewIds.includes(c.account) ? c.account : viewIds.find(id => accounts.some(a => a.id === id)) || null);
+  const [picked, setPicked] = useState(false);
+  const acctId = !picked && startOn ? startOn : c.account;
+  const acct = accounts.find(a => a.id === acctId) || accounts[0];
   if (!acct) {
     return <Card><Empty icon="calc" title="No live prop account" action={<><Btn variant="primary" icon="upload" onClick={() => go("import")}>Import an MT5 report</Btn><Btn onClick={() => openAccounts()}>Add a prop account</Btn></>}>The calculator sizes a trade on a prop account against its rules: your risk, your daily stop, the firm's limits.</Empty></Card>;
   }
@@ -109,7 +114,7 @@ export function PropCalc({ settings, propStates, trades, disp, isMobile, onLogTr
         <Card title="Setup">
           <div className="stack" style={{ gap: 16 }}>
             <Group label="Account">
-              <div className="g4" style={{ gap: 6 }}>{accounts.map(a => <Chip key={a.id} className="square" on={acct.id === a.id} onClick={() => up({ account: a.id })}>{a.name}</Chip>)}</div>
+              <div className="g4" style={{ gap: 6 }}>{accounts.map(a => <Chip key={a.id} className="square" on={acct.id === a.id} onClick={() => { up({ account: a.id }); setPicked(true); }}>{a.name}</Chip>)}</div>
             </Group>
             <Group label="Instrument">
               <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>

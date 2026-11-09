@@ -26,7 +26,8 @@ export function OptionsCalc({ settings, setSettings, capital, pledged = 0, disp,
   const inst = presetOf(settings, o.inst);
   const riskPct = +o.riskPct > 0 ? +o.riskPct : riskOn(settings, account).per; // the account's own risk unless you pick one here
   // the account's own capital once split (else all your own money), plus the margin pledged holdings give on Kite
-  const cap = (capital.of ? capital.of(account?.id) : capital).now() + (account?.id === "Kite" ? pledged : 0);
+  // Sized on the account's capital at the open, like the futures calculator and every trade's R (ST3)
+  const cap = (capital.of ? capital.of(account?.id) : capital).on(today()) + (account?.id === "Kite" ? pledged : 0);
   const r = analyse({ inst, futNow: o.futNow, entry: o.entry, sl: o.sl, target: o.target, strike: o.strike, premium: o.premium, iv: o.iv, delta: o.delta,
     expiry: o.expiry, speedDays: +o.speed || 0, ivAfter: o.ivAfter, riskPct, capital: cap, today: today() });
   const ok = !r.error;
@@ -213,7 +214,7 @@ export function OptionsCalc({ settings, setSettings, capital, pledged = 0, disp,
             </Group>
             <Input label={<>IV after the move (%) <span className="opt">· optional</span></>} type="number" value={o.ivAfter} onChange={set("ivAfter")} placeholder={ok ? `same (${(r.sigma * 100).toFixed(1)})` : "same"}
               hint="Lower it for event days (inventory data, RBI, results): IV usually drops once the news is out" />
-            <Group label={`Risk per trade · ${m(cap * riskPct / 100)}`} hint={cap > 0 ? `of your capital now, ${m(cap)}` : null}>
+            <Group label={`Risk per trade · ${m(cap * riskPct / 100)}`} hint={cap > 0 ? (disp.capHidden || disp.mode === "hidden" ? `of ${account?.name ? `${account.name}'s` : "your"} capital at the open` : `of ${account?.name ? `${account.name}'s` : "your"} capital at the open, ${m(cap)}`) : null}>
               <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
                 {RISKS.map(x => <Chip key={x} className="square" on={riskPct === x} onClick={() => up({ riskPct: x })}><span className="tnum">{x}%</span></Chip>)}
               </div>

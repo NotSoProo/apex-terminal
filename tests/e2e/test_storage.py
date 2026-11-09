@@ -179,7 +179,7 @@ with sync_playwright() as p:
     ctx_d = b.new_context(viewport={"width": 1400, "height": 900}, accept_downloads=True)
     pg5 = ctx_d.new_page(); pg5.goto(BASE); reset(pg5)
     pg5.evaluate("t => localStorage.setItem('nsf_trades', JSON.stringify(t))", seed); pg5.reload(); pg5.wait_for_timeout(800)
-    pg5.locator("nav").get_by_role("button", name="Import").click(); pg5.wait_for_timeout(200)
+    pg5.locator("nav").get_by_role("button", name="Settings").click(); pg5.wait_for_timeout(300)   # Settings → Your data (LG6)
     pg5.get_by_role("button", name="Clear everything").click(); pg5.wait_for_timeout(100)
     check(len(nsf(pg5, "trades")) == 3, "first tap only arms the clear")
     with pg5.expect_download() as dl3:

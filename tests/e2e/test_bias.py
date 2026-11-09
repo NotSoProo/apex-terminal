@@ -45,6 +45,10 @@ with sync_playwright() as p:
     loss.locator(".trade-toggle").click(); pg.wait_for_timeout(400)
     bias = loss.locator("[data-bias]")
     check(bias.get_attribute("data-bias") == "GBPCHF", "the review knows the instrument")
+    # One line on the trade (JR8): what's set and whether the trade went with it; notes, daily and LTF a tap away
+    summ = bias.locator("[data-bias-summary]").inner_text()
+    check(summ == "Bear macro · Bull weekly" and bias.locator('[data-bias-row]').count() == 0, f"one bias line, details folded ({summ!r})")
+    bias.locator("[data-bias-more]").click(); pg.wait_for_timeout(150)
     macro = bias.locator('[data-bias-row="Macro"]').inner_text(); weekly = bias.locator('[data-bias-row="Weekly"]').inner_text()
     check("Bearish" in macro and "with the trade" in macro and "the bigger story" in macro, f"macro from the weekly review, with a short: sides with it ({macro!r})")
     check("Bullish" in weekly and "against the trade" in weekly, f"weekly bullish against a short ({weekly!r})")

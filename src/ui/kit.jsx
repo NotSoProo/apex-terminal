@@ -1,4 +1,4 @@
-import { useEffect, useRef, useId } from "react";
+import { useEffect, useRef, useId, useState } from "react";
 import { C, cx } from "./theme.js";
 
 const ICONS = {
@@ -159,11 +159,30 @@ export const Group = ({ label, hint, children, className, style }) => {
 };
 
 // Accessible dialog: focus moves in, Tab stays in, Esc closes, focus returns, page doesn't scroll behind.
-export function Modal({ title, eyebrow, onClose, children, footer, width = 560 }) {
+// unsaved: { dirty(), save() } — closing (Escape, the x, a tap outside) with edits not saved asks first: save them,
+// drop them, or keep editing. save() returns false when something typed isn't valid (its form shows why).
+// The one way every dialog leaves with edits not saved: save them, drop them, or keep editing (ST1).
+// save is left out where what's typed can't be saved yet (a trade half entered).
+export function UnsavedBar({ msg = "You have changes that aren't saved.", onSave, onDiscard, onKeep, className = "dialog-foot" }) {
+  return (
+    <div className={`${className} unsaved-bar`} data-unsaved>
+      <span role="alert" className="unsaved-msg">{msg}</span>
+      {onSave && <Btn variant="primary" autoFocus onClick={onSave}>Save</Btn>}
+      <Btn variant={onSave ? "ghost" : "primary"} autoFocus={!onSave} onClick={onDiscard}>Discard</Btn>
+      <Btn variant="quiet" onClick={onKeep}>Keep editing</Btn>
+    </div>
+  );
+}
+
+// footer: elements, or ({ close }) => elements where close asks first like Escape does (a Later button, say)
+export function Modal({ title, eyebrow, onClose, children, footer, width = 560, unsaved = null }) {
   const id = useId();
   const ref = useRef(null);
-  const closeRef = useRef(onClose);
-  useEffect(() => { closeRef.current = onClose; });
+  const [asking, setAsking] = useState(false);
+  // Escape while asking = keep editing: a second Escape never drops what you typed
+  const tryClose = () => { if (asking) setAsking(false); else if (unsaved?.dirty()) setAsking(true); else onClose(); };
+  const closeRef = useRef(tryClose);
+  useEffect(() => { closeRef.current = tryClose; });
   useEffect(() => {
     const prev = document.activeElement;
     const el = ref.current;
@@ -183,14 +202,16 @@ export function Modal({ title, eyebrow, onClose, children, footer, width = 560 }
     return () => { document.removeEventListener("keydown", onKey); document.body.style.overflow = ov; prev?.focus?.(); };
   }, []);
   return (
-    <div className="overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+    <div className="overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) tryClose(); }}>
       <div ref={ref} className="dialog" role="dialog" aria-modal="true" aria-labelledby={id} tabIndex={-1} style={{ maxWidth: width }}>
         <div className="dialog-head">
           <div>{eyebrow && <div className="dialog-eyebrow">{eyebrow}</div>}<h2 id={id} className="dialog-title">{title}</h2></div>
-          <IconBtn icon="x" label="Close" onClick={onClose} />
+          <IconBtn icon="x" label="Close" onClick={tryClose} />
         </div>
         <div className="dialog-body">{children}</div>
-        {footer && <div className="dialog-foot">{footer}</div>}
+        {asking ? (
+          <UnsavedBar onSave={() => { setAsking(false); if (unsaved.save() !== false) onClose(); }} onDiscard={() => { setAsking(false); onClose(); }} onKeep={() => setAsking(false)} />
+        ) : footer && <div className="dialog-foot">{typeof footer === "function" ? footer({ close: tryClose }) : footer}</div>}
       </div>
     </div>
   );

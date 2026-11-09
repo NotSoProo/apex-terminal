@@ -5,7 +5,7 @@ import { fmt } from "../lib/money.js";
 import { canonSymbol, commissionPerLot, pointValue, PROP_SYMBOLS, symbolInfo } from "../lib/prop.js";
 import { isUsd } from "../lib/trades.js";
 
-import { Btn, IconBtn, Meter, Alert, Input, Segmented } from "../ui/kit.jsx";
+import { Btn, IconBtn, Meter, Alert, Input, Segmented, UnsavedBar } from "../ui/kit.jsx";
 import { C } from "../ui/theme.js";
 
 const QA_INSTRUMENTS = {
@@ -69,9 +69,13 @@ export function QuickAdd({ settings, prefill, editing, fromPlan, onSave, onClose
     ...(!editing && prefill?.isOption && !prefill.kind ? { kind: "opt", kindSet: true } : {}),
   }));
   const [step, setStep] = useState(prefill || editing ? 3 : only ? 1 : 0);
+  const [init] = useState(f);
+  // Escape or the x with something entered asks first, like every dialog (ST1); Cancel on the first step stays a plain "drop it"
+  const [asking, setAsking] = useState(false);
+  const tryClose = () => { if (asking) setAsking(false); else if (JSON.stringify(f) !== JSON.stringify(init)) setAsking(true); else onClose(); };
   const headRef = useRef(null);
-  const closeRef = useRef(onClose);
-  useEffect(() => { closeRef.current = onClose; });
+  const closeRef = useRef(tryClose);
+  useEffect(() => { closeRef.current = tryClose; });
   useEffect(() => { if (step < 3) headRef.current?.focus(); }, [step]); // later steps autofocus their first field
   useEffect(() => {
     const onKey = (e) => { if (e.key === "Escape") closeRef.current?.(); };
@@ -97,15 +101,17 @@ export function QuickAdd({ settings, prefill, editing, fromPlan, onSave, onClose
 
   // Real, finite numbers only ("1e400" reads as Infinity)
   const pos = (v) => Number.isFinite(+v) && +v > 0, okOpt = (v) => v === "" || v == null || Number.isFinite(+v);
-  const canNext = [
+  const checks = [
     !!f.platform,
     !!f.instrument.trim() && pos(f.multiplier),
     !!f.direction,
     pos(f.entry) && !!f.date && (isOpen || (pos(f.exitPrice) || +f.exitPrice === 0) && !!f.exitDate && !exitBeforeEntry) && okOpt(f.stopLoss) && okOpt(f.target),
     pos(f.qty) && pos(f.multiplier),
     okOpt(pnlVal) && okOpt(commVal) && okOpt(f.swap),
-  ][step];
+  ];
+  const canNext = checks[step];
   const lastStep = isOpen ? 4 : 5; // still-open trades skip the P&L screen
+  const complete = checks.slice(0, lastStep + 1).every(Boolean);
   // Editing sends only what this form controls; the app applies it to the trade as it is now, so a grade or note that
   // synced in while the form was open isn't reverted.
   const save = () => {
@@ -136,7 +142,7 @@ export function QuickAdd({ settings, prefill, editing, fromPlan, onSave, onClose
   return (
     <div className="qa" role="dialog" aria-modal="true" aria-label={editing ? "Edit trade" : "Add a trade"}>
       <div className="qa-inner" style={{ display: "flex", alignItems: "center", gap: 12, padding: "12px 16px" }}>
-        <IconBtn icon="x" label="Close" onClick={onClose} />
+        <IconBtn icon="x" label="Close" onClick={tryClose} />
         <div style={{ flex: 1 }}><Meter value={((step + 1) / (lastStep + 1)) * 100} label={`Step ${step + 1} of ${lastStep + 1}`} /></div>
         <div className="tnum faint" style={{ fontSize: 13, minWidth: 34, textAlign: "right" }}>{step + 1}/{lastStep + 1}</div>
       </div>
@@ -233,10 +239,15 @@ export function QuickAdd({ settings, prefill, editing, fromPlan, onSave, onClose
         </>}
       </form>
 
+      {asking ? (
+        <UnsavedBar className="qa-inner qa-foot" msg={editing ? "Your changes to this trade aren't saved." : complete ? "This trade isn't saved yet." : "This trade isn't saved yet, and isn't complete."}
+          onSave={complete ? () => { setAsking(false); save(); } : null} onDiscard={() => { setAsking(false); onClose(); }} onKeep={() => setAsking(false)} />
+      ) : (
       <div className="qa-inner" style={{ display: "flex", gap: 10, padding: "12px 20px 18px" }}>
         <Btn variant="ghost" size="lg" onClick={back} style={{ flex: 1 }}>{step === 0 ? "Cancel" : "Back"}</Btn>
         <Btn variant="primary" size="lg" type="submit" form="qa-form" disabled={!canNext} style={{ flex: 2 }}>{step >= lastStep ? (editing ? "Save changes" : "Save trade") : "Next"}</Btn>
       </div>
+      )}
     </div>
   );
 }

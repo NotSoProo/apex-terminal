@@ -54,8 +54,9 @@ with sync_playwright() as p:
 
     # ── Capital: starting capital + money in/out + P&L ──
     side = lambda: pg.inner_text("nav.sidebar")
-    check("₹10.15L" not in side() and "₹10.2K" in side(), "risk per trade in sight (1% of ₹10.20L, the capital at today's start: today's −₹5K counts from tomorrow), capital hidden")
+    check("₹10.15L" not in side() and "₹10.2K" not in side() and "1%" in side(), "capital hidden: risk per trade in sight as 1%, no rupees beside it")
     pg.locator("nav.sidebar").get_by_role("button", name="Show capital").click(); pg.wait_for_timeout(150)
+    check("₹10.2K" in side(), "risk per trade: 1% of ₹10.20L, the capital at today's start (today's −₹5K counts from tomorrow)")
     check("₹10.15L" in side(), "capital now = 10L + 20K − 5K (prop P&L isn't yours)")
     nav(pg, "Accounts & capital")
     dlg = pg.get_by_role("dialog", name="Accounts & capital")
@@ -78,6 +79,10 @@ with sync_playwright() as p:
     check(dlg.get_by_role("alert").filter(has_text="Enter the amount").count() == 1, "an empty amount is refused")
     # prop accounts live in the Prop world: FundingPips is now a $50K account; add a custom prop account
     check(dlg.locator(".row-title").filter(has_text=re.compile("^FundingPips$")).count() == 0, "the Personal world's Accounts screen lists only your own accounts")
+    # Done saves what's typed (ST1), so a refused amount keeps the dialog open until it's fixed or cleared
+    dlg.get_by_role("button", name="Done").click(); pg.wait_for_timeout(200)
+    check(dlg.is_visible() and dlg.get_by_role("alert").filter(has_text="Enter the amount").count() == 1, "Done with the refused amount still typed: kept open, saying why")
+    dlg.get_by_label("Amount (₹)").fill("")
     dlg.get_by_role("button", name="Done").click(); pg.wait_for_timeout(200)
     world(pg, "Prop"); nav(pg, "Accounts & capital")
     check(dlg.get_by_label(re.compile("starting capital")).count() == 0 and "Deposit" not in dlg.inner_text() and types() == ["Prop payout", "Prop fee"],
@@ -252,7 +257,9 @@ with sync_playwright() as p:
     check("2 trades planned before the entry" in planning or "2 of" in planning, f"planning card counts the planned trades ({planning[:80]!r})")
     check("1 because you hesitated" in planning, "hesitation counted from plans not taken")
     pg.get_by_role("button", name="Breakdown", exact=True).click(); pg.wait_for_timeout(400)
-    check("Exact from Zerodha for 1 of" in card(pg, "Charges & taxes").inner_text(), "charges card says which figures are exact")
+    ch = card(pg, "Charges & taxes")
+    kite = ch.locator("[data-charges-account='Kite']").inner_text()
+    check("exact from zerodha" in kite.lower() and ("Exact from Zerodha for 1 of" in kite or "Every trade here has Zerodha's own figures" in kite), f"charges card says which of Kite's figures are exact ({kite[:200]!r})")
 
     # ── Offline: a flat commission per lot, set on the account ──
     world(pg, "Personal"); nav(pg, "Accounts & capital")
