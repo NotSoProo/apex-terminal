@@ -9,11 +9,11 @@ import { C, tone } from "../ui/theme.js";
 
 // Review, in one place (PH2): today's trades and the daily review, the weekly review with its bias, the monthly one.
 // trades: the world's trades (no plans). The phone's tab bar has it where Import was.
-export function ReviewPage({ world, trades, settings, reviews, reviewing, reviewSince, hideMode, onStart, onWeekly, onMonthly, onOpenTrades, openSettings }) {
+export function ReviewPage({ world, trades, settings, reviews, reviewing, reviewSince, dispOf, onStart, onWeekly, onMonthly, onOpenTrades, openSettings }) {
   const closed = trades.filter(isClosed);
   const due = reviewing ? toReview(closed, reviewSince) : closed.filter(needsReview);
   const todays = closed.filter(t => closedDate(t) === today()).sort((a, b) => (b.exitTime || b.entryTime || "").localeCompare(a.exitTime || a.entryTime || ""));
-  const money = (t) => amt(netOf(t), { mode: hideMode, cur: curOf(t) }, { signed: true, cur: curOf(t) });
+  const money = (t) => amt(netOf(t), dispOf(t), { signed: true, cur: curOf(t) }); // as the journal shows it
   const wk = istWeekday() === 1 ? addDays(weekStart(), -7) : weekStart(); // Monday reviews last week
   const weekSaved = !!reviews?.["week_" + wk];
   const syms = world === "prop" ? [] : biasInstruments(settings, trades, weekStart());

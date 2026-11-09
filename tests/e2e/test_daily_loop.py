@@ -26,9 +26,11 @@ SEED = [
     tr("m1", platform="Offline", stockName="Silver Mini", market="MCX Silver Mini", entryTime="11:00", entry="88000", exitPrice="87900", stopLoss="87800", multiplier=5, pnl=-500, mistakeTag="Moved stop"),
     tr("old", stockName="NIFTY", market="Nifty 50", date=ago(40), exitDate=ago(40), grade="B", setupTag="NSS", liquidity="Yes", entry="24000", exitPrice="24100", stopLoss="23950", multiplier=65, pnl=6500),
 ]
+WK = (T + dt.timedelta(days=1)).isoformat() if T.weekday() == 6 else monday(T)   # the week the weekly review sets
 SETTINGS = {"totalCapital": 2000000, "inrCapital": 2000000, "reviewReminder": True, "reviewSince": ago(10),
-            # a bias set under the hand-logged name: it is CRUDEOIL's (JR1)
-            "bias": {monday(T - dt.timedelta(days=14)): {"CRUDE OIL": {"macro": "Bullish", "macroNote": "the bigger story"}}}}
+            # biases set under the hand-logged names: CRUDEOIL's and SILVERM's (JR1)
+            "bias": {monday(T - dt.timedelta(days=14)): {"CRUDE OIL": {"macro": "Bullish", "macroNote": "the bigger story"}},
+                     WK: {"SILVER MINI": {"weekly": "Bearish", "weeklyNote": "into the low"}}}}
 
 def seed(pg):
     pg.goto(BASE); reset(pg)
@@ -58,13 +60,16 @@ with sync_playwright() as p:
     wkb = pg.locator("[data-bias-week]")
     syms = [wkb.locator("[data-bias-sym]").nth(i).get_attribute("data-bias-sym") for i in range(wkb.locator("[data-bias-sym]").count())]
     check(syms.count("CRUDEOIL") == 1 and syms.count("SILVERM") == 1 and "CRUDE OIL" not in syms and "SILVER MINI" not in syms, f"JR1: each market once in the weekly bias ({syms})")
-    check("Silver Mini" in wkb.locator('[data-bias-sym="SILVERM"]').inner_text(), "JR1: …named as the market")
+    sv = wkb.locator('[data-bias-sym="SILVERM"]')
+    check("Silver Mini" in sv.inner_text(), "JR1: …named as the market")
+    check(sv.get_by_label("Weekly in one line").input_value() == "into the low" and sv.get_by_role("group", name="Weekly").locator("[aria-pressed='true']").inner_text() == "Bear",
+          "JR1: this week's bias set under the older name shows on the market's row, note and all")
     pg.keyboard.press("Escape"); pg.wait_for_timeout(300)
     nav(pg, "Dashboard")
     pg.get_by_role("group", name="Period").get_by_role("button", name="All").click(); pg.wait_for_timeout(300)
     pg.get_by_role("group", name="Dashboard section").get_by_role("button", name="Breakdown").click(); pg.wait_for_timeout(300)
     bd = pg.get_by_role("group", name="Group by").locator("xpath=..").inner_text()
-    check(re.search(r"Silver Mini\n2 trades", bd) is not None and re.search(r"Crude Oil\n2 trades", bd) is not None, f"JR1: the breakdown adds the contract and the hand-logged trade together ({bd[:200]!r})")
+    check(re.search(r"Silver Mini\n2 trades", bd) is not None and "SILVERM" not in bd and re.search(r"Crude Oil\n2 trades", bd) is not None, f"JR1: the breakdown adds the contract and the hand-logged trade together ({bd[:200]!r})")
     pg.get_by_role("group", name="Dashboard section").get_by_role("button", name="Discipline").click(); pg.wait_for_timeout(300)
     check("Moved stop" in pg.locator("main").inner_text() and pg.locator("main").get_by_text("Top mistakes").count() >= 1, "JR5: Top mistakes live in Discipline")
     pg.get_by_role("group", name="Dashboard section").get_by_role("button", name="Overview").click()
@@ -115,10 +120,26 @@ with sync_playwright() as p:
     fl = o.locator("[data-finish-flags]")
     if fl.count(): fl.get_by_role("button", name=re.compile("Yes, it was|No, I had a reason")).first.click(); pg.wait_for_timeout(200)
     check(o.locator("[data-review='done']").count() == 1 and o.locator("[data-finish] [data-next-review]").count() == 1, "JR4: done, Next to review right there")
+    check(o.locator("[data-more]").get_attribute("aria-expanded") == "false", "JR2: More stays as it was while you answer")
+    o.locator(".trade-toggle").click(); pg.wait_for_timeout(150); o.locator(".trade-toggle").click(); pg.wait_for_timeout(250)
+    check(o.locator("[data-more]").get_attribute("aria-expanded") == "true", "JR2: opened again once reviewed, the rest shows")
 
     # ── JR3 / BI1: review mode ──
-    pg.locator("[data-review-bar]").get_by_role("button", name="Review").click(); pg.wait_for_timeout(400)
+    pg.get_by_role("group", name="Show amounts as").get_by_role("button", name="R", exact=True).click(); pg.wait_for_timeout(200)
+    rbtn = pg.locator("[data-review-bar]").get_by_role("button", name="Review")
+    rbtn.focus(); pg.keyboard.press("Enter"); pg.wait_for_timeout(400)
     rm = pg.locator("[data-review-mode]")
+    amt_txt = rm.locator("[data-review-net]").inner_text()
+    check(amt_txt.endswith("R") and "₹" not in rm.inner_text(), f"BI1: amounts in R when the app shows R ({amt_txt!r})")
+    # a modal: Tab stays inside it
+    outside = []
+    for _ in range(40):
+        pg.keyboard.press("Tab")
+        if not pg.evaluate("!!document.activeElement.closest('[data-review-mode]')"): outside.append(pg.evaluate("document.activeElement.outerHTML.slice(0, 60)"))
+    check(not outside, f"BI1: Tab never leaves review mode ({outside[:2]})")
+    pg.keyboard.press("Shift+Tab"); pg.keyboard.press("Shift+Tab")
+    check(pg.evaluate("!!document.activeElement.closest('[data-review-mode]')"), "BI1: …nor Shift+Tab")
+    rm.locator("[data-review-card] h2").focus()
     pos = lambda: rm.locator("[data-review-pos]").inner_text()
     check(rm.count() == 1 and pos() == "1 of 3", f"JR3: Review opens the first trade straight away ({pos() if rm.count() else None})")
     first = rm.locator("[data-review-card]").get_attribute("data-review-card")
@@ -136,8 +157,20 @@ with sync_playwright() as p:
     check(rm.locator("[data-review-card]").get_attribute("data-review-card") == "k1" and not T_(pg, "k2").get("grade"), "BI1: Later moves on, nothing changed")
     rm.locator("[data-review-next]").click(); pg.wait_for_timeout(200)
     check(rm.locator("[data-review-finished]").count() == 1 and "of 3 reviewed" in rm.inner_text(), "BI1: a finish screen says what's left")
-    pg.keyboard.press("Escape"); pg.wait_for_timeout(200)
+    pg.keyboard.press("Escape"); pg.wait_for_timeout(300)
     check(pg.locator("[data-review-mode]").count() == 0, "BI1: Esc closes it")
+    check(pg.evaluate("document.activeElement?.closest('[data-review-bar]') != null && document.activeElement.textContent.trim() === 'Review'"), "BI1: …and focus is back on the Review button")
+    pg.get_by_role("group", name="Show amounts as").get_by_role("button", name="₹", exact=True).click(); pg.wait_for_timeout(200)
+    # the finish screen's Weekly review: the weekly dialog takes focus, and gives it back to the Review button
+    pg.locator("[data-review-bar]").get_by_role("button", name="Review").click(); pg.wait_for_timeout(300)
+    for _ in range(6):
+        if rm.locator("[data-review-finished]").count(): break
+        pg.keyboard.press("ArrowRight"); pg.wait_for_timeout(120)
+    rm.get_by_role("button", name="Weekly review").click(); pg.wait_for_timeout(400)
+    inside = pg.evaluate("!!document.activeElement?.closest('[role=dialog]')?.querySelector('[data-bias-week]')")
+    check(pg.locator("[data-review-mode]").count() == 0 and inside, "BI1: Weekly review from the finish screen keeps focus in the weekly review")
+    pg.keyboard.press("Escape"); pg.wait_for_timeout(300)
+    check(pg.locator("[role=dialog]").count() == 0 and pg.evaluate("document.activeElement?.closest('[data-review-bar]') != null"), "BI1: …and closing it puts you back on the Review button")
     # Needs review on: the list is the review; the bar steps aside, and one-by-one is offered
     pg.locator("[data-needs-review]").click(); pg.wait_for_timeout(300)
     check(pg.locator("[data-review-bar]").count() == 0, "JR5: no review bar on Trades while Needs review is on")
@@ -170,6 +203,8 @@ with sync_playwright() as p:
     ph.locator(".tabbar").get_by_role("button", name="Trades").click(); ph.wait_for_timeout(400)
     top = ph.evaluate("document.querySelector('[data-trade-row]').getBoundingClientRect().top + scrollY")
     check(top < 560, f"JR5: on a phone the first trade starts at {top:.0f}px (was about 750)")
+    small = ph.evaluate("[...document.querySelectorAll('.journal-bar button')].map(b => [b.getAttribute('aria-label') || b.textContent.trim().slice(0, 20), Math.round(b.getBoundingClientRect().height)]).filter(([, h]) => h < 44)")
+    check(not small, f"PH3: the journal's toolbar is thumb-sized on a phone {small}")
     ph.locator("[data-trade-id='k1'] .trade-toggle").click(); ph.wait_for_timeout(300)
     o = ph.locator("[data-trade-id='k1']")
     for g in [("[data-finish-grade]", "B")]:

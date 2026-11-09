@@ -70,7 +70,8 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
   const plansById = plansOf(trades);
   // Each row in its own currency: ₹ rows as the view shows them, prop rows as % of their own account's size
   const usdDisps = usdDispsOf(udisp, settings, capital);
-  const dispOf = (t) => !isUsd(t) || view.cur === "$" ? disp : usdDisps.get(platformOf(t)) || udisp;
+  // A $ trade's R is against its own account (as review mode and the trade's own R read it), not every prop account added up
+  const dispOf = (t) => !isUsd(t) ? disp : usdDisps.get(platformOf(t)) || (view.cur === "$" ? disp : udisp);
   const usdDisp = view.cur === "$" ? disp : udisp;
   const total = (list) => totalOf(list, disp, usdDisp);
   const waiting = waitingOf(trades);
@@ -361,8 +362,11 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, made = nul
   const targetDraft = useDraft(t.target, v => updateAndReflag(t.id, logged("target", v)));
   const plannedDraft = useDraft(t.plannedTarget, v => update(t.id, { plannedTarget: v }));
   const chart = chartOf(t.chart);
-  // More opens by itself on a trade whose review is done (you're there for the rest); folded while answers are missing
+  // Each time the trade opens, More is open if its review is done (you're there for the rest), folded while answers
+  // are missing; set as it opens, never while you're answering
   const [more, setMore] = useState(() => gaps.length === 0);
+  const [openWas, setOpenWas] = useState(open);
+  if (open !== openWas) { setOpenWas(open); if (open) setMore(gaps.length === 0); }
   const isMobile = useIsMobile();
   const moreId = useId();
   // Reward:risk of a price from the entry, against the stop: "1:3" (null without a stop)

@@ -1,8 +1,8 @@
 // Part 2 of the November UI audit: one name per market (JR1), with the weekly bias following it
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { codeOf, contractOf, instrumentKey, instrumentName, keyOfName, labelOf } from "../../src/lib/instruments.js";
-import { biasFor, biasInstruments, copyLastWeek, withBias } from "../../src/lib/bias.js";
+import { codeOf, contractOf, instrumentKey, instrumentName, keyOfName, labelOf, marketOf } from "../../src/lib/instruments.js";
+import { biasFor, biasInstruments, copyLastWeek, entryOf, withBias } from "../../src/lib/bias.js";
 
 const kite = (stockName, k = {}) => ({ id: stockName, platform: "Kite", market: "MCX", stockName, direction: "Long", status: "Closed", ...k });
 const offline = (stockName, market, k = {}) => ({ id: stockName + market, platform: "Offline", market, stockName, direction: "Long", status: "Closed", ...k });
@@ -22,12 +22,48 @@ test("JR1: a Kite contract and a hand-logged trade on the same market share one 
   assert.notEqual(instrumentKey(kite("SILVERMIC26NOVFUT")), instrumentKey(kite("SILVERM26NOVFUT")), "Silver Micro and Silver Mini stay apart");
 });
 
+test("JR1: the options calculator's names, market-only trades and spaced names find their market", () => {
+  // optionName writes "NIFTY 25000 CE": one key for every strike, the same as Kite's NIFTY26N1825000CE
+  const calc = (stockName, market) => offline(stockName, market, { platform: "Kite", isOption: true });
+  assert.equal(instrumentKey(calc("NIFTY 25000 CE", "Nifty Options")), "NIFTY");
+  assert.equal(instrumentKey(calc("NIFTY 24500 PE", "Nifty Options")), instrumentKey(kite("NIFTY26N1825000CE")));
+  assert.equal(labelOf(calc("NIFTY 25000 CE", "Nifty Options")), "Nifty · 25000 CE");
+  assert.equal(instrumentKey(calc("CRUDEOILM 5500 PE", "MCX Crude Options")), "CRUDEOILM");
+  assert.equal(instrumentKey(calc("GOLDM 75000 CE", "MCX Gold Options")), "GOLDM");
+  assert.equal(labelOf(calc("RELIANCE 2900 CE", "Stock Options")), "RELIANCE · 2900 CE");
+  // MCX gold and silver strikes are six digits: a strike, never read as Kite's weekly code run together
+  assert.equal(labelOf(calc("SILVERM 152500 CE", "MCX Silver Options")), "Silver Mini · 152500 CE");
+  assert.equal(labelOf(calc("GOLD 131000 CE", "MCX Gold Options")), "Gold · 131000 CE");
+  assert.equal(labelOf(calc("GOLDM 128500 PE", "MCX Gold Options")), "Gold Mini · 128500 PE");
+  assert.equal(instrumentKey(calc("SILVERM 152500 CE", "MCX Silver Options")), "SILVERM");
+  // a market only: the market, not "NIFTYOPTIONS"
+  assert.equal(instrumentKey(offline("", "Nifty Options")), "NIFTY");
+  assert.equal(instrumentKey(offline("", "MCX Crude Options")), "CRUDEOIL");
+  assert.equal(instrumentKey(offline("", "BankNifty Options")), "BANKNIFTY");
+  assert.equal(instrumentKey(offline("", "Stock Futures")), "", "a kind of trade isn't a market");
+  // typed by hand
+  assert.equal(instrumentKey(offline("Crude Mini", "")), "CRUDEOILM");
+  assert.equal(instrumentKey(offline("Nifty Fut", "")), "NIFTY");
+  assert.equal(labelOf(offline("Nifty Fut", "")), "Nifty · fut");
+  assert.equal(instrumentKey(offline("SILVERM 26 NOV FUT", "")), "SILVERM");
+  assert.equal(labelOf(offline("SILVERM 26 NOV FUT", "")), "Silver Mini · Nov fut");
+  assert.equal(codeOf(offline("SILVERM 26 NOV FUT", "")), "", "not Kite's code: nothing underneath");
+  // stock futures keep their symbol
+  assert.equal(instrumentKey(kite("BAJAJ-AUTO26NOVFUT", { market: "Stock Futures" })), instrumentKey(offline("BAJAJ-AUTO 9000 CE", "Stock Options")));
+  assert.equal(labelOf(kite("M&M26NOVFUT", { market: "Stock Futures" })), "M&M · Nov fut");
+});
+
 test("JR1: prop symbols keep their own name", () => {
   const p = (stockName) => ({ platform: "FundingPips", cur: "$", stockName, market: "EUR/USD", direction: "Long" });
   assert.equal(instrumentKey(p("EURUSD.r")), "EURUSD");
   assert.equal(instrumentKey(p("EURUSDm")), "EURUSD");
   assert.equal(labelOf(p("XAUUSD+")), "XAUUSD");
   assert.equal(keyOfName("XAUUSD"), "XAUUSD", "a prop symbol as a bias key");
+  // the weekly bias is one list for both worlds: a prop symbol for a market the exchange list knows folds the same way,
+  // so a stored name and the trade it belongs to always agree
+  assert.equal(instrumentKey(p("NATGAS.cash")), keyOfName("NATGAS"));
+  assert.equal(instrumentKey(p("CRUDE")), keyOfName("CRUDE"));
+  assert.equal(labelOf(p("NATGAS.cash")), "NATGAS", "the trade still reads as its symbol");
 });
 
 test("JR1: what a contract says, read", () => {
@@ -55,6 +91,10 @@ test("JR1: a trade as you'd say it, with the code underneath only when it adds s
   assert.equal(labelOf(null), "Trade");
   assert.equal(instrumentName("GOLDM"), "Gold Mini");
   assert.equal(instrumentName("RELIANCE"), "RELIANCE");
+  // the market part on its own, for the breakdown: as you wrote it when it isn't on the exchange list
+  assert.equal(marketOf(offline("Tata Motors", "Stock Futures")), "Tata Motors");
+  assert.equal(marketOf(kite("SILVERM26NOVFUT")), "Silver Mini");
+  assert.equal(marketOf(offline("", "")), "Trade");
 });
 
 test("JR1: a bias set under an older name reaches the market's trades", () => {
@@ -84,4 +124,27 @@ test("JR1: the weekly bias asks about each market once", () => {
   assert.deepEqual(biasInstruments(settings, trades, wk), ["SILVERM", "CRUDEOIL"], "last week's set first, then the most traded, each once");
   const copied = copyLastWeek(settings, wk);
   assert.deepEqual(copied.bias[wk], { SILVERM: { weekly: "Bullish" } }, "copied under the key");
+});
+
+test("JR1: an older name and the key, read together: each pick with its own note, the key's first", () => {
+  const week = { "CRUDE OIL": { macro: "Bullish", macroNote: "OPEC cut", weekly: "Bullish", weeklyNote: "into the high" }, CRUDEOIL: { macro: "Bearish" } };
+  assert.deepEqual(entryOf(week, "CRUDEOIL"), { macro: "Bearish", weekly: "Bullish", weeklyNote: "into the high" }, "the key's macro, not with the older note");
+  assert.deepEqual(entryOf({ "CRUDE OIL": { weekly: "Bearish", weeklyNote: "x" } }, "CRUDEOIL"), { weekly: "Bearish", weeklyNote: "x" }, "only an older name: it counts");
+  assert.equal(entryOf({ "GOLD MINI": { macro: "Bullish" } }, "CRUDEOIL"), null);
+  assert.equal(entryOf(null, "CRUDEOIL"), null);
+  // copying last week takes last week as it reads, the key over the older name
+  const last = { "CRUDE OIL": { weekly: "Bullish", weeklyNote: "old" }, CRUDEOIL: { weekly: "Bearish", weeklyNote: "new" } };
+  const copied = copyLastWeek({ bias: { "2026-11-02": last } }, "2026-11-09");
+  assert.deepEqual(copied.bias["2026-11-09"], { CRUDEOIL: { weekly: "Bearish", weeklyNote: "new" } });
+});
+
+test("JR1: a prop symbol's bias isn't lost to the market it shares a name with", () => {
+  const wk = "2026-11-09";
+  const prop = { platform: "FundingPips", cur: "$", stockName: "NATGAS.cash", market: "", direction: "Long", date: "2026-11-05", status: "Closed" };
+  const mcx = kite("NATURALGAS26NOVFUT", { date: "2026-11-06" });
+  let settings = withBias({}, wk, instrumentKey(prop), { weekly: "Bearish" });
+  assert.deepEqual(biasInstruments(settings, [prop, mcx], wk), ["NATURALGAS"], "one row");
+  settings = withBias(settings, wk, "NATURALGAS", { weeklyNote: "storage build" });
+  assert.equal(biasFor(settings, instrumentKey(prop), wk)?.weekly, "Bearish", "the prop trade still finds it");
+  assert.equal(biasFor(settings, instrumentKey(mcx), wk)?.weeklyNote, "storage build");
 });

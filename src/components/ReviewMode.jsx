@@ -20,7 +20,7 @@ import { KeyCombo } from "./Keys.jsx";
 const KEYS = [["1–4", "Grade A+ · A · B · C"], ["s", "Next setup"], ["y / n", "Clear draw on liquidity"], ["→ or Enter", "Next trade"], ["←", "Back"], ["Esc", "Close"]];
 const ADVANCE_MS = 900;
 
-export function ReviewMode({ ids, trades, settings, capital, hideMode = "numbers", update, updateAndReflag, onClose, onWeekly }) {
+export function ReviewMode({ ids, trades, settings, capital, dispOf, update, updateAndReflag, onClose, onWeekly }) {
   const [i, setI] = useState(0);
   const [stay, setStay] = useState(null); // the trade you asked to stay on: no moving on by itself
   const byId = new Map(trades.map(t => [t.id, t]));
@@ -44,6 +44,19 @@ export function ReviewMode({ ids, trades, settings, capital, hideMode = "numbers
     return () => { clearTimeout(timer); setAdvancing(false); };
   }, [t, gapsNow, stay]);
 
+  const headRef = useRef(null);
+  // A modal: Tab stays inside it, and focus goes back to where you were (the Review button) when it closes
+  const boxRef = useRef(null);
+  const trap = (e) => {
+    const box = boxRef.current;
+    if (!box) return;
+    const els = [...box.querySelectorAll('button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')].filter(el => el.offsetParent !== null || el === document.activeElement);
+    if (!els.length) { e.preventDefault(); return; }
+    const first = els[0], last = els[els.length - 1], at = document.activeElement;
+    if (!box.contains(at)) { e.preventDefault(); (e.shiftKey ? last : first).focus(); }
+    else if (e.shiftKey && at === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && at === last) { e.preventDefault(); first.focus(); }
+  };
   // Keys and swipes
   const keyRef = useRef(null);
   useEffect(() => {
@@ -52,8 +65,10 @@ export function ReviewMode({ ids, trades, settings, capital, hideMode = "numbers
       const tag = e.target?.tagName;
       const typing = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || e.target?.isContentEditable;
       if (e.key === "Escape") { e.preventDefault(); onClose(); return; }
+      if (e.key === "Tab") { trap(e); return; }
       if (typing) return;
-      if (e.key === "ArrowRight" || (e.key === "Enter" && e.target?.tagName !== "BUTTON")) { e.preventDefault(); next(); return; }
+      // Enter on a button or a link (the chart) does what it says; anywhere else it moves on
+      if (e.key === "ArrowRight" || (e.key === "Enter" && !e.target?.closest?.("button, a[href]"))) { e.preventDefault(); next(); return; }
       if (e.key === "ArrowLeft") { e.preventDefault(); back(); return; }
       if (!t) return;
       const g = { 1: 0, 2: 1, 3: 2, 4: 3 }[e.key];
@@ -64,9 +79,16 @@ export function ReviewMode({ ids, trades, settings, capital, hideMode = "numbers
   });
   useEffect(() => {
     const onKey = (e) => keyRef.current?.(e);
+    const was = document.activeElement;
     document.addEventListener("keydown", onKey);
     const ov = document.body.style.overflow; document.body.style.overflow = "hidden";
-    return () => { document.removeEventListener("keydown", onKey); document.body.style.overflow = ov; };
+    return () => {
+      document.removeEventListener("keydown", onKey); document.body.style.overflow = ov;
+      // Back where you were, straight away (as the kit's Modal does), so a dialog opened as this one closes (the weekly
+      // review from the finish screen) records that as where to return, and keeps focus. Only if nothing else has it.
+      const now = document.activeElement;
+      if (was?.isConnected && typeof was.focus === "function" && (!now || now === document.body || !now.isConnected)) was.focus({ preventScroll: true });
+    };
   }, []);
   const touch = useRef(null);
   const onTouchStart = (e) => { const p = e.touches[0]; touch.current = { x: p.clientX, y: p.clientY }; };
@@ -76,18 +98,17 @@ export function ReviewMode({ ids, trades, settings, capital, hideMode = "numbers
     const p = e.changedTouches[0], dx = p.clientX - s.x, dy = p.clientY - s.y;
     if (Math.abs(dx) > 70 && Math.abs(dy) < 50) { if (dx < 0) next(); else back(); }
   };
-  const headRef = useRef(null);
   useEffect(() => { headRef.current?.focus({ preventScroll: true }); }, [i]);
 
   return (
-    <div className="qa review-mode" role="dialog" aria-modal="true" aria-label="Review mode" data-review-mode>
+    <div className="qa review-mode" role="dialog" aria-modal="true" aria-label="Review mode" data-review-mode ref={boxRef}>
       <div className="qa-inner" style={{ display: "flex", alignItems: "center", gap: 12, padding: "12px 16px" }}>
         <IconBtn icon="x" label="Close review mode" onClick={onClose} />
         <div style={{ flex: 1 }}><Meter value={list.length ? done / list.length * 100 : 0} label={`${done} of ${list.length} reviewed`} /></div>
         <div className="tnum faint" style={{ fontSize: 13, minWidth: 48, textAlign: "right" }} data-review-pos>{t ? `${i + 1} of ${list.length}` : `${list.length} of ${list.length}`}</div>
       </div>
       <div className="qa-inner review-mode-body" onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
-        {t ? <ReviewCard key={t.id} t={t} settings={settings} capital={capital} hideMode={hideMode} update={update} updateAndReflag={updateAndReflag} headRef={headRef}
+        {t ? <ReviewCard key={t.id} t={t} settings={settings} capital={capital} disp={dispOf(t)} update={update} updateAndReflag={updateAndReflag} headRef={headRef}
           onNext={next} advancing={advancing} onStay={() => setStay(t.id)} />
           : <ReviewDone list={list} onClose={onClose} onWeekly={onWeekly} onBack={back} headRef={headRef} />}
       </div>
@@ -102,10 +123,10 @@ export function ReviewMode({ ids, trades, settings, capital, hideMode = "numbers
   );
 }
 
-function ReviewCard({ t, settings, capital, hideMode, update, updateAndReflag, headRef, onNext, advancing, onStay }) {
+function ReviewCard({ t, settings, capital, disp, update, updateAndReflag, headRef, onNext, advancing, onStay }) {
   const cur = curOf(t), net = netOf(t), r = rOf(t), share = shareOf(t);
   const riskPct = riskPctOf(t, tradeCapital(settings, capital)), yourRisk = riskPct != null ? riskPct * share : null;
-  const money = (n, o) => amt(n, { mode: hideMode, cur }, { cur, ...o });
+  const money = (n, o) => amt(n, disp, { cur, ...o }); // as the journal shows it: R in R mode, ••• when hidden
   const logged = (f, v) => t.planId ? { [f]: v, edits: logEdit(t.edits, f, v) } : { [f]: v };
   const stopDraft = useDraft(t.stopLoss, v => updateAndReflag(t.id, logged("stopLoss", v)));
   const gaps = reviewGaps(t), pending = pendingFlags(t), chart = chartOf(t.chart), code = codeOf(t);
@@ -119,8 +140,8 @@ function ReviewCard({ t, settings, capital, hideMode, update, updateAndReflag, h
             {t.entryTime && t.entryTime !== "00:00" ? ` · ${t.entryTime}` : ""} · {t.qty} @ {px(t.entry, isUsd(t))}{t.exitPrice ? ` → ${px(t.exitPrice, isUsd(t))}` : ""}</div>
         </div>
         <div style={{ textAlign: "right", flexShrink: 0 }}>
-          <div className="tnum" style={{ fontSize: 22, fontWeight: 700, color: tone(net) }}>{money(net, { signed: true })}</div>
-          {hideMode !== "hidden" && (yourRisk != null || r != null) && <div className="tnum faint" style={{ fontSize: 13 }}>{yourRisk != null ? `risked ${fmtR(yourRisk, false)}` : ""}{yourRisk != null && r != null ? " → " : ""}{r != null ? <span style={{ color: tone(r) }}>{fmtR(r)}</span> : ""}</div>}
+          <div className="tnum" style={{ fontSize: 22, fontWeight: 700, color: tone(net) }} data-review-net>{money(net, { signed: true })}</div>
+          {disp.mode !== "hidden" && (yourRisk != null || r != null) && <div className="tnum faint" style={{ fontSize: 13 }}>{yourRisk != null ? `risked ${fmtR(yourRisk, false)}` : ""}{yourRisk != null && r != null ? " → " : ""}{r != null ? <span style={{ color: tone(r) }}>{fmtR(r)}</span> : ""}</div>}
         </div>
       </div>
       {chart && (

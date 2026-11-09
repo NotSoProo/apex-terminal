@@ -4,8 +4,17 @@ Environment:
   NSF_BASE    app URL (default http://localhost:4173/, i.e. `npm run build && npx vite preview --port 4173`)
   NSF_CHROME  optional Chromium executable; without it Playwright's own Chromium is used
 """
-import csv, collections, gzip, json, math, os, sys, uuid
+import csv, collections, gzip, json, math, os, sys, time, uuid
 from decimal import Decimal, ROUND_HALF_UP
+
+# The app's day is India's (lib/dates.js today()), so the suites' is too: dt.date.today() in a test or in _seed.py reads
+# India's date, even on a runner in UTC between 18:30 and midnight, when the two days differ. Only this process: the
+# variable is gone again before the browser starts, so the browser keeps the runner's own time zone.
+if hasattr(time, "tzset"):
+    _tz = os.environ.get("TZ")
+    os.environ["TZ"] = "Asia/Kolkata"; time.tzset()
+    if _tz is None: del os.environ["TZ"]
+    else: os.environ["TZ"] = _tz
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 FIXTURES = os.path.join(ROOT, "tests", "fixtures")

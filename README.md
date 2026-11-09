@@ -207,8 +207,9 @@ the four weeks before, most traded first; or added by hand): **macro**, the bigg
 change it, and **weekly**, that week only, each a Bull / Bear / Neutral pick and a line. Sunday's review sets next
 week's; any other day, this week's. *Same as last week* copies what this week hasn't set. One name per market
 (`instruments.js`): a Kite contract, a trade logged by hand and a market picked from the list are one instrument
-(SILVERM26NOVFUT, Silver Mini and MCX Silver Mini are all Silver Mini; Gold and Gold Mini stay two), and prop symbols
-drop the broker suffix (XAUUSD.r → XAUUSD), so every trade on one finds its bias and the breakdown adds them together. A
+(SILVERM26NOVFUT, Silver Mini and MCX Silver Mini are all Silver Mini; the options calculator's NIFTY 25000 CE and a
+trade on "Nifty Options" are Nifty; Gold and Gold Mini stay two), and prop symbols drop the broker suffix (XAUUSD.r →
+XAUUSD, NATGAS.cash sharing Natural Gas's row), so every trade on one finds its bias and the breakdown adds them together. A
 bias set under an older name (CRUDE OIL) still counts, and moves to the market's key the next time you change it.
 Trades read as the market and the contract ("Silver Mini · Nov fut", "Nifty · 18 Nov 25000 CE"), with the code
 underneath. Saved as you pick, apart from the review's written answers.

@@ -30,7 +30,7 @@ import { autoLinkPlans, cancelPlan, editPlan, isPlan, linkPlan, newPlan, reopenP
 import { store, saveBig, saveSyncBase, storageMode, SYNC_BASE_KEY, viewingMember } from "./lib/storage.js";
 import { lastMember, leaveMembers, memberName, openMember } from "./lib/members.js";
 import { MemberBar } from "./components/Members.jsx";
-import { isUsd, netOf, closedDate, isClosed, isOpen, activeFlagsOf, cleanStreakOf, closedAt, readableTrades, resultRunOf, setAccountFees, setAccountShares, setOwnUsdAccounts, setRUnit, tradeDatesOk } from "./lib/trades.js";
+import { isUsd, netOf, closedDate, isClosed, isOpen, activeFlagsOf, platformOf, cleanStreakOf, closedAt, readableTrades, resultRunOf, setAccountFees, setAccountShares, setOwnUsdAccounts, setRUnit, tradeDatesOk } from "./lib/trades.js";
 import { Calculator } from "./pages/Calculator.jsx";
 import { PropCalc } from "./pages/PropCalc.jsx";
 import { Dashboard } from "./pages/Dashboard.jsx";
@@ -836,6 +836,13 @@ export default function App({ big }) {
   const pdisp = useMemo(() => ({ mode: hideMode, cur: "₹", cap: capOpen + pledgedToday, capHidden }), [hideMode, capOpen, pledgedToday, capHidden]);
   // Prop trades in the journal's lists: R of each one's account size (set per account in the journal)
   const udisp = useMemo(() => ({ mode: hideMode, cur: "$", cap: 0 }), [hideMode]);
+  // One trade's amounts outside the journal (review mode, the Review page), in R as the journal shows them: a ₹ trade
+  // against the view's capital when you're on a ₹ view, else yours; a $ trade against its own account
+  const tradeDisp = (t) => {
+    if (!isUsd(t)) return view.cur === "₹" ? disp : pdisp;
+    const a = accountById(settings, platformOf(t));
+    return { ...udisp, cap: isOwnUsd(a) ? capital.of(a.id).now() : a?.size || 0 };
+  };
   const cycleDisplay = () => setHideMode(m => DISPLAY_MODES[(DISPLAY_MODES.findIndex(([k]) => k === m) + 1) % DISPLAY_MODES.length][0]);
 
   // ── Shell metrics (your own money: every ₹ account) ──
@@ -1204,7 +1211,7 @@ export default function App({ big }) {
           {page === "trades" && <Journal key={journalPreset?.at || "j"} preset={journalPreset} trades={tview} view={view} capital={capital} setTrades={setTrades} reflag={reflag} settings={settings} setSettings={setSettings} disp={disp} udisp={udisp} plans={plans} onDelete={deleteTrade} onEdit={editTrade} onAdd={() => setQuickAdd({ prefill: null })} onWeekly={openWeekly} go={go}
             onReviewMode={(ids) => openReview(world, ids)} onReviewFilter={setJournalReviewing} />}
           {page === "import" && <Import world={world} settings={settings} onImportMt5={importMt5} onImportPaste={importPaste} currentAccount={views?.prop} disp={propDisp} kite={{ live: kiteLive, busy: kiteBusy, sync: kiteSync, cloudOn: cloud.enabled }} openSettings={(section) => openSettingsAt(section)} trades={trades} fills={fills} ignored={ignored} onImportFills={applyKiteFills} notify={notify} />}
-          {page === "review" && <ReviewPage world={world} trades={tview.filter(t => !isPlan(t) && worldOfTrade(t) === world)} settings={settings} reviews={reviews} reviewing={reviewing} reviewSince={reviewSince} hideMode={hideMode}
+          {page === "review" && <ReviewPage world={world} trades={tview.filter(t => !isPlan(t) && worldOfTrade(t) === world)} settings={settings} reviews={reviews} reviewing={reviewing} reviewSince={reviewSince} dispOf={tradeDisp}
             onStart={(ids) => openReview(world, ids)} onWeekly={() => setModal("weekly")} onMonthly={() => setModal("monthly")} onOpenTrades={() => go("trades")} openSettings={() => setModal("settings")} />}
           {page === "calculator" && world === "prop" && <PropCalc settings={settings} propStates={propStates} trades={tview} disp={propDisp} isMobile={isMobile} onLogTrade={(pf) => setQuickAdd({ prefill: pf })} onLockPlan={plans.lock} openAccounts={openAccounts} go={go} viewIds={view.world === "prop" ? view.accounts.map(a => a.id) : []} />}
           {page === "calculator" && world !== "prop" && <Calculator settings={settings} setSettings={setSettings} trades={tview} disp={pdisp} capital={capital} pledged={pledgedMarginOf(kiteLive)} isMobile={isMobile} ddScale={shell.ddScale} onLogTrade={(pf) => setQuickAdd({ prefill: pf })} onLockPlan={plans.lock} openAccounts={openAccounts} onSetStop={setStop} />}
@@ -1231,7 +1238,7 @@ export default function App({ big }) {
         closeQuickAdd();
         notify(quickAdd.editing ? `${t.stockName} updated` : t.status === "Open" ? `${t.stockName} saved as open` : `${t.stockName} saved`);
       }} />}
-      {reviewMode && <ReviewMode ids={reviewMode.ids} trades={tview} settings={settings} capital={capital} hideMode={hideMode} update={updateTrade} updateAndReflag={updateTradeAndReflag}
+      {reviewMode && <ReviewMode ids={reviewMode.ids} trades={tview} settings={settings} capital={capital} dispOf={tradeDisp} update={updateTrade} updateAndReflag={updateTradeAndReflag}
         onClose={() => setReviewMode(null)} onWeekly={reviewMode.world === "prop" ? null : () => { setReviewMode(null); setModal("weekly"); }} />}
       {modal === "keys" && <KeysModal onClose={() => setModal(null)} />}
       {modal === "settings" && <SettingsModal at={settingsAt} member={cloudInfo?.role === "member"} capShown={capShown} setCapShown={setCapShown} cloudCtl={cloudCtl} settings={settings} capitalNow={capital.now()} oneR={world === "personal" && risk.cur !== "$" ? { amount: risk.oneR, name: risk.name } : null} weekCapital={capital.on(weekStart())} onSave={(patch) => {

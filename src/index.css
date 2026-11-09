@@ -761,6 +761,9 @@ kbd { font-family: var(--font-mono); font-size: 11px; padding: 1px 6px; border-r
   .nsf-seg.tone > button { min-height: 44px; min-width: 56px; }
   .nsf-chip { min-height: 44px; }
   .topbar .nsf-icon-btn { width: 44px; height: 44px; }
+  /* the journal's toolbar and search, and Review one by one, sit beside 44px chips */
+  .journal-bar .nsf-btn, .review-start .nsf-btn, .filters-panel .nsf-btn { min-height: 44px; }
+  .journal-bar .nsf-icon-btn, .search[data-search] .nsf-icon-btn { width: 44px; height: 44px; }
 }
 
 /* The open trade: Finish first (JR2), Next at hand (JR4), the rest under More */

@@ -1,5 +1,5 @@
 import { useState, useId } from "react";
-import { BIASES, biasFor, biasInstruments, biasWeekToSet, copyLastWeek, withBias } from "../lib/bias.js";
+import { BIASES, biasFor, biasInstruments, biasWeekToSet, copyLastWeek, entryOf, withBias } from "../lib/bias.js";
 import { useDraft } from "../ui/hooks.js";
 import { today, addDays, weekStart, shiftMonth, fmtDay, istDayOfMonth, istWeekday } from "../lib/dates.js";
 import { riskLimits, tradeCapital } from "../lib/capital.js";
@@ -120,7 +120,7 @@ function BiasWeek({ settings, setSettings, trades, wk }) {
       </div>
       {syms.length === 0 && <p className="nsf-hint" style={{ margin: "4px 0 10px" }}>Instruments you trade show here. Add one to start.</p>}
       {syms.map(sym => {
-        const b = biasFor(settings, sym, wk), own = settings?.bias?.[wk]?.[sym] || {};
+        const b = biasFor(settings, sym, wk), own = entryOf(settings?.bias?.[wk], sym) || {}; // set this week, under its key or an older name
         return (
           <div key={sym} className="bias-sym" data-bias-sym={sym}>
             <div className="bias-sym-name">{instrumentName(sym)}{instrumentName(sym) !== sym && <span className="faint bias-sym-key">{sym}</span>}</div>

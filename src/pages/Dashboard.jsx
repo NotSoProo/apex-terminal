@@ -23,7 +23,7 @@ import { earlyExitStats, GRADES } from "../lib/review.js";
 import { useIsMobile, usePersisted } from "../ui/hooks.js";
 import { Icon, Btn, IconBtn, Segmented, Badge, Card, Stat, Meter, Empty, Input } from "../ui/kit.jsx";
 import { C, F_MONO, cx, tone } from "../ui/theme.js";
-import { codeOf, instrumentKey, instrumentName, labelOf } from "../lib/instruments.js";
+import { codeOf, instrumentKey, labelOf, marketOf } from "../lib/instruments.js";
 
 // Your own money (every ₹ account), against a % of your capital as it stood on Monday
 function WeeklyCeiling({ trades, settings, disp, kiteLive, capital }) {
@@ -559,13 +559,18 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
 
   // ── Breakdown ──
   const keyFns = {
-    instrument: t => instrumentName(instrumentKey(t)), // one row per market: SILVERM26NOVFUT and a hand-logged Silver Mini together (JR1)
+    instrument: t => instrumentKey(t) || "—", // one row per market: SILVERM26NOVFUT and a hand-logged Silver Mini together (JR1)
     setup: t => t.setupTag || "No setup",
     segment: t => isUsd(t) ? "Prop (USD)" : SEGMENT_NAMES[segOf(t)] || "Other",
     account: t => accountName(settings, platformOf(t)),
   };
   const bd = {};
-  filtered.forEach(t => { const k = keyFns[breakdownTab](t); const b = bd[k] = bd[k] || { n: 0, w: 0, pnl: 0 }; b.n++; if (net(t) > 0) b.w++; b.pnl += net(t); });
+  filtered.forEach(t => {
+    const k = keyFns[breakdownTab](t);
+    // a market is named as you'd say it (Gold Mini, Tata Motors as you wrote it), grouped by its key
+    const b = bd[k] = bd[k] || { n: 0, w: 0, pnl: 0, label: breakdownTab === "instrument" ? marketOf(t) : k };
+    b.n++; if (net(t) > 0) b.w++; b.pnl += net(t);
+  });
   const bdRows = Object.entries(bd).sort((a, b) => b[1].pnl - a[1].pnl);
   const bdMax = Math.max(1, ...bdRows.map(([, d]) => Math.abs(d.pnl)));
 
@@ -947,7 +952,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
             <div style={{ marginTop: 12 }}>
               {bdRows.slice(0, 10).map(([name, d]) => (
                 <div key={name} className="list-row" style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) auto", rowGap: 6 }}>
-                  <div style={{ minWidth: 0 }}><div className="row-title">{name}</div><div className="row-meta">{d.n} trade{d.n !== 1 ? "s" : ""} · {Math.round(d.w / d.n * 100)}% win</div></div>
+                  <div style={{ minWidth: 0 }}><div className="row-title">{d.label}</div><div className="row-meta">{d.n} trade{d.n !== 1 ? "s" : ""} · {Math.round(d.w / d.n * 100)}% win</div></div>
                   <span className="tnum" style={{ fontWeight: 650, color: tone(d.pnl) }}>{money(d.pnl, { signed: true })}</span>
                   <div className="hbar span-all" style={{ height: 4 }} aria-hidden="true"><span style={{ width: `${Math.abs(d.pnl) / bdMax * 100}%`, background: d.pnl >= 0 ? C.green : C.red }} /></div>
                 </div>

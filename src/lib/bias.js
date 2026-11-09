@@ -17,12 +17,21 @@ const isMonday = (d) => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d) &
 
 /** The instrument a trade is on, as the weekly bias names it (JR1: one key per market) */
 export const instrumentOf = (t) => instrumentKey(t);
-// A week's entry for an instrument: under its key, else under an older name of the same market, merged (key wins)
-const entryOf = (week, key) => {
-  if (!week || !key) return null;
-  let out = null;
-  for (const [name, e] of Object.entries(week)) if (name !== key && keyOfName(name) === key && e && typeof e === "object") out = { ...out, ...e };
-  return week[key] ? { ...out, ...week[key] } : out;
+// A week's entry for an instrument: under its key, else under an older name of the same market (CRUDE OIL for
+// CRUDEOIL). Each pick travels with its note, so a macro from the key never wears an older name's note; the key wins.
+const PAIRS = [["macro", "macroNote"], ["weekly", "weeklyNote"]];
+export const entryOf = (week, key) => {
+  if (!week || !key || typeof week !== "object") return null;
+  const names = Object.keys(week).filter(name => name !== key && keyOfName(name) === key && week[name] && typeof week[name] === "object").sort(cmp);
+  if (week[key] && typeof week[key] === "object") names.push(key); // last: the key wins
+  if (!names.length) return null;
+  const out = {};
+  for (const name of names) {
+    const e = week[name];
+    for (const [pick, note] of PAIRS) if (e[pick] || e[note]) { delete out[pick]; delete out[note]; if (e[pick]) out[pick] = e[pick]; if (e[note]) out[note] = e[note]; }
+    for (const [f, v] of Object.entries(e)) if (!PAIRS.some(pr => pr.includes(f))) out[f] = v;
+  }
+  return out;
 };
 
 /** The week a bias set today is for: Sunday's review sets next week's; any other day, this week's */
@@ -85,8 +94,9 @@ export const biasInstruments = (settings, trades, wk) => {
 export const copyLastWeek = (settings, wk) => {
   const prev = settings?.bias?.[addDays(wk, -7)] || {};
   let out = settings;
-  for (const [name, e] of Object.entries(prev)) {
-    const sym = keyOfName(name);
+  // one market at a time, as last week reads it (its key over an older name)
+  for (const sym of new Set(Object.keys(prev).map(name => keyOfName(name)).filter(Boolean))) {
+    const e = entryOf(prev, sym) || {};
     const cur = entryOf(out?.bias?.[wk], sym) || {};
     const patch = {};
     if (!cur.weekly && e.weekly) { patch.weekly = e.weekly; if (e.weeklyNote) patch.weeklyNote = e.weeklyNote; }
