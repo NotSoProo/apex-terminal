@@ -838,10 +838,11 @@ export default function App({ big }) {
   const udisp = useMemo(() => ({ mode: hideMode, cur: "$", cap: 0 }), [hideMode]);
   // One trade's amounts outside the journal (review mode, the Review page), in R as the journal shows them: a ₹ trade
   // against the view's capital when you're on a ₹ view, else yours; a $ trade against its own account
+  // A $ account's 1R: 1% of its own capital (yours on Exness), or of its size (a prop account), never all of them added up
+  const usdCapOf = (a) => isOwnUsd(a) ? capital.of(a.id).now() : a?.size || 0;
   const tradeDisp = (t) => {
     if (!isUsd(t)) return view.cur === "₹" ? disp : pdisp;
-    const a = accountById(settings, platformOf(t));
-    return { ...udisp, cap: isOwnUsd(a) ? capital.of(a.id).now() : a?.size || 0 };
+    return { ...udisp, cap: usdCapOf(accountById(settings, platformOf(t))) };
   };
   const cycleDisplay = () => setHideMode(m => DISPLAY_MODES[(DISPLAY_MODES.findIndex(([k]) => k === m) + 1) % DISPLAY_MODES.length][0]);
 
@@ -1210,7 +1211,7 @@ export default function App({ big }) {
           {page === "dashboard" && <Dashboard key={dashAt} startPeriod={dashStart} kiteLive={view.id === "All" || view.id === "Kite" ? kiteLive : null} onKiteSync={cloud.enabled ? kiteSync : null} kiteBusy={kiteBusy} trades={viewTrades} allTrades={tview} settings={settings} setSettings={setSettings} disp={disp} view={view} capital={viewCapital} allCapital={capital} setAccount={setAccount} needs={offBar(needs)} reviewBar={barShown} plans={plans} onCloseManual={closeManualTrade} onEditManual={editTrade} onSettle={settleKitePosition} onSetStop={setStop} twins={twins.filter(p => !p.sure)} onFoldLogged={(p) => foldLogged([p])} onDeleteTrade={deleteTrade} mtfBuys={mtfBuys} onNeed={onNeed} go={go} onAdd={() => setQuickAdd({ prefill: null })} openAccounts={openAccounts} propStates={propStates} propActions={propActions} />}
           {page === "trades" && <Journal key={journalPreset?.at || "j"} preset={journalPreset} trades={tview} view={view} capital={capital} setTrades={setTrades} reflag={reflag} settings={settings} setSettings={setSettings} disp={disp} udisp={udisp} plans={plans} onDelete={deleteTrade} onEdit={editTrade} onAdd={() => setQuickAdd({ prefill: null })} onWeekly={openWeekly} go={go}
             onReviewMode={(ids) => openReview(world, ids)} onReviewFilter={setJournalReviewing} />}
-          {page === "import" && <Import world={world} settings={settings} onImportMt5={importMt5} onImportPaste={importPaste} currentAccount={views?.prop} disp={propDisp} kite={{ live: kiteLive, busy: kiteBusy, sync: kiteSync, cloudOn: cloud.enabled }} openSettings={(section) => openSettingsAt(section)} trades={trades} fills={fills} ignored={ignored} onImportFills={applyKiteFills} notify={notify} />}
+          {page === "import" && <Import world={world} settings={settings} onImportMt5={importMt5} onImportPaste={importPaste} currentAccount={views?.prop} disp={propDisp} capOf={usdCapOf} kite={{ live: kiteLive, busy: kiteBusy, sync: kiteSync, cloudOn: cloud.enabled }} openSettings={(section) => openSettingsAt(section)} trades={trades} fills={fills} ignored={ignored} onImportFills={applyKiteFills} notify={notify} />}
           {page === "review" && <ReviewPage world={world} trades={tview.filter(t => !isPlan(t) && worldOfTrade(t) === world)} settings={settings} reviews={reviews} reviewing={reviewing} reviewSince={reviewSince} dispOf={tradeDisp}
             onStart={(ids) => openReview(world, ids)} onWeekly={() => setModal("weekly")} onMonthly={() => setModal("monthly")} onOpenTrades={() => go("trades")} openSettings={() => setModal("settings")} />}
           {page === "calculator" && world === "prop" && <PropCalc settings={settings} propStates={propStates} trades={tview} disp={propDisp} isMobile={isMobile} onLogTrade={(pf) => setQuickAdd({ prefill: pf })} onLockPlan={plans.lock} openAccounts={openAccounts} go={go} viewIds={view.world === "prop" ? view.accounts.map(a => a.id) : []} />}

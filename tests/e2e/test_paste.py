@@ -140,6 +140,31 @@ with sync_playwright() as p:
         check("from a computer and a phone (4 trades)" in txt and c.locator("[data-paste-dropped]").count() == 0 and "The computer's times are" in txt and "The phone's times are" in txt, f"[{label}] both layouts in one paste, the two trades in both counted once, each layout with its clock")
         check(re.search(r"New\s*0", txt) and re.search(r"Already in\s*4", txt) and c.get_by_role("button", name="Nothing new").is_disabled(), f"[{label}] all four already in: nothing doubles")
         c.get_by_label("Trade history").fill(""); pg.wait_for_timeout(200)
+        # In R: 1% of the account the trades go into (FN 100K), not of both 100K accounts added up
+        pg.evaluate("localStorage.setItem('nsf_hide', JSON.stringify('R'))"); pg.reload(); ready(pg); pg.wait_for_timeout(400)
+        if mob:
+            pg.locator("nav.tabbar").get_by_role("button", name="Add a trade").click(); pg.wait_for_timeout(250)
+            pg.locator("[data-qa-import]").get_by_role("button", name="Import instead").click()
+        else: pg.locator("nav").get_by_role("button", name="Import").first.click()
+        pg.wait_for_timeout(300)
+        c = card(pg, "Paste from your firm's dashboard")
+        if c.get_by_label("Account", exact=True).count(): c.get_by_label("Account", exact=True).select_option(label="FN 100K")
+        c.get_by_label("Trade history").fill(FN_PHONE); pg.wait_for_timeout(300)
+        txt = c.inner_text(); cad_row = c.locator("tbody tr").filter(has_text="USDCAD").first.inner_text()
+        check("+7.89R" in txt and "+1.93R" in cad_row, f"[{label}] R in the paste preview: of FN 100K (net +$7,893.51 = +7.89R, USDCAD +1.93R)")
+        c.get_by_label("Trade history").fill(""); pg.wait_for_timeout(200)
+        if not mob:   # the MT5 report's preview too: of the account it goes into (FP 100K, by the report's firm)
+            pg.locator('input[type="file"][aria-label="Choose MT5 report"]').set_input_files(REPORT); pg.wait_for_timeout(800)
+            prev = card(pg, "Login 9900123")
+            check(prev.get_by_label("Which account is this?").input_value() == "FundingPips" and "+6.72R" in prev.inner_text(), "R in the report preview: of the account it goes into (+$6,722.51 on 100K = +6.72R)")
+            prev.get_by_label("Account size ($)").fill("50000"); pg.wait_for_timeout(200)
+            check("+13.4R" in prev.inner_text(), "R follows the size typed in, the one the import will save (+$6,722.51 on 50K = +13.4R)")
+            pg.evaluate("localStorage.setItem('nsf_hide', JSON.stringify('hidden'))"); pg.reload(); ready(pg); pg.wait_for_timeout(400)
+            pg.locator("nav").get_by_role("button", name="Import").first.click(); pg.wait_for_timeout(300)
+            pg.locator('input[type="file"][aria-label="Choose MT5 report"]').set_input_files(REPORT); pg.wait_for_timeout(800)
+            prev = card(pg, "Login 9900123")
+            body = prev.inner_text(); shown = [l for l in body.splitlines() if re.search(r"\$\d", l)]
+            check("Adds up" in body and "payout" in body and "•••" in body and not shown, f"hidden: the report's balance, payouts and deposit hidden too ({shown[:3]!r})")
         if not mob:
             pg.locator("nav").get_by_role("button", name=re.compile("^Trades")).first.click(); pg.wait_for_timeout(300)
             row = pg.locator("[data-trade-row]").filter(has_text="GBPUSD").first
