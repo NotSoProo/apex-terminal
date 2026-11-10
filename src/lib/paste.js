@@ -6,8 +6,9 @@
 //    commission and net P&L. No times: those trades are logged on their day only.
 //  · FundedNext's trade details (the eye icon), one or several pasted together: open and close time to the second on
 //    the firm's clock (or this device's: opts.clock), gross profit, commission, swap and the trade ID. Pasted after the
-//    table, a trade's details fill in its times. Copied on a phone they come out labels first, values after (fnPhone). Copied on a phone the same page comes out laid differently (each
-//    section's labels first, then its values) and is read the same way, on its own clock setting (opts.phoneClock).
+//    table, a trade's details fill in its times. Copied on a phone the same page comes out laid differently (each
+//    section's labels first, then its values: fnPhone) and is read into the same trades, on its own clock setting
+//    (opts.phoneClock, the computer's by default).
 //  · BrightFunded's trade history table: per position its number, buy/sell, symbol (XAU/USD), volume in units, open and
 //    close time to the minute (on this device's clock, or the firm's: opts.clock), prices and profit after commission.
 // None gives the stop you first placed, partial closes or payouts, so the next MT5 report upgrades pasted trades in
@@ -139,66 +140,86 @@ const fnWhen = (s, { tz, clock, utcOf }) => {
 //   Trading Cycle History · USDJPY · Swap · Commission · Net PnL · Buy · -$1136.61 · -0.09% · 0.00 USD · -65.00 USD ·
 //   -$1071.61 · Trade summary · Lots · Open Price · Close Price · Open Time · Close Time · 13 · 157.97600 · 157.83800 ·
 //   2026.11.09 18:53:24 · 2026-11-09 21:34:47 · Trade details · Trade ID · Trade Duration · 291390790 · 2:41:23
-// The values are matched to the labels from the end of each run, so anything ahead of them is the profit. The page's
-// Net PnL adds the commission back instead of taking it off (−$1,136.61 with −$65 shows −$1,071.61): the net here is
-// the profit after commission and swap, and netOff counts the trades where the page says otherwise. The profit is
-// checked against the prices: should the top figure ever be after commission, the prices say so.
+// The values are matched to the labels from the end of each run, each of the kind its label takes (an amount, a plain
+// number, a date, an ID); ahead of them only the profit, right before its %. Anything else, or a value of the wrong kind,
+// and that trade is left out (bad) rather than read wrong. The page's Net PnL adds the commission back instead of
+// taking it off (−$1,136.61 with −$65 shows −$1,071.61): the net here is the profit after commission and swap, and
+// netOff counts the trades where the page says otherwise.
 const FN_LABELS = { swap: "swap", commission: "comm", commissions: "comm", "net pnl": "net", profit: "gross", lots: "lots", "open price": "openP", "close price": "closeP",
   "open time": "open", "close time": "close", "trade id": "ticket", "trade duration": "dur" };
+const FN_MONEY = new Set(["swap", "comm", "net", "gross"]);
 const FN_HEAD = /^(trading cycle history|trade summary|trade details|pnl summary|snapshot|overview)$/i;
 const DUR = /^\d+:\d{2}:\d{2}$/;
+const DASH = /^[-–—]$/; // nothing to show: 0
 const money = (s) => num(String(s ?? "").replace(/\s*[A-Za-z]{3}$/, "")); // "-65.00 USD"
+const isAmount = (v) => DASH.test(v) || (money(v) != null && !PCT.test(v));
+const isPlain = (v) => /^[+\-−]?\d[\d,]*(\.\d+)?$/.test(v) || /^\.\d+$/.test(v);
+const isTime = (v) => YMD.test(v) || FNT.test(v);
+const KIND = { swap: isAmount, comm: isAmount, net: isAmount, gross: isAmount, lots: isPlain, openP: isPlain, closeP: isPlain, open: isTime, close: isTime,
+  ticket: (v) => /^#?\d+$/.test(v), dur: (v) => DUR.test(v) };
+const isValue = (v) => PCT.test(v) || Object.values(KIND).some(f => f(v));
 const fnLabel = (t) => FN_LABELS[String(t || "").toLowerCase().replace(/\s+/g, " ").replace(/\s*:$/, "")];
-const isValue = (t) => money(t) != null || PCT.test(t) || YMD.test(t) || DUR.test(t) || /^#\d+$/.test(t);
-const fnPhone = (tokens, when, pos) => {
-  const trades = [];
-  let cur = null, labels = [], values = [];
+// a symbol as FundedNext writes it (USDJPY, XAUUSD, US30, NAS100): not a word like "Summary" or a button's "Copy"
+const FN_SYM = /^[A-Z][A-Z0-9]{2,11}[A-Za-z0-9.+_#-]{0,6}$/;
+const sideOf = (t) => /buy|long/i.test(t) ? "buy" : "sell";
+/** The phone layout's trades among the tokens (skipping the computer layout's blocks, which start at `desk`) */
+const fnPhone = (tokens, when, pos, desk = []) => {
+  const deskAt = new Set(desk);
+  // a trade starts at its symbol, right before its amounts' labels (Swap, Commission, Net PnL), its side maybe between
+  const money1 = (t) => FN_MONEY.has(fnLabel(t));
+  const isStart = (i) => FN_SYM.test(tokens[i] || "") && !SIDE.test(tokens[i]) && (money1(tokens[i + 1]) || (SIDE.test(tokens[i + 1] || "") && money1(tokens[i + 2])));
+  const trades = [], starts = [];
+  let cur = null, labels = [], values = [], side = null;
   const flush = () => {
-    if (cur && labels.length && values.length >= labels.length) {
-      const lead = values.slice(0, values.length - labels.length), tail = values.slice(values.length - labels.length);
-      labels.forEach((k, j) => { if (cur[k] == null) cur[k] = tail[j]; });
-      const top = lead.find(v => !PCT.test(v) && money(v) != null);
-      if (top != null && cur.top == null) cur.top = top;
+    if (cur && labels.length) {
+      const vals = values.map((v, i) => ({ v, i })).filter(x => !PCT.test(x.v));
+      const n = labels.length, lead = vals.slice(0, Math.max(0, vals.length - n)), tail = vals.slice(Math.max(0, vals.length - n));
+      if (tail.length < n || labels.some((k, j) => !KIND[k](tail[j].v))) cur.bad = true;
+      else labels.forEach((k, j) => { if (cur[k] == null) cur[k] = tail[j].v; });
+      if (labels.some(k => FN_MONEY.has(k))) {
+        // ahead of the amounts: the profit, right before its % (anything after the % shifts the amounts: not read)
+        const from = tail.length ? tail[0].i : values.length;
+        const p = values.findIndex((v, i) => i < from && PCT.test(v));
+        const top = p >= 0 ? lead.find(x => x.i === p - 1) : lead.length === 1 ? lead[0] : null;
+        if (lead.length && (!top || !isAmount(top.v) || lead.some(x => x.i > p && p >= 0))) cur.bad = true;
+        else if (top && cur.top == null) cur.top = top.v;
+      } else if (lead.length) cur.bad = true; // more values than labels: which is which can't be told
     }
     labels = []; values = [];
   };
   tokens.forEach((t, i) => {
+    if (deskAt.has(i)) { flush(); cur = null; return; } // a computer layout's block: its own reader's
     if (FN_HEAD.test(t)) return flush();
     const k = fnLabel(t);
     if (k) { if (values.length) flush(); labels.push(k); return; }
-    // a trade starts at its symbol, right before its first labels (or its side, then them)
-    if (SYM.test(t) && !SIDE.test(t) && money(t) == null && (fnLabel(tokens[i + 1]) || (SIDE.test(tokens[i + 1] || "") && fnLabel(tokens[i + 2])))) {
-      flush(); cur = { sym: t }; trades.push(cur); return;
+    if (isStart(i)) { flush(); cur = { sym: t, side }; side = null; trades.push(cur); starts.push(i); return; }
+    if (SIDE.test(t)) {
+      if (isStart(i + 1)) side = sideOf(t); // the side written ahead of the symbol
+      else if (cur && !cur.side) cur.side = sideOf(t);
+      return;
     }
-    if (cur && !cur.side && SIDE.test(t)) { cur.side = /buy|long/i.test(t) ? "buy" : "sell"; return; }
     if (cur && labels.length && isValue(t)) values.push(t);
   });
   flush();
-  if (!trades.length) return null;
   let netOff = 0;
   const positions = trades.map(b => {
+    if (b.bad) return null;
     const r = { sym: b.sym, side: b.side, lots: num(b.lots), openP: num(b.openP), closeP: num(b.closeP), comm: money(b.comm) || 0, swap: money(b.swap) || 0 };
     if (!r.side || !(r.lots > 0) || r.openP == null || r.closeP == null) return null;
+    // the profit is the price move (the real sample's top figure is exactly that); none on the page: from the prices
     const pv = pointValue(canonSymbol(r.sym), r.closeP);
-    const move = pv != null ? r2((r.side === "buy" ? 1 : -1) * (r.closeP - r.openP) * r.lots * pv) : null;
-    const top = money(b.gross ?? b.top), charges = r2(r.comm + r.swap);
-    r.gross = top;
-    if (top != null && move != null && charges !== 0) {
-      const tol = Math.max(0.05, Math.abs(move) * 0.001);
-      if (Math.abs(top - r2(move + charges)) <= tol && Math.abs(top - r2(move + charges)) < Math.abs(top - move)) r.gross = r2(top - charges);
-    }
-    if (r.gross == null) r.gross = move; // no profit on the page: the price move
+    r.gross = money(b.gross ?? b.top) ?? (pv != null ? r2((r.side === "buy" ? 1 : -1) * (r.closeP - r.openP) * r.lots * pv) : null);
     if (r.gross == null) return null;
     const page = money(b.net);
-    if (page != null && Math.abs(page - r2(r.gross + charges)) > 0.02) netOff++;
+    if (page != null && Math.abs(page - r2(r.gross + r.comm + r.swap)) > 0.02) netOff++;
     const openT = when(b.open), closeT = when(b.close), ticket = String(b.ticket || "").replace(/\D/g, "");
     if (!openT || !closeT || closeT < openT) return null;
     return pos(r, openT, closeT, ticket ? { ticket } : {});
   }).filter(Boolean);
-  return { positions, rows: trades.length, format: "fn-details", layout: "phone", netOff, firm: "FundedNext" };
+  return { positions, rows: trades.length, starts, netOff };
 };
 
-const fundedNext =(tokens, { tz, clock, utcOf }) => {
+const fundedNext = (tokens, { tz, clock, phoneClock, utcOf }) => {
   const low = tokens.map(t => t.toLowerCase());
   const details = low.includes("open time") && low.includes("close time");
   const seen = new Map();
@@ -208,13 +229,14 @@ const fundedNext =(tokens, { tz, clock, utcOf }) => {
     openT, openP: r.openP, sl: null, tp: null, closeT, closeP: avgExit(r, r.gross), comm: r.comm, fee: 0, swap: r.swap, profit: r.gross, ...extra,
   });
   if (details) {
-    // one block per trade, from its "Symbol" label to the next
+    // the computer's layout: one block per trade, from its "Symbol" label to the next (or to a phone trade pasted along)
     const starts = low.map((t, i) => t === "symbol" && SYM.test(tokens[i + 1] || "") && SIDE.test(tokens[i + 2] || "") ? i : -1).filter(i => i >= 0);
     const when = (s) => fnWhen(s, { tz, clock, utcOf });
-    // none: the phone's layout, or another firm's table with the same labels (BrightFunded's Open Time, Close Time)
-    if (!starts.length) { const ph = fnPhone(tokens, when, pos); return ph?.positions.length ? ph : null; }
+    const ph = fnPhone(tokens, (s) => fnWhen(s, { tz, clock: phoneClock, utcOf }), pos, starts);
+    // neither: another firm's table with the same labels (BrightFunded's Open Time, Close Time)
+    if (!starts.length && !ph.rows) return null;
     const positions = starts.map((at, k) => {
-      const end = starts[k + 1] ?? tokens.length;
+      const end = Math.min(starts[k + 1] ?? tokens.length, ph.starts.find(i => i > at) ?? tokens.length);
       const val = (label) => { const i = low.indexOf(label, at); if (i < 0 || i >= end) return null; let j = i + 1; while (tokens[j] === ":") j++; return j < end ? tokens[j] : null; };
       const r = { sym: tokens[at + 1], side: /buy|long/i.test(tokens[at + 2]) ? "buy" : "sell", lots: num(val("lots")), openP: num(val("open price")), closeP: num(val("close price")),
         gross: num(val("profit")), comm: num(val("commission")) || 0, swap: num(val("swap")) || 0 };
@@ -224,7 +246,11 @@ const fundedNext =(tokens, { tz, clock, utcOf }) => {
       if (!(r.lots > 0) || r.openP == null || r.closeP == null || r.gross == null || !openT || !closeT || closeT < openT) return null;
       return pos(r, openT, closeT, ticket ? { ticket } : {});
     }).filter(Boolean);
-    return { positions, rows: starts.length, format: "fn-details", firm: "FundedNext" };
+    const layout = starts.length && ph.rows ? "both" : ph.rows ? "phone" : "computer";
+    // a trade ID is one trade: the same details copied twice (on the computer and the phone, say) count once
+    const ids = new Set(), all = [...positions, ...ph.positions].filter(p => !p.ticket || (!ids.has(p.ticket) && ids.add(p.ticket)));
+    const twice = positions.length + ph.positions.length - all.length;
+    return { positions: all, rows: starts.length + ph.rows - twice, format: "fn-details", layout, netOff: ph.netOff, firm: "FundedNext" };
   }
   // The trade history table: a day, then rows of gross, %, symbol, side, lots, open, close, commission, net
   let day = null;

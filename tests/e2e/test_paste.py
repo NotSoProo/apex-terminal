@@ -119,7 +119,8 @@ with sync_playwright() as p:
         check("Read as FundedNext's trade details from the phone (4 trades)" in txt and "The times on the page are" in txt, f"[{label}] the phone's details read, with the clock switch")
         check(re.search(r"Already in\s*4", txt) and "2 updated" in txt, f"[{label}] two already have their times, two get them ({txt[txt.find('Trades'):][:120]!r})")
         check(c.locator("[data-paste-net-off]").count() == 1 and "adds the commission back" in txt, f"[{label}] says the phone's Net PnL is off, and that the net here takes the commission off")
-        check("16:30" in tbl(), f"[{label}] USDCAD: 14:00 on the firm's clock = 16:30 India time")
+        cad_row = c.locator("tbody tr").filter(has_text="USDCAD").first.inner_text()
+        check("8 Sept 12:30" in cad_row and "+$1.9K" in cad_row, f"[{label}] USDCAD closed 10:00 on the firm's clock = 12:30 India time, net after commission and swap ({cad_row!r})")
         if mob: check(pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1"), "phone: no sideways scroll with the phone's details")
         if not mob: axe(pg, "phone details preview")
         c.get_by_role("button", name=re.compile("^Save 2 trades")).click(); pg.wait_for_timeout(500)
@@ -129,6 +130,15 @@ with sync_playwright() as p:
         check(len(ts) == 9 and cad and cad["entryTime"] == "16:30" and cad.get("tickets") == ["1006"] and abs(cad["pnl"] + cad["commission"] + cad["swap"] - 1933.51) < 0.005,
               f"[{label}] still 9; USDCAD got its times and ID, net after commission and swap")
         check(part and part["exitPrice"] == 2535 and part["entryTime"] == "18:30", f"[{label}] the partial close: real average exit, its times")
+        # one of them copied with something extra among its amounts: left out, and the import says so
+        c.get_by_label("Trade history").fill(FN_PHONE.replace("+2.00%\n", "+2.00%\n$5.00\n", 1)); pg.wait_for_timeout(300)
+        txt = c.inner_text()
+        check("(3 trades)" in txt and c.locator("[data-paste-dropped]").count() == 1 and "1 of the 4 trades pasted couldn't be read in full" in txt, f"[{label}] a trade that can't be read in full is left out, and said so")
+        # the computer's and the phone's together: both read, a clock switch for each
+        c.get_by_label("Trade history").fill(FN_DETAILS + FN_PHONE); pg.wait_for_timeout(300)
+        txt = c.inner_text()
+        check("from a computer and a phone (4 trades)" in txt and c.locator("[data-paste-dropped]").count() == 0 and "The computer's times are" in txt and "The phone's times are" in txt, f"[{label}] both layouts in one paste, the two trades in both counted once, each layout with its clock")
+        c.get_by_label("Trade history").fill(""); pg.wait_for_timeout(200)
         if not mob:
             pg.locator("nav").get_by_role("button", name=re.compile("^Trades")).first.click(); pg.wait_for_timeout(300)
             row = pg.locator("[data-trade-row]").filter(has_text="GBPUSD").first
