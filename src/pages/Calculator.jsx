@@ -3,7 +3,7 @@ import { AddStop } from "../components/AddStop.jsx";
 import { ConfidenceBadge } from "../components/Plans.jsx";
 import { OptionsCalc } from "./OptionsCalc.jsx";
 import { worldAccounts } from "../lib/accounts.js";
-import { accountCapital } from "../lib/capital.js";
+import { accountCapital, overDefault } from "../lib/capital.js";
 import { riskOn } from "../lib/risk.js";
 import { MARKETS_INR, MARKETS_USD, USD_MULTIPLIERS, CONTRACT_MULTIPLIERS, WHOLE_LOT_MARKETS } from "../lib/constants.js";
 import { today } from "../lib/dates.js";
@@ -92,7 +92,8 @@ export function Calculator({ settings, setSettings, trades, disp, capital, pledg
   // An account you own part of (Offline): the whole position is sized at your risk; your share of it is what you lose
   const share = acct.kind === "broker" && +acct.share > 0 && +acct.share < 100 ? +acct.share / 100 : 1;
   const defRisk = yours, maxRisk = settings.maxRiskPct || 2.5;
-  const riskColor = actualRiskPct > maxRisk ? C.red : actualRiskPct > defRisk + 0.05 ? C.amber : C.green;
+  // amber where the journal would flag it once logged: past 20% over your risk per trade (overDefault)
+  const riskColor = actualRiskPct > maxRisk ? C.red : overDefault(actualRiskPct, { def: defRisk, max: maxRisk }) ? C.amber : C.green;
 
   const marginPerLot = +c.marginPerLot || 0;
   const notional = qty * mult * entry;
