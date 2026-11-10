@@ -6,7 +6,8 @@
 //    commission and net P&L. No times: those trades are logged on their day only.
 //  · FundedNext's trade details (the eye icon), one or several pasted together: open and close time to the second on
 //    the firm's clock (or this device's: opts.clock), gross profit, commission, swap and the trade ID. Pasted after the
-//    table, a trade's details fill in its times.
+//    table, a trade's details fill in its times. Copied on a phone they come out labels first, values after (fnPhone). Copied on a phone the same page comes out laid differently (each
+//    section's labels first, then its values) and is read the same way, on its own clock setting (opts.phoneClock).
 //  · BrightFunded's trade history table: per position its number, buy/sell, symbol (XAU/USD), volume in units, open and
 //    close time to the minute (on this device's clock, or the firm's: opts.clock), prices and profit after commission.
 // None gives the stop you first placed, partial closes or payouts, so the next MT5 report upgrades pasted trades in
@@ -47,9 +48,9 @@ const hash = (s) => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h <
  * opts.utcOf(y, mo, d, h, mi) turns the table's local time into ms (default: this device's time zone).
  * opts.tz is the firm's server clock (prop.js SERVER_TZ).
  */
-export const parsePaste = (text, { tz = "ny", clock = "server", utcOf = (y, mo, d, h, mi) => new Date(y, mo - 1, d, h, mi).getTime() } = {}) => {
+export const parsePaste = (text, { tz = "ny", clock = "server", phoneClock = clock, utcOf = (y, mo, d, h, mi) => new Date(y, mo - 1, d, h, mi).getTime() } = {}) => {
   const tokens = String(text || "").split(/[\t\r\n]+/).map(s => s.trim()).filter(s => s && !/^share( trade)?$/i.test(s));
-  const fn = fundedNext(tokens, { tz, clock, utcOf });
+  const fn = fundedNext(tokens, { tz, clock, phoneClock, utcOf });
   if (fn) return fn;
   const bf = brightFunded(tokens, { tz, clock, utcOf });
   if (bf) return bf;
@@ -115,8 +116,89 @@ const pad = (n) => String(n).padStart(2, "0");
 // were keyed without the day: mt5.js mergeMt5 still knows those (legacyPasteId).
 const fnKey = (sym, side, lots, openP, closeP, day) => `${canonSymbol(sym)}|${side}|${lots}|${openP}|${closeP}@${day}`;
 const r2 = (n) => Math.round(n * 100) / 100;
+// A trade details time: "Oct 9, 26 ( 16:21:02 )" on a computer, "2026.11.09 18:53:24" or "2026-11-09 21:34:47" on a
+// phone. On the firm's clock as written, or read as this device's (opts.clock "local") and put on the firm's.
+const YMD = /^(\d{4})[.\-/](\d{1,2})[.\-/](\d{1,2})[ T,]+(\d{1,2}):(\d{2})(?::(\d{2}))?$/;
+const fnWhen = (s, { tz, clock, utcOf }) => {
+  const t = String(s || "").trim();
+  let y, mo, d, h, mi, sec;
+  const m = FNT.exec(t), i = YMD.exec(t);
+  if (m) {
+    mo = MONTHS.indexOf(m[1].toLowerCase()) / 3 + 1;
+    if (!(mo >= 1) || !Number.isInteger(mo)) return null;
+    [y, d, h, mi, sec] = [m[3].length === 2 ? 2000 + +m[3] : +m[3], +m[2], +m[4], +m[5], +m[6] || 0];
+  } else if (i) [y, mo, d, h, mi, sec] = [+i[1], +i[2], +i[3], +i[4], +i[5], +i[6] || 0];
+  else return null;
+  if (mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59 || sec > 59) return null;
+  if (clock === "local") return srvOfUtc(utcOf(y, mo, d, h, mi) + sec * 1000, tz);
+  return `${y}-${pad(mo)}-${pad(d)} ${pad(h)}:${pad(mi)}:${pad(sec)}`;
+};
 
-const fundedNext = (tokens, { tz, clock, utcOf }) => {
+// FundedNext's trade details as its phone layout copies them. Each section lists its labels first and then their values
+// in the same order, the profit at the top without a label (then the price move in %), amounts with "USD" after them:
+//   Trading Cycle History · USDJPY · Swap · Commission · Net PnL · Buy · -$1136.61 · -0.09% · 0.00 USD · -65.00 USD ·
+//   -$1071.61 · Trade summary · Lots · Open Price · Close Price · Open Time · Close Time · 13 · 157.97600 · 157.83800 ·
+//   2026.11.09 18:53:24 · 2026-11-09 21:34:47 · Trade details · Trade ID · Trade Duration · 291390790 · 2:41:23
+// The values are matched to the labels from the end of each run, so anything ahead of them is the profit. The page's
+// Net PnL adds the commission back instead of taking it off (−$1,136.61 with −$65 shows −$1,071.61): the net here is
+// the profit after commission and swap, and netOff counts the trades where the page says otherwise. The profit is
+// checked against the prices: should the top figure ever be after commission, the prices say so.
+const FN_LABELS = { swap: "swap", commission: "comm", commissions: "comm", "net pnl": "net", profit: "gross", lots: "lots", "open price": "openP", "close price": "closeP",
+  "open time": "open", "close time": "close", "trade id": "ticket", "trade duration": "dur" };
+const FN_HEAD = /^(trading cycle history|trade summary|trade details|pnl summary|snapshot|overview)$/i;
+const DUR = /^\d+:\d{2}:\d{2}$/;
+const money = (s) => num(String(s ?? "").replace(/\s*[A-Za-z]{3}$/, "")); // "-65.00 USD"
+const fnLabel = (t) => FN_LABELS[String(t || "").toLowerCase().replace(/\s+/g, " ").replace(/\s*:$/, "")];
+const isValue = (t) => money(t) != null || PCT.test(t) || YMD.test(t) || DUR.test(t) || /^#\d+$/.test(t);
+const fnPhone = (tokens, when, pos) => {
+  const trades = [];
+  let cur = null, labels = [], values = [];
+  const flush = () => {
+    if (cur && labels.length && values.length >= labels.length) {
+      const lead = values.slice(0, values.length - labels.length), tail = values.slice(values.length - labels.length);
+      labels.forEach((k, j) => { if (cur[k] == null) cur[k] = tail[j]; });
+      const top = lead.find(v => !PCT.test(v) && money(v) != null);
+      if (top != null && cur.top == null) cur.top = top;
+    }
+    labels = []; values = [];
+  };
+  tokens.forEach((t, i) => {
+    if (FN_HEAD.test(t)) return flush();
+    const k = fnLabel(t);
+    if (k) { if (values.length) flush(); labels.push(k); return; }
+    // a trade starts at its symbol, right before its first labels (or its side, then them)
+    if (SYM.test(t) && !SIDE.test(t) && money(t) == null && (fnLabel(tokens[i + 1]) || (SIDE.test(tokens[i + 1] || "") && fnLabel(tokens[i + 2])))) {
+      flush(); cur = { sym: t }; trades.push(cur); return;
+    }
+    if (cur && !cur.side && SIDE.test(t)) { cur.side = /buy|long/i.test(t) ? "buy" : "sell"; return; }
+    if (cur && labels.length && isValue(t)) values.push(t);
+  });
+  flush();
+  if (!trades.length) return null;
+  let netOff = 0;
+  const positions = trades.map(b => {
+    const r = { sym: b.sym, side: b.side, lots: num(b.lots), openP: num(b.openP), closeP: num(b.closeP), comm: money(b.comm) || 0, swap: money(b.swap) || 0 };
+    if (!r.side || !(r.lots > 0) || r.openP == null || r.closeP == null) return null;
+    const pv = pointValue(canonSymbol(r.sym), r.closeP);
+    const move = pv != null ? r2((r.side === "buy" ? 1 : -1) * (r.closeP - r.openP) * r.lots * pv) : null;
+    const top = money(b.gross ?? b.top), charges = r2(r.comm + r.swap);
+    r.gross = top;
+    if (top != null && move != null && charges !== 0) {
+      const tol = Math.max(0.05, Math.abs(move) * 0.001);
+      if (Math.abs(top - r2(move + charges)) <= tol && Math.abs(top - r2(move + charges)) < Math.abs(top - move)) r.gross = r2(top - charges);
+    }
+    if (r.gross == null) r.gross = move; // no profit on the page: the price move
+    if (r.gross == null) return null;
+    const page = money(b.net);
+    if (page != null && Math.abs(page - r2(r.gross + charges)) > 0.02) netOff++;
+    const openT = when(b.open), closeT = when(b.close), ticket = String(b.ticket || "").replace(/\D/g, "");
+    if (!openT || !closeT || closeT < openT) return null;
+    return pos(r, openT, closeT, ticket ? { ticket } : {});
+  }).filter(Boolean);
+  return { positions, rows: trades.length, format: "fn-details", layout: "phone", netOff, firm: "FundedNext" };
+};
+
+const fundedNext =(tokens, { tz, clock, utcOf }) => {
   const low = tokens.map(t => t.toLowerCase());
   const details = low.includes("open time") && low.includes("close time");
   const seen = new Map();
@@ -128,15 +210,9 @@ const fundedNext = (tokens, { tz, clock, utcOf }) => {
   if (details) {
     // one block per trade, from its "Symbol" label to the next
     const starts = low.map((t, i) => t === "symbol" && SYM.test(tokens[i + 1] || "") && SIDE.test(tokens[i + 2] || "") ? i : -1).filter(i => i >= 0);
-    if (!starts.length) return null;
-    const when = (s) => {
-      const m = FNT.exec(s || "");
-      const mo = m ? MONTHS.indexOf(m[1].toLowerCase()) / 3 + 1 : 0;
-      if (!m || mo < 1) return null;
-      const y = m[3].length === 2 ? 2000 + +m[3] : +m[3];
-      if (clock === "local") return srvOfUtc(utcOf(y, mo, +m[2], +m[4], +m[5]) + (+m[6] || 0) * 1000, tz);
-      return `${y}-${pad(mo)}-${pad(+m[2])} ${pad(+m[4])}:${m[5]}:${pad(+m[6] || 0)}`;
-    };
+    const when = (s) => fnWhen(s, { tz, clock, utcOf });
+    // none: the phone's layout, or another firm's table with the same labels (BrightFunded's Open Time, Close Time)
+    if (!starts.length) { const ph = fnPhone(tokens, when, pos); return ph?.positions.length ? ph : null; }
     const positions = starts.map((at, k) => {
       const end = starts[k + 1] ?? tokens.length;
       const val = (label) => { const i = low.indexOf(label, at); if (i < 0 || i >= end) return null; let j = i + 1; while (tokens[j] === ":") j++; return j < end ? tokens[j] : null; };

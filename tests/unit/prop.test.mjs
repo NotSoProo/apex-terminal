@@ -271,3 +271,55 @@ test("FundedNext's dashboard: the table by day, trade details with times and IDs
   assert.equal(fixed.matched, 2); assert.equal(fixed.trades.length, 7);
   assert.equal(fixed.trades.find(t => t.stockName === "XAUUSD" && t.pnl === 2000).entryTime, "12:30");
 });
+
+test("FundedNext's trade details copied on a phone: labels then values, the same trades as on a computer", async () => {
+  const { parsePaste, buildPasted } = await import("../../src/lib/paste.js");
+  const IST = (y, mo, d, h, mi) => Date.UTC(y, mo - 1, d, h, mi) - 5.5 * 3600e3;
+  const text = readFileSync(new URL("fn_phone.txt", FX), "utf8");
+  const ph = parsePaste(text, { utcOf: IST });
+  assert.equal(ph.format, "fn-details"); assert.equal(ph.layout, "phone"); assert.equal(ph.firm, "FundedNext");
+  assert.equal(ph.rows, 4); assert.equal(ph.positions.length, 4);
+  assert.equal(ph.netOff, 4, "the phone's Net PnL adds the commission back on every one");
+  // the two the computer's details also have: read exactly the same
+  const desk = parsePaste(readFileSync(new URL("fn_details.txt", FX), "utf8"), { utcOf: IST });
+  assert.deepEqual(ph.positions.filter(p => ["1001", "1004"].includes(p.ticket)), desk.positions);
+  const built = buildPasted(ph, { account: "fn" });
+  const g = built.find(t => t.tickets?.[0] === "1001");
+  assert.equal(g.srvOpen, "2026-09-02 10:00:00"); assert.equal(g.entryTime, "12:30"); assert.equal(g.pnl, 2000); assert.equal(g.commission, -5);
+  const cad = built.find(t => t.tickets?.[0] === "1006");
+  assert.equal(cad.pnl, 1996.01, "the top figure, checked against the prices (CAD at the close)"); assert.equal(cad.swap, -12.5); assert.equal(cad.commission, -50);
+  near(netOf(cad), 1933.51, 0.001, "net: profit, commission and swap, not the page's Net PnL");
+  assert.equal(cad.srvClose, "2026-09-08 10:00:00", "the close date written with dashes");
+  const part = built.find(t => t.tickets?.[0] === "1007");
+  assert.equal(part.pnl, 3000); assert.equal(part.exitPrice, 2535, "closed in parts: the real average exit, not the last price");
+  const local = buildPasted(parsePaste(text, { utcOf: IST, clock: "local" }), { account: "fn" });
+  assert.equal(local.find(t => t.tickets?.[0] === "1001").entryTime, "10:00", "the clock switch works the same");
+  // the table first, then the phone's details: they fill in the same trades; then the report
+  const day = buildPasted(parsePaste(readFileSync(new URL("fn_paste.txt", FX), "utf8"), { utcOf: IST }), { account: "fn" });
+  const first = mergeMt5([], day, { account: "fn" });
+  const second = mergeMt5(first.trades, built, { account: "fn" });
+  assert.equal(second.updated, 4); assert.equal(second.added, 0); assert.equal(second.trades.length, 9);
+  assert.equal(second.trades.find(t => t.stockName === "USDCAD").entryTime, "16:30");
+  const third = mergeMt5(second.trades, buildTrades(await load("mt5_report.xlsx"), { account: "fn" }), { account: "fn" });
+  assert.equal(third.added, 0); assert.equal(third.matched, 7); assert.equal(third.trades.length, 7);
+  near(third.trades.reduce((s, t) => s + netOf(t), 0), 6722.51, 0.01, "nothing doubled");
+  // other ways it can come: no section titles, the side before the labels, "Swap:", a # on the ID, a button's text in
+  // between, a JPY pair, a correct Net PnL
+  const jpy = parsePaste(["USDJPY", "Sell", "Swap:", "Commission:", "Net PnL:", "$400.80", "+0.20%", "0.00 USD", "-10.00 USD", "$390.80", "Lots", "Open Price", "Close Price",
+    "Open Time", "Close Time", "2", "150.00000", "Done", "149.70000", "2026.12.01 10:00:00", "2026-12-01 11:30:00", "Trade ID", "Trade Duration", "#5550001", "1:30:00"].join("\n"), { utcOf: IST });
+  assert.equal(jpy.positions.length, 1); assert.equal(jpy.netOff, 0);
+  const j = buildPasted(jpy, { account: "fn" })[0];
+  assert.equal(j.direction, "Short"); assert.equal(j.qty, 2); assert.equal(j.pnl, 400.8); assert.deepEqual(j.tickets, ["5550001"]);
+  near(netOf(j), 390.8, 0.001); assert.equal(j.srvOpen, "2026-12-01 10:00:00");
+  // a top figure after commission: the prices tell, and the commission isn't taken twice
+  const after = (top) => parsePaste(["Trading Cycle History", "XAUUSD", "Swap", "Commission", "Net PnL", "Buy", top, "+2.00%", "0.00 USD", "-5.00 USD", "$1995.00", "Trade summary", "Lots", "Open Price",
+    "Close Price", "Open Time", "Close Time", "1", "2500.00000", "2520.00000", "2026.09.02 10:00:00", "2026-09-02 12:00:00"].join("\n"), { utcOf: IST });
+  assert.equal(after("$1995.00").positions[0].profit, 2000); assert.equal(after("$1995.00").netOff, 0);
+  assert.equal(after("$2000.00").positions[0].profit, 2000);
+  // no profit at the top: the price move
+  assert.equal(parsePaste(["XAUUSD", "Swap", "Commission", "Buy", "0.00 USD", "-5.00 USD", "Lots", "Open Price", "Close Price", "Open Time", "Close Time",
+    "1", "2500", "2520", "2026.09.02 10:00:00", "2026.09.02 12:00:00"].join("\n"), { utcOf: IST }).positions[0].profit, 2000);
+  // not a trade: nothing
+  assert.equal(parsePaste("Open Time\nClose Time\nsomething else", { utcOf: IST }).positions.length, 0);
+  assert.equal(parsePaste(text.replace("2026.09.02 10:00:00", "2026.13.02 10:00:00"), { utcOf: IST }).positions.length, 3, "a date that can't be: that trade left out");
+});
