@@ -37,7 +37,9 @@ const kOf = (size) => size >= 1000 ? `${Math.round(size / 1000)}K` : "";
 
 // MT5 history → trades on the right prop account. Read the file, show exactly what will change, then import.
 // personal: the same for Exness, your own $ account in the Personal world (no programs, sizes or payouts).
-export function Mt5Import({ settings, trades, ignored, onImport, onImportPaste, currentAccount, notify, disp, personal = false }) {
+// R in the previews is 1% of the account the trades go into (capOf: its size, or your capital on your own $ account), as
+// in the journal; never of all the prop accounts added up
+export function Mt5Import({ settings, trades, ignored, onImport, onImportPaste, currentAccount, notify, disp, capOf = (a) => a?.size || 0, personal = false }) {
   const [drag, setDrag] = useState(false);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState(null); // { tone, text }
@@ -108,7 +110,7 @@ export function Mt5Import({ settings, trades, ignored, onImport, onImportPaste, 
     setRep(null); setForm(null);
   };
 
-  const m = (n, o) => amt(n, { ...disp, cur: "$" }, { cur: "$", ...o });
+  const m = (n, o) => amt(n, { ...disp, cur: "$", cap: target ? capOf(target) : +form?.size || 0 }, { cur: "$", ...o });
   const statusColor = status ? { ok: C.green, warn: C.amber, err: C.red }[status.tone] : null;
   return (
     <>
@@ -165,13 +167,13 @@ export function Mt5Import({ settings, trades, ignored, onImport, onImportPaste, 
           </div>
         </Card>
       )}
-      {!personal && <PasteImport settings={settings} trades={trades} ignored={ignored} onImport={onImportPaste} currentAccount={currentAccount} notify={notify} m={m} />}
+      {!personal && <PasteImport settings={settings} trades={trades} ignored={ignored} onImport={onImportPaste} currentAccount={currentAccount} notify={notify} disp={disp} capOf={capOf} />}
     </>
   );
 }
 
 // The phone route: the trade history table from the firm's website, copied and pasted
-function PasteImport({ settings, trades, ignored, onImport, currentAccount, notify, m }) {
+function PasteImport({ settings, trades, ignored, onImport, currentAccount, notify, disp, capOf }) {
   const [text, setText] = useState("");
   const [status, setStatus] = useState(null);
   const live = accountsOf(settings).filter(a => a.kind === "prop" && !a.archived);
@@ -180,6 +182,7 @@ function PasteImport({ settings, trades, ignored, onImport, currentAccount, noti
   const [phoneClock, setPhoneClock] = usePersisted("nsf_paste_clock_phone", clock); // the same details copied on a phone: their own setting
   const [bfClock, setBfClock] = usePersisted("nsf_paste_clock_bf", "local"); // BrightFunded's table: this device's clock or the firm's
   const acct = live.find(a => a.id === account) || null;
+  const m = (n, o) => amt(n, { ...disp, cur: "$", cap: acct ? capOf(acct) : 0 }, { cur: "$", ...o });
   const first = text.trim() ? parsePaste(text, { tz: acct?.tz || "ny", clock, phoneClock }) : null;
   const parsed = first?.format === "bf-table" && bfClock !== clock ? parsePaste(text, { tz: acct?.tz || "cet", clock: bfClock }) : first;
   const fnTable = parsed?.format === "fn-table", fnDetails = parsed?.format === "fn-details", bfTable = parsed?.format === "bf-table";

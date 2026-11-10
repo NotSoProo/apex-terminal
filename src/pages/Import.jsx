@@ -6,7 +6,7 @@ import { Icon, Btn, Badge, Card, Alert } from "../ui/kit.jsx";
 import { C, cx, tone } from "../ui/theme.js";
 import { Mt5Import } from "../components/Mt5Import.jsx";
 
-export function Import({ world, settings, onImportMt5, onImportPaste, currentAccount, disp, kite, openSettings, trades, fills, ignored, onImportFills, notify }) {
+export function Import({ world, settings, onImportMt5, onImportPaste, currentAccount, disp, capOf, kite, openSettings, trades, fills, ignored, onImportFills, notify }) {
   const [status, setStatus] = useState(null); // { tone: "ok"|"warn"|"err", text }
   const [pending, setPending] = useState(null); // { fills, newCount, preview, fileName }
   const [drag, setDrag] = useState(false);
@@ -48,7 +48,7 @@ export function Import({ world, settings, onImportMt5, onImportPaste, currentAcc
 
   return (
     <div className="stack" style={{ gap: 16 }}>
-      {world === "prop" && <Mt5Import settings={settings} trades={trades} ignored={ignored} onImport={onImportMt5} onImportPaste={onImportPaste} currentAccount={currentAccount} notify={notify} disp={disp} />}
+      {world === "prop" && <Mt5Import settings={settings} trades={trades} ignored={ignored} onImport={onImportMt5} onImportPaste={onImportPaste} currentAccount={currentAccount} notify={notify} disp={disp} capOf={capOf} />}
       {world !== "prop" && <>
       <Card title="Kite daily sync" sub="Pulls today's trades and your open positions straight from Zerodha."
         aside={kite.live?.syncedAt ? <Badge color={C.green}>{fmtDay(new Date(kite.live.syncedAt).toISOString().slice(0, 10))} · {fmtClock(kite.live.syncedAt)}</Badge> : <Badge>Not synced yet</Badge>}>
@@ -104,7 +104,7 @@ export function Import({ world, settings, onImportMt5, onImportPaste, currentAcc
           <p className="nsf-hint" style={{ marginTop: 10 }}>Gross P&L from the tradebook. Charges &amp; taxes (STT, GST, stamp duty, exchange fees, brokerage) come off after import.</p>
         </Card>
       )}
-      <Mt5Import personal settings={settings} trades={trades} ignored={ignored} onImport={onImportMt5} currentAccount={currentAccount} notify={notify} disp={disp} />
+      <Mt5Import personal settings={settings} trades={trades} ignored={ignored} onImport={onImportMt5} currentAccount={currentAccount} notify={notify} disp={disp} capOf={capOf} />
       </>}
 
       {/* Import only imports: backups, re-checking flags and clearing trades are in Settings → Your data (LG6) */}
