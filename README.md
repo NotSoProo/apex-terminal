@@ -308,7 +308,12 @@ on two days is two trades. Rows pasted before the day was part of it are still r
 deleted under its old key keeps out one row like it per paste; trade details name the close day, and a row from the
 table on the day it opened is found too. A trade's details (the eye icon, one or several pasted together) give the open and close
 time to the second and the trade ID: the times are read on the firm's clock, with a switch for India time, and the
-details fill in the same trade pasted from the table. When the MT5 report comes, it finds pasted trades by the trade ID
+details fill in the same trade pasted from the table. Copied on a phone, the details come out as each section's labels
+and then their values (the profit at the top without a label, amounts with "USD" after them, the open date with dots and
+the close date with dashes); they're read into the same trades as the computer's, on their own clock setting. Each value
+has to be the kind its label takes, or that trade is left out and the import says so, rather than reading it wrong. That
+page's Net PnL adds the commission back instead of taking it off, so the net comes from the profit, the commission and the
+swap (the import says so when the page disagrees). Both layouts can be pasted together; a trade ID counts once. When the MT5 report comes, it finds pasted trades by the trade ID
 (whatever the clock), and day-only rows by an entry at their price while the trade was open, folding adds pasted as
 separate rows into the one trade.
 

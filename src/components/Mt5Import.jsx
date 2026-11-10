@@ -177,11 +177,14 @@ function PasteImport({ settings, trades, ignored, onImport, currentAccount, noti
   const live = accountsOf(settings).filter(a => a.kind === "prop" && !a.archived);
   const [account, setAccount] = useState(() => (live.find(a => a.id === currentAccount) || live.find(a => a.login) || live[0])?.id || "");
   const [clock, setClock] = usePersisted("nsf_paste_clock", "server"); // FundedNext's trade details: the firm's clock or this device's
+  const [phoneClock, setPhoneClock] = usePersisted("nsf_paste_clock_phone", clock); // the same details copied on a phone: their own setting
   const [bfClock, setBfClock] = usePersisted("nsf_paste_clock_bf", "local"); // BrightFunded's table: this device's clock or the firm's
   const acct = live.find(a => a.id === account) || null;
-  const first = text.trim() ? parsePaste(text, { tz: acct?.tz || "ny", clock }) : null;
+  const first = text.trim() ? parsePaste(text, { tz: acct?.tz || "ny", clock, phoneClock }) : null;
   const parsed = first?.format === "bf-table" && bfClock !== clock ? parsePaste(text, { tz: acct?.tz || "cet", clock: bfClock }) : first;
   const fnTable = parsed?.format === "fn-table", fnDetails = parsed?.format === "fn-details", bfTable = parsed?.format === "bf-table";
+  const fnLayout = fnDetails ? parsed.layout : null, dropped = fnDetails ? parsed.rows - parsed.positions.length : 0;
+  const clockSwitch = (lbl, value, onChange) => <div className="nsf-field"><div className="nsf-label">{lbl}</div><Segmented label={lbl} options={[["server", "The firm's clock"], ["local", "India time"]]} value={value} onChange={onChange} /></div>;
   // Pasted from another firm's dashboard than the account picked: go to that firm's account when there's just one
   const paste = (v) => {
     setText(v); setStatus(null);
@@ -206,9 +209,12 @@ function PasteImport({ settings, trades, ignored, onImport, currentAccount, noti
         {!live.length && <Alert color={C.amber}>Add a prop account first (Accounts &amp; capital), or import its MT5 report once.</Alert>}
         <Textarea label="Trade history" rows={5} value={text} onChange={e => paste(e.target.value)} placeholder={"Symbol  Type  Open Date  Open  Closed Date  Closed  TP  SL  Lots  Commission  Profit\nEURUSD  Sell  9/2/2026, 14:05  1.10250  …"}
           hint="Select the rows (the header too, if you can), copy, paste. Pasting the same trades again never doubles them." />
-        {parsed && !built.length && <Alert color={C.red} role="alert">No trades found in what you pasted. Copy the rows of the trade history table (each with its symbol, buy/sell, prices, lots and profit), or everything on a trade's details.</Alert>}
-        {parsed && built.length > 0 && <p className="nsf-hint" style={{ margin: 0 }} data-paste-format={parsed.format}>Read as {fnDetails ? `FundedNext's trade details (${built.length} trade${built.length !== 1 ? "s" : ""})` : fnTable ? "FundedNext's trade history" : bfTable ? "BrightFunded's trade history" : "a trade history table"}{acct ? `, into ${acct.name}` : ""}.</p>}
-        {fnDetails && built.length > 0 && <div className="nsf-field"><div className="nsf-label">The times on the page are</div><Segmented label="The times on the page are" options={[["server", "The firm's clock"], ["local", "India time"]]} value={clock} onChange={setClock} /></div>}
+        {parsed && !built.length && fnDetails && parsed.rows > 0 && <Alert color={C.red} role="alert">FundedNext's trade details are there, but they couldn't be read in full. Copy the whole page again: from the symbol at the top to the trade ID at the bottom.</Alert>}
+        {parsed && !built.length && !(fnDetails && parsed.rows > 0) && <Alert color={C.red} role="alert">No trades found in what you pasted. Copy the rows of the trade history table (each with its symbol, buy/sell, prices, lots and profit), or everything on a trade's details.</Alert>}
+        {parsed && built.length > 0 && <p className="nsf-hint" style={{ margin: 0 }} data-paste-format={parsed.format} data-paste-layout={parsed.layout || null}>Read as {fnDetails ? `FundedNext's trade details${fnLayout === "phone" ? " from the phone" : fnLayout === "both" ? " from a computer and a phone" : ""} (${built.length} trade${built.length !== 1 ? "s" : ""})` : fnTable ? "FundedNext's trade history" : bfTable ? "BrightFunded's trade history" : "a trade history table"}{acct ? `, into ${acct.name}` : ""}.</p>}
+        {fnDetails && built.length > 0 && dropped > 0 && <div data-paste-dropped><Alert color={C.amber}>{dropped} of the {parsed.rows} trades pasted couldn't be read in full, so {dropped === 1 ? "it's" : "they're"} left out. Copy {dropped === 1 ? "its" : "their"} details again, the whole page.</Alert></div>}
+        {fnDetails && built.length > 0 && fnLayout !== "both" && clockSwitch("The times on the page are", fnLayout === "phone" ? phoneClock : clock, fnLayout === "phone" ? setPhoneClock : setClock)}
+        {fnDetails && built.length > 0 && fnLayout === "both" && <>{clockSwitch("The computer's times are", clock, setClock)}{clockSwitch("The phone's times are", phoneClock, setPhoneClock)}</>}
         {bfTable && built.length > 0 && <div className="nsf-field"><div className="nsf-label">The times on the page are</div><Segmented label="The times on the page are" options={[["local", "India time"], ["server", "The firm's clock"]]} value={bfClock} onChange={setBfClock} /></div>}
         {res && <>
           <div className="g4" style={{ gap: 8 }}>
@@ -217,6 +223,7 @@ function PasteImport({ settings, trades, ignored, onImport, currentAccount, noti
             <div className="inset"><div className="nsf-stat-label">Already in</div><div className="tnum" style={{ fontSize: 18, fontWeight: 650 }}>{res.unchanged + res.known + res.updated}</div><div className="nsf-stat-sub">{res.known ? `${res.known} from the report` : res.updated ? `${res.updated} updated` : "\u00a0"}</div></div>
             <div className="inset"><div className="nsf-stat-label">Net result</div><div className="tnum" style={{ fontSize: 18, fontWeight: 650, color: tone(net) }}>{m(net, { signed: true })}</div><div className="nsf-stat-sub">after commission</div></div>
           </div>
+          {parsed.netOff > 0 && <p className="nsf-hint" data-paste-net-off>FundedNext's Net PnL on the phone adds the commission back instead of taking it off. The net here takes it off, as your balance does.</p>}
           {res.skipped > 0 && <p className="nsf-hint">{res.skipped} trade{res.skipped !== 1 ? "s" : ""} you deleted stay deleted.</p>}
           <TradeTable built={built} m={m} />
           <p className="nsf-hint">{fnTable ? "FundedNext's table has no times or stops, so these go on their day only. For a trade's times, paste its details (the eye icon): they fill in the same trade. The next MT5 report brings everything, in place."
