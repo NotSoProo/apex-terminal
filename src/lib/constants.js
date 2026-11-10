@@ -6,7 +6,7 @@ export const DEFAULT_SETTINGS = {
   usdCapital: 0,
   defaultRiskPct: 1,           // default risk per trade %
   maxRiskPct: 2.5,             // max risk per trade %
-  stopPresets: [0.25, 0.5, 1], // one-tap stop % presets in trade review
+  stopPresets: [0.25, 0.5, 1, 2], // one-tap stops in trade review: the stop that risked this % of the capital
   missedSetups: 0,             // over-caution: setups missed from hesitation
   propSizes: { FundingPips: 0, FundedNext: 0 }, // prop account sizes in $
   weeklyCeilingPct: 0,         // weekly loss ceiling % (Kite + Offline); 0 = off

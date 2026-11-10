@@ -125,7 +125,7 @@ export function ReviewMode({ ids, trades, settings, capital, dispOf, update, upd
 
 function ReviewCard({ t, settings, capital, disp, update, updateAndReflag, headRef, onNext, advancing, onStay }) {
   const cur = curOf(t), net = netOf(t), r = rOf(t), share = shareOf(t);
-  const riskPct = riskPctOf(t, tradeCapital(settings, capital)), yourRisk = riskPct != null ? riskPct * share : null;
+  const capOf = tradeCapital(settings, capital), riskPct = riskPctOf(t, capOf), yourRisk = riskPct != null ? riskPct * share : null;
   const money = (n, o) => amt(n, disp, { cur, ...o }); // as the journal shows it: R in R mode, ••• when hidden
   const logged = (f, v) => t.planId ? { [f]: v, edits: logEdit(t.edits, f, v) } : { [f]: v };
   const stopDraft = useDraft(t.stopLoss, v => updateAndReflag(t.id, logged("stopLoss", v)));
@@ -149,8 +149,8 @@ function ReviewCard({ t, settings, capital, disp, update, updateAndReflag, headR
           {chart.img ? <img src={chart.img} alt={`Chart for ${labelOf(t)}`} loading="lazy" referrerPolicy="no-referrer" /> : <span className="row" style={{ gap: 6 }}><Icon name="link" size={15} />Open chart</span>}
         </a>
       )}
-      <FinishBlock t={t} gaps={gaps} pending={pending.length} allFlags={allFlagsOf(t)} update={update} updateAndReflag={updateAndReflag} stopDraft={stopDraft}
-        settings={settings} riskPct={riskPct} yourRisk={yourRisk} share={share} onNext={null} />
+      <FinishBlock t={t} gaps={gaps} pending={pending.length} allFlags={allFlagsOf(t)} update={update} updateAndReflag={updateAndReflag} stopDraft={stopDraft} setStop={(v) => updateAndReflag(t.id, logged("stopLoss", v))}
+        settings={settings} riskPct={riskPct} yourRisk={yourRisk} share={share} cap={capOf(t)} onNext={null} />
       {advancing && (
         <div className="review-advancing" role="status" data-advancing>
           <span><Icon name="check" size={15} /> Reviewed. Next trade…</span>

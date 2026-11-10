@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { SYNC_LABELS, cloudError, whoseLabel } from "../lib/cloud.js";
-import { DISPLAY_MODES, DISPLAY_NAMES } from "../lib/constants.js";
+import { presetsOf } from "../lib/trades.js";
+import { DEFAULT_SETTINGS, DISPLAY_MODES, DISPLAY_NAMES } from "../lib/constants.js";
 import { fmtDay, fmtClock, today } from "../lib/dates.js";
 import { reviewOn, reviewSinceOf } from "../lib/review.js";
 import { fmt } from "../lib/money.js";
@@ -18,7 +19,7 @@ export function SettingsModal({ at = null, member = false, cloudCtl, settings, c
   const [init] = useState(() => ({
     weeklyCeilingPct: str(settings.weeklyCeilingPct),
     defaultRiskPct: String(settings.defaultRiskPct ?? 1), maxRiskPct: String(settings.maxRiskPct ?? 2.5), addRiskPct: str(settings.addRiskPct),
-    stopPresets: (settings.stopPresets || [0.25, 0.5, 1]).join(", "),
+    stopPresets: presetsOf(settings).join(", "),
     reviewReminder: reviewOn(settings) ? "on" : "off",
   }));
   const [s, setS] = useState(init);
@@ -39,7 +40,7 @@ export function SettingsModal({ at = null, member = false, cloudCtl, settings, c
     if (ch("defaultRiskPct")) patch.defaultRiskPct = +s.defaultRiskPct || 1;
     if (ch("maxRiskPct")) patch.maxRiskPct = +s.maxRiskPct || 2.5;
     if (ch("addRiskPct")) patch.addRiskPct = s.addRiskPct === "" ? "" : Math.max(0, +s.addRiskPct || 0);
-    if (ch("stopPresets")) patch.stopPresets = presets.length ? presets : [0.25, 0.5, 1];
+    if (ch("stopPresets")) { patch.stopPresets = presets.length ? presets : DEFAULT_SETTINGS.stopPresets; patch.stopPresetsRisk = true; } // saved as % risked
     // Turned back on: it counts from today, not from everything that closed while it was off
     if (ch("reviewReminder")) Object.assign(patch, s.reviewReminder === "on" ? { reviewReminder: true, reviewSince: today() } : { reviewReminder: false });
     onSave(patch);
@@ -86,7 +87,7 @@ export function SettingsModal({ at = null, member = false, cloudCtl, settings, c
             hint="A single entry over this is flagged red. Each add allows its own share on top." />
         </div>
         {riskBad && <Alert color={C.red} role="alert">Default risk can't be higher than max risk.</Alert>}
-        <Input label="Quick-stop presets (% from entry)" value={s.stopPresets} onChange={up("stopPresets")} placeholder="0.25, 0.5, 1" hint={`One-tap stop buttons when reviewing a trade. Up to 4 · now: ${presets.length ? presets.map(p => p + "%").join(" · ") : "default"}`} />
+        <Input label="Quick-stop presets (% of capital risked)" value={s.stopPresets} onChange={up("stopPresets")} placeholder="0.25, 0.5, 1, 2" hint={`One-tap buttons when reviewing a trade: each sets the stop that risked that much of the account. Up to 4 · now: ${presets.length ? presets.map(p => p + "%").join(" · ") : "default"}`} />
 
         <h3 className="sub-head">Daily review</h3>
         <Group label="Daily review reminder" hint={s.reviewReminder === "on"
