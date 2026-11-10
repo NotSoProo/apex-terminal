@@ -137,10 +137,13 @@ export const presetsOf = (settings) => {
 };
 
 /** A losing trade that went out at the price it was stopped at: its exit as the stop (null for a winner or an open
- *  trade). Closed in parts, the worst fill, not the average: the stop is where the last of it would have gone out. */
+ *  trade). Closed in parts (or combined from several orders), the worst fill, not the average: the stop is where
+ *  the last of it would have gone out. */
 export const exitAsStop = (t) => {
   const entry = +t.entry, short = t.direction === "Short";
-  const fills = (Array.isArray(t.exitLegs) ? t.exitLegs : []).map(l => +l?.price).filter(p => p > 0);
+  // every fill: its exit legs, or a combined trade's parts' (each its legs, else its exit)
+  const legsOf = (x) => { const l = (Array.isArray(x?.exitLegs) ? x.exitLegs : []).map(g => +g?.price).filter(v => v > 0); return l.length ? l : [+x?.exitPrice].filter(v => v > 0); };
+  const fills = Array.isArray(t.parts) && t.parts.length ? t.parts.flatMap(legsOf) : legsOf(t);
   const exit = fills.length > 1 ? (short ? Math.max(...fills) : Math.min(...fills)) : +t.exitPrice;
   if (!(entry > 0) || !(exit > 0)) return null;
   return (short ? exit > entry : exit < entry) ? exit : null;

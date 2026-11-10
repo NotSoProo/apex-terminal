@@ -76,6 +76,8 @@ test("quick stops: the stop that risked a % of the capital, and a loser's exit a
   const parts = { direction: "Long", entry: 100, exitPrice: 98.5, qty: 10, exitLegs: [{ price: 98, qty: 5 }, { price: 99, qty: 5 }] };
   assert.equal(exitAsStop(parts), 98); assert.equal(exitAsStop({ ...parts, direction: "Short", entry: 97, exitLegs: [{ price: 98 }, { price: 99 }] }), 99);
   assert.equal(exitAsStop({ ...parts, exitLegs: [{ price: 98.5, qty: 10 }] }), 98.5, "one fill: the exit");
+  const combined = { direction: "Long", entry: 100, exitPrice: 98.5, qty: 10, parts: [{ exitPrice: 98, qty: 5 }, { exitPrice: 99, qty: 5 }] };
+  assert.equal(exitAsStop(combined), 98, "orders combined into one trade: the worst of theirs");
   // a $ stop to the entry's decimals: USDJPY at 157.976 → a price it can show
   const jp = { ...jpy, entry: "157.976", multiplier: 100000 / 157.838 };
   assert.equal(stopForRisk(jp, 1, 100000), 157.855);
