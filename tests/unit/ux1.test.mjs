@@ -94,3 +94,15 @@ test("quick-stop presets: an old default list reads as the new one; a list saved
   const { mergeFields } = await import("../../src/lib/merge.js");
   assert.ok(typeof mergeFields === "function");
 });
+
+test("over your risk per trade: 20% of room before it's flagged; the max stays a hard line", async () => {
+  const { overDefault } = await import("../../src/lib/capital.js");
+  const L = (def, max = 2.5) => ({ def, max });
+  assert.equal(overDefault(1.14, L(1)), false, "1.14% on a stated 1%: fine");
+  assert.equal(overDefault(1.2, L(1)), false, "1.2%: still fine");
+  assert.equal(overDefault(1.21, L(1)), true);
+  assert.equal(overDefault(0.6, L(0.5)), false); assert.equal(overDefault(0.61, L(0.5)), true, "0.5% allows up to 0.6%");
+  assert.equal(overDefault(2.9, L(2.5, 2.5)), true, "the room never stretches past your max");
+  assert.equal(overDefault(1.15, L(1, 1.1)), true, "a max under the room still counts");
+  assert.equal(overDefault(null, L(1)), false, "no stop: nothing to judge");
+});

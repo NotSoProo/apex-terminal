@@ -2,7 +2,7 @@ import { useState, useId } from "react";
 import { BIASES, biasFor, biasInstruments, biasWeekToSet, copyLastWeek, entryOf, withBias } from "../lib/bias.js";
 import { useDraft } from "../ui/hooks.js";
 import { today, addDays, weekStart, shiftMonth, fmtDay, istDayOfMonth, istWeekday } from "../lib/dates.js";
-import { riskLimits, tradeCapital } from "../lib/capital.js";
+import { overDefault, riskLimits, tradeCapital } from "../lib/capital.js";
 import { amt, fmt, pct } from "../lib/money.js";
 import { curOf, isOwnUsdTrade, isUsd, netInr, netOf, riskPctOf, rOf, closedDate, isClosed, activeFlagsOf, flagLabel } from "../lib/trades.js";
 import { isPremium, pendingFlags, reviewGaps } from "../lib/review.js";
@@ -153,7 +153,7 @@ export function WeeklyReviewModal({ trades, settings, setSettings, disp, capital
   closed.forEach(t => activeFlagsOf(t).forEach(f => { const b = flagLabel(f); flagCounts[b] = (flagCounts[b] || 0) + 1; }));
   const limitsOf = riskLimits(settings);
   const capOf = tradeCapital(settings, capital);
-  const overRisk = closed.filter(t => { const r = riskPctOf(t, capOf); return r != null && r > limitsOf(t).def + 0.05 && !isPremium(t); }).length;
+  const overRisk = closed.filter(t => { const r = riskPctOf(t, capOf); return overDefault(r, limitsOf(t)) && !isPremium(t); }).length;
   if (overRisk > 0) flagCounts["Over default risk (not an A+ setup)"] = overRisk;
   const topFlags = Object.entries(flagCounts).sort((a, b) => b[1] - a[1]).slice(0, 4);
 

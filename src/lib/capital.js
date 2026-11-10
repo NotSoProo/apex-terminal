@@ -169,6 +169,12 @@ export const tradeCapital = (settings, model) => (t) => {
   return a?.kind === "prop" ? a.size : +settings.usdCapital || 0;
 };
 
+/** Over your risk per trade: more than 20% above it (1% allows up to 1.2%, 0.5% up to 0.6%), since a stop a few
+ *  ticks wide of the plan isn't a sizing mistake; or over your max at all, which the room never stretches.
+ *  limits: { def, max } (riskLimits). */
+export const RISK_MARGIN = 0.2;
+export const overDefault = (riskPct, { def, max }) => riskPct != null && (riskPct > def * (1 + RISK_MARGIN) + 1e-9 || riskPct > max + 1e-9);
+
 /**
  * The risk a trade was allowed, in % of the capital behind it: { def, max, adds }. Its account's risk per trade on the
  * day it was entered (risk.js), plus the add % for each time you added to it (2.5% and another 2.5% on an add = 5%).
