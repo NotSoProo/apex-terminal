@@ -65,7 +65,7 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
   const closedTrades = closedIn(trades, view);
   const openCount = openIn(trades, view);
   const limitsOf = limitsFor(settings);
-  const { riskPct, made } = riskMapsOf(trades, settings, capital);
+  const { riskPct, made, cap: capMap } = riskMapsOf(trades, settings, capital);
   const overDefault = overDefaultOf(riskPct, limitsOf);
   const plansById = plansOf(trades);
   // Each row in its own currency: ₹ rows as the view shows them, prop rows as % of their own account's size
@@ -254,7 +254,7 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
                 <span style={{ fontWeight: 600 }}>{total(dayList[g.date])}</span>
               </h2>
               {g.items.map(t => (
-                <TradeRow key={t.id} t={t} open={expanded === t.id} onToggle={toggle} riskPct={riskPct.get(t.id) ?? null} made={made.get(t.id) ?? null} selecting={selecting} picked={picked.has(t.id)} onPick={pick} onSplit={split}
+                <TradeRow key={t.id} t={t} open={expanded === t.id} onToggle={toggle} riskPct={riskPct.get(t.id) ?? null} made={made.get(t.id) ?? null} cap={capMap.get(t.id) || 0} selecting={selecting} picked={picked.has(t.id)} onPick={pick} onSplit={split}
                   plan={t.planId ? plansById.get(t.planId) || null : null} candidates={expanded === t.id && !t.planId ? waiting.filter(p => planFits(p, t)) : NONE}
                   update={update} updateAndReflag={updateAndReflag} settings={settings} limits={limitsOf(t)} disp={dispOf(t)} onDelete={remove} onEdit={onEdit} onWeekly={onWeekly} plans={plans}
                   onNext={expanded === t.id && nextId ? openNext : null} />
@@ -284,9 +284,9 @@ const limitsFor = lastOf(riskLimits);
 // Risk % against the capital behind each trade at the time (capital.js), and what each made in R (1% of that same
 // capital, so the % risked is also the R risked). Both redone when settings or capital change.
 const riskMapsOf = lastOf((trades, settings, capital) => {
-  const capOf = tradeCapital(settings, capital), riskPct = new Map(), made = new Map();
-  for (const t of trades) if (isClosed(t)) { riskPct.set(t.id, riskPctOf(t, capOf)); made.set(t.id, rOf(t)); }
-  return { riskPct, made };
+  const capOf = tradeCapital(settings, capital), riskPct = new Map(), made = new Map(), cap = new Map();
+  for (const t of trades) if (isClosed(t)) { riskPct.set(t.id, riskPctOf(t, capOf)); made.set(t.id, rOf(t)); cap.set(t.id, capOf(t) || 0); }
+  return { riskPct, made, cap };
 });
 const overDefaultOf = lastOf((riskPct, limitsOf) => (t) => { const r = riskPct.get(t.id); return r != null && r > limitsOf(t).def + 0.05; });
 const plansOf = lastOf((trades) => new Map(trades.filter(isPlan).map(p => [p.id, p])));
@@ -334,7 +334,7 @@ function totalOf(list, disp, usdDisp) {
 }
 
 const NO_LIMITS = { def: 1, max: 2.5 };
-const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, made = null, plan, candidates, update, updateAndReflag, settings, limits = NO_LIMITS, disp, onDelete, onEdit, onWeekly, onNext = null, plans, selecting, picked, onPick, onSplit }) {
+const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, made = null, cap = 0, plan, candidates, update, updateAndReflag, settings, limits = NO_LIMITS, disp, onDelete, onEdit, onWeekly, onNext = null, plans, selecting, picked, onPick, onSplit }) {
   const bodyId = useId();
   const net = netOf(t);
   const cur = curOf(t);
@@ -427,7 +427,7 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, made = nul
         <div id={bodyId} className="trade-body">
           {/* Finish: the four answers that close the review, first; everything else under More (JR2) */}
           <FinishBlock t={t} gaps={gaps} pending={pending.length} allFlags={allFlags} update={update} updateAndReflag={updateAndReflag} stopDraft={stopDraft}
-            settings={settings} riskPct={riskPct} yourRisk={yourRisk} share={share} onNext={onNext} docked={isMobile} />
+            settings={settings} riskPct={riskPct} yourRisk={yourRisk} share={share} cap={cap} onNext={onNext} docked={isMobile} />
           <button type="button" className="more-toggle" aria-expanded={more} aria-controls={moreId} onClick={() => setMore(m => !m)} data-more>
             <Icon name="chevD" size={16} style={{ transform: more ? "rotate(180deg)" : undefined }} />
             {more ? "Less" : "More"}<span className="faint">{more ? "" : " · mistake, bias, execution, mood, exit, risk, notes"}</span>

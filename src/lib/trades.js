@@ -116,6 +116,21 @@ export const riskOf = (t) => {
   if ((t.direction === "Long" && sl >= entry) || (t.direction === "Short" && sl <= entry)) return null;
   return Math.abs(entry - sl) * qty * mult;
 };
+/** The stop that risks pct% of the capital behind the trade (cap, in the trade's currency): the other way round from
+ *  riskPctOf. A prop pair keeps its 5 decimals. null when the size or the capital isn't known, or the stop would be ≤ 0. */
+export const stopForRisk = (t, pct, cap) => {
+  const entry = +t.entry, qty = +t.qty, mult = +t.multiplier || CONTRACT_MULTIPLIERS[t.market] || 1;
+  if (!(entry > 0) || !(qty > 0) || !(cap > 0) || !(pct > 0)) return null;
+  const dist = pct / 100 * cap / (qty * mult), stop = t.direction === "Short" ? entry + dist : entry - dist;
+  const f = isUsd(t) ? 1e5 : 100, out = Math.round(stop * f) / f;
+  return out > 0 && out !== entry ? out : null;
+};
+/** A losing trade that went out at the price it was stopped at: its exit as the stop (null for a winner or an open trade) */
+export const exitAsStop = (t) => {
+  const entry = +t.entry, exit = +t.exitPrice;
+  if (!(entry > 0) || !(exit > 0)) return null;
+  return (t.direction === "Short" ? exit > entry : exit < entry) ? exit : null;
+};
 /** Your money at the stop: the whole position's, at your share of the account */
 export const yourRiskOf = (t) => { const r = riskOf(t); return r == null ? null : r * shareOf(t); };
 /** Risk as % of the capital behind the trade. capOf(t) gives that capital in the trade's currency (capital.js). */

@@ -57,3 +57,19 @@ test("LG1: a stop added to an open position; on a planned trade it's logged with
   assert.deepEqual(logEdit([{ at: 0, f: "stopLoss", v: "1" }], "stopLoss", "2", 30e3), [{ at: 0, f: "stopLoss", v: "2" }]);
   assert.equal(logEdit([{ at: 0, f: "stopLoss", v: "1" }], "stopLoss", "2", 90e3).length, 2, "a minute later: a new entry");
 });
+
+test("quick stops: the stop that risked a % of the capital, and a loser's exit as its stop", async () => {
+  const { exitAsStop, riskPctOf, stopForRisk } = await import("../../src/lib/trades.js");
+  // a prop pair: 13 lots, $ per point per lot as the import stores it; 1% of 100K is $1,000 at the stop
+  const jpy = { cur: "$", platform: "FundedNext", direction: "Long", entry: 158, exitPrice: 157.8, qty: 13, multiplier: 100000 / 157.8 };
+  const s = stopForRisk(jpy, 1, 100000);
+  assert.ok(Math.abs(riskPctOf({ ...jpy, stopLoss: s }, () => 100000) - 1) < 0.01, `1% of capital, not 1% of the price (${s})`);
+  assert.ok(Math.abs(s - 157.87862) < 1e-4);
+  assert.ok(stopForRisk({ ...jpy, direction: "Short" }, 0.5, 100000) > 158);
+  // rupees: 2 decimals; 100 shares at 500 risking 0.5% of 10L = ₹5,000 = ₹50 a share
+  assert.equal(stopForRisk({ direction: "Long", entry: 500, qty: 100, market: "Stocks" }, 0.5, 1000000), 450);
+  assert.equal(stopForRisk({ direction: "Long", entry: 500, qty: 100 }, 0.5, 0), null, "no capital known: no button");
+  assert.equal(stopForRisk({ direction: "Long", entry: 500, qty: 1 }, 2, 1000000), null, "a stop below zero: none");
+  assert.equal(exitAsStop(jpy), 157.8); assert.equal(exitAsStop({ ...jpy, exitPrice: 158.2 }), null, "a winner: not asked");
+  assert.equal(exitAsStop({ ...jpy, direction: "Short", exitPrice: 158.2 }), 158.2); assert.equal(exitAsStop({ ...jpy, exitPrice: "" }), null);
+});

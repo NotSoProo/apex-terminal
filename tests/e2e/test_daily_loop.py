@@ -4,7 +4,7 @@ JR1 one name per market · JR2 Finish first, the rest under More · JR3 / BI1 re
 JR4 Next at hand · JR5 the trades start near the top · PH2 Review in the phone's tab bar · AX1 keys."""
 import datetime as dt, re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, check, finish, launch, nsf, ready, reset
+from _nsf import BASE, check, finish, launch, nsf, open_trade, ready, reset
 from _seed import future_contract
 
 T = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=5, minutes=30)).date()   # the app's day is India's
@@ -179,6 +179,19 @@ with sync_playwright() as p:
     pg.keyboard.press("Escape"); pg.wait_for_timeout(200)
     pg.locator("[data-needs-review]").click(); pg.wait_for_timeout(200)
     check(pg.locator("[data-review-bar]").count() == 1, "JR5: the bar is back with the filter off")
+
+    # ── Stops in one tap: a loser asks if its exit was the original stop; the % buttons risk that much of the capital ──
+    row = open_trade(pg.locator("[data-trade-id='m1']"), more=False)
+    q = row.locator("[data-stop-at-exit]")
+    check(q.count() == 1 and q.get_by_role("button", name="No").get_attribute("aria-pressed") == "true", "stop: a loser asks whether the exit was the original stop (its stop elsewhere: No)")
+    q.get_by_role("button", name="Yes").click(); pg.wait_for_timeout(250)
+    check(next(t for t in nsf(pg, "trades") if t["id"] == "m1")["stopLoss"] == "87900", "stop: Yes makes the exit the stop, no typing")
+    row = open_trade(pg.locator("[data-trade-id='k1']"), more=False)
+    check(row.locator("[data-stop-at-exit]").count() == 0, "stop: a winner isn't asked")
+    row.get_by_role("button", name="Risked 1% of capital").click(); pg.wait_for_timeout(250)
+    stop_txt = row.locator("[data-finish-stop]").inner_text()
+    k1_stop = float(next(t for t in nsf(pg, "trades") if t["id"] == "k1")["stopLoss"])
+    check("1.00% of capital" in stop_txt and k1_stop < 85000, f"stop: 1% risks 1% of the capital, about 4,000 below 88,000 on 1 lot × 5, not 1% of the price (880 below) ({k1_stop}, {stop_txt[:60]!r})")
 
     # ── Phone: Review in the tab bar (PH2), Next pinned (JR4), swipe in review mode ──
     ph = b.new_page(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
