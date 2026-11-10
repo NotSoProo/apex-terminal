@@ -110,7 +110,10 @@ export function Mt5Import({ settings, trades, ignored, onImport, onImportPaste, 
     setRep(null); setForm(null);
   };
 
-  const m = (n, o) => amt(n, { ...disp, cur: "$", cap: target ? capOf(target) : +form?.size || 0 }, { cur: "$", ...o });
+  // the size the import will save (typed in, or the account's), or your own $ account's capital
+  const m = (n, o) => amt(n, { ...disp, cur: "$", cap: personal ? (target ? capOf(target) : +form?.size || 0) : +form?.size || (target ? capOf(target) : 0) }, { cur: "$", ...o });
+  // balances, deposits and payouts: dollars, or nothing while amounts are hidden
+  const usd = (n) => disp?.mode === "hidden" ? "•••" : fmt(n, "$");
   const statusColor = status ? { ok: C.green, warn: C.amber, err: C.red }[status.tone] : null;
   return (
     <>
@@ -143,7 +146,7 @@ export function Mt5Import({ settings, trades, ignored, onImport, onImportPaste, 
             {!linkedAlready && (
               <div className="g2" style={{ gap: 12 }}>
                 <Input label="Account name" className="text" value={form.name} onChange={e => up({ name: e.target.value })} />
-                <Input label="Account size ($)" type="number" value={form.size} onChange={e => up({ size: e.target.value })} hint={rep.report.deposit ? `Initial deposit ${fmt(rep.report.deposit.amount, "$")} on ${fmtDay(rep.report.deposit.t.slice(0, 10))}` : null} />
+                <Input label="Account size ($)" type="number" value={form.size} onChange={e => up({ size: e.target.value })} hint={rep.report.deposit ? `Initial deposit ${usd(rep.report.deposit.amount)} on ${fmtDay(rep.report.deposit.t.slice(0, 10))}` : null} />
                 <Select label="Program" value={form.program} onChange={e => { const p = PROGRAMS[e.target.value]; up({ program: e.target.value, phase: p.phases.includes(form.phase) ? form.phase : p.phases[0] }); }}
                   options={programsFor(form.firm).map(([id, p]) => ({ value: id, label: `${p.firm ? p.firm + " " : ""}${p.name}` }))} />
                 <div className="nsf-field"><div className="nsf-label">Phase</div><Segmented label="Phase" options={prog.phases.map(ph => [ph, PHASE_LABEL[ph]])} value={form.phase} onChange={(ph) => up({ phase: ph })} /></div>
@@ -156,10 +159,10 @@ export function Mt5Import({ settings, trades, ignored, onImport, onImportPaste, 
               <div className="inset"><div className="nsf-stat-label">Net result</div><div className="tnum" style={{ fontSize: 18, fontWeight: 650, color: tone(preview.check.net) }}>{m(preview.check.net, { signed: true })}</div><div className="nsf-stat-sub">after commission &amp; swap</div></div>
             </div>
             {preview.check.balance != null && (preview.check.matches
-              ? <Alert color={C.green} icon="check">Adds up: deposits, withdrawals and every trade come to {fmt(preview.check.balance, "$")}, the balance in the report.</Alert>
-              : <Alert color={C.amber}>The trades come to {fmt(preview.check.expected, "$")}, but the report's balance is {fmt(preview.check.balance, "$")}. Something in the report wasn't read; check the trades after importing.</Alert>)}
+              ? <Alert color={C.green} icon="check">Adds up: deposits, withdrawals and every trade come to {usd(preview.check.balance)}, the balance in the report.</Alert>
+              : <Alert color={C.amber}>The trades come to {usd(preview.check.expected)}, but the report's balance is {usd(preview.check.balance)}. Something in the report wasn't read; check the trades after importing.</Alert>)}
             {personal && (rep.report.deposit || rep.report.withdrawals.length > 0) && <Alert color={C.blue} icon="info">Deposits and withdrawals in this report don't come in: add them in Accounts &amp; capital → {target?.name || "Exness"}, so 1R follows your capital.</Alert>}
-            {!personal && rep.report.withdrawals.length > 0 && <Alert color={C.blue} icon="info">{rep.report.withdrawals.length} payout{rep.report.withdrawals.length !== 1 ? "s" : ""} found ({rep.report.withdrawals.map(w => fmt(-w.amount, "$")).join(", ")}). They go to Accounts &amp; capital, where you add the ₹ that reached you.</Alert>}
+            {!personal && rep.report.withdrawals.length > 0 && <Alert color={C.blue} icon="info">{rep.report.withdrawals.length} payout{rep.report.withdrawals.length !== 1 ? "s" : ""} found ({rep.report.withdrawals.map(w => usd(-w.amount)).join(", ")}). They go to Accounts &amp; capital, where you add the ₹ that reached you.</Alert>}
             {rep.report.openCount > 0 && <Alert color={C.blue} icon="info">{rep.report.openCount} position{rep.report.openCount !== 1 ? "s are" : " is"} still open. {rep.report.openCount !== 1 ? "They come" : "It comes"} in with the next report, once closed.</Alert>}
             {preview.res.skipped > 0 && <p className="nsf-hint">{preview.res.skipped} trade{preview.res.skipped !== 1 ? "s" : ""} you deleted stay deleted.</p>}
             <TradeTable built={preview.built} m={m} />

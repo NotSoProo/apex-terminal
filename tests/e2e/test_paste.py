@@ -157,6 +157,14 @@ with sync_playwright() as p:
             pg.locator('input[type="file"][aria-label="Choose MT5 report"]').set_input_files(REPORT); pg.wait_for_timeout(800)
             prev = card(pg, "Login 9900123")
             check(prev.get_by_label("Which account is this?").input_value() == "FundingPips" and "+6.72R" in prev.inner_text(), "R in the report preview: of the account it goes into (+$6,722.51 on 100K = +6.72R)")
+            prev.get_by_label("Account size ($)").fill("50000"); pg.wait_for_timeout(200)
+            check("+13.4R" in prev.inner_text(), "R follows the size typed in, the one the import will save (+$6,722.51 on 50K = +13.4R)")
+            pg.evaluate("localStorage.setItem('nsf_hide', JSON.stringify('hidden'))"); pg.reload(); ready(pg); pg.wait_for_timeout(400)
+            pg.locator("nav").get_by_role("button", name="Import").first.click(); pg.wait_for_timeout(300)
+            pg.locator('input[type="file"][aria-label="Choose MT5 report"]').set_input_files(REPORT); pg.wait_for_timeout(800)
+            prev = card(pg, "Login 9900123")
+            body = prev.inner_text(); shown = [l for l in body.splitlines() if re.search(r"\$\d", l)]
+            check("Adds up" in body and "payout" in body and "•••" in body and not shown, f"hidden: the report's balance, payouts and deposit hidden too ({shown[:3]!r})")
         if not mob:
             pg.locator("nav").get_by_role("button", name=re.compile("^Trades")).first.click(); pg.wait_for_timeout(300)
             row = pg.locator("[data-trade-row]").filter(has_text="GBPUSD").first
