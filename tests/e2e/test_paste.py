@@ -138,6 +138,7 @@ with sync_playwright() as p:
         c.get_by_label("Trade history").fill(FN_DETAILS + FN_PHONE); pg.wait_for_timeout(300)
         txt = c.inner_text()
         check("from a computer and a phone (4 trades)" in txt and c.locator("[data-paste-dropped]").count() == 0 and "The computer's times are" in txt and "The phone's times are" in txt, f"[{label}] both layouts in one paste, the two trades in both counted once, each layout with its clock")
+        check(re.search(r"New\s*0", txt) and re.search(r"Already in\s*4", txt) and c.get_by_role("button", name="Nothing new").is_disabled(), f"[{label}] all four already in: nothing doubles")
         c.get_by_label("Trade history").fill(""); pg.wait_for_timeout(200)
         if not mob:
             pg.locator("nav").get_by_role("button", name=re.compile("^Trades")).first.click(); pg.wait_for_timeout(300)

@@ -51,8 +51,9 @@ const hash = (s) => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h <
  */
 export const parsePaste = (text, { tz = "ny", clock = "server", phoneClock = clock, utcOf = (y, mo, d, h, mi) => new Date(y, mo - 1, d, h, mi).getTime() } = {}) => {
   const tokens = String(text || "").split(/[\t\r\n]+/).map(s => s.trim()).filter(s => s && !/^share( trade)?$/i.test(s));
+  // FundedNext's details seen but none read: another firm's table might still be it, so FundedNext's says so last
   const fn = fundedNext(tokens, { tz, clock, phoneClock, utcOf });
-  if (fn) return fn;
+  if (fn?.positions.length) return fn;
   const bf = brightFunded(tokens, { tz, clock, utcOf });
   if (bf) return bf;
   // the header, if pasted: which fields follow the close price, in what order
@@ -101,7 +102,7 @@ export const parsePaste = (text, { tz = "ny", clock = "server", phoneClock = clo
       comm: r.comm, fee: 0, swap: r.swap, profit: gross,
     };
   }).filter(p => p.openT && p.closeT && p.closeT >= p.openT);
-  return { positions, rows: raw.length, dmy, format: "fp-table", firm: raw.length ? "FundingPips" : null };
+  return !positions.length && fn ? fn : { positions, rows: raw.length, dmy, format: "fp-table", firm: raw.length ? "FundingPips" : null };
 };
 
 // ── FundedNext ──
@@ -162,16 +163,22 @@ const fnLabel = (t) => FN_LABELS[String(t || "").toLowerCase().replace(/\s+/g, "
 // a symbol as FundedNext writes it (USDJPY, XAUUSD, US30, NAS100): not a word like "Summary" or a button's "Copy"
 const FN_SYM = /^[A-Z][A-Z0-9]{2,11}[A-Za-z0-9.+_#-]{0,6}$/;
 const sideOf = (t) => /buy|long/i.test(t) ? "buy" : "sell";
-/** The phone layout's trades among the tokens (skipping the computer layout's blocks, which start at `desk`) */
-const fnPhone = (tokens, when, pos, desk = []) => {
+// Trade ID and duration: neither can be taken for the other or for anything else, so each takes the one value of its kind
+// there is (a duration written another way never costs the trade its ID, or the trade)
+const FN_OPTIONAL = new Set(["ticket", "dur"]);
+/** The phone layout's trades among the tokens (skipping the computer layout's blocks, which start at `desk`), as records:
+ *  { at, r, openT, closeT, ticket } or { at, bad, ticket } */
+const fnPhone = (tokens, when, desk = []) => {
   const deskAt = new Set(desk);
   // a trade starts at its symbol, right before its amounts' labels (Swap, Commission, Net PnL), its side maybe between
   const money1 = (t) => FN_MONEY.has(fnLabel(t));
   const isStart = (i) => FN_SYM.test(tokens[i] || "") && !SIDE.test(tokens[i]) && (money1(tokens[i + 1]) || (SIDE.test(tokens[i + 1] || "") && money1(tokens[i + 2])));
-  const trades = [], starts = [];
+  const trades = [];
   let cur = null, labels = [], values = [], side = null;
   const flush = () => {
-    if (cur && labels.length) {
+    if (cur && labels.length && labels.every(k => FN_OPTIONAL.has(k))) {
+      labels.forEach(k => { const fit = values.filter(v => KIND[k](v)); if (fit.length === 1 && cur[k] == null) cur[k] = fit[0]; });
+    } else if (cur && labels.length) {
       const vals = values.map((v, i) => ({ v, i })).filter(x => !PCT.test(x.v));
       const n = labels.length, lead = vals.slice(0, Math.max(0, vals.length - n)), tail = vals.slice(Math.max(0, vals.length - n));
       if (tail.length < n || labels.some((k, j) => !KIND[k](tail[j].v))) cur.bad = true;
@@ -192,7 +199,7 @@ const fnPhone = (tokens, when, pos, desk = []) => {
     if (FN_HEAD.test(t)) return flush();
     const k = fnLabel(t);
     if (k) { if (values.length) flush(); labels.push(k); return; }
-    if (isStart(i)) { flush(); cur = { sym: t, side }; side = null; trades.push(cur); starts.push(i); return; }
+    if (isStart(i)) { flush(); cur = { at: i, sym: t, side }; side = null; trades.push(cur); return; }
     if (SIDE.test(t)) {
       if (isStart(i + 1)) side = sideOf(t); // the side written ahead of the symbol
       else if (cur && !cur.side) cur.side = sideOf(t);
@@ -201,22 +208,18 @@ const fnPhone = (tokens, when, pos, desk = []) => {
     if (cur && labels.length && isValue(t)) values.push(t);
   });
   flush();
-  let netOff = 0;
-  const positions = trades.map(b => {
-    if (b.bad) return null;
+  return trades.map(b => {
+    const ticket = String(b.ticket || "").replace(/\D/g, "");
     const r = { sym: b.sym, side: b.side, lots: num(b.lots), openP: num(b.openP), closeP: num(b.closeP), comm: money(b.comm) || 0, swap: money(b.swap) || 0 };
-    if (!r.side || !(r.lots > 0) || r.openP == null || r.closeP == null) return null;
-    // the profit is the price move (the real sample's top figure is exactly that); none on the page: from the prices
+    if (b.bad || !r.side || !(r.lots > 0) || r.openP == null || r.closeP == null) return { at: b.at, bad: true, ticket };
+    // the profit is the top figure (the real page's is exactly the price move); none on the page: from the prices
     const pv = pointValue(canonSymbol(r.sym), r.closeP);
     r.gross = money(b.gross ?? b.top) ?? (pv != null ? r2((r.side === "buy" ? 1 : -1) * (r.closeP - r.openP) * r.lots * pv) : null);
-    if (r.gross == null) return null;
+    const openT = when(b.open), closeT = when(b.close);
+    if (r.gross == null || !openT || !closeT || closeT < openT) return { at: b.at, bad: true, ticket };
     const page = money(b.net);
-    if (page != null && Math.abs(page - r2(r.gross + r.comm + r.swap)) > 0.02) netOff++;
-    const openT = when(b.open), closeT = when(b.close), ticket = String(b.ticket || "").replace(/\D/g, "");
-    if (!openT || !closeT || closeT < openT) return null;
-    return pos(r, openT, closeT, ticket ? { ticket } : {});
-  }).filter(Boolean);
-  return { positions, rows: trades.length, starts, netOff };
+    return { at: b.at, r, openT, closeT, ticket, phone: true, netOff: page != null && Math.abs(page - r2(r.gross + r.comm + r.swap)) > 0.02 };
+  });
 };
 
 const fundedNext = (tokens, { tz, clock, phoneClock, utcOf }) => {
@@ -232,25 +235,43 @@ const fundedNext = (tokens, { tz, clock, phoneClock, utcOf }) => {
     // the computer's layout: one block per trade, from its "Symbol" label to the next (or to a phone trade pasted along)
     const starts = low.map((t, i) => t === "symbol" && SYM.test(tokens[i + 1] || "") && SIDE.test(tokens[i + 2] || "") ? i : -1).filter(i => i >= 0);
     const when = (s) => fnWhen(s, { tz, clock, utcOf });
-    const ph = fnPhone(tokens, (s) => fnWhen(s, { tz, clock: phoneClock, utcOf }), pos, starts);
+    const phone = fnPhone(tokens, (s) => fnWhen(s, { tz, clock: phoneClock, utcOf }), starts);
     // neither: another firm's table with the same labels (BrightFunded's Open Time, Close Time)
-    if (!starts.length && !ph.rows) return null;
-    const positions = starts.map((at, k) => {
-      const end = Math.min(starts[k + 1] ?? tokens.length, ph.starts.find(i => i > at) ?? tokens.length);
+    if (!starts.length && !phone.length) return null;
+    const computer = starts.map((at, k) => {
+      const end = Math.min(starts[k + 1] ?? tokens.length, phone.find(p => p.at > at)?.at ?? tokens.length);
       const val = (label) => { const i = low.indexOf(label, at); if (i < 0 || i >= end) return null; let j = i + 1; while (tokens[j] === ":") j++; return j < end ? tokens[j] : null; };
       const r = { sym: tokens[at + 1], side: /buy|long/i.test(tokens[at + 2]) ? "buy" : "sell", lots: num(val("lots")), openP: num(val("open price")), closeP: num(val("close price")),
         gross: num(val("profit")), comm: num(val("commission")) || 0, swap: num(val("swap")) || 0 };
       const net = num(val("net pnl"));
       if (r.gross == null && net != null) r.gross = r2(net - r.comm - r.swap);
       const openT = when(val("open time")), closeT = when(val("close time")), ticket = (val("trade id") || "").replace(/\D/g, "");
-      if (!(r.lots > 0) || r.openP == null || r.closeP == null || r.gross == null || !openT || !closeT || closeT < openT) return null;
-      return pos(r, openT, closeT, ticket ? { ticket } : {});
-    }).filter(Boolean);
-    const layout = starts.length && ph.rows ? "both" : ph.rows ? "phone" : "computer";
-    // a trade ID is one trade: the same details copied twice (on the computer and the phone, say) count once
-    const ids = new Set(), all = [...positions, ...ph.positions].filter(p => !p.ticket || (!ids.has(p.ticket) && ids.add(p.ticket)));
-    const twice = positions.length + ph.positions.length - all.length;
-    return { positions: all, rows: starts.length + ph.rows - twice, format: "fn-details", layout, netOff: ph.netOff, firm: "FundedNext" };
+      if (!(r.lots > 0) || r.openP == null || r.closeP == null || r.gross == null || !openT || !closeT || closeT < openT) return { at, bad: true, ticket };
+      return { at, r, openT, closeT, ticket };
+    });
+    // One record per trade, in the order pasted, before any gets its key: the same details copied on the computer and
+    // the phone are one trade (by its ID, or what was traded and when it opened), and the first copy's key is the one
+    // earlier pastes know it by. A trade that couldn't be read counts unless another copy of it (its ID) came in.
+    const all = [...computer, ...phone].sort((a, b) => a.at - b.at);
+    const same = (rec) => `${canonSymbol(rec.r.sym)}|${rec.r.side}|${rec.r.lots}|${rec.r.openP}|${rec.r.closeP}|${rec.openT}`;
+    // (without IDs, only across the two layouts: two alike trades in one layout are two trades, as they always were)
+    const byId = new Map(), byTrade = new Map(), good = [];
+    for (const rec of all.filter(x => !x.bad)) {
+      const twin = (byTrade.get(same(rec)) || []).find(m => !m.twin && !!m.phone !== !!rec.phone && !(m.ticket && rec.ticket && m.ticket !== rec.ticket));
+      const seenAs = (rec.ticket && byId.get(rec.ticket)) || twin;
+      if (seenAs) {
+        seenAs.twin = true;
+        if (!seenAs.ticket && rec.ticket) { seenAs.ticket = rec.ticket; byId.set(rec.ticket, seenAs); }
+        continue;
+      }
+      good.push(rec);
+      if (rec.ticket) byId.set(rec.ticket, rec);
+      byTrade.set(same(rec), [...(byTrade.get(same(rec)) || []), rec]);
+    }
+    const unread = new Set(all.filter(x => x.bad && !(x.ticket && byId.has(x.ticket))).map(x => x.ticket || `@${x.at}`));
+    const positions = good.map(rec => pos(rec.r, rec.openT, rec.closeT, rec.ticket ? { ticket: rec.ticket } : {}));
+    const layout = starts.length && phone.length ? "both" : phone.length ? "phone" : "computer";
+    return { positions, rows: good.length + unread.size, format: "fn-details", layout, netOff: all.filter(x => x.netOff).length, firm: "FundedNext" };
   }
   // The trade history table: a day, then rows of gross, %, symbol, side, lots, open, close, commission, net
   let day = null;

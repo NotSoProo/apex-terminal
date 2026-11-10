@@ -343,8 +343,32 @@ test("FundedNext's trade details copied on a phone: labels then values, the same
   assert.equal(both.layout, "both"); assert.equal(both.rows, 3); assert.deepEqual(both.positions.map(p => p.ticket), ["1001", "1004", "1010"]);
   assert.equal(both.positions[0].openT, "2026-09-02 10:00:00", "the computer's on the firm's clock");
   assert.equal(both.positions[2].openT, "2026-09-05 06:30:00", "the phone's read as India time");
-  const twice = parsePaste(readFileSync(new URL("fn_details.txt", FX), "utf8") + text, { utcOf: IST });
+  const DESK = readFileSync(new URL("fn_details.txt", FX), "utf8");
+  const twice = parsePaste(DESK + text, { utcOf: IST });
   assert.equal(twice.rows, 4); assert.deepEqual(twice.positions.map(p => p.ticket), ["1001", "1004", "1006", "1007"], "the same trade ID on both: once");
+  assert.deepEqual(twice.positions.slice(0, 2).map(p => p.id), desk.positions.map(p => p.id), "kept under the key earlier pastes know it by");
+  assert.equal(twice.netOff, 4, "the phone's copies are still why the note shows");
+  // and saved: nothing doubles, after the computer's details or after the table
+  const saveDesk = mergeMt5([], buildPasted(desk, { account: "fn" }), { account: "fn" });
+  const thenBoth = mergeMt5(saveDesk.trades, buildPasted(twice, { account: "fn" }), { account: "fn" });
+  assert.equal(thenBoth.added, 2); assert.equal(thenBoth.unchanged, 2); assert.equal(thenBoth.trades.length, 4);
+  const afterTable = mergeMt5(first.trades, buildPasted(twice, { account: "fn" }), { account: "fn" });
+  assert.equal(afterTable.updated, 4); assert.equal(afterTable.added, 0); assert.equal(afterTable.trades.length, 9);
+  // the same trade on both without its ID: still once; two alike trades in one layout stay two
+  const noIds = (t) => t.replace(/Trade ID\n:\n100[14]\n/g, "").replace(/Trade Duration\n100[14]\n/g, "Trade Duration\n");
+  const both2 = parsePaste(noIds(DESK) + noIds(text), { utcOf: IST });
+  assert.equal(both2.positions.length, 4); assert.equal(both2.rows, 4); assert.equal(both2.positions.filter(p => p.ticket).length, 2, "the IDs really were taken out");
+  assert.equal(parsePaste(noIds(text) + noIds(text), { utcOf: IST }).positions.length, 6, "alike trades in one layout: two each, as before");
+  // a copy that couldn't be read doesn't count against a copy of it that could
+  const brokenDesk = DESK.replace("Lots\n1\n", "Lots\n");
+  const halfBroken = parsePaste(brokenDesk + text, { utcOf: IST });
+  assert.equal(halfBroken.positions.length, 4); assert.equal(halfBroken.rows, 4);
+  // a duration written another way: the trade and its ID still come in
+  const longDur = parsePaste(text.replace("1001\n2:00:00", "1001\n1d 02:00:00"), { utcOf: IST });
+  assert.equal(longDur.positions.length, 4); assert.equal(longDur.positions[0].ticket, "1001");
+  // another firm's table that happens to look like a phone trade start: its own reader still gets it
+  const caps = parsePaste("SYMBOL\tTYPE\tOPEN TIME\tOPEN\tCLOSE TIME\tCLOSE\tTP\tSL\tVOLUME\tCOMMISSION\tPROFIT\nEURUSD\tSell\t9/2/2026, 14:05\t1.10250\t9/2/2026, 14:35\t1.10100\t-\t-\t1\t-$5.00\t$145.00", { utcOf: IST });
+  assert.equal(caps.format, "fp-table"); assert.equal(caps.positions.length, 1);
   // no profit at the top: the price move
   assert.equal(parsePaste(["XAUUSD", "Swap", "Commission", "Buy", "0.00 USD", "-5.00 USD", "Lots", "Open Price", "Close Price", "Open Time", "Close Time",
     "1", "2500", "2520", "2026.09.02 10:00:00", "2026.09.02 12:00:00"].join("\n"), { utcOf: IST }).positions[0].profit, 2000);
