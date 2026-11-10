@@ -174,6 +174,10 @@ export const tradeCapital = (settings, model) => (t) => {
  * day it was entered (risk.js), plus the add % for each time you added to it (2.5% and another 2.5% on an add = 5%).
  * Prop accounts don't add. max: your red line (Settings), with the same allowance per add.
  */
+/** Over your risk per trade: more than 20% above it (1% allows up to 1.2%, 0.5% up to 0.6%), since a stop a few
+ *  ticks wide of the plan isn't a sizing mistake. Your max stays a hard line. */
+export const RISK_MARGIN = 0.2;
+export const overDefault = (riskPct, def) => riskPct != null && riskPct > def * (1 + RISK_MARGIN) + 1e-9;
 export const riskLimits = (settings) => {
   const max = +settings?.maxRiskPct > 0 ? +settings.maxRiskPct : 2.5;
   const propMax = +settings?.propMaxRiskPct > 0 ? +settings.propMaxRiskPct : 2.5;

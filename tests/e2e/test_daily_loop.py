@@ -195,6 +195,16 @@ with sync_playwright() as p:
     stop_txt = row.locator("[data-finish-stop]").inner_text()
     k1_stop = float(next(t for t in nsf(pg, "trades") if t["id"] == "k1")["stopLoss"])
     check("1.00% of capital" in stop_txt and k1_stop < 85000, f"stop: 1% risks 1% of the capital, about 4,000 below 88,000 on 1 lot × 5, not 1% of the price (880 below) ({k1_stop}, {stop_txt[:60]!r})")
+    # over your 1% risk per trade only past 1.2% (20% of room); typed stops, read back from the row
+    def risk_at(pct):
+        stop = 88000 - pct / 100 * 2001013 / 5
+        box = row.locator("[data-finish-stop] input").first; box.fill(f"{stop:.0f}"); box.press("Tab"); pg.wait_for_timeout(500)
+        open_trade(row)   # the warning sits under More
+        return row.inner_text()
+    txt115 = risk_at(1.15)
+    check("1.15% of capital" in txt115 and "over your" not in txt115, "risk: 1.15% on a stated 1% isn't flagged")
+    txt13 = risk_at(1.3)
+    check("over your 1% risk per trade" in txt13, "risk: 1.3% is (past 1.2%)")
 
     # ── Phone: Review in the tab bar (PH2), Next pinned (JR4), swipe in review mode ──
     ph = b.new_page(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
