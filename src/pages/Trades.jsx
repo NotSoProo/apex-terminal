@@ -288,7 +288,7 @@ const riskMapsOf = lastOf((trades, settings, capital) => {
   for (const t of trades) if (isClosed(t)) { riskPct.set(t.id, riskPctOf(t, capOf)); made.set(t.id, rOf(t)); cap.set(t.id, capOf(t) || 0); }
   return { riskPct, made, cap };
 });
-const overDefaultOf = lastOf((riskPct, limitsOf) => (t) => overDefault(riskPct.get(t.id) ?? null, limitsOf(t).def));
+const overDefaultOf = lastOf((riskPct, limitsOf) => (t) => overDefault(riskPct.get(t.id) ?? null, limitsOf(t)));
 const plansOf = lastOf((trades) => new Map(trades.filter(isPlan).map(p => [p.id, p])));
 const waitingOf = lastOf(openPlansOf);
 const usdDispsOf = lastOf((udisp, settings, capital) => new Map(accountsOf(settings).filter(a => a.cur === "$").map(a => [a.id, { ...udisp, cap: isOwnUsd(a) ? capital.of(a.id).now() : a.size || 0 }])));
@@ -352,7 +352,7 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, made = nul
   const inR = disp?.mode === "R";
   const defRisk = +limits.def.toFixed(2), maxRisk = +limits.max.toFixed(2);
   const overMax = riskPct != null && riskPct > maxRisk;
-  const overDef = overDefault(riskPct, limits.def);
+  const overDef = overDefault(riskPct, limits);
   const scaled = (t.entryLegs || []).length > 1 || (t.exitLegs || []).length > 1;
   const held = t.exitDate && t.date ? daysBetween(t.date, t.exitDate) : null;
   const name = labelOf(t), code = codeOf(t); // Silver Mini · Nov fut, with SILVERM26NOVFUT underneath (JR1)

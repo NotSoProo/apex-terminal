@@ -153,7 +153,7 @@ export function WeeklyReviewModal({ trades, settings, setSettings, disp, capital
   closed.forEach(t => activeFlagsOf(t).forEach(f => { const b = flagLabel(f); flagCounts[b] = (flagCounts[b] || 0) + 1; }));
   const limitsOf = riskLimits(settings);
   const capOf = tradeCapital(settings, capital);
-  const overRisk = closed.filter(t => { const r = riskPctOf(t, capOf); return overDefault(r, limitsOf(t).def) && !isPremium(t); }).length;
+  const overRisk = closed.filter(t => { const r = riskPctOf(t, capOf); return overDefault(r, limitsOf(t)) && !isPremium(t); }).length;
   if (overRisk > 0) flagCounts["Over default risk (not an A+ setup)"] = overRisk;
   const topFlags = Object.entries(flagCounts).sort((a, b) => b[1] - a[1]).slice(0, 4);
 
