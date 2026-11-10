@@ -2,7 +2,7 @@
 uploads, pulls, automatic merging when both changed, the connect choices, cheap 'unchanged' checks and cloud backups."""
 import json
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, PASSCODE as PASS, Cloud, check, finish, launch, fast_sync_js, ready
+from _nsf import BASE, PASSCODE as PASS, Cloud, check, finish, launch, fast_sync_js, ready, open_trade
 from _seed import build
 
 cloud = Cloud(gzip_replies=True)  # also exercises the app's unpacking of compressed replies
@@ -94,8 +94,8 @@ with sync_playwright() as p:
     offline["A"] = True
     same = grade(pa, 0, "A"); settle(pa)
     pb.locator("nav").get_by_role("button", name="Trades").click(); pb.wait_for_timeout(200)
-    row_b = pb.locator("[data-trade-row]").filter(has=pb.locator(".grade-group")).nth(0)
-    row_b.locator(".trade-toggle").click(); pb.wait_for_timeout(200)
+    rid = pb.locator("[data-trade-row]").filter(has=pb.locator(".grade-group")).nth(0).get_attribute("data-trade-id")
+    open_trade(pb.locator(f"[data-trade-id='{rid}']"), wait=200)   # by id: an open row drops its quick grade   # mood: under More (JR2)
     mood = "Hesitant" if by_id(trades(pb))[same].get("mood") == "Calm" else "Calm"
     pb.locator(".trade.open").get_by_role("button", name=mood, exact=True).click(); settle(pb)
     check(by_id(trades(pb))[same].get("mood") == mood, "B changed the same trade's mood")

@@ -23,7 +23,9 @@ with sync_playwright() as p:
         pg.evaluate("""localStorage.setItem('nsf_settings', JSON.stringify({ accounts: { FundingPips: { name: 'FP 100K', size: 100000, program: 'fp-2step', phase: 'p1', start: '2026-09-01' } } }));
                        localStorage.setItem('nsf_world', JSON.stringify('prop'))""")
         pg.reload(); ready(pg); pg.wait_for_timeout(400)
-        if mob: pg.locator("nav.tabbar").get_by_role("button", name="Import").click()
+        if mob:   # no Import tab on a phone (PH2): the + sheet's "Import instead"
+            pg.locator("nav.tabbar").get_by_role("button", name="Add a trade").click(); pg.wait_for_timeout(250)
+            pg.locator("[data-qa-import]").get_by_role("button", name="Import instead").click()
         else: pg.locator("nav").get_by_role("button", name="Import").first.click()
         pg.wait_for_timeout(300)
 
@@ -81,7 +83,9 @@ with sync_playwright() as p:
                          FundedNext: { name: 'FN 100K', size: 100000, program: 'fn-2step', phase: 'p1', start: '2026-09-01' } } }));
                        localStorage.setItem('nsf_world', JSON.stringify('prop')); localStorage.setItem('nsf_views', JSON.stringify({ personal: 'All', prop: 'FundingPips' }))""")
         pg.reload(); ready(pg); pg.wait_for_timeout(400)
-        if mob: pg.locator("nav.tabbar").get_by_role("button", name="Import").click()
+        if mob:   # no Import tab on a phone (PH2): the + sheet's "Import instead"
+            pg.locator("nav.tabbar").get_by_role("button", name="Add a trade").click(); pg.wait_for_timeout(250)
+            pg.locator("[data-qa-import]").get_by_role("button", name="Import instead").click()
         else: pg.locator("nav").get_by_role("button", name="Import").first.click()
         pg.wait_for_timeout(300)
         c = card(pg, "Paste from your firm's dashboard")

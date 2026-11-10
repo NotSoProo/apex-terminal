@@ -4,7 +4,7 @@ plans that keep the futures levels and link to the Kite option fill, and the old
 import datetime as dt, json, re
 from math import erf, exp, log, sqrt
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, PASSCODE as PASS, Cloud, axe, check, finish, launch, ready, reset, fast_sync_js
+from _nsf import BASE, PASSCODE as PASS, Cloud, axe, check, finish, launch, ready, reset, fast_sync_js, open_trade
 from _seed import future_contract
 
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
@@ -160,7 +160,7 @@ with sync_playwright() as p:
     check(len(kt) == 1 and kt[0].get("planId") == pl["id"] and pl["status"] == "Filled", f"the Kite option fill ({sym}) linked itself to the plan")
     pg.locator("nav.sidebar").get_by_role("button", name=re.compile("^Trades")).click(); pg.wait_for_timeout(300)
     row = pg.locator("[data-trade-row]").filter(has_text=sym).first
-    row.locator(".trade-toggle").click(); pg.wait_for_timeout(250)
+    open_trade(row)
     body = row.inner_text()
     check("Planned before entry" in body and "Future long: entry 8,800" in body and "495 → 496" in body, "trade card: plan vs fill, with the futures levels")
 

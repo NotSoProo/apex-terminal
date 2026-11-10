@@ -2,9 +2,10 @@ import { useState } from "react";
 import { accountName } from "../lib/accounts.js";
 import { amt, px } from "../lib/money.js";
 import { CANCEL_REASONS, PLAN_FIELDS, fmtStamp, planVsActual } from "../lib/plans.js";
-import { curOf, fmtR, isUsd, nameOf, netOf, platformOf, rOf } from "../lib/trades.js";
+import { curOf, fmtR, isUsd, netOf, platformOf, rOf } from "../lib/trades.js";
 import { Badge, Btn, Card, Chip, Group, IconBtn, Input, Modal, Select, Stat } from "../ui/kit.jsx";
 import { C, tone } from "../ui/theme.js";
+import { labelOf } from "../lib/instruments.js";
 
 const FIELD_NAMES = { entry: "Entry", stopLoss: "Stop", target: "Target", qty: "Qty", confidence: "Confidence" };
 const CONF_COLORS = ["", C.red, C.amber, C.textM, C.green, C.green];
@@ -45,7 +46,7 @@ export function PlanEditor({ plan, account, onSave, onClose }) {
   const valid = +f.entry > 0 && !stopWrong;
   const unsaved = { dirty: () => JSON.stringify(f) !== JSON.stringify(init), canSave: () => valid, save: () => { if (!valid) return false; onSave(f); return true; } };
   return (
-    <Modal title={`Plan · ${nameOf(plan)} ${plan.direction.toLowerCase()}`} eyebrow={account?.name || plan.platform} onClose={onClose} unsaved={unsaved} footer={<>
+    <Modal title={`Plan · ${labelOf(plan)} ${plan.direction.toLowerCase()}`} eyebrow={account?.name || plan.platform} onClose={onClose} unsaved={unsaved} footer={<>
       <Btn variant="ghost" size="lg" onClick={onClose} style={{ flex: 1 }}>Cancel</Btn>
       <Btn variant="primary" size="lg" type="submit" form="plan-edit" disabled={!(+f.entry > 0) || stopWrong} style={{ flex: 2 }}>Save plan</Btn>
     </>}>
@@ -84,7 +85,7 @@ export function PlansCard({ plans, notTaken, settings, hidden = false, onEdit, o
             <div key={p.id} className="list-row" style={{ flexWrap: "wrap" }} data-plan={p.id}>
               <div style={{ minWidth: 0, flex: "1 1 220px" }}>
                 <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
-                  <span className="row-title">{nameOf(p)}</span>
+                  <span className="row-title">{labelOf(p)}</span>
                   <Badge color={p.direction === "Long" ? C.green : C.red}>{p.direction}</Badge>
                   <ConfidenceBadge n={p.confidence} />
                 </div>
@@ -93,7 +94,7 @@ export function PlansCard({ plans, notTaken, settings, hidden = false, onEdit, o
                 <div className="row-meta">Locked {fmtStamp(p.plannedAt)}{(p.history || []).length > 1 ? ` · changed ${(p.history.length - 1)}×` : ""}{r != null ? ` · risk ${hidden ? "•••" : `${usd ? "$" : "₹"}${Math.round(r).toLocaleString(usd ? "en-US" : "en-IN")}`}` : ""}</div>
               </div>
               <div className="row" style={{ gap: 6, marginLeft: "auto" }}>
-                <IconBtn icon="edit" className="sm" label={`Edit plan ${nameOf(p)}`} onClick={() => onEdit(p.id)} />
+                <IconBtn icon="edit" className="sm" label={`Edit plan ${labelOf(p)}`} onClick={() => onEdit(p.id)} />
                 {!kite && <Btn size="sm" variant="accent" onClick={() => onEnter(p)}>Entered</Btn>}
                 {cancelling !== p.id && <Btn size="sm" variant="quiet" onClick={() => setCancelling(p.id)}>Not taken</Btn>}
               </div>
@@ -116,12 +117,12 @@ export function PlansCard({ plans, notTaken, settings, hidden = false, onEdit, o
           {showOld && notTaken.slice(0, 20).map(p => (
             <div key={p.id} className="list-row">
               <div style={{ minWidth: 0 }}>
-                <div className="row" style={{ gap: 6 }}><span className="row-title" style={{ color: C.textM }}>{nameOf(p)}</span><Badge color={p.cancelReason === "Hesitated" ? C.red : C.textD}>{p.cancelReason || "Not taken"}</Badge></div>
+                <div className="row" style={{ gap: 6 }}><span className="row-title" style={{ color: C.textM }}>{labelOf(p)}</span><Badge color={p.cancelReason === "Hesitated" ? C.red : C.textD}>{p.cancelReason || "Not taken"}</Badge></div>
                 <div className="row-meta">Locked {fmtStamp(p.plannedAt)}{p.cancelledAt ? ` · dropped ${fmtStamp(p.cancelledAt)}` : ""}</div>
               </div>
               <div className="row" style={{ gap: 6 }}>
                 <Btn size="sm" variant="ghost" onClick={() => onReopen(p.id)}>Reopen</Btn>
-                <IconBtn icon="trash" className="sm" label={`Delete plan ${nameOf(p)}`} onClick={() => onRemove(p.id)} />
+                <IconBtn icon="trash" className="sm" label={`Delete plan ${labelOf(p)}`} onClick={() => onRemove(p.id)} />
               </div>
             </div>
           ))}
@@ -141,7 +142,7 @@ export function TradePlan({ t, plan, candidates, disp, onLink, onUnlink, onEditP
       <>
         <h3 className="sub-head">Plan</h3>
         <Select label="Link this trade to an open plan" value="" onChange={e => e.target.value && onLink(e.target.value, t.id)}
-          options={[{ value: "", label: "Pick a plan" }, ...candidates.map(p => ({ value: p.id, label: `${nameOf(p)} ${p.direction} · entry ${px(p.entry, usd)} · ${fmtStamp(p.plannedAt)}` }))]} />
+          options={[{ value: "", label: "Pick a plan" }, ...candidates.map(p => ({ value: p.id, label: `${labelOf(p)} ${p.direction} · entry ${px(p.entry, usd)} · ${fmtStamp(p.plannedAt)}` }))]} />
       </>
     );
   }

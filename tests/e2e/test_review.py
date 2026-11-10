@@ -1,5 +1,5 @@
 """Review fixes: currency-aware prices, the daily review in Needs you, weekly ceiling with open positions."""
-import datetime as dt
+import datetime as dt, re
 from playwright.sync_api import sync_playwright
 from _nsf import BASE, check, finish, launch, reset
 
@@ -46,16 +46,21 @@ with sync_playwright() as p:
     due = sum(1 for t in seed if t["exitDate"] >= SINCE and t["platform"] in ("Kite", "Offline"))
     reviewbar = pg.locator("[data-review-bar]").inner_text()
     check(f"Review {due} trades" in reviewbar and "Review" not in needs.split("Needs you", 1)[1], f"the review bar counts the daily review ({due}), not all {len(seed)}; Needs you doesn't repeat it")
+    # Review opens review mode on exactly those trades, one per screen (JR3, BI1)
     pg.locator("[data-review-bar]").get_by_role("button", name="Review").click(); pg.wait_for_timeout(700)
-    main = pg.inner_text("main")
-    check(f"{due} trade" in main and "OLD" not in main, "Review opens exactly those trades")
-    chip = pg.get_by_role("button", name="Remove filter: closed since", exact=False)
-    check(chip.count() == 1, "window shown as a removable 'Since' chip")
-    chip.click(); pg.wait_for_timeout(400)
-    check("OLD0" in pg.inner_text("main"), "removing the chip shows the full backlog")
+    rm = pg.locator("[data-review-mode]")
+    check(rm.count() == 1 and rm.locator("[data-review-pos]").inner_text() == f"1 of {due}", f"Review opens exactly those trades ({rm.locator('[data-review-pos]').inner_text() if rm.count() else None})")
+    ids = set()
+    for _ in range(due): ids.add(rm.locator("[data-review-card]").get_attribute("data-review-card")); pg.keyboard.press("ArrowRight"); pg.wait_for_timeout(100)
+    old_ids = {t["id"] for t in old}
+    check(not (ids & old_ids) and len(ids) == due, f"none of the older backlog ({sorted(ids)})")
+    pg.keyboard.press("Escape"); pg.wait_for_timeout(200)
+    pg.locator("nav.sidebar").get_by_role("button", name=re.compile("^Trades")).click(); pg.wait_for_timeout(400)
+    nr = pg.locator("[data-needs-review]").inner_text()
+    check(f"· {due} since" in nr, f"the journal's Needs review counts the whole backlog, and the daily review's share of it ({nr!r})")
+    check("OLD0" in pg.inner_text("main"), "the journal shows the full backlog")
 
     # ── Prices: rupees rounded, premiums 2 dp, forex full precision ──
-    pg.get_by_role("button", name="Clear").first.click(); pg.wait_for_timeout(300)
     main = pg.inner_text("main")
     check("13,095 → 13,120" in main, "INR futures price rounded (13,094.88 → 13,095)")
     check("6.78 → 7.1" in main, "option premium keeps 2 decimals")

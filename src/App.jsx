@@ -13,7 +13,7 @@ import { accountById, accountFees, accountShares, accountsOf, isOwnUsd, newAccou
 import { capitalModel, ledgerOf, pledgedOn, rUnits, withPledgedLog } from "./lib/capital.js";
 import { riskOn } from "./lib/risk.js";
 import { DISPLAY_MODES, DISPLAY_NAMES, DEFAULT_SETTINGS } from "./lib/constants.js";
-import { isDay, today, weekStart, monthStart, shiftMonth, fmtClock, fmtToday, istDayOfMonth, istWeekday } from "./lib/dates.js";
+import { cmp, isDay, today, weekStart, monthStart, shiftMonth, fmtClock, fmtToday, istDayOfMonth, istWeekday } from "./lib/dates.js";
 import { reflagAll } from "./lib/flags.js";
 import { carryFills, ENGINE_VERSION, hasKiteFills, rebuildKite, normalizeKiteData } from "./lib/kite.js";
 import { pledgedMarginOf } from "./lib/investments.js";
@@ -30,7 +30,7 @@ import { autoLinkPlans, cancelPlan, editPlan, isPlan, linkPlan, newPlan, reopenP
 import { store, saveBig, saveSyncBase, storageMode, SYNC_BASE_KEY, viewingMember } from "./lib/storage.js";
 import { lastMember, leaveMembers, memberName, openMember } from "./lib/members.js";
 import { MemberBar } from "./components/Members.jsx";
-import { isUsd, netOf, nameOf, closedDate, isClosed, isOpen, activeFlagsOf, cleanStreakOf, readableTrades, resultRunOf, setAccountFees, setAccountShares, setOwnUsdAccounts, setRUnit, tradeDatesOk } from "./lib/trades.js";
+import { isUsd, netOf, closedDate, isClosed, isOpen, activeFlagsOf, platformOf, cleanStreakOf, closedAt, readableTrades, resultRunOf, setAccountFees, setAccountShares, setOwnUsdAccounts, setRUnit, tradeDatesOk } from "./lib/trades.js";
 import { Calculator } from "./pages/Calculator.jsx";
 import { PropCalc } from "./pages/PropCalc.jsx";
 import { Dashboard } from "./pages/Dashboard.jsx";
@@ -39,13 +39,19 @@ import { Journal } from "./pages/Trades.jsx";
 import { useIsMobile, usePersisted } from "./ui/hooks.js";
 import { Logo, Icon, Btn, IconBtn, Segmented, Stat, Alert, Group } from "./ui/kit.jsx";
 import { C, cx, tone, syncColor } from "./ui/theme.js";
+import { labelOf } from "./lib/instruments.js";
+import { ReviewMode } from "./components/ReviewMode.jsx";
+import { KeysModal } from "./components/Keys.jsx";
+import { ReviewPage } from "./pages/Review.jsx";
 
 const PAGES = {
   dashboard: { label: "Dashboard", icon: "grid" },
   trades: { label: "Trades", icon: "list" },
   calculator: { label: "Calculator", icon: "calc" },
   import: { label: "Import", icon: "upload" },
+  review: { label: "Review", icon: "review" }, // today's review, the weekly and the monthly in one place (PH2)
 };
+const MAIN_NAV = ["dashboard", "trades", "calculator", "import"];
 
 // big = { nsf_trades, nsf_fills, nsf_ignored } read from IndexedDB before the first render (see main.jsx)
 const loadInitial = (big = {}) => {
@@ -540,14 +546,15 @@ export default function App({ big }) {
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
-  // Keyboard: N = new trade (when not typing)
+  // Keyboard: N = new trade, ? = every shortcut (when not typing, nothing open on top). The journal adds its own (AX1).
   useEffect(() => {
     const onKey = (e) => {
-      if (e.key !== "n" && e.key !== "N") return;
+      if (e.key !== "n" && e.key !== "N" && e.key !== "?") return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const tag = (e.target.tagName || "").toLowerCase();
       if (["input", "textarea", "select"].includes(tag) || e.target.isContentEditable || document.querySelector("[role=dialog], .qa")) return;
-      e.preventDefault(); setQuickAdd({ prefill: null });
+      e.preventDefault();
+      if (e.key === "?") setModal("keys"); else setQuickAdd({ prefill: null });
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
@@ -652,7 +659,7 @@ export default function App({ big }) {
     lock: (fields) => {
       const p = newPlan(fields);
       setTrades(prev => [p, ...prev]);
-      syncFns.current.notify(`Plan locked · ${nameOf(p)} ${p.direction.toLowerCase()}`);
+      syncFns.current.notify(`Plan locked · ${labelOf(p)} ${p.direction.toLowerCase()}`);
       return p;
     },
     edit: (id) => setPlanEditing(id),
@@ -683,7 +690,7 @@ export default function App({ big }) {
     if (keys.length) setIgnored([...new Set([...prevIgnored, ...keys])]); // stays deleted on re-import
     const gone = new Set(list.map(x => x.id));
     setTrades(reflagAll(prevTrades.filter(x => !gone.has(x.id)), settingsRef.current));
-    syncFns.current.notify(`${nameOf(t)}${t.parts ? ` (${t.parts.length} orders)` : ""} deleted`, { label: "Undo", fn: () => { setTrades(prevTrades); setIgnored(prevIgnored); } });
+    syncFns.current.notify(`${labelOf(t)}${t.parts ? ` (${t.parts.length} orders)` : ""} deleted`, { label: "Undo", fn: () => { setTrades(prevTrades); setIgnored(prevIgnored); } });
   }, []);
   // Kite's restore and clear only touch Kite: deleted prop trades (mt5:, paste:, gone: keys) stay deleted
   const restoreDeletedKite = () => { const keep = ignored.filter(isPropKey); setIgnored(keep); setTrades(rebuildKite(trades, fills, keep, settings)); notify("Deleted Kite trades restored"); };
@@ -699,7 +706,7 @@ export default function App({ big }) {
       qty, price: +price, date, time: "15:30", ts: `${date}T15:30:00`, orderId: `settle-${t.stockName}-${date}`, exchange: t.exchange || "", segment: t.segment || "", expiry: t.expiry || "", via: "settlement",
       ...(kind === "expired" ? { atExpiry: true } : {}) };
     applyKiteFills([f]);
-    notify(`${nameOf(t)} closed at ${price}`);
+    notify(`${labelOf(t)} closed at ${price}`);
   };
   // A Kite trade you also logged by hand (lib/twins.js): Kite's record stays with your review (and, for a position Kite
   // no longer has, your exit); your copy goes. Sure pairs fold by themselves. "Keep both" puts things back and marks
@@ -714,8 +721,8 @@ export default function App({ big }) {
     setTrades(hasKiteFills(all) ? rebuildKite(next, all, ign, settingsRef.current) : reflagAll(next, settingsRef.current));
     const one = pairs[0];
     const text = pairs.length > 1 ? `${pairs.length} trades were in Kite and logged by hand: kept once each, with your review`
-      : one.kite.status === "Open" ? `${nameOf(one.kite)} closed at ${one.logged.exitPrice}, the exit you logged: kept as one trade`
-      : `${nameOf(one.kite)} was in Kite and logged by hand: kept as one, with your review`;
+      : one.kite.status === "Open" ? `${labelOf(one.kite)} closed at ${one.logged.exitPrice}, the exit you logged: kept as one trade`
+      : `${labelOf(one.kite)} was in Kite and logged by hand: kept as one, with your review`;
     const mine = new Set(pairs.map(p => p.logged.id));
     syncFns.current.notify(text, { label: "Keep both", fn: () => { setFills(prevFills); setTrades(prevTrades.map(t => mine.has(t.id) ? { ...t, notTwin: true } : t)); } });
   }, []);
@@ -728,7 +735,7 @@ export default function App({ big }) {
     const mult = +t.multiplier || 1;
     const pnl = (t.direction === "Long" ? +exitPx - +t.entry : +t.entry - +exitPx) * (+t.qty || 0) * mult;
     reflag(trades.map(x => x.id === t.id ? { ...x, exitPrice: String(exitPx), exitDate: exitDt, status: "Closed", pnl: Math.round(pnl * 100) / 100 } : x));
-    notify(`${nameOf(t)} closed`);
+    notify(`${labelOf(t)} closed`);
   };
   // A stop for an open position that had none (the calculator and Open positions): its risk is known from then on (LG1)
   const setStop = (id, v) => { reflag(prev => prev.map(x => x.id === id ? withStop(x, v) : x)); notify("Stop saved"); };
@@ -829,6 +836,13 @@ export default function App({ big }) {
   const pdisp = useMemo(() => ({ mode: hideMode, cur: "₹", cap: capOpen + pledgedToday, capHidden }), [hideMode, capOpen, pledgedToday, capHidden]);
   // Prop trades in the journal's lists: R of each one's account size (set per account in the journal)
   const udisp = useMemo(() => ({ mode: hideMode, cur: "$", cap: 0 }), [hideMode]);
+  // One trade's amounts outside the journal (review mode, the Review page), in R as the journal shows them: a ₹ trade
+  // against the view's capital when you're on a ₹ view, else yours; a $ trade against its own account
+  const tradeDisp = (t) => {
+    if (!isUsd(t)) return view.cur === "₹" ? disp : pdisp;
+    const a = accountById(settings, platformOf(t));
+    return { ...udisp, cap: isOwnUsd(a) ? capital.of(a.id).now() : a?.size || 0 };
+  };
   const cycleDisplay = () => setHideMode(m => DISPLAY_MODES[(DISPLAY_MODES.findIndex(([k]) => k === m) + 1) % DISPLAY_MODES.length][0]);
 
   // ── Shell metrics (your own money: every ₹ account) ──
@@ -930,12 +944,27 @@ export default function App({ big }) {
   const [settingsAt, setSettingsAt] = useState(null);
   const openSettingsAt = (section) => { setSettingsAt(section); setModal("settings"); };
   const [journalPreset, setJournalPreset] = useState(null);
+  // Review mode: the trades still to review in a world, in the order they closed, fixed when it opens
+  const [reviewMode, setReviewMode] = useState(null);
+  const [journalReviewing, setJournalReviewing] = useState(false); // the journal shows Needs review: it is the review
+  const openReview = (w, ids = null) => {
+    const pick = ids ? new Set(ids) : null;
+    const list = (pick ? tview.filter(t => pick.has(t.id)) : toReview(tview.filter(t => !isPlan(t) && worldOfTrade(t) === w), reviewSince))
+      .sort((a, b) => cmp(closedDate(a), closedDate(b)) || cmp(closedAt(a), closedAt(b))).map(t => t.id);
+    if (!list.length) return false;
+    setReviewMode({ ids: list, world: w });
+    return true;
+  };
+  const updateTrade = (id, fields) => setTrades(prev => prev.map(t => t.id === id ? { ...t, ...fields } : t));
+  const updateTradeAndReflag = (id, fields) => reflag(prev => prev.map(t => t.id === id ? { ...t, ...fields } : t));
   const [accFocus, setAccFocus] = useState(null); // the account the Accounts screen opens on
   const openAccounts = useCallback((id = null) => { setAccFocus(typeof id === "string" ? id : null); setModal("accounts"); }, []);
   const onNeed = (item) => {
     // Review nudges cover the whole world, so the journal opens on its overview
     if (item.kind === "review") {
+      // Review opens the first trade straight away, one per screen (JR3, BI1)
       const w = item.world || world;
+      if (openReview(w)) return;
       if (w !== world) setWorld(w);
       setViews(v => ({ ...(v && typeof v === "object" ? v : {}), [w]: w === "prop" ? PROP : PERSONAL }));
       setJournalPreset({ reviewOnly: true, since: item.since, at: Date.now() }); go("trades");
@@ -1049,13 +1078,14 @@ export default function App({ big }) {
           <Btn variant="primary" icon="plus" block onClick={() => setQuickAdd({ prefill: null })} style={{ marginBottom: 14, justifyContent: "flex-start" }}>
             New trade <kbd style={{ marginLeft: "auto" }}>N</kbd>
           </Btn>
-          {Object.entries(PAGES).map(([id, p]) => (
+          {MAIN_NAV.map(id => [id, PAGES[id]]).map(([id, p]) => (
             <button key={id} type="button" className="nav-item" aria-current={page === id ? "page" : undefined} onClick={() => go(id)}>
               <Icon name={p.icon} />{p.label}
               {id === "trades" && reviewItem && !barShown && <span className="count" aria-label={`${reviewItem.count} to review`}>{reviewItem.count}</span>}
             </button>
           ))}
           <div className="nav-section">Review</div>
+          <button type="button" className="nav-item" aria-current={page === "review" ? "page" : undefined} onClick={() => go("review")}><Icon name="check" />Daily review</button>
           <button type="button" className="nav-item" onClick={() => setModal("weekly")}><Icon name="review" />Weekly review</button>
           <button type="button" className="nav-item" onClick={() => setModal("monthly")}><Icon name="calendar" />Monthly review</button>
 
@@ -1175,11 +1205,14 @@ export default function App({ big }) {
               </div>
             </Alert>
           )}
-          {reviewing && <ReviewBar here={reviewItem} other={otherReview} world={world} onReview={(w) => onNeed({ kind: "review", world: w, since: reviewSince })} onSkip={skipReview} onTurnOff={turnOffReview} />}
+          {reviewing && !(page === "trades" && journalReviewing) && <ReviewBar here={reviewItem} other={otherReview} world={world} onReview={(w) => onNeed({ kind: "review", world: w, since: reviewSince })} onSkip={skipReview} onTurnOff={turnOffReview} />}
           {page === "trades" && <AccountBar account={view.id} setAccount={setAccount} settings={settings} world={world} />}
           {page === "dashboard" && <Dashboard key={dashAt} startPeriod={dashStart} kiteLive={view.id === "All" || view.id === "Kite" ? kiteLive : null} onKiteSync={cloud.enabled ? kiteSync : null} kiteBusy={kiteBusy} trades={viewTrades} allTrades={tview} settings={settings} setSettings={setSettings} disp={disp} view={view} capital={viewCapital} allCapital={capital} setAccount={setAccount} needs={offBar(needs)} reviewBar={barShown} plans={plans} onCloseManual={closeManualTrade} onEditManual={editTrade} onSettle={settleKitePosition} onSetStop={setStop} twins={twins.filter(p => !p.sure)} onFoldLogged={(p) => foldLogged([p])} onDeleteTrade={deleteTrade} mtfBuys={mtfBuys} onNeed={onNeed} go={go} onAdd={() => setQuickAdd({ prefill: null })} openAccounts={openAccounts} propStates={propStates} propActions={propActions} />}
-          {page === "trades" && <Journal key={journalPreset?.at || "j"} preset={journalPreset} trades={tview} view={view} capital={capital} setTrades={setTrades} reflag={reflag} settings={settings} setSettings={setSettings} disp={disp} udisp={udisp} plans={plans} onDelete={deleteTrade} onEdit={editTrade} onAdd={() => setQuickAdd({ prefill: null })} onWeekly={openWeekly} go={go} />}
+          {page === "trades" && <Journal key={journalPreset?.at || "j"} preset={journalPreset} trades={tview} view={view} capital={capital} setTrades={setTrades} reflag={reflag} settings={settings} setSettings={setSettings} disp={disp} udisp={udisp} plans={plans} onDelete={deleteTrade} onEdit={editTrade} onAdd={() => setQuickAdd({ prefill: null })} onWeekly={openWeekly} go={go}
+            onReviewMode={(ids) => openReview(world, ids)} onReviewFilter={setJournalReviewing} />}
           {page === "import" && <Import world={world} settings={settings} onImportMt5={importMt5} onImportPaste={importPaste} currentAccount={views?.prop} disp={propDisp} kite={{ live: kiteLive, busy: kiteBusy, sync: kiteSync, cloudOn: cloud.enabled }} openSettings={(section) => openSettingsAt(section)} trades={trades} fills={fills} ignored={ignored} onImportFills={applyKiteFills} notify={notify} />}
+          {page === "review" && <ReviewPage world={world} trades={tview.filter(t => !isPlan(t) && worldOfTrade(t) === world)} settings={settings} reviews={reviews} reviewing={reviewing} reviewSince={reviewSince} dispOf={tradeDisp}
+            onStart={(ids) => openReview(world, ids)} onWeekly={() => setModal("weekly")} onMonthly={() => setModal("monthly")} onOpenTrades={() => go("trades")} openSettings={() => setModal("settings")} />}
           {page === "calculator" && world === "prop" && <PropCalc settings={settings} propStates={propStates} trades={tview} disp={propDisp} isMobile={isMobile} onLogTrade={(pf) => setQuickAdd({ prefill: pf })} onLockPlan={plans.lock} openAccounts={openAccounts} go={go} viewIds={view.world === "prop" ? view.accounts.map(a => a.id) : []} />}
           {page === "calculator" && world !== "prop" && <Calculator settings={settings} setSettings={setSettings} trades={tview} disp={pdisp} capital={capital} pledged={pledgedMarginOf(kiteLive)} isMobile={isMobile} ddScale={shell.ddScale} onLogTrade={(pf) => setQuickAdd({ prefill: pf })} onLockPlan={plans.lock} openAccounts={openAccounts} onSetStop={setStop} />}
           </div>
@@ -1192,25 +1225,28 @@ export default function App({ big }) {
             <button key={id} type="button" className="tab" aria-current={page === id ? "page" : undefined} onClick={() => go(id)}><Icon name={PAGES[id].icon} size={21} />{PAGES[id].label}</button>
           ))}
           <button type="button" className="tab-add" aria-label="Add a trade" onClick={() => setQuickAdd({ prefill: null })}><Icon name="plus" size={24} strokeWidth={2.2} /></button>
-          {["calculator", "import"].map(id => (
+          {["calculator", "review"].map(id => (
             <button key={id} type="button" className="tab" aria-current={page === id ? "page" : undefined} onClick={() => go(id)}><Icon name={PAGES[id].icon} size={21} />{id === "calculator" ? "Calc" : PAGES[id].label}</button>
           ))}
         </nav>
       )}
 
-      {quickAdd && <QuickAdd key={quickAdd.editing?.id || "new"} world={world} trades={trades} settings={settings} prefill={quickAdd.prefill} editing={quickAdd.editing} fromPlan={!!quickAdd.planId} isMobile={isMobile} onClose={closeQuickAdd} onSave={(t) => {
+      {quickAdd && <QuickAdd key={quickAdd.editing?.id || "new"} world={world} trades={trades} settings={settings} prefill={quickAdd.prefill} editing={quickAdd.editing} fromPlan={!!quickAdd.planId} isMobile={isMobile} onClose={closeQuickAdd} onImport={viewing ? null : () => { closeQuickAdd(); go("import"); }} onSave={(t) => {
         if (quickAdd.editing) reflag(prev => prev.map(x => x.id === t.id ? { ...x, ...t } : x));
         else if (quickAdd.planId) reflag(prev => linkPlan([t, ...prev], quickAdd.planId, t.id));
         else reflag(prev => [t, ...prev]);
         closeQuickAdd();
         notify(quickAdd.editing ? `${t.stockName} updated` : t.status === "Open" ? `${t.stockName} saved as open` : `${t.stockName} saved`);
       }} />}
+      {reviewMode && <ReviewMode ids={reviewMode.ids} trades={tview} settings={settings} capital={capital} dispOf={tradeDisp} update={updateTrade} updateAndReflag={updateTradeAndReflag}
+        onClose={() => setReviewMode(null)} onWeekly={reviewMode.world === "prop" ? null : () => { setReviewMode(null); setModal("weekly"); }} />}
+      {modal === "keys" && <KeysModal onClose={() => setModal(null)} />}
       {modal === "settings" && <SettingsModal at={settingsAt} member={cloudInfo?.role === "member"} capShown={capShown} setCapShown={setCapShown} cloudCtl={cloudCtl} settings={settings} capitalNow={capital.now()} oneR={world === "personal" && risk.cur !== "$" ? { amount: risk.oneR, name: risk.name } : null} weekCapital={capital.on(weekStart())} onSave={(patch) => {
         if (!Object.keys(patch).length) return;
         setSettings(prev => ({ ...prev, ...patch }));
         notify("Settings saved");
       }} hideMode={hideMode} setHideMode={setHideMode} onClose={() => { setModal(null); setSettingsAt(null); }} onExport={exportData} backup={backup} notify={notify} openAccounts={openAccounts}
-        data={{ trades, fills, ignored, onReflag: () => { reflag(trades); notify("Behaviour flags re-analysed"); }, onRestore: restoreDeletedKite, onClearKite: clearKite, onClearAll: clearAll }} />}
+        data={{ trades, fills, ignored, onImport: () => { setModal(null); setSettingsAt(null); go("import"); }, onReflag: () => { reflag(trades); notify("Behaviour flags re-analysed"); }, onRestore: restoreDeletedKite, onClearKite: clearKite, onClearAll: clearAll }} />}
       {modal === "accounts" && <AccountsModal focus={accFocus} world={world} settings={settings} trades={tview} capital={capital} kiteLive={kiteLive} mtfBuys={mtfBuys} propActions={propActions} onChange={(fn) => setSettings(prev => fn(prev))} onClose={() => { setModal(null); setAccFocus(null); }} notify={notify} />}
       {editingPlan && <PlanEditor key={editingPlan.id} plan={editingPlan} account={accountById(settings, editingPlan.platform)} onSave={savePlanEdit} onClose={() => setPlanEditing(null)} />}
       {modal === "monthly" && <MonthlyReviewModal trades={tview} settings={settings} disp={pdisp} capital={capital} reviews={reviews} onSave={(key, form) => { setReviews(r => ({ ...r, [key]: { ...form, completedAt: new Date().toISOString() } })); notify("Monthly review saved"); }} onClose={() => { setSettings(s => ({ ...s, reviewShownDate: today() })); setModal(null); }} />}

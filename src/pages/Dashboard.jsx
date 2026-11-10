@@ -15,8 +15,7 @@ import { cmp, pad2, today, addDays, weekStart, monthStart, shiftMonth, fmtDay, f
 import { fmt, fmtAbs, px, amt, axisAmt, pct } from "../lib/money.js";
 import { periodRange, periodName } from "../lib/periods.js";
 import { maxDrawdown, thinSeries } from "../lib/series.js";
-import { isUsd, platformOf, chargesOf, cleanStreakOf, closedAt, costsOf, grossOf, netOf, rOf, riskedROf, nameOf, closedDate, isClosed, isOpen, activeFlagsOf, flagLabel } from "../lib/trades.js";
-import { underlyingOf } from "../lib/kite.js";
+import { isUsd, platformOf, chargesOf, cleanStreakOf, closedAt, costsOf, grossOf, netOf, rOf, riskedROf, closedDate, isClosed, isOpen, activeFlagsOf, flagLabel } from "../lib/trades.js";
 import { isPlan, istStamp } from "../lib/plans.js";
 import { kiteSyncedToday, staleOf } from "../lib/needs.js";
 import { earlyExitStats, GRADES } from "../lib/review.js";
@@ -24,6 +23,7 @@ import { earlyExitStats, GRADES } from "../lib/review.js";
 import { useIsMobile, usePersisted } from "../ui/hooks.js";
 import { Icon, Btn, IconBtn, Segmented, Badge, Card, Stat, Meter, Empty, Input } from "../ui/kit.jsx";
 import { C, F_MONO, cx, tone } from "../ui/theme.js";
+import { codeOf, instrumentKey, labelOf, marketOf } from "../lib/instruments.js";
 
 // Your own money (every ₹ account), against a % of your capital as it stood on Monday
 function WeeklyCeiling({ trades, settings, disp, kiteLive, capital }) {
@@ -228,8 +228,8 @@ function OpenPositions({ trades, settings, disp, onCloseManual, onEditManual, on
           return (
             <div key={t.id} className="list-row" style={{ flexWrap: "wrap" }}>
               <div style={{ minWidth: 0, flex: "1 1 180px" }}>
-                <div className="row" style={{ gap: 6, flexWrap: "wrap" }}><span className="row-title">{nameOf(t)}</span><Badge color={t.direction === "Long" ? C.green : C.red}>{t.direction}</Badge>{st && <Badge color={C.amber}>{st.label}</Badge>}</div>
-                <div className="row-meta tnum">{accountName(settings, platformOf(t))} · {qtyOpen} @ {px(t.entry, isUsd(t))} · {t.carriedIn ? `held before ${fmtDay(t.date)}` : `since ${fmtDay(t.date)}`}{+t.stopLoss > 0 ? ` · SL ${px(t.stopLoss, isUsd(t))}` : ""}{+t.target > 0 ? ` · target ${px(t.target, isUsd(t))}` : ""}</div>
+                <div className="row" style={{ gap: 6, flexWrap: "wrap" }}><span className="row-title">{labelOf(t)}</span><Badge color={t.direction === "Long" ? C.green : C.red}>{t.direction}</Badge>{st && <Badge color={C.amber}>{st.label}</Badge>}</div>
+                <div className="row-meta tnum">{codeOf(t) ? `${codeOf(t)} · ` : ""}{accountName(settings, platformOf(t))} · {qtyOpen} @ {px(t.entry, isUsd(t))} · {t.carriedIn ? `held before ${fmtDay(t.date)}` : `since ${fmtDay(t.date)}`}{+t.stopLoss > 0 ? ` · SL ${px(t.stopLoss, isUsd(t))}` : ""}{+t.target > 0 ? ` · target ${px(t.target, isUsd(t))}` : ""}</div>
               </div>
               <div className="row" style={{ gap: 10, marginLeft: "auto" }}>
                 <div style={{ textAlign: "right" }}>
@@ -237,7 +237,7 @@ function OpenPositions({ trades, settings, disp, onCloseManual, onEditManual, on
                   <div className="row-meta">{lp ? `LTP ${px(lp.last)} · ${syncedLabel}` : st ? "exit missing" : t.source === "manual" ? "manual" : "from import"}</div>
                 </div>
                 {onSetStop && !st && !(+t.stopLoss > 0) && closing !== t.id && stopping !== t.id && <Btn size="sm" variant="ghost" data-add-stop-btn onClick={() => { setStopping(t.id); setClosing(null); }}>Add stop</Btn>}
-                {t.source === "manual" && onEditManual && closing !== t.id && <IconBtn icon="edit" label={`Edit ${nameOf(t)}`} className="sm" onClick={() => onEditManual(t)} />}
+                {t.source === "manual" && onEditManual && closing !== t.id && <IconBtn icon="edit" label={`Edit ${labelOf(t)}`} className="sm" onClick={() => onEditManual(t)} />}
                 {canClose && closing !== t.id && <Btn size="sm" variant={st ? "accent" : "ghost"} onClick={() => { setClosing(t.id); setStopping(null); setExitPx(""); setExitDt(st?.date || today()); }}>Close</Btn>}
               </div>
               {tw && <LoggedTwin pair={tw} onFold={onFoldLogged} onDelete={onDeleteTrade} />}
@@ -559,13 +559,18 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
 
   // ── Breakdown ──
   const keyFns = {
-    instrument: t => underlyingOf(nameOf(t)), // DIXON across every month's contract, not one row per contract
+    instrument: t => instrumentKey(t) || "—", // one row per market: SILVERM26NOVFUT and a hand-logged Silver Mini together (JR1)
     setup: t => t.setupTag || "No setup",
     segment: t => isUsd(t) ? "Prop (USD)" : SEGMENT_NAMES[segOf(t)] || "Other",
     account: t => accountName(settings, platformOf(t)),
   };
   const bd = {};
-  filtered.forEach(t => { const k = keyFns[breakdownTab](t); const b = bd[k] = bd[k] || { n: 0, w: 0, pnl: 0 }; b.n++; if (net(t) > 0) b.w++; b.pnl += net(t); });
+  filtered.forEach(t => {
+    const k = keyFns[breakdownTab](t);
+    // a market is named as you'd say it (Gold Mini, Tata Motors as you wrote it), grouped by its key
+    const b = bd[k] = bd[k] || { n: 0, w: 0, pnl: 0, label: breakdownTab === "instrument" ? marketOf(t) : k };
+    b.n++; if (net(t) > 0) b.w++; b.pnl += net(t);
+  });
   const bdRows = Object.entries(bd).sort((a, b) => b[1].pnl - a[1].pnl);
   const bdMax = Math.max(1, ...bdRows.map(([, d]) => Math.abs(d.pnl)));
 
@@ -868,6 +873,23 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
             ) : <div className="row" style={{ color: C.green, fontSize: 14 }}><Icon name="shield" /> Clean period.</div>}
           </Card>
 
+          {/* The mistakes you tagged, here with the rest of your discipline rather than above the journal's trades (JR5) */}
+          {(() => {
+            const tags = {};
+            filtered.forEach(t => { if (t.mistakeTag) { const m = tags[t.mistakeTag] = tags[t.mistakeTag] || { n: 0, pnl: 0 }; m.n++; m.pnl += net(t); } });
+            const top = Object.entries(tags).sort((a, b) => b[1].n - a[1].n || a[1].pnl - b[1].pnl).slice(0, 5);
+            return (
+              <Card title="Top mistakes" sub={top.length ? `The mistakes you tagged · ${pName}` : `None tagged ${pName}`} data-top-mistakes>
+                {top.length ? top.map(([tag, m]) => (
+                  <div key={tag} className="list-row">
+                    <div><div style={{ fontSize: 14, fontWeight: 600 }}>{tag}</div><div className="row-meta tnum">{m.n}×</div></div>
+                    <span className="tnum" style={{ fontWeight: 650, color: tone(m.pnl) }}>{money(m.pnl, { signed: true })}</span>
+                  </div>
+                )) : <p className="nsf-hint" style={{ margin: 0 }}>Tag a mistake under More on a trade to see which ones cost you.</p>}
+              </Card>
+            );
+          })()}
+
           <Card title="How you felt → what you made" sub="Tag a mood on each trade to see which state makes money">
             {Object.keys(moodAgg).length ? (
               <div>
@@ -930,7 +952,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
             <div style={{ marginTop: 12 }}>
               {bdRows.slice(0, 10).map(([name, d]) => (
                 <div key={name} className="list-row" style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) auto", rowGap: 6 }}>
-                  <div style={{ minWidth: 0 }}><div className="row-title">{name}</div><div className="row-meta">{d.n} trade{d.n !== 1 ? "s" : ""} · {Math.round(d.w / d.n * 100)}% win</div></div>
+                  <div style={{ minWidth: 0 }}><div className="row-title">{d.label}</div><div className="row-meta">{d.n} trade{d.n !== 1 ? "s" : ""} · {Math.round(d.w / d.n * 100)}% win</div></div>
                   <span className="tnum" style={{ fontWeight: 650, color: tone(d.pnl) }}>{money(d.pnl, { signed: true })}</span>
                   <div className="hbar span-all" style={{ height: 4 }} aria-hidden="true"><span style={{ width: `${Math.abs(d.pnl) / bdMax * 100}%`, background: d.pnl >= 0 ? C.green : C.red }} /></div>
                 </div>
@@ -951,7 +973,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
                       <div className="nsf-stat-label" style={{ marginBottom: 4 }}>{label}</div>
                       {list.length ? list.map(t => (
                         <div key={t.id} className="list-row">
-                          <div style={{ minWidth: 0 }}><div className="row-title">{nameOf(t)}</div><div className="row-meta">{fmtDay(closedDate(t))}{t.grade ? ` · Grade ${t.grade}` : ""}</div></div>
+                          <div style={{ minWidth: 0 }}><div className="row-title">{labelOf(t)}</div><div className="row-meta">{fmtDay(closedDate(t))}{t.grade ? ` · Grade ${t.grade}` : ""}</div></div>
                           <span className="tnum" style={{ fontWeight: 650, color: tone(net(t)) }}>{money(net(t), { signed: true })}</span>
                         </div>
                       )) : <p className="nsf-hint" style={{ margin: "4px 0 0" }}>{none}</p>}

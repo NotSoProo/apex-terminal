@@ -2,7 +2,7 @@
 sizing and the over-risk checks stay on the whole position, and the share is an account setting you can change."""
 import re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, NO_NUDGES, check, finish, launch, ready, reset
+from _nsf import BASE, NO_NUDGES, check, finish, launch, ready, reset, open_trade
 import datetime as dt
 
 D = (dt.date.today() - dt.timedelta(days=1)).isoformat()
@@ -27,7 +27,7 @@ with sync_playwright() as p:
     row = pg.locator("[data-trade-row]").first
     rt = row.inner_text()
     check("Offline (50% yours)" in rt and "+₹7.5K" in rt, f"the row: 50% yours, your net ₹7.5K (half of ₹20K less ₹5K) ({rt[:160]!r})")
-    row.locator(".trade-toggle").click(); pg.wait_for_timeout(300)
+    open_trade(row, wait=300)   # the account's details: under More (JR2)
     det = pg.locator(".trade.open").inner_text()
     check("Your 50% of the account's +₹15.0K" in det and "commission ₹2.5K yours" in det, f"the detail: your half, and the account's own net ({det[:300]!r})")
     risked = row.locator("[data-risked]").get_attribute("data-risked")

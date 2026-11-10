@@ -40,9 +40,9 @@ between devices and to keep daily backups.
 
 | Path | What lives there |
 | --- | --- |
-| `src/lib/` | Pure logic, importable from Node for unit tests: charges (`charges.js`), trade maths (`trades.js`), option pricing and the options calculator (`options.js`, `optcalc.js`), accounts and views (`accounts.js`), capital, ledger and prop money (`capital.js`), trade plans (`plans.js`), Kite CSV/positions engine (`kite.js`), MT5 report reader (`mt5.js`), prop programs, rules, the firm's clock and the cockpit (`prop.js`), your risk per trade per account and its changes (`risk.js`), behaviour flags (`flags.js`), what a review needs and early exits (`review.js`), orders combined into one trade (`groups.js`), the "needs you" list (`needs.js`), sync merge (`merge.js`), cloud client (`cloud.js`), storage, dates, money formatting, periods, chart series |
-| `src/pages/` | Dashboard, Trades (journal), Calculator, Import |
-| `src/components/` | Quick add, Accounts & capital, plans (card, editor, plan vs actual, planning stats), Settings (cloud, backups), weekly/monthly reviews, the daily review bar and the 🔔 (`Notify.jsx`), recovery screen, restore |
+| `src/lib/` | Pure logic, importable from Node for unit tests: charges (`charges.js`), trade maths (`trades.js`), option pricing and the options calculator (`options.js`, `optcalc.js`), accounts and views (`accounts.js`), capital, ledger and prop money (`capital.js`), trade plans (`plans.js`), Kite CSV/positions engine (`kite.js`), MT5 report reader (`mt5.js`), prop programs, rules, the firm's clock and the cockpit (`prop.js`), your risk per trade per account and its changes (`risk.js`), behaviour flags (`flags.js`), what a review needs and early exits (`review.js`), one name per market (`instruments.js`), the weekly bias (`bias.js`), orders combined into one trade (`groups.js`), the "needs you" list (`needs.js`), sync merge (`merge.js`), cloud client (`cloud.js`), storage, dates, money formatting, periods, chart series |
+| `src/pages/` | Dashboard, Trades (journal), Calculator, Import, Review (the phone's Review tab) |
+| `src/components/` | Quick add, Accounts & capital, plans (card, editor, plan vs actual, planning stats), Settings (cloud, backups), weekly/monthly reviews, the daily review bar and the 🔔 (`Notify.jsx`), a trade's Finish block (`Finish.jsx`), review mode (`ReviewMode.jsx`), keyboard shortcuts (`Keys.jsx`), recovery screen, restore |
 | `src/ui/` | Design kit, theme, hooks (`useDraft` for text fields over big data) |
 | `api/` | Vercel functions; the logic is in `api/_lib/` with storage, clock and network passed in so it can be tested |
 | `tests/` | Unit tests (`node --test`) and browser suites (Playwright, Python) — see [tests/README.md](tests/README.md) |
@@ -188,11 +188,14 @@ minutes of booking a loss") and asks — *Yes, it was* (a mistake) or *No, I had
 cleaner. Extra size over your risk per trade is a premium setup only when graded A+ (A was the top grade before A+
 existed, so trades closed before 19 Oct 2026 keep counting A).
 
-**The review, laid out** (a mentor's trade journal protocol, kept short). Two columns on a wide screen, one on a phone.
-Left: grade and setup (one tap each), mistake, then the **bias**, top down: macro and weekly come from the weekly
+**The review, laid out** (a mentor's trade journal protocol, kept short). An open trade starts with **Finish** — grade,
+setup, a clear draw on liquidity and any flags, the four things that finish a review, with the stop alongside (it shows
+what you risked but never holds a review open) — and *Next to review* right there once it's done (pinned above the tab
+bar on a phone). Everything else folds under **More**, open by default once the trade is reviewed. Two columns on a wide
+screen, one on a phone: mistake, then the **bias**, top down: macro and weekly come from the weekly
 review (read-only here, each saying whether it sided with the trade), daily and LTF are picked for this trade
 (Bull / Bear / Neutral and a line each). Then *What failed?* — tap Macro, Weekly, Daily, LTF, or Nothing failed.
-Right: the execution checklist, a toggle a line (tap the picked one to clear it): draw on liquidity (needed), plan or
+Then the execution checklist, a toggle a line (tap the picked one to clear it): plan or
 impulse, broke a no-trade / low-probability filter, *would the filter have kept me out?* (losing trades), managed it
 well, happy with how I took profits (winning trades), would I take it again; then mood and exit reason. Risk has stop,
 target and planned target, each target with its reward:risk against the stop (1:3). Notes: the key lesson; a link
@@ -202,14 +205,25 @@ flags are needed to finish; everything new is optional, and an amber dot marks w
 **The weekly bias** (`bias.js`). In the weekly review, per instrument (what you set last week, then what you traded in
 the four weeks before, most traded first; or added by hand): **macro**, the bigger story, carried forward until you
 change it, and **weekly**, that week only, each a Bull / Bear / Neutral pick and a line. Sunday's review sets next
-week's; any other day, this week's. *Same as last week* copies what this week hasn't set. Instruments are named
-without the contract or broker suffix (CRUDEOIL26NOVFUT → CRUDEOIL, XAUUSD.r → XAUUSD), so every trade on one finds
-its bias. Saved as you pick, apart from the review's written answers.
+week's; any other day, this week's. *Same as last week* copies what this week hasn't set. One name per market
+(`instruments.js`): a Kite contract, a trade logged by hand and a market picked from the list are one instrument
+(SILVERM26NOVFUT, Silver Mini and MCX Silver Mini are all Silver Mini; the options calculator's NIFTY 25000 CE and a
+trade on "Nifty Options" are Nifty; Gold and Gold Mini stay two), and prop symbols drop the broker suffix (XAUUSD.r →
+XAUUSD, NATGAS.cash sharing Natural Gas's row), so every trade on one finds its bias and the breakdown adds them together. A
+bias set under an older name (CRUDE OIL) still counts, and moves to the market's key the next time you change it.
+Trades read as the market and the contract ("Silver Mini · Nov fut", "Nifty · 18 Nov 25000 CE"), with the code
+underneath. Saved as you pick, apart from the review's written answers.
 
 **The daily review.** A bar on every screen counts the trades still to review by the day they closed — the two newest
 days, then the rest together ("today 3 · yesterday 4 · 5 older"), leftovers from earlier days included — with the other
-world's count beside it, and stays until they're done. Once a trade's review is done, *Next to review* opens the next
-one still waiting. It counts from the day it
+world's count beside it, and stays until they're done. *Review* opens **review mode**: one trade per screen, oldest
+first, with its chart and the Finish answers; the next one comes up by itself a moment after the last answer (or stay
+on it). On a laptop 1–4 grade, s sets the setup, y / n the draw on liquidity, → and ← move, Esc closes; on a phone,
+swipe. In the journal, *Needs review* is the same list as rows (the bar steps aside while it's on), with *Review one by
+one* above it, and once a trade's review is done, *Next to review* opens the next one still waiting. The phone's tab
+bar has **Review** (today's trades and the daily, weekly and monthly reviews in one place) where Import was; Import is
+in the + sheet and Settings → Your data. Keys anywhere: N new trade, ? every shortcut; in the journal j / k move,
+Enter opens, 1–4 grade, s setup, / search. It counts from the day it
 arrived (or from when you last turned it back on), so a history reviewed the old way doesn't nag. *Skip* takes trades
 out of it for good, marked `reviewSkipped`: the weekly review counts them as skipped. Settings → Daily review turns it
 off. The 🔔 in the header collects everything that needs you: the review, positions to close, missing stops, payouts,
@@ -228,7 +242,8 @@ suggests orders on the same account, instrument and direction entered within 15 
 with *Combine trades*. The combined trade has the size-weighted average entry and exit, the total size, P&L and costs,
 one stop, target, grade and review, and the flags judge it as one trade (five lot-split orders aren't overtrading). The
 orders stay underneath, so imports keep updating them and *Split back* undoes it. Kite and MT5 orders open together
-are already one trade. The Trades list also filters by date: All, Today, Week, Month or a custom From–To range.
+are already one trade. The Trades list keeps its filters (dates, setup, result, flag, No stop, Over risk, Combine trades) behind one
+*Filters* button that counts what's on, and search behind an icon, so the trades start near the top.
 
 **Prop accounts.** One account per MT5 login; each phase of a challenge gets its own, linked by `run`, so the
 Challenges card can show what each challenge cost and paid. The rules come from the program (FundingPips 2-Step,

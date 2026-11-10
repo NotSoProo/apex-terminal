@@ -2,7 +2,7 @@
 the recovery screen, two-step backup restore, and a loud warning when the device refuses to save."""
 import re, json, os, random
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, check, finish, launch, nsf, ready, reset, tmp_path
+from _nsf import BASE, check, finish, launch, nsf, ready, reset, tmp_path, open_trade
 
 H = "symbol,isin,trade_date,exchange,segment,series,trade_type,auction,quantity,price,trade_id,order_id,order_execution_time,expiry_date"
 
@@ -65,7 +65,7 @@ with sync_playwright() as p:
     pg.reload(); ready(pg); pg.wait_for_timeout(300)  # no pause: the save starts from the close handler itself
     check(any(t.get("grade") == "B" for t in nsf(pg, "trades")), "a grade made just before closing survives")
     pg.locator("nav").get_by_role("button", name="Trades").click(); pg.wait_for_timeout(300)
-    row = pg.locator("[data-trade-row]").first; row.locator(".trade-toggle").click(); pg.wait_for_timeout(200)
+    row = open_trade(pg.locator("[data-trade-row]").first, wait=200)   # notes: under More (JR2)
     note = row.get_by_label("Key lesson"); note.click(); note.press_sequentially("typed then closed", delay=0)
     pg.reload(); ready(pg); pg.wait_for_timeout(300)
     check(any(t.get("whatLearned") == "typed then closed" for t in nsf(pg, "trades")), "a note typed just before closing survives")
@@ -168,9 +168,9 @@ with sync_playwright() as p:
     pg3.locator("nav").get_by_role("button", name="Settings").click(); pg3.wait_for_timeout(200)
     pg3.keyboard.press("Escape"); pg3.wait_for_timeout(200)
     pg3.locator("nav").get_by_role("button", name=re.compile("^Trades")).first.click(); pg3.wait_for_timeout(300)
-    row = pg3.locator("[data-trade-row]").filter(has_text="MCX Silver").first
-    check("P&L only" in row.inner_text(), "a trade without prices shows as P&L only")
-    row.locator(".trade-toggle").click(); pg3.wait_for_timeout(200)
+    row = pg3.locator("[data-trade-id='pnl_test_0']")
+    check("P&L only" in row.inner_text() and row.locator(".row-title").inner_text().startswith("Silver"), f"a trade without prices shows as P&L only, named as its market ({row.locator('.row-title').inner_text()!r})")
+    open_trade(row, wait=200)   # the account's details: under More (JR2)
     det = pg3.locator(".trade.open").inner_text()
     check("Your 50% of the account's" in det and "commission ₹5.0K yours" in det, f"Offline's ₹5,000 a lot: 2 lots, half of it yours ({det[:160]!r})")
     pg3.close()

@@ -8,7 +8,7 @@ const SOURCES = [["kite_import", "From Kite"], ["mt5_import", "From MT5"], ["pas
 
 /** Settings → Your data: what's on this device, backups, re-checking flags and clearing, all in one place (LG6) */
 // member: a member's own app (Prop only): nothing about Kite
-export function DataTools({ trades, fills, ignored, onExport, backup, notify, onReflag, onRestore, onClearKite, onClearAll, readOnly = false, member = false }) {
+export function DataTools({ trades, fills, ignored, onExport, backup, notify, onReflag, onRestore, onClearKite, onClearAll, onImport, readOnly = false, member = false }) {
   const [confirming, setConfirming] = useState(null);
   const timer = useRef(null);
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -26,6 +26,7 @@ export function DataTools({ trades, fills, ignored, onExport, backup, notify, on
         <div className="inset"><Stat size="sm" label="Trades" value={real.length} /></div>
         {shown.map(([label, n]) => <div key={label} className="inset"><Stat size="sm" label={label} value={n} /></div>)}
       </div>
+      {onImport && !readOnly && <Btn icon="upload" variant="ghost" onClick={onImport} data-to-import style={{ alignSelf: "flex-start" }}>Import trades{member ? "" : " (Kite, MT5)"}</Btn>}
       <div className="row btn-row" style={{ flexWrap: "wrap" }}>
         <Btn icon="download" onClick={onExport} style={{ flex: "1 1 160px" }}>Export backup</Btn>
         {!readOnly && <RestoreBackup backup={backup} notify={notify} style={{ flex: "1 1 160px" }} />}
