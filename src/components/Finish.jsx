@@ -1,6 +1,7 @@
+import { useState } from "react";
 import { AFTER_EXIT, EARLY_FLAGS, flagAnswer, flagWhy, GAP_LABEL, GRADES } from "../lib/review.js";
-import { CHECKS, DEFAULT_SETTINGS, SETUP_TAGS } from "../lib/constants.js";
-import { exitAsStop, fmtR, flagLabel, flagText, stopForRisk } from "../lib/trades.js";
+import { CHECKS, SETUP_TAGS } from "../lib/constants.js";
+import { exitAsStop, fmtR, flagLabel, flagText, presetsOf, stopForRisk } from "../lib/trades.js";
 import { Icon, Btn, Badge, Chip, Input, Group, Toggle } from "../ui/kit.jsx";
 import { useDraft } from "../ui/hooks.js";
 import { C, GRADE_COLORS, cx } from "../ui/theme.js";
@@ -9,18 +10,15 @@ import { C, GRADE_COLORS, cx } from "../ui/theme.js";
 const Need = ({ on, children }) => <>{children}{on && <><span className="review-need" aria-hidden="true" /><span className="sr-only"> (needed)</span></>}</>;
 
 
-// The one-tap stops: % of the capital risked. A list saved while they still meant "% from entry" and never changed from
-// that default (0.25, 0.5, 1) reads as today's default.
-const OLD_DEFAULT = "0.25,0.5,1";
-const presetsOf = (settings) => {
-  const p = settings?.stopPresets;
-  return p?.length && p.join(",") !== OLD_DEFAULT ? p : DEFAULT_SETTINGS.stopPresets;
-};
 
 // What closes a trade's review, together at the top of the open trade (JR2): grade, setup, a clear draw on liquidity
 // and every flag answered, with the stop asked for alongside (it's what you risked, but never holds a review open).
 // Once the last answer is in, Next is right there, and pinned to the bottom of a phone's screen (JR4).
-export function FinishBlock({ t, gaps, pending, allFlags, update, updateAndReflag, stopDraft, settings, riskPct, yourRisk, share, cap = 0, onNext, compact = false, docked = false }) {
+export function FinishBlock({ t, gaps, pending, allFlags, update, updateAndReflag, stopDraft, setStop, settings, riskPct, yourRisk, share, cap = 0, onNext, compact = false, docked = false }) {
+  // a stop set in one tap goes the way a typed one does (a planned trade logs it); "No" answered before any stop is
+  // set shows as answered, and points at the buttons
+  const [saidNo, setSaidNo] = useState(false);
+  const putStop = setStop || ((v) => updateAndReflag(t.id, { stopLoss: v }));
   const left = gaps.map(g => g === "flags" ? `${pending} flag${pending !== 1 ? "s" : ""} to answer` : GAP_LABEL[g]).join(" · ");
   const liquidity = CHECKS.find(q => q.key === "liquidity");
   const entry = +t.entry || 0;
@@ -28,7 +26,7 @@ export function FinishBlock({ t, gaps, pending, allFlags, update, updateAndRefla
   // risked 0.25 / 0.5 / 1 / 2% of the capital behind it (the account's size on a prop account), worked out from its size.
   const presets = presetsOf(settings).map(p => [p, stopForRisk(t, p, cap)]).filter(([, s]) => s != null);
   const atExit = exitAsStop(t), same = (a, b) => Math.abs(+a - +b) <= Math.abs(+b) * 1e-7;
-  const wasStop = atExit == null ? null : +t.stopLoss > 0 ? (same(t.stopLoss, atExit) ? "Yes" : "No") : null;
+  const wasStop = atExit == null ? null : +t.stopLoss > 0 ? (same(t.stopLoss, atExit) ? "Yes" : "No") : saidNo ? "No" : null;
   const curPct = entry && +stopDraft.value > 0 ? Math.abs(entry - +stopDraft.value) / entry * 100 : null;
   const done = !gaps.length;
   return (
@@ -70,15 +68,16 @@ export function FinishBlock({ t, gaps, pending, allFlags, update, updateAndRefla
             <div className="check-row" style={{ flex: "1 1 100%" }} data-stop-at-exit>
               <span className="check-q">Was the exit your original stop?</span>
               <Toggle label="Was the exit your original stop?" value={wasStop} options={[["Yes", "green"], ["No", "amber"]]}
-                onChange={v => { if (v === "Yes") updateAndReflag(t.id, { stopLoss: String(atExit) }); else if (wasStop === "Yes") updateAndReflag(t.id, { stopLoss: "" }); }} />
+                onChange={v => { setSaidNo(v === "No"); if (v === "Yes") putStop(String(atExit)); else if (wasStop === "Yes") putStop(""); }} />
             </div>
           )}
+          {wasStop === "No" && !(+t.stopLoss > 0) && <p className="nsf-hint" style={{ margin: 0, flex: "1 1 100%" }} data-stop-no>Then tap what you risked, or type the stop.</p>}
           <Input label={<>Stop loss <span className="opt">· {+t.stopLoss > 0 ? "shows what you risked" : "not needed to finish, shows what you risked"}</span></>} type="number" {...stopDraft} placeholder="Your stop"
             hint={curPct != null ? `${curPct.toFixed(2)}% from entry${riskPct != null ? ` · risked ${fmtR(yourRisk, false)} (${share < 1 ? `your ${Math.round(share * 100)}%; the position ${riskPct.toFixed(2)}% of capital` : `${riskPct.toFixed(2)}% of capital`})` : ""}` : "In R once it's in"} wrapStyle={{ flex: "1 1 200px" }} />
           <div className="row" style={{ flexWrap: "wrap", gap: 6, alignSelf: "flex-end", alignItems: "center" }} role="group" aria-label="Risked, of capital">
             {presets.length > 0 && <span className="nsf-hint" style={{ margin: 0 }}>Risked</span>}
-            {presets.map(([p, s]) => <Chip key={p} className="square" on={+t.stopLoss > 0 && same(t.stopLoss, s)} onClick={() => updateAndReflag(t.id, { stopLoss: String(s) })} aria-label={`Risked ${p}% of capital`}><span className="tnum">{p}%</span></Chip>)}
-            {t.stopLoss && <Btn size="sm" variant="quiet" onClick={() => updateAndReflag(t.id, { stopLoss: "" })}>Clear stop</Btn>}
+            {presets.map(([p, s]) => <Chip key={p} className="square" on={+t.stopLoss > 0 && same(t.stopLoss, s)} onClick={() => putStop(String(s))} aria-label={`Risked ${p}% of capital`}><span className="tnum">{p}%</span></Chip>)}
+            {t.stopLoss && <Btn size="sm" variant="quiet" onClick={() => putStop("")}>Clear stop</Btn>}
           </div>
         </div>
       )}

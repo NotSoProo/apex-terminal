@@ -186,6 +186,9 @@ with sync_playwright() as p:
     check(q.count() == 1 and q.get_by_role("button", name="No").get_attribute("aria-pressed") == "true", "stop: a loser asks whether the exit was the original stop (its stop elsewhere: No)")
     q.get_by_role("button", name="Yes").click(); pg.wait_for_timeout(250)
     check(next(t for t in nsf(pg, "trades") if t["id"] == "m1")["stopLoss"] == "87900", "stop: Yes makes the exit the stop, no typing")
+    q.get_by_role("button", name="No").click(); pg.wait_for_timeout(250)
+    check(next(t for t in nsf(pg, "trades") if t["id"] == "m1")["stopLoss"] == "" and q.get_by_role("button", name="No").get_attribute("aria-pressed") == "true"
+          and row.locator("[data-stop-no]").count() == 1, "stop: No takes the exit back out, stays answered, and points at the buttons")
     row = open_trade(pg.locator("[data-trade-id='k1']"), more=False)
     check(row.locator("[data-stop-at-exit]").count() == 0, "stop: a winner isn't asked")
     row.get_by_role("button", name="Risked 1% of capital").click(); pg.wait_for_timeout(250)

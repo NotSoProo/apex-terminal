@@ -149,7 +149,7 @@ function ReviewCard({ t, settings, capital, disp, update, updateAndReflag, headR
           {chart.img ? <img src={chart.img} alt={`Chart for ${labelOf(t)}`} loading="lazy" referrerPolicy="no-referrer" /> : <span className="row" style={{ gap: 6 }}><Icon name="link" size={15} />Open chart</span>}
         </a>
       )}
-      <FinishBlock t={t} gaps={gaps} pending={pending.length} allFlags={allFlagsOf(t)} update={update} updateAndReflag={updateAndReflag} stopDraft={stopDraft}
+      <FinishBlock t={t} gaps={gaps} pending={pending.length} allFlags={allFlagsOf(t)} update={update} updateAndReflag={updateAndReflag} stopDraft={stopDraft} setStop={(v) => updateAndReflag(t.id, logged("stopLoss", v))}
         settings={settings} riskPct={riskPct} yourRisk={yourRisk} share={share} cap={capOf(t)} onNext={null} />
       {advancing && (
         <div className="review-advancing" role="status" data-advancing>

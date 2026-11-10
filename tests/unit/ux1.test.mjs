@@ -64,7 +64,7 @@ test("quick stops: the stop that risked a % of the capital, and a loser's exit a
   const jpy = { cur: "$", platform: "FundedNext", direction: "Long", entry: 158, exitPrice: 157.8, qty: 13, multiplier: 100000 / 157.8 };
   const s = stopForRisk(jpy, 1, 100000);
   assert.ok(Math.abs(riskPctOf({ ...jpy, stopLoss: s }, () => 100000) - 1) < 0.01, `1% of capital, not 1% of the price (${s})`);
-  assert.ok(Math.abs(s - 157.87862) < 1e-4);
+  assert.equal(s, 157.879, "to the decimals the market shows");
   assert.ok(stopForRisk({ ...jpy, direction: "Short" }, 0.5, 100000) > 158);
   // rupees: 2 decimals; 100 shares at 500 risking 0.5% of 10L = ₹5,000 = ₹50 a share
   assert.equal(stopForRisk({ direction: "Long", entry: 500, qty: 100, market: "Stocks" }, 0.5, 1000000), 450);
@@ -72,4 +72,23 @@ test("quick stops: the stop that risked a % of the capital, and a loser's exit a
   assert.equal(stopForRisk({ direction: "Long", entry: 500, qty: 1 }, 2, 1000000), null, "a stop below zero: none");
   assert.equal(exitAsStop(jpy), 157.8); assert.equal(exitAsStop({ ...jpy, exitPrice: 158.2 }), null, "a winner: not asked");
   assert.equal(exitAsStop({ ...jpy, direction: "Short", exitPrice: 158.2 }), 158.2); assert.equal(exitAsStop({ ...jpy, exitPrice: "" }), null);
+  // closed in parts: the worst fill, not the average (half stopped at 98, half out at 99: the stop was 98)
+  const parts = { direction: "Long", entry: 100, exitPrice: 98.5, qty: 10, exitLegs: [{ price: 98, qty: 5 }, { price: 99, qty: 5 }] };
+  assert.equal(exitAsStop(parts), 98); assert.equal(exitAsStop({ ...parts, direction: "Short", entry: 97, exitLegs: [{ price: 98 }, { price: 99 }] }), 99);
+  assert.equal(exitAsStop({ ...parts, exitLegs: [{ price: 98.5, qty: 10 }] }), 98.5, "one fill: the exit");
+  // a $ stop to the entry's decimals: USDJPY at 157.976 → a price it can show
+  const jp = { ...jpy, entry: "157.976", multiplier: 100000 / 157.838 };
+  assert.equal(stopForRisk(jp, 1, 100000), 157.855);
+  assert.ok(Math.abs(riskPctOf({ ...jp, stopLoss: 157.855 }, () => 100000) - 1) < 0.01);
+  assert.equal(stopForRisk({ cur: "$", platform: "FundedNext", direction: "Long", entry: 1.1, qty: 5, multiplier: 100000 }, 1, 100000), 1.098, "EURUSD stored as 1.1: still 3 decimals where needed");
+});
+
+test("quick-stop presets: an old default list reads as the new one; a list saved since is yours", async () => {
+  const { presetsOf } = await import("../../src/lib/trades.js");
+  assert.deepEqual(presetsOf({}), [0.25, 0.5, 1, 2]);
+  assert.deepEqual(presetsOf({ stopPresets: [0.25, 0.5, 1] }), [0.25, 0.5, 1, 2], "saved when they meant % from entry: today's default");
+  assert.deepEqual(presetsOf({ stopPresets: [0.25, 0.5, 1], stopPresetsRisk: true }), [0.25, 0.5, 1], "chosen since: kept");
+  assert.deepEqual(presetsOf({ stopPresets: [0.5, 1.5] }), [0.5, 1.5]);
+  const { mergeFields } = await import("../../src/lib/merge.js");
+  assert.ok(typeof mergeFields === "function");
 });

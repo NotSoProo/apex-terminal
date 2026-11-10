@@ -1,5 +1,5 @@
 import { calcCharges } from "./charges.js";
-import { CONTRACT_MULTIPLIERS, REVIEW_KEYS, USD_PLATFORMS } from "./constants.js";
+import { CONTRACT_MULTIPLIERS, DEFAULT_SETTINGS, REVIEW_KEYS, USD_PLATFORMS } from "./constants.js";
 import { USD_INR } from "./money.js";
 import { cmp, isDay } from "./dates.js";
 
@@ -122,14 +122,28 @@ export const stopForRisk = (t, pct, cap) => {
   const entry = +t.entry, qty = +t.qty, mult = +t.multiplier || CONTRACT_MULTIPLIERS[t.market] || 1;
   if (!(entry > 0) || !(qty > 0) || !(cap > 0) || !(pct > 0)) return null;
   const dist = pct / 100 * cap / (qty * mult), stop = t.direction === "Short" ? entry + dist : entry - dist;
-  const f = isUsd(t) ? 1e5 : 100, out = Math.round(stop * f) / f;
+  // a price the market can show: ₹ to 2 decimals; $ to the fewest (2 to 5) that keep the risk within 0.5% of the aim
+  // (USDJPY 157.855, EURUSD 1.098, gold 2490.5)
+  let dp = 2;
+  if (isUsd(t)) while (dp < 5 && Math.abs(Math.round(stop * 10 ** dp) / 10 ** dp - stop) > dist * 0.005) dp++;
+  const f = 10 ** dp, out = Math.round(stop * f) / f;
   return out > 0 && out !== entry ? out : null;
 };
-/** A losing trade that went out at the price it was stopped at: its exit as the stop (null for a winner or an open trade) */
+// The one-tap stops: % of the capital risked. A list saved while they still meant "% from entry" (no stopPresetsRisk)
+// and left at that default (0.25, 0.5, 1) reads as today's default; one saved since is yours, whatever it is.
+export const presetsOf = (settings) => {
+  const p = settings?.stopPresets;
+  return p?.length && (settings.stopPresetsRisk || p.join(",") !== "0.25,0.5,1") ? p : DEFAULT_SETTINGS.stopPresets;
+};
+
+/** A losing trade that went out at the price it was stopped at: its exit as the stop (null for a winner or an open
+ *  trade). Closed in parts, the worst fill, not the average: the stop is where the last of it would have gone out. */
 export const exitAsStop = (t) => {
-  const entry = +t.entry, exit = +t.exitPrice;
+  const entry = +t.entry, short = t.direction === "Short";
+  const fills = (Array.isArray(t.exitLegs) ? t.exitLegs : []).map(l => +l?.price).filter(p => p > 0);
+  const exit = fills.length > 1 ? (short ? Math.max(...fills) : Math.min(...fills)) : +t.exitPrice;
   if (!(entry > 0) || !(exit > 0)) return null;
-  return (t.direction === "Short" ? exit > entry : exit < entry) ? exit : null;
+  return (short ? exit > entry : exit < entry) ? exit : null;
 };
 /** Your money at the stop: the whole position's, at your share of the account */
 export const yourRiskOf = (t) => { const r = riskOf(t); return r == null ? null : r * shareOf(t); };

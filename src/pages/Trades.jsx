@@ -426,7 +426,7 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, made = nul
       {open && !selecting && (
         <div id={bodyId} className="trade-body">
           {/* Finish: the four answers that close the review, first; everything else under More (JR2) */}
-          <FinishBlock t={t} gaps={gaps} pending={pending.length} allFlags={allFlags} update={update} updateAndReflag={updateAndReflag} stopDraft={stopDraft}
+          <FinishBlock t={t} gaps={gaps} pending={pending.length} allFlags={allFlags} update={update} updateAndReflag={updateAndReflag} stopDraft={stopDraft} setStop={(v) => updateAndReflag(t.id, logged("stopLoss", v))}
             settings={settings} riskPct={riskPct} yourRisk={yourRisk} share={share} cap={cap} onNext={onNext} docked={isMobile} />
           <button type="button" className="more-toggle" aria-expanded={more} aria-controls={moreId} onClick={() => setMore(m => !m)} data-more>
             <Icon name="chevD" size={16} style={{ transform: more ? "rotate(180deg)" : undefined }} />
