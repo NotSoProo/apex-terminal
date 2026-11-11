@@ -101,8 +101,10 @@ export const exposure = (trades, { capOf, liveOf = () => null, poolOf = platform
     if (r == null) g.noStop.push(t); else g.risk += r;
     const n = notionalOf(t, liveOf(t));
     if (n == null) g.noDelta.push(t); else { g.net += lean.sign * n; g.gross += n; }
+    // one value per pool: the largest seen (Kite's includes the day's pledged margin, Offline's doesn't), so the
+    // order of the list doesn't change it
     const pool = poolOf(t);
-    if (!g.caps.has(pool) && capOf) g.caps.set(pool, +capOf(t) || 0);
+    if (capOf) g.caps.set(pool, Math.max(g.caps.get(pool) || 0, +capOf(t) || 0));
     if (!g.accts.includes(platformOf(t))) g.accts.push(platformOf(t));
   }
   return [...groups.values()].map(g => {
