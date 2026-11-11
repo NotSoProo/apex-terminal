@@ -457,6 +457,22 @@ input[type=number] { -moz-appearance: textfield; }
 .check-row:last-child { border-bottom: 0; }
 .check-row > .nsf-seg.tone { margin-left: auto; }
 .check-q { flex: 1 1 130px; min-width: 0; font-size: 14px; display: flex; align-items: center; gap: 6px; }
+
+/* The review's picked-from-a-list fields (#53): a row of what's picked; a tap opens its sheet */
+.sheet-rows { display: flex; flex-direction: column; background: var(--surface-2); border-radius: var(--radius-sm); padding: 0 4px 0 12px; }
+.sheet-row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; padding: 8px 6px 8px 0; border: 0; border-bottom: 1px solid var(--border); background: none; color: var(--text); text-align: left; font: inherit; cursor: pointer; }
+.sheet-row:last-child { border-bottom: 0; }
+.sheet-row:hover .sheet-row-add, .sheet-row:hover .sheet-row-label { color: var(--text); }
+.sheet-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 6px; }
+.sheet-row-label { flex: 0 0 auto; width: 104px; font-size: 13px; color: var(--text-3); }
+.sheet-row-chips { flex: 1 1 auto; min-width: 0; display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; }
+.sheet-row-add { font-size: 13px; color: var(--accent); }
+.sheet-options { display: flex; flex-direction: column; gap: 6px; }
+.sheet-option { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 46px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); color: var(--text); text-align: left; font: inherit; font-size: 14px; cursor: pointer; }
+.sheet-option[aria-pressed="true"] { border-color: color-mix(in srgb, var(--c) 60%, transparent); background: color-mix(in srgb, var(--c) 12%, var(--surface-2)); }
+.sheet-tick { flex: 0 0 auto; width: 20px; height: 20px; border-radius: 6px; border: 1.5px solid var(--border-strong); display: grid; place-items: center; color: var(--surface); }
+.sheet-option[aria-pressed="true"] .sheet-tick { background: var(--c); border-color: var(--c); }
+.sheet-option:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .review-need { display: inline-block; flex: none; width: 6px; height: 6px; margin-left: 6px; border-radius: 3px; background: var(--amber); vertical-align: middle; }
 .bias-row { display: grid; gap: 6px; justify-content: stretch; }
 .bias-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; }

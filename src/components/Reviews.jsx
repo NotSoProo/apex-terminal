@@ -6,6 +6,7 @@ import { overDefault, riskLimits, tradeCapital } from "../lib/capital.js";
 import { amt, fmt, pct } from "../lib/money.js";
 import { curOf, isOwnUsdTrade, isUsd, netInr, netOf, riskPctOf, rOf, closedDate, isClosed, activeFlagsOf, flagLabel } from "../lib/trades.js";
 import { isPremium, pendingFlags, reviewGaps } from "../lib/review.js";
+import { mistakesOf } from "../lib/reviewFields.js";
 
 import { Icon, Btn, CloseButton, Segmented, Stat, Alert, Empty, Textarea, Modal, Toggle, Input } from "../ui/kit.jsx";
 import { C, tone } from "../ui/theme.js";
@@ -67,7 +68,7 @@ export function MonthlyReviewModal({ trades, disp, capital, reviews, onSave, onC
   const closed = trades.filter(t => isClosed(t) && closedDate(t).startsWith(month));
   const st = periodStats(closed, capital, month + "-01", `${month}-${String(new Date(+month.slice(0, 4), +month.slice(5), 0).getDate()).padStart(2, "0")}`);
   const mistakeCounts = {};
-  closed.forEach(t => { if (t.mistakeTag) mistakeCounts[t.mistakeTag] = (mistakeCounts[t.mistakeTag] || 0) + 1; });
+  closed.forEach(t => { for (const m of mistakesOf(t)) mistakeCounts[m] = (mistakeCounts[m] || 0) + 1; }); // every mistake on a trade
   const topMistake = Object.entries(mistakeCounts).sort((a, b) => b[1] - a[1])[0];
   const QUESTIONS = [
     { key: "commonMistake", label: "Most common mistake this month", placeholder: topMistake ? `Tagged most: "${topMistake[0]}" (${topMistake[1]}×)` : "What kept showing up?" },
