@@ -1,5 +1,6 @@
 
 import { netInr, closedDate, isOwnUsdTrade, isUsd, platformOf } from "./trades.js";
+import { leanOf, thesisLabel, thesisLimits } from "./thesis.js";
 import { combineGroups } from "./groups.js";
 
 // When a trade's loss was actually booked: its last exit order's time (Kite fills carry it). Unknown → null,
@@ -49,6 +50,19 @@ export const detectBehaviourFlags = (newTrades, existingTrades, settings = {}) =
       return order.get(b.id) - order.get(a.id);
     }).forEach((t, i) => placeOf.set(t.id, i + 1));
   }
+  // The same order per idea (#54): the nth trade that day in one world leaning the same way on DXY, gold, oil or Nifty
+  const thesisPlace = new Map();
+  for (const day of byEntry.values()) {
+    const n = new Map();
+    [...day].sort((a, b) => placeOf.get(a.id) - placeOf.get(b.id)).forEach(t => {
+      const l = leanOf(t);
+      if (!l) return;
+      const k = `${l.thesis}|${l.sign}`;
+      n.set(k, (n.get(k) || 0) + 1);
+      thesisPlace.set(t.id, { n: n.get(k), label: thesisLabel(l.thesis, l.sign) });
+    });
+  }
+  const perThesis = thesisLimits(settings).trades;
   const nth = (n) => { const t = n % 100, u = n % 10; return n + (t >= 11 && t <= 13 ? "th" : ["th", "st", "nd", "rd"][u] || "th"); };
 
   const getNet = t => netInr(t);
@@ -84,6 +98,11 @@ export const detectBehaviourFlags = (newTrades, existingTrades, settings = {}) =
     const dayCount = (byEntry.get(tradeDate + world(trade)) || []).length;
     const place = placeOf.get(trade.id);
     if (!trade.carriedIn && place > maxOf(trade)) flags.push(`Overtrading (${nth(place)} of ${dayCount} trades)`);
+
+    // 2b. SAME THESIS (#54) — past your trades a day on one idea leaning one way (default 2): the 3rd trade leaning
+    //     dollar-down today across EURUSD, GBPUSD and short USDJPY. You say whether it was really the same idea.
+    const tp = thesisPlace.get(trade.id);
+    if (!trade.carriedIn && tp && tp.n > perThesis) flags.push(`Same thesis (${nth(tp.n)} on ${tp.label} today)`);
 
     // 3. ADDING TO LOSER — same symbol re-entered after a loss on it was booked earlier the same day.
     const sym0 = trade.stockName || trade.market;

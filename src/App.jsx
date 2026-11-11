@@ -739,6 +739,8 @@ export default function App({ big }) {
   };
   // A stop for an open position that had none (the calculator and Open positions): its risk is known from then on (LG1)
   const setStop = (id, v) => { reflag(prev => prev.map(x => x.id === id ? withStop(x, v) : x)); notify("Stop saved"); };
+  // An open option's delta (#54): its size in Exposure by idea is strike × delta
+  const setDelta = (id, v) => { setTrades(prev => prev.map(x => x.id === id ? { ...x, delta: v } : x)); notify("Delta saved"); };
   const exportData = (suffix = "") => {
     const data = { trades, fills, ignored, settings, reviews, kiteLive, exportedAt: new Date().toISOString(), version: 40 };
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
@@ -1208,7 +1210,7 @@ export default function App({ big }) {
           )}
           {reviewing && !(page === "trades" && journalReviewing) && <ReviewBar here={reviewItem} other={otherReview} world={world} onReview={(w) => onNeed({ kind: "review", world: w, since: reviewSince })} onSkip={skipReview} onTurnOff={turnOffReview} />}
           {page === "trades" && <AccountBar account={view.id} setAccount={setAccount} settings={settings} world={world} />}
-          {page === "dashboard" && <Dashboard key={dashAt} startPeriod={dashStart} kiteLive={view.id === "All" || view.id === "Kite" ? kiteLive : null} onKiteSync={cloud.enabled ? kiteSync : null} kiteBusy={kiteBusy} trades={viewTrades} allTrades={tview} settings={settings} setSettings={setSettings} disp={disp} view={view} capital={viewCapital} allCapital={capital} setAccount={setAccount} needs={offBar(needs)} reviewBar={barShown} plans={plans} onCloseManual={closeManualTrade} onEditManual={editTrade} onSettle={settleKitePosition} onSetStop={setStop} twins={twins.filter(p => !p.sure)} onFoldLogged={(p) => foldLogged([p])} onDeleteTrade={deleteTrade} mtfBuys={mtfBuys} onNeed={onNeed} go={go} onAdd={() => setQuickAdd({ prefill: null })} openAccounts={openAccounts} propStates={propStates} propActions={propActions} />}
+          {page === "dashboard" && <Dashboard key={dashAt} startPeriod={dashStart} kiteLive={view.id === "All" || view.id === "Kite" ? kiteLive : null} onKiteSync={cloud.enabled ? kiteSync : null} kiteBusy={kiteBusy} trades={viewTrades} allTrades={tview} settings={settings} setSettings={setSettings} disp={disp} view={view} capital={viewCapital} allCapital={capital} setAccount={setAccount} needs={offBar(needs)} reviewBar={barShown} plans={plans} onCloseManual={closeManualTrade} onEditManual={editTrade} onSettle={settleKitePosition} onSetStop={setStop} onSetDelta={setDelta} twins={twins.filter(p => !p.sure)} onFoldLogged={(p) => foldLogged([p])} onDeleteTrade={deleteTrade} mtfBuys={mtfBuys} onNeed={onNeed} go={go} onAdd={() => setQuickAdd({ prefill: null })} openAccounts={openAccounts} propStates={propStates} propActions={propActions} />}
           {page === "trades" && <Journal key={journalPreset?.at || "j"} preset={journalPreset} trades={tview} view={view} capital={capital} setTrades={setTrades} reflag={reflag} settings={settings} setSettings={setSettings} disp={disp} udisp={udisp} plans={plans} onDelete={deleteTrade} onEdit={editTrade} onAdd={() => setQuickAdd({ prefill: null })} onWeekly={openWeekly} go={go}
             onReviewMode={(ids) => openReview(world, ids)} onReviewFilter={setJournalReviewing} />}
           {page === "import" && <Import world={world} settings={settings} onImportMt5={importMt5} onImportPaste={importPaste} currentAccount={views?.prop} disp={propDisp} capOf={usdCapOf} kite={{ live: kiteLive, busy: kiteBusy, sync: kiteSync, cloudOn: cloud.enabled }} openSettings={(section) => openSettingsAt(section)} trades={trades} fills={fills} ignored={ignored} onImportFills={applyKiteFills} notify={notify} />}
@@ -1246,7 +1248,7 @@ export default function App({ big }) {
         if (!Object.keys(patch).length) return;
         setSettings(prev => ({ ...prev, ...patch }));
         // a new daily limit: the overtrading flags follow it now, not at the next load
-        if ("maxTradesDay" in patch || "propMaxTradesDay" in patch) setTrades(prev => reflagAll(prev, { ...settingsRef.current, ...patch }));
+        if ("maxTradesDay" in patch || "propMaxTradesDay" in patch || "thesisMaxTrades" in patch) setTrades(prev => reflagAll(prev, { ...settingsRef.current, ...patch }));
         notify("Settings saved");
       }} hideMode={hideMode} setHideMode={setHideMode} onClose={() => { setModal(null); setSettingsAt(null); }} onExport={exportData} backup={backup} notify={notify} openAccounts={openAccounts}
         data={{ trades, fills, ignored, onImport: () => { setModal(null); setSettingsAt(null); go("import"); }, onReflag: () => { reflag(trades); notify("Behaviour flags re-analysed"); }, onRestore: restoreDeletedKite, onClearKite: clearKite, onClearAll: clearAll }} />}

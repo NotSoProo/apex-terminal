@@ -61,7 +61,7 @@ test("its trades are judged on their own day, not with your Kite or prop trades"
     const day = { date: "2026-11-04", exitDate: "2026-11-04" };
     const kite = [1, 2, 3].map(i => K(`k${i}`, { ...day, entryTime: `1${i}:00`, exitTime: `1${i}:30` }));
     const ex = [X("e1", { ...day, entryTime: "14:00", exitTime: "14:10", exitPrice: "1.079" }), X("e2", { ...day, entryTime: "14:15", exitTime: "14:40" })];
-    const f = Object.fromEntries(detectBehaviourFlags([...kite, ...ex], [], { maxTradesDay: 3 }).map(t => [t.id, t.behaviourFlags]));
+    const f = Object.fromEntries(detectBehaviourFlags([...kite, ...ex], [], { maxTradesDay: 3, thesisMaxTrades: 9 }).map(t => [t.id, t.behaviourFlags]));
     assert.ok(kite.every(t => !f[t.id].length), "three Kite trades: not overtrading, even with two on Exness");
     assert.ok(f.e2.includes("Revenge trade"), "an Exness entry 5 minutes after an Exness loss is still a revenge trade");
   } finally { setOwnUsdAccounts([]); }
