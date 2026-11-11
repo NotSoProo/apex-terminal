@@ -172,7 +172,7 @@ const fnPhone = (tokens, when, desk = []) => {
   const deskAt = new Set(desk);
   // a trade starts at its symbol, right before its amounts' labels (Swap, Commission, Net PnL), its side maybe between
   const money1 = (t) => FN_MONEY.has(fnLabel(t));
-  const isStart = (i) => FN_SYM.test(tokens[i] || "") && !SIDE.test(tokens[i]) && (money1(tokens[i + 1]) || (SIDE.test(tokens[i + 1] || "") && (money1(tokens[i + 2]) || topAt(i + 2) || (isValue(tokens[i + 2] || "") && topAt(i + 3)))));
+  const isStart = (i) => FN_SYM.test(tokens[i] || "") && !SIDE.test(tokens[i]) && (money1(tokens[i + 1]) || (SIDE.test(tokens[i - 1] || "") && topAt(i + 1)) || (SIDE.test(tokens[i + 1] || "") && (money1(tokens[i + 2]) || topAt(i + 2) || (isValue(tokens[i + 2] || "") && topAt(i + 3)))));
   // the row-by-row copy's profit after the side: an amount, then its % or the first label (a history table row's lots
   // are followed by a price, never pass)
   function topAt(j) { const v = tokens[j] || ""; return isAmount(v) && (PCT.test(tokens[j + 1] || "") || money1(tokens[j + 1])); }
@@ -180,7 +180,7 @@ const fnPhone = (tokens, when, desk = []) => {
   // A label takes the value after it when that fits its kind and nothing else is waiting to be paired.
   const ends = (j) => j >= tokens.length || !!fnLabel(tokens[j]) || FN_HEAD.test(tokens[j]) || isStart(j) || deskAt.has(j);
   const trades = [];
-  let cur = null, labels = [], values = [], side = null;
+  let cur = null, labels = [], values = [], side = null, table = false;
   const pairLead = (c) => {
     const vals = c.lead.filter(v => !PCT.test(v)), p = c.lead.findIndex(v => PCT.test(v));
     const top = p > 0 ? c.lead[p - 1] : vals.length === 1 ? vals[0] : null;
@@ -212,6 +212,7 @@ const fnPhone = (tokens, when, desk = []) => {
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i];
     if (deskAt.has(i)) { flush(); cur = null; continue; } // a computer layout's block: its own reader's
+    if (/^overview$/i.test(t)) { flush(); cur = null; table = true; continue; } // FundedNext's history table from here
     if (FN_HEAD.test(t)) { flush(); continue; }
     const k = fnLabel(t);
     if (k) {
@@ -225,18 +226,25 @@ const fnPhone = (tokens, when, desk = []) => {
       }
       labels.push(k); continue;
     }
-    if (isStart(i)) { flush(); cur = { at: i, sym: t, side }; side = null; trades.push(cur); continue; }
+    if (isStart(i)) { flush(); table = false; cur = { at: i, sym: t, side }; side = null; trades.push(cur); continue; }
     // Another symbol and side that don't start a trade the reader can place: the trade before ends here, so nothing after
     // fills it in. A history table row (its symbol comes after its %) is just passed over; anything else is a trade
     // that couldn't be read, and counts as one.
+    const tableRow = (j) => PCT.test(tokens[j - 1] || "") || (isPlain(tokens[j + 2] || "") && isPlain(tokens[j + 3] || "")); // its %, or lots then a price
     if (cur && FN_SYM.test(t) && !SIDE.test(t) && SIDE.test(tokens[i + 1] || "")) {
       flush();
       cur = null;
-      if (!PCT.test(tokens[i - 1] || "")) trades.push({ at: i, sym: t, bad: true });
+      if (!table && !tableRow(i)) trades.push({ at: i, sym: t, bad: true });
       continue;
     }
     if (SIDE.test(t)) {
       if (isStart(i + 1)) side = sideOf(t); // the side written ahead of the symbol
+      else if (cur && cur.side && FN_SYM.test(tokens[i + 1] || "") && !SIDE.test(tokens[i + 1])) {
+        // a side and a symbol that don't start a trade the reader can place: as above, the trade before ends here
+        flush(); cur = null;
+        if (!table) trades.push({ at: i + 1, sym: tokens[i + 1], bad: true });
+        i++;
+      }
       else if (cur && !cur.side) cur.side = sideOf(t);
       continue;
     }

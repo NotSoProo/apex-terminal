@@ -329,6 +329,14 @@ test("FundedNext's trade details copied on a phone: labels then values, the same
   assert.equal(garbled.positions.find(p => p.sym === "XAUUSD").ticket, undefined, "and its ID never lands on the trade before");
   const phoneThenTable = parsePaste(rowsText + readFileSync(new URL("fn_paste.txt", FX), "utf8"), { utcOf: IST });
   assert.equal(phoneThenTable.rows, 4, "the table after the details: its rows still don't count");
+  assert.equal(phoneThenTable.positions.length, 4, "and the last trade before it isn't lost");
+  assert.equal(parsePaste(text + readFileSync(new URL("fn_paste.txt", FX), "utf8"), { utcOf: IST }).positions.length, 4, "the same after the grouped copy");
+  const tableNoPct = readFileSync(new URL("fn_paste.txt", FX), "utf8").replace(/^[+\-\u2212]?\d+(\.\d+)?%\n/gm, "");
+  const noPct = parsePaste(rowsText + tableNoPct, { utcOf: IST });
+  assert.equal(noPct.rows, 4); assert.equal(noPct.positions.length, 4, "a table without its % column: passed over too");
+  // the side before the symbol, row by row: still a start, and never leaks into the trade before
+  const sideFirstRows = parsePaste(noId1(rowsText).replace("NZDUSD\nBuy\n", "Buy\nNZDUSD\n"), { utcOf: IST });
+  assert.equal(sideFirstRows.positions.length, 4); assert.equal(sideFirstRows.positions.find(p => p.sym === "XAUUSD").ticket, undefined);
   // other ways it can come: no section titles, the side before the labels, "Swap:", a # on the ID, a button's text in
   // between, a JPY pair, a correct Net PnL
   const jpy = parsePaste(["USDJPY", "Sell", "Swap:", "Commission:", "Net PnL:", "$400.80", "+0.20%", "0.00 USD", "-10.00 USD", "$390.80", "Lots", "Open Price", "Close Price",
