@@ -8,8 +8,15 @@
 //   reflag  answering it can change the trade's behaviour flags (the exit reason does)
 import { CHECKS, EXIT_TYPES, FAILED_PARTS, MISTAKE_TAGS, MOODS, NOTHING_FAILED } from "./constants.js";
 
-/** A trade's mistakes: the list, or a trade saved before there could be several, its one mistake */
-export const mistakesOf = (t) => Array.isArray(t?.mistakes) ? t.mistakes : t?.mistakeTag ? [t.mistakeTag] : [];
+/** A trade's mistakes: the list, or a trade saved before there could be several, its one mistake. The two are saved
+ *  as a pair (the first mistake is the one mistake); when they disagree, the one mistake was written by something that
+ *  doesn't know the list (an older copy of the app, orders combined, a sync of both edits), so it comes first and
+ *  nothing picked is lost. */
+export const mistakesOf = (t) => {
+  const tag = t?.mistakeTag || null;
+  if (!Array.isArray(t?.mistakes)) return tag ? [tag] : [];
+  return tag && t.mistakes[0] !== tag ? [tag, ...t.mistakes.filter(x => x !== tag)] : t.mistakes;
+};
 /** Saving mistakes: the list, and the first as the one mistake older data reads */
 export const withMistakes = (list) => ({ mistakes: list, mistakeTag: list[0] || null });
 

@@ -12,7 +12,12 @@ test("mistakes: a list now; a trade saved with one mistake reads as a list of on
   assert.deepEqual(mistakesOf({ mistakeTag: null }), []);
   assert.deepEqual(mistakesOf({}), []);
   assert.deepEqual(mistakesOf({ mistakes: ["A", "B"], mistakeTag: "A" }), ["A", "B"], "the list wins");
-  assert.deepEqual(mistakesOf({ mistakes: [], mistakeTag: "A" }), [], "cleared stays cleared");
+  assert.deepEqual(mistakesOf({ mistakes: [], mistakeTag: null }), [], "cleared stays cleared");
+  // the pair disagrees: an older copy of the app picked a mistake (tag only), orders were combined, or a sync took the
+  // list from one device and the tag from another. Nothing picked is lost.
+  assert.deepEqual(mistakesOf({ mistakes: ["FOMO", "Late entry"], mistakeTag: "Oversized" }), ["Oversized", "FOMO", "Late entry"]);
+  assert.deepEqual(mistakesOf({ mistakes: [], mistakeTag: "A" }), ["A"], "picked on an older copy after a clear");
+  assert.deepEqual(mistakesOf({ mistakes: ["FOMO", "Late entry"], mistakeTag: "Late entry" }), ["Late entry", "FOMO"], "no doubles");
   assert.deepEqual(withMistakes(["A", "B"]), { mistakes: ["A", "B"], mistakeTag: "A" }, "older data reads the first");
   assert.deepEqual(withMistakes([]), { mistakes: [], mistakeTag: null });
   assert.ok(REVIEW_KEYS.includes("mistakes"), "kept through re-imports and on combined orders, like the rest of a review");
