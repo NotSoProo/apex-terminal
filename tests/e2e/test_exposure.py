@@ -27,6 +27,8 @@ SEED = [
     fx("x", "FundedNext", "XAUUSD", "Long", "4000", "3990", 100, entryTime="09:00"),
     # booked today on FundedNext: a $1,000 loss
     fx("l", "FundedNext", "XAUUSD", "Long", "4000", "3990", 100, entryTime="08:00", status="Closed", exitDate=TODAY, exitTime="08:30", exitPrice="3990", pnl=-1000),
+    # booked today on FundingPips: a $400 profit (it gives the day room)
+    fx("w", "FundingPips", "AUDJPY", "Long", "100", "99", 1000, entryTime="08:00", status="Closed", exitDate=TODAY, exitTime="08:30", exitPrice="100.4", pnl=400),
     # yesterday: three closed dollar-down trades, the 3rd past your 2 on one idea
     fx("y1", "FundingPips", "EURUSD", "Long", "1.16", "1.15", 100000, status="Closed", date=ago(1), exitDate=ago(1), entryTime="10:00", exitTime="10:30", exitPrice="1.161", pnl=100),
     fx("y2", "FundingPips", "NZDUSD", "Long", "0.60", "0.59", 100000, status="Closed", date=ago(1), exitDate=ago(1), entryTime="11:00", exitTime="11:30", exitPrice="0.601", pnl=100),
@@ -64,7 +66,8 @@ with sync_playwright() as p:
     check("Gold ↑" in g and "$1.0K" in g and "1.0%" in g and "4.0× leverage" in g, f"gold on its own: $1,000, 1% of FN 100K, $400K = 4× ({g!r})")
     dl = pg.locator("[data-exposure-daily='FundedNext']").inner_text() if pg.locator("[data-exposure-daily='FundedNext']").count() else ""
     check("$3.0K of $5.0K" in dl and "60% of your 5%" in dl and "+ 1 without a stop" in dl, f"FN's daily limit if every stop hits: $1K lost today + $2K at the stops = 60% of the 5% ({dl!r})")
-    check(pg.locator("[data-exposure-daily='FundingPips']").count() == 1, "each prop account with something open gets its line")
+    fp = pg.locator("[data-exposure-daily='FundingPips']").inner_text() if pg.locator("[data-exposure-daily='FundingPips']").count() else ""
+    check("$100 of $5.0K" in fp and "2% of your 5%" in fp, f"FP: $400 booked today gives room: $500 at the stop less $400 = $100 of $5,000 ({fp!r})")
     axe(pg, "exposure card")
 
     # the missing stop in one tap: 1% of FN 100K on 1 lot of USDJPY

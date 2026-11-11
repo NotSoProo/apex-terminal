@@ -69,6 +69,11 @@ test("exposure per idea: risk if every stop hits, leverage, hedges, missing stop
   const hedge = exposure([trades[0], P("u", "USDCAD", "Long", { entry: "1.40", stopLoss: "1.39", multiplier: 100000 / 1.40, qty: "1" })], { capOf });
   assert.equal(hedge[0].hedged, true); near(hedge[0].levGross, (232000 + 100000) / 100000, 1e-6); near(hedge[0].levNet, (232000 - 100000) / 100000, 1e-6);
   near(hedge[0].risk, 1000 + 0.01 * 100000 / 1.40, 1e-6, "both stops counted");
+  // Kite and Offline on one capital (not split): counted once
+  const shared = {};
+  const nifty = (id, platform) => ({ id, status: "Open", platform, market: "NIFTY", stockName: "NIFTY26NOVFUT", direction: "Long", qty: "75", multiplier: 1, entry: "25000", stopLoss: "24900" });
+  const one = exposure([nifty("k", "Kite"), nifty("o", "Offline")], { capOf: () => 2000000, poolOf: () => shared });
+  assert.equal(one[0].capital, 2000000); near(one[0].riskPct, 0.75, 1e-9); assert.deepEqual(one[0].accounts, ["Kite", "Offline"]);
   // options without a delta: listed apart from the leverage
   const opt = exposure([{ id: "o", status: "Open", platform: "Kite", market: "NIFTY", stockName: "NIFTY26N1825000PE", direction: "Long", qty: "75", multiplier: 1, entry: "120", stopLoss: "60" }], { capOf: () => 1000000 });
   assert.equal(opt[0].noDelta.length, 1); assert.equal(opt[0].levNet, 0); near(opt[0].risk, 75 * 60, 1e-9); assert.equal(opt[0].cur, "₹");

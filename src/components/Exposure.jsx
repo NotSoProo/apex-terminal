@@ -3,9 +3,9 @@ import { AddStop } from "./AddStop.jsx";
 import { accountName } from "../lib/accounts.js";
 import { tradeCapital } from "../lib/capital.js";
 import { labelOf } from "../lib/instruments.js";
-import { amt, fmtAbs, px } from "../lib/money.js";
+import { amt, px } from "../lib/money.js";
 import { exposure, optionOf, overLimits, thesisLabel, thesisLimits, thesisSide, leanOf, worldKey } from "../lib/thesis.js";
-import { isUsd, platformOf, presetsOf, riskOf, stopForRisk } from "../lib/trades.js";
+import { isOwnUsdTrade, isUsd, platformOf, presetsOf, riskOf, stopForRisk } from "../lib/trades.js";
 import { today } from "../lib/dates.js";
 import { Badge, Btn, Card } from "../ui/kit.jsx";
 import { C } from "../ui/theme.js";
@@ -25,7 +25,10 @@ export function ExposureCard({ trades, allTrades = trades, settings, capital, ki
   const [stopping, setStopping] = useState(null);
   const capOf = tradeCapital(settings, capital);
   const live = new Map((kiteLive?.positions || []).map(p => [p.sym, p.last]));
-  const groups = exposure(trades, { capOf, liveOf: (t) => platformOf(t) === "Kite" ? live.get(t.stockName) ?? null : null });
+  // one pool of capital per prop account, per own $ account, and for your ₹ accounts per capital (Kite and Offline
+  // share one unless you've split it): counted once
+  const poolOf = (t) => isUsd(t) && !isOwnUsdTrade(t) ? `prop:${platformOf(t)}` : capital?.of ? capital.of(platformOf(t)) : capital;
+  const groups = exposure(trades, { capOf, poolOf, liveOf: (t) => platformOf(t) === "Kite" ? live.get(t.stockName) ?? null : null });
   const limits = thesisLimits(settings);
   const day = today();
   // today's trades in a world leaning one way on an idea (open or closed), against your trades a day on one idea
@@ -35,9 +38,9 @@ export function ExposureCard({ trades, allTrades = trades, settings, capital, ki
     const open = trades.filter(t => t.status === "Open" && platformOf(t) === acct.id);
     if (!open.length || !(st?.dailyAmt > 0)) return null;
     const risk = open.reduce((v, t) => v + (riskOf(t) || 0), 0), noStop = open.filter(t => riskOf(t) == null).length;
-    // what today's closed trades already lost, and every open stop on top
-    const used = Math.max(0, -(st.todayPnl || 0)) + risk;
-    return { id: acct.id, used, of: st.dailyAmt, share: used / st.dailyAmt, noStop, pct: st.rules?.daily };
+    // the day's result if every open stop hits: what's closed today (a profit gives room), less every stop
+    const used = Math.max(0, risk - (st.todayPnl || 0));
+    return { id: acct.id, used, of: st.dailyAmt, share: used / st.dailyAmt, noStop, pct: st.rules?.daily, size: st.size };
   }).filter(Boolean);
   if (!groups.length && !daily.length) return null;
   const many = new Set(groups.map(g => g.world)).size > 1;
@@ -102,7 +105,7 @@ export function ExposureCard({ trades, allTrades = trades, settings, capital, ki
             <div key={x.id} className="list-row" data-exposure-daily={x.id} style={{ gap: "2px 8px", flexWrap: "wrap" }}>
               <span className="row-title" style={{ flex: "0 0 auto", whiteSpace: "nowrap" }}>{accountName(settings, x.id)}</span>
               <span className="tnum" style={{ marginLeft: "auto", textAlign: "right", color: x.share >= 1 ? C.red : x.share >= 0.8 ? C.amber : undefined, fontWeight: 600 }}>
-                {disp.mode === "hidden" ? "•••" : `${fmtAbs(x.used, "$")} of ${fmtAbs(x.of, "$")}`} · {Math.round(x.share * 100)}% of your {x.pct}%{x.noStop ? ` + ${x.noStop} without a stop` : ""}
+                {amt(x.used, { ...disp, cur: "$", cap: x.size }, { cur: "$" })} of {amt(x.of, { ...disp, cur: "$", cap: x.size }, { cur: "$" })} · {Math.round(x.share * 100)}% of your {x.pct}%{x.noStop ? ` + ${x.noStop} without a stop` : ""}
               </span>
             </div>
           ))}

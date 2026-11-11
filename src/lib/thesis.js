@@ -82,10 +82,12 @@ export const notionalOf = (t, livePrice = null) => {
  * Exposure per idea, for the open trades given: [{ key, world, thesis, cur, trades, risk, riskPct, noStop, noDelta,
  * net, gross, capital, levNet, levGross, sign, accounts }], biggest risk first.
  *   capOf(t)  the capital behind a trade in its currency (capital.js tradeCapital); a group's capital is that of each
- *             account it's on, added up once.
+ *             pool it's on, added up once
+ *   poolOf(t) which pool of capital that is (default: the account). Kite and Offline share one when your capital
+ *             isn't split between them, so it's counted once, not twice.
  *   liveOf(t) the live price for a trade, or null (Kite's LTP)
  */
-export const exposure = (trades, { capOf, liveOf = () => null } = {}) => {
+export const exposure = (trades, { capOf, liveOf = () => null, poolOf = platformOf } = {}) => {
   const groups = new Map();
   for (const t of trades) {
     if (!isOpen(t)) continue;
@@ -93,21 +95,22 @@ export const exposure = (trades, { capOf, liveOf = () => null } = {}) => {
     if (!lean) continue;
     const world = worldKey(t), key = `${world}|${lean.thesis}`;
     let g = groups.get(key);
-    if (!g) groups.set(key, g = { key, world, thesis: lean.thesis, cur: world === "₹" ? "₹" : "$", trades: [], risk: 0, noStop: [], noDelta: [], net: 0, gross: 0, caps: new Map() });
+    if (!g) groups.set(key, g = { key, world, thesis: lean.thesis, cur: world === "₹" ? "₹" : "$", trades: [], risk: 0, noStop: [], noDelta: [], net: 0, gross: 0, caps: new Map(), accts: [] });
     g.trades.push(t);
     const r = riskOf(t);
     if (r == null) g.noStop.push(t); else g.risk += r;
     const n = notionalOf(t, liveOf(t));
     if (n == null) g.noDelta.push(t); else { g.net += lean.sign * n; g.gross += n; }
-    const acct = platformOf(t);
-    if (!g.caps.has(acct) && capOf) g.caps.set(acct, +capOf(t) || 0);
+    const pool = poolOf(t);
+    if (!g.caps.has(pool) && capOf) g.caps.set(pool, +capOf(t) || 0);
+    if (!g.accts.includes(platformOf(t))) g.accts.push(platformOf(t));
   }
   return [...groups.values()].map(g => {
     const capital = [...g.caps.values()].reduce((s, v) => s + v, 0);
     const pct = (v) => capital > 0 ? v / capital * 100 : null;
-    const { caps, ...rest } = g;
+    const { caps: _caps, accts, ...rest } = g; // eslint-disable-line no-unused-vars
     return {
-      ...rest, capital, accounts: [...caps.keys()],
+      ...rest, capital, accounts: accts,
       riskPct: pct(g.risk), levNet: capital > 0 ? Math.abs(g.net) / capital : null, levGross: capital > 0 ? g.gross / capital : null,
       // which way it leans: the net size, else (all deltas missing) the count of trades each way
       sign: g.net !== 0 ? Math.sign(g.net) : Math.sign(g.trades.reduce((s, t) => s + (leanOf(t)?.sign || 0), 0)) || 1,
