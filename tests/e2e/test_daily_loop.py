@@ -54,16 +54,14 @@ with sync_playwright() as p:
     k2 = pg.locator("[data-trade-id='k2']")
     k2.locator("[data-more]").click(); pg.wait_for_timeout(200)
     summ = k2.locator("[data-bias-summary]").inner_text() if k2.locator("[data-bias-summary]").count() else ""
-    check("Bull macro" in summ, f"JR1: a bias set on 'CRUDE OIL' shows on the Kite CRUDEOIL trade ({summ!r})")
+    check(summ.startswith("USOIL · M ↑"), f"JR1/#51: a bias set on 'CRUDE OIL' shows on the Kite CRUDEOIL trade, as USOIL ({summ!r})")
     k2.locator(".trade-toggle").click(); pg.wait_for_timeout(200)
     pg.locator("nav.sidebar").get_by_role("button", name="Weekly review").click(); pg.wait_for_timeout(400)
     wkb = pg.locator("[data-bias-week]")
     syms = [wkb.locator("[data-bias-sym]").nth(i).get_attribute("data-bias-sym") for i in range(wkb.locator("[data-bias-sym]").count())]
-    check(syms.count("CRUDEOIL") == 1 and syms.count("SILVERM") == 1 and "CRUDE OIL" not in syms and "SILVER MINI" not in syms, f"JR1: each market once in the weekly bias ({syms})")
-    sv = wkb.locator('[data-bias-sym="SILVERM"]')
-    check("Silver Mini" in sv.inner_text(), "JR1: …named as the market")
-    check(sv.get_by_label("Weekly in one line").input_value() == "into the low" and sv.get_by_role("group", name="Weekly").locator("[aria-pressed='true']").inner_text() == "Bear",
-          "JR1: this week's bias set under the older name shows on the market's row, note and all")
+    check(syms == ["DXY", "XAUUSD", "USOIL", "NIFTY"], f"JR1/#51: the four bias markets, each once ({syms})")
+    sv = wkb.locator('[data-bias-sym="XAUUSD"]')
+    check("silver" in sv.inner_text(), "JR1/#51: silver reads from XAUUSD")
     pg.keyboard.press("Escape"); pg.wait_for_timeout(300)
     nav(pg, "Dashboard")
     pg.get_by_role("group", name="Period").get_by_role("button", name="All").click(); pg.wait_for_timeout(300)

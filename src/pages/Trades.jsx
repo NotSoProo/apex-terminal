@@ -580,6 +580,7 @@ function BiasBlock({ t, settings, setSettings, update, onWeekly }) {
         <span className="nsf-label" style={{ margin: 0 }}>Bias</span>
         {b ? <span data-bias-summary style={{ fontSize: 14 }} className="tnum">{name} · <span style={{ color: biasCol(b.macro) }}>M {biasArrow(b.macro)}</span> <span style={{ color: biasCol(b.weekly) }}>W {biasArrow(b.weekly)}</span> <span style={{ color: biasCol(b.daily) }}>D {biasArrow(b.daily)}</span></span>
           : <span className="nsf-hint">No bias market for {instrumentName(instrumentOf(t)) || "this instrument"}</span>}
+        {b && !b.macro && !b.weekly && !b.daily && onWeekly && <button type="button" className="link-btn" style={{ fontSize: 13 }} onClick={onWeekly} data-bias-set>Set {name} in the weekly review</button>}
         {side != null && <span className="bias-side" style={{ color: side ? C.green : C.amber }}>{side ? "✓ with the trade" : "against the trade"}</span>}
         <button type="button" className="link-btn" style={{ fontSize: 13, marginLeft: "auto" }} aria-expanded={more} onClick={() => setMore(m => !m)} data-bias-more>{more ? "Less" : b ? "Change, notes & LTF" : "LTF"}</button>
       </div>
