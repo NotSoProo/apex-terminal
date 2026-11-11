@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useRef, useState, useId } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useId } from "react";
 import { FinishBlock } from "../components/Finish.jsx";
 import { PeriodTabs, RangeBar } from "../components/Period.jsx";
 import { TradePlan } from "../components/Plans.jsx";
@@ -22,6 +22,14 @@ import { codeOf, instrumentName, labelOf } from "../lib/instruments.js";
 const PAGE_SIZE = 60;
 
 const NONE = [];
+// Scroll a trade's header to just under the sticky top bar (8px of air), instantly or smoothly
+const lineUp = (id, behavior = "auto") => {
+  const row = document.querySelector(`[data-trade-id="${id}"]`);
+  if (!row) return;
+  const bar = document.querySelector(".topbar")?.getBoundingClientRect().bottom || 0;
+  const top = row.getBoundingClientRect().top + window.scrollY - Math.max(0, bar) - 8;
+  window.scrollTo({ top: Math.max(0, top), behavior });
+};
 
 
 export function Journal({ preset, trades, view, capital, setTrades, reflag, settings, setSettings, disp, udisp, plans, onDelete, onEdit, onAdd, onWeekly, go, onReviewMode = null, onReviewFilter = null }) {
@@ -55,7 +63,28 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
   // trade row redraws only when that trade does.
   const update = useCallback((id, fields) => setTrades(prev => prev.map(t => t.id === id ? { ...t, ...fields } : t)), [setTrades]);
   const updateAndReflag = useCallback((id, fields) => reflag(prev => prev.map(t => t.id === id ? { ...t, ...fields } : t)), [reflag]);
-  const toggle = useCallback((id) => setExpanded(e => e === id ? null : id), []);
+  // A trade you tap open starts at the top of the screen, just under the top bar (#52). Closing the one above it shrinks
+  // the page over where you're looking, and the phone keeps the same scroll position, so without this you'd land at the
+  // bottom of the trade you tapped.
+  const tapped = useRef(null);
+  const toggle = useCallback((id) => { tapped.current = id; setExpanded(e => e === id ? null : id); }, []);
+  useLayoutEffect(() => {
+    const id = tapped.current;
+    tapped.current = null;
+    if (!id || id !== expanded) return;
+    lineUp(id);
+    // Rows that go off-screen stop being drawn and keep a guessed height (content-visibility), so the page above can
+    // still shift a frame or two later: aim again once it settles, unless you've started scrolling or typing yourself.
+    const n = ++aim.current;
+    const yours = ["wheel", "touchstart", "keydown"];
+    const stop = () => { aim.current++; off(); };
+    const off = () => yours.forEach(e => window.removeEventListener(e, stop));
+    yours.forEach(e => window.addEventListener(e, stop, { passive: true }));
+    const again = () => { if (aim.current === n) lineUp(id); };
+    requestAnimationFrame(() => requestAnimationFrame(again));
+    const late = setTimeout(() => { again(); off(); }, 250);
+    return () => { clearTimeout(late); off(); };
+  }, [expanded]);
   const pick = useCallback((id) => setPicked(prev => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; }), []);
   const split = useCallback((groupId) => reflag(prev => ungroup(prev, groupId)), [reflag]);
   const remove = useCallback((t) => { setExpanded(null); onDelete(t); }, [onDelete]);
@@ -116,6 +145,9 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
         const at = toggles.findIndex(b => idOf(b) === cur);
         const i = at < 0 ? 0 : e.key === "j" ? Math.min(toggles.length - 1, at + 1) : Math.max(0, at - 1);
         toggles[i].focus(); toggles[i].scrollIntoView({ block: "nearest" });
+        // nearest ignores the sticky top bar: a trade moved up to behind it lines up just under it instead
+        const bar = document.querySelector(".topbar")?.getBoundingClientRect().bottom || 0;
+        if (toggles[i].getBoundingClientRect().top < bar) lineUp(idOf(toggles[i]));
         return;
       }
       const t = cur ? list.find(x => x.id === cur) : null;
@@ -151,7 +183,7 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
     // land a little off once they're drawn: when the scroll ends, line up again (no movement if it's already right).
     // Only for the latest tap, and not once you scroll or type yourself.
     const n = ++aim.current;
-    const go = () => { if (aim.current === n) document.querySelector(`[data-trade-id="${nextId}"]`)?.scrollIntoView({ block: "start", behavior: "smooth" }); };
+    const go = () => { if (aim.current === n) lineUp(nextId, "smooth"); };
     const yours = ["wheel", "touchstart", "keydown"];
     const stop = () => { if (aim.current === n) aim.current++; off(); };
     const off = () => yours.forEach(e => window.removeEventListener(e, stop));

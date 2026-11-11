@@ -350,8 +350,17 @@ with sync_playwright() as p:
     pp.locator("[data-trade-row]").first.locator(".trade-toggle").click(); pp.wait_for_timeout(400)
     pp.locator("[data-next-review]").click(); pp.wait_for_timeout(2200)
     at = pp.evaluate("""() => { const el = document.querySelector('[data-trade-id="t245"]'); const a = el.getBoundingClientRect().top;
-      el.scrollIntoView({ block: 'start' }); return [Math.round(a), Math.round(el.getBoundingClientRect().top), el.classList.contains('open')]; }""")
-    check(at[2] and abs(at[0] - at[1]) <= 4, f"[phone] Next to review opened the 46th row and scrolled it to the top {at}")
+      const bar = document.querySelector('.topbar').getBoundingClientRect().bottom; return [Math.round(a), Math.round(bar + 8), el.classList.contains('open')]; }""")
+    check(at[2] and abs(at[0] - at[1]) <= 4, f"[phone] Next to review opened the 46th row and lined it up just under the top bar {at}")
+    # #52 in a long list, as on an iPhone (no scroll anchoring): with a reviewed trade open (More showing) and scrolled to
+    # its bottom, the next trade tapped starts just under the top bar, even once the closed one goes undrawn
+    pp.add_style_tag(content="* { overflow-anchor: none !important; }")
+    for a_id, b_id in (("t210", "t211"), ("t220", "t222")):
+        pp.evaluate(f"document.querySelector('[data-trade-id=\"{a_id}\"] .trade-toggle').click()"); pp.wait_for_timeout(400)
+        pp.evaluate(f"window.scrollTo(0, document.querySelector('[data-trade-id=\"{a_id}\"]').getBoundingClientRect().bottom + scrollY - 700)"); pp.wait_for_timeout(300)
+        pp.evaluate(f"document.querySelector('[data-trade-id=\"{b_id}\"] .trade-toggle').click()"); pp.wait_for_timeout(700)
+        gap = pp.evaluate(f"Math.round(document.querySelector('[data-trade-id=\"{b_id}\"]').getBoundingClientRect().top - document.querySelector('.topbar').getBoundingClientRect().bottom)")
+        check(4 <= gap <= 12, f"[phone] #52 in a long list: {b_id} tapped below open {a_id} starts {gap}px under the top bar")
     pp.close()
     b.close()
 finish(errs)
