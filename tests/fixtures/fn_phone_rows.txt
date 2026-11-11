@@ -1,0 +1,112 @@
+Trading Cycle History
+XAUUSD
+Buy
++$2,000.00
++2.00%
+Swap
+0.00 USD
+Commission
+-5.00 USD
+Net PnL
++$2,005.00
+Trade summary
+Lots
+1
+Open Price
+2,500.00000
+Close Price
+2,520.00000
+Open Time
+2026.09.02 10:00:00
+Close Time
+2026-09-02 12:00:00
+Trade details
+
+Trade ID
+1001
+Trade Duration
+2:00:00
+Trading Cycle History
+NZDUSD
+Buy
++$1,000.00
++1.00%
+Swap
+0.00 USD
+Commission
+-25.00 USD
+Net PnL
++$1,025.00
+Trade summary
+Lots
+5
+Open Price
+0.60000
+Close Price
+0.60200
+Open Time
+2026.09.04 09:00:00
+Close Time
+2026-09-04 11:00:00
+Trade details
+
+Trade ID
+1004
+Trade Duration
+2:00:00
+Trading Cycle History
+USDCAD
+Buy
++$1,996.01
++2.00%
+Swap
+-12.50 USD
+Commission
+-50.00 USD
+Net PnL
++$2,058.51
+Trade summary
+Lots
+10
+Open Price
+1.35000
+Close Price
+1.35270
+Open Time
+2026.09.07 14:00:00
+Close Time
+2026-09-08 10:00:00
+Trade details
+
+Trade ID
+1006
+Trade Duration
+20:00:00
+Trading Cycle History
+XAUUSD
+Sell
++$3,000.00
++3.00%
+Swap
+0.00 USD
+Commission
+-10.00 USD
+Net PnL
++$3,010.00
+Trade summary
+Lots
+2
+Open Price
+2,550.00000
+Close Price
+2,530.00000
+Open Time
+2026.09.09 16:00:00
+Close Time
+2026-09-09 17:00:00
+Trade details
+
+Trade ID
+1007
+Trade Duration
+1:00:00

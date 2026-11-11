@@ -172,10 +172,23 @@ const fnPhone = (tokens, when, desk = []) => {
   const deskAt = new Set(desk);
   // a trade starts at its symbol, right before its amounts' labels (Swap, Commission, Net PnL), its side maybe between
   const money1 = (t) => FN_MONEY.has(fnLabel(t));
-  const isStart = (i) => FN_SYM.test(tokens[i] || "") && !SIDE.test(tokens[i]) && (money1(tokens[i + 1]) || (SIDE.test(tokens[i + 1] || "") && money1(tokens[i + 2])));
+  const isStart = (i) => FN_SYM.test(tokens[i] || "") && !SIDE.test(tokens[i]) && (money1(tokens[i + 1]) || (SIDE.test(tokens[i - 1] || "") && topAt(i + 1)) || (SIDE.test(tokens[i + 1] || "") && (money1(tokens[i + 2]) || topAt(i + 2) || (isValue(tokens[i + 2] || "") && topAt(i + 3)))));
+  // the row-by-row copy's profit after the side: an amount, then its % or the first label (a history table row's lots
+  // are followed by a price, never pass)
+  function topAt(j) { const v = tokens[j] || ""; return isAmount(v) && (PCT.test(tokens[j + 1] || "") || money1(tokens[j + 1])); }
+  // Row by row (copied from a screenshot): each label right before its own value, the profit and % after the side.
+  // A label takes the value after it when that fits its kind and nothing else is waiting to be paired.
+  const ends = (j) => j >= tokens.length || !!fnLabel(tokens[j]) || FN_HEAD.test(tokens[j]) || isStart(j) || deskAt.has(j);
   const trades = [];
-  let cur = null, labels = [], values = [], side = null;
+  let cur = null, labels = [], values = [], side = null, table = false;
+  const pairLead = (c) => {
+    const vals = c.lead.filter(v => !PCT.test(v)), p = c.lead.findIndex(v => PCT.test(v));
+    const top = p > 0 ? c.lead[p - 1] : vals.length === 1 ? vals[0] : null;
+    if (vals.length && (!top || !isAmount(top) || c.lead.slice(p + 1).some(v => !PCT.test(v)) && p >= 0)) c.bad = true;
+    else if (top && c.top == null) c.top = top;
+  };
   const flush = () => {
+    if (cur?.lead && labels.length) { const l = cur.lead; cur.lead = null; values = [...l, ...values]; } // the grouped copy's lead goes with its amounts
     if (cur && labels.length && labels.every(k => FN_OPTIONAL.has(k))) {
       labels.forEach(k => { const fit = values.filter(v => KIND[k](v)); if (fit.length === 1 && cur[k] == null) cur[k] = fit[0]; });
     } else if (cur && labels.length) {
@@ -188,26 +201,57 @@ const fnPhone = (tokens, when, desk = []) => {
         const from = tail.length ? tail[0].i : values.length;
         const p = values.findIndex((v, i) => i < from && PCT.test(v));
         const top = p >= 0 ? lead.find(x => x.i === p - 1) : lead.length === 1 ? lead[0] : null;
-        if (lead.length && (!top || !isAmount(top.v) || lead.some(x => x.i > p && p >= 0))) cur.bad = true;
+        // the profit already taken (row by row): anything left over is a stray among the amounts
+        if (lead.length && (cur.top != null || !top || !isAmount(top.v) || lead.some(x => x.i > p && p >= 0))) cur.bad = true;
         else if (top && cur.top == null) cur.top = top.v;
       } else if (lead.length) cur.bad = true; // more values than labels: which is which can't be told
     }
     labels = []; values = [];
   };
-  tokens.forEach((t, i) => {
-    if (deskAt.has(i)) { flush(); cur = null; return; } // a computer layout's block: its own reader's
-    if (FN_HEAD.test(t)) return flush();
+  const done = () => { flush(); for (const c of trades) if (c.lead) { pairLead(c); c.lead = null; } };
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (deskAt.has(i)) { flush(); cur = null; continue; } // a computer layout's block: its own reader's
+    if (/^overview$/i.test(t)) { flush(); cur = null; table = true; continue; } // FundedNext's history table from here
+    if (FN_HEAD.test(t)) { flush(); continue; }
     const k = fnLabel(t);
-    if (k) { if (values.length) flush(); labels.push(k); return; }
-    if (isStart(i)) { flush(); cur = { at: i, sym: t, side }; side = null; trades.push(cur); return; }
+    if (k) {
+      if (values.length) flush();
+      if (cur && !labels.length && tokens[i + 1] != null && KIND[k](tokens[i + 1]) && ends(i + 2)) {
+        // row by row: this label's own value (the profit and its % ahead of the first label are the lead)
+        if (cur.lead) { pairLead(cur); cur.lead = null; }
+        cur.kind = "rows";
+        if (cur[k] == null) cur[k] = tokens[i + 1];
+        i++; continue;
+      }
+      labels.push(k); continue;
+    }
+    if (isStart(i)) { flush(); table = false; cur = { at: i, sym: t, side }; side = null; trades.push(cur); continue; }
+    // Another symbol and side that don't start a trade the reader can place: the trade before ends here, so nothing after
+    // fills it in. A history table row (its symbol comes after its %) is just passed over; anything else is a trade
+    // that couldn't be read, and counts as one.
+    const tableRow = (j) => PCT.test(tokens[j - 1] || "") || (isPlain(tokens[j + 2] || "") && isPlain(tokens[j + 3] || "")); // its %, or lots then a price
+    if (cur && FN_SYM.test(t) && !SIDE.test(t) && SIDE.test(tokens[i + 1] || "")) {
+      flush();
+      cur = null;
+      if (!table && !tableRow(i)) trades.push({ at: i, sym: t, bad: true });
+      continue;
+    }
     if (SIDE.test(t)) {
       if (isStart(i + 1)) side = sideOf(t); // the side written ahead of the symbol
+      else if (cur && cur.side && FN_SYM.test(tokens[i + 1] || "") && !SIDE.test(tokens[i + 1])) {
+        // a side and a symbol that don't start a trade the reader can place: as above, the trade before ends here
+        flush(); cur = null;
+        if (!table) trades.push({ at: i + 1, sym: tokens[i + 1], bad: true });
+        i++;
+      }
       else if (cur && !cur.side) cur.side = sideOf(t);
-      return;
+      continue;
     }
     if (cur && labels.length && isValue(t)) values.push(t);
-  });
-  flush();
+    else if (cur && !labels.length && isValue(t)) (cur.lead = cur.lead || []).push(t); // ahead of any label: profit, %
+  }
+  done();
   return trades.map(b => {
     const ticket = String(b.ticket || "").replace(/\D/g, "");
     const r = { sym: b.sym, side: b.side, lots: num(b.lots), openP: num(b.openP), closeP: num(b.closeP), comm: money(b.comm) || 0, swap: money(b.swap) || 0 };
@@ -218,7 +262,7 @@ const fnPhone = (tokens, when, desk = []) => {
     const openT = when(b.open), closeT = when(b.close);
     if (r.gross == null || !openT || !closeT || closeT < openT) return { at: b.at, bad: true, ticket };
     const page = money(b.net);
-    return { at: b.at, r, openT, closeT, ticket, phone: true, netOff: page != null && Math.abs(page - r2(r.gross + r.comm + r.swap)) > 0.02 };
+    return { at: b.at, r, openT, closeT, ticket, phone: true, kind: b.kind || "grouped", netOff: page != null && Math.abs(page - r2(r.gross + r.comm + r.swap)) > 0.02 };
   });
 };
 
@@ -257,7 +301,9 @@ const fundedNext = (tokens, { tz, clock, phoneClock, utcOf }) => {
     // (without IDs, only across the two layouts: two alike trades in one layout are two trades, as they always were)
     const byId = new Map(), byTrade = new Map(), good = [];
     for (const rec of all.filter(x => !x.bad)) {
-      const twin = (byTrade.get(same(rec)) || []).find(m => !m.twin && !!m.phone !== !!rec.phone && !(m.ticket && rec.ticket && m.ticket !== rec.ticket));
+      // copies from different layouts: the computer's, the phone's grouped, the phone's row by row
+      const kindOf = (x) => x.phone ? x.kind : "computer";
+      const twin = (byTrade.get(same(rec)) || []).find(m => !m.twin && kindOf(m) !== kindOf(rec) && !(m.ticket && rec.ticket && m.ticket !== rec.ticket));
       const seenAs = (rec.ticket && byId.get(rec.ticket)) || twin;
       if (seenAs) {
         seenAs.twin = true;

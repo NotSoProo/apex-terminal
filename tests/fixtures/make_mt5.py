@@ -3,7 +3,7 @@ MT5 desktop saves it (Report → Open XML / HTML), and the same positions as pro
 text: mt5_paste.txt (FundingPips' table: India time, profit after commission, stops where they ended, a partial close
 showing only its last price), fn_paste.txt (FundedNext's table: by day, no times or stops), fn_details.txt
 (FundedNext's trade details for two positions: the firm's clock, trade ID) and fn_phone.txt (the same details as the
-phone copies them, for four positions). Invented account and numbers; nobody's real history.
+phone copies them, for four positions) and fn_phone_rows.txt (the same, row by row, as from a screenshot). Invented account and numbers; nobody's real history.
 
     python3 tests/fixtures/make_mt5.py
 
@@ -178,11 +178,30 @@ def write_fn_phone(path, ids=(1001, 1004, 1006, 1007)):
                   vol, f"{price:.5f}", f"{last:.5f}", t, ct.replace(".", "-"), "Trade details", "Trade ID", "Trade Duration", str(pid), dur(t, ct)]
     with open(path, "w") as f: f.write("\n".join(lines) + "\n")
 
+def write_fn_phone_rows(path, ids=(1001, 1004, 1006, 1007)):
+    """The same details copied row by row, as text copied from a screenshot of the phone's page comes out: symbol, side,
+    the profit and its %, then each label right before its own value (a blank line after "Trade details")."""
+    from datetime import datetime
+    money = lambda v: ("-" if v < 0 else "+") + f"${abs(v):,.2f}"
+    def dur(t, ct):
+        s = int((datetime.strptime(ct, "%Y.%m.%d %H:%M:%S") - datetime.strptime(t, "%Y.%m.%d %H:%M:%S")).total_seconds())
+        return f"{s // 3600}:{s % 3600 // 60:02d}:{s % 60:02d}"
+    lines = []
+    for p in POSITIONS:
+        t, pid, sym, side, vol, price, sl, tp, ct, cp, comm, swap, profit = p
+        if pid not in ids: continue
+        last = {1007: 2530.00}.get(pid, cp)
+        lines += ["Trading Cycle History", sym, side.capitalize(), money(profit), f"{profit / 1000:+.2f}%", "Swap", f"{swap:.2f} USD", "Commission", f"{comm:.2f} USD",
+                  "Net PnL", money(profit - comm - swap), "Trade summary", "Lots", vol, "Open Price", f"{price:,.5f}", "Close Price", f"{last:,.5f}",
+                  "Open Time", t, "Close Time", ct.replace(".", "-"), "Trade details", "", "Trade ID", str(pid), "Trade Duration", dur(t, ct)]
+    with open(path, "w") as f: f.write("\n".join(lines) + "\n")
+
 if __name__ == "__main__":
     write_paste(os.path.join(HERE, "mt5_paste.txt"))
     write_fn_paste(os.path.join(HERE, "fn_paste.txt"))
     write_fn_details(os.path.join(HERE, "fn_details.txt"))
     write_fn_phone(os.path.join(HERE, "fn_phone.txt"))
+    write_fn_phone_rows(os.path.join(HERE, "fn_phone_rows.txt"))
     write_xlsx(os.path.join(HERE, "mt5_report.xlsx"))
     write_html(os.path.join(HERE, "mt5_report.html"))
     print("net", round(NET, 2), "balance", BALANCE)
