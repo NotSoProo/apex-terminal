@@ -173,9 +173,9 @@ const fnPhone = (tokens, when, desk = []) => {
   // a trade starts at its symbol, right before its amounts' labels (Swap, Commission, Net PnL), its side maybe between
   const money1 = (t) => FN_MONEY.has(fnLabel(t));
   const isStart = (i) => FN_SYM.test(tokens[i] || "") && !SIDE.test(tokens[i]) && (money1(tokens[i + 1]) || (SIDE.test(tokens[i + 1] || "") && (money1(tokens[i + 2]) || topAt(i + 2) || (isValue(tokens[i + 2] || "") && topAt(i + 3)))));
-  // the row-by-row copy's profit after the side: a $ amount, then its % or the first label (a history table row's plain
-  // lots never pass)
-  function topAt(j) { const v = tokens[j] || ""; return /\$/.test(v) && isAmount(v) && (PCT.test(tokens[j + 1] || "") || money1(tokens[j + 1])); }
+  // the row-by-row copy's profit after the side: an amount, then its % or the first label (a history table row's lots
+  // are followed by a price, never pass)
+  function topAt(j) { const v = tokens[j] || ""; return isAmount(v) && (PCT.test(tokens[j + 1] || "") || money1(tokens[j + 1])); }
   // Row by row (copied from a screenshot): each label right before its own value, the profit and % after the side.
   // A label takes the value after it when that fits its kind and nothing else is waiting to be paired.
   const ends = (j) => j >= tokens.length || !!fnLabel(tokens[j]) || FN_HEAD.test(tokens[j]) || isStart(j) || deskAt.has(j);
@@ -226,6 +226,15 @@ const fnPhone = (tokens, when, desk = []) => {
       labels.push(k); continue;
     }
     if (isStart(i)) { flush(); cur = { at: i, sym: t, side }; side = null; trades.push(cur); continue; }
+    // Another symbol and side that don't start a trade the reader can place: the trade before ends here, so nothing after
+    // fills it in. A history table row (its symbol comes after its %) is just passed over; anything else is a trade
+    // that couldn't be read, and counts as one.
+    if (cur && FN_SYM.test(t) && !SIDE.test(t) && SIDE.test(tokens[i + 1] || "")) {
+      flush();
+      cur = null;
+      if (!PCT.test(tokens[i - 1] || "")) trades.push({ at: i, sym: t, bad: true });
+      continue;
+    }
     if (SIDE.test(t)) {
       if (isStart(i + 1)) side = sideOf(t); // the side written ahead of the symbol
       else if (cur && !cur.side) cur.side = sideOf(t);

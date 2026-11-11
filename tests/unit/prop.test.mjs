@@ -322,6 +322,13 @@ test("FundedNext's trade details copied on a phone: labels then values, the same
   const noId1 = (x) => x.replace(/Trade ID\n1001\n/, "Trade ID\n").replace(/Trade Duration\n1001\n/, "Trade Duration\n");
   const twoOrders = parsePaste(noId1(rowsText.split("Trading Cycle History").slice(0, 2).join("Trading Cycle History")) + noId1(text.split("Trading Cycle History").slice(0, 2).join("Trading Cycle History")), { utcOf: IST });
   assert.equal(twoOrders.positions.length, 1, "one trade copied both ways without its ID: once");
+  // a profit read without its $ (or as "S"): still the profit; one that can't be placed counts, never fills the one before
+  assert.equal(parsePaste(rowsText.replace("+$1,000.00", "+1,000.00"), { utcOf: IST }).positions.length, 4);
+  const garbled = parsePaste(noId1(rowsText).replace("+$1,000.00\n+1.00%", "+S1,000.00\n+1.00%"), { utcOf: IST });
+  assert.equal(garbled.rows, 4); assert.equal(garbled.positions.length, 3, "the unreadable one is counted, so the import says so");
+  assert.equal(garbled.positions.find(p => p.sym === "XAUUSD").ticket, undefined, "and its ID never lands on the trade before");
+  const phoneThenTable = parsePaste(rowsText + readFileSync(new URL("fn_paste.txt", FX), "utf8"), { utcOf: IST });
+  assert.equal(phoneThenTable.rows, 4, "the table after the details: its rows still don't count");
   // other ways it can come: no section titles, the side before the labels, "Swap:", a # on the ID, a button's text in
   // between, a JPY pair, a correct Net PnL
   const jpy = parsePaste(["USDJPY", "Sell", "Swap:", "Commission:", "Net PnL:", "$400.80", "+0.20%", "0.00 USD", "-10.00 USD", "$390.80", "Lots", "Open Price", "Close Price",
