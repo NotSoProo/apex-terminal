@@ -16,7 +16,6 @@ export const isPremium = (t) => t.grade === "A+" || (t.grade === "A" && closedDa
 export const FLAG_WHY = {
   "Revenge trade": "You entered within 30 minutes of booking a loss.",
   "Overtrading": "A trade past your limit for the day.",
-  "Same thesis": "Another trade today leaning the same way on one idea, past your limit for it. If it was a different idea, say you had a reason.",
   "Added to loser": "You went back into this instrument after it lost you money today.",
   "SL not followed": "The loss went past your stop.",
   "Closed early": "You closed a winner well short of your target.",

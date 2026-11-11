@@ -93,8 +93,7 @@ with sync_playwright() as p:
     dlg.get_by_role("button", name="Save settings").click(); pg.wait_for_timeout(500)
     T = by_id(pg)
     st = pg.evaluate("JSON.parse(localStorage.getItem('nsf_settings'))")
-    check(st.get("maxTradesDay") == 4 and st.get("propMaxTradesDay") == 1 and not any(f.startswith("Overtrading") for f in (T["t13"].get("behaviourFlags") or [])),
-          f"limit 4 saved and the 4th Offline trade isn't overtrading any more, at once ({T['t13'].get('behaviourFlags')})")
+    check(st.get("maxTradesDay") == 4 and st.get("propMaxTradesDay") == 1 and not any((T["t13"].get("behaviourFlags") or [])), f"limit 4 saved and the 4th Offline trade is clear at once ({T['t13'].get('behaviourFlags')})")
     nav(pg, "Settings")
     dlg = pg.get_by_role("dialog", name="Settings")
     check(dlg.get_by_label("Personal: Kite & Offline").input_value() == "4" and dlg.get_by_label("Prop: all prop accounts").input_value() == "1", "Settings shows both limits")

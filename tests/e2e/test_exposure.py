@@ -3,9 +3,9 @@
 Prop: two funded 100K accounts (FundedNext, FundingPips) with dollar-down trades (EURUSD and GBPUSD bought, USDJPY sold
 without a stop, AUDUSD bought with its stop at breakeven) and a gold long, a loss already booked today on FundedNext,
 and a 50K challenge with an oil long. Together, the funded accounts are one pool of $200K: the risk if every stop hits
-and the leverage per idea, today's trades on an idea against your limit, the challenge left out, a breakeven trade left
+and the leverage per idea, the room left under your limit (any number of trades), the challenge left out, a breakeven trade left
 out, a missing stop set in one tap, each funded account's daily loss limit if every stop hits. One account on its own
-(the challenge, FundingPips). Your limits in Settings, the same-thesis flag on the 3rd closed trade, the bell (ideas
+(the challenge, FundingPips). Your limits in Settings, no flag for a 3rd trade on one idea (risk only), the bell (ideas
 from the funded accounts, the daily limit on every account) and its taps. Personal: a Nifty put on Kite with no
 delta, read in R while your capital is hidden; its delta in one tap. A phone."""
 import datetime as dt, json, re
@@ -37,7 +37,7 @@ SEED = [
     fx("l", "FundedNext", "XAUUSD", "Long", "4000", "3990", 100, entryTime="08:00", status="Closed", exitDate=TODAY, exitTime="08:30", exitPrice="3990", pnl=-1000),
     # booked today on FundingPips: a $400 profit (it gives the day room)
     fx("w", "FundingPips", "AUDJPY", "Long", "100", "99", 1000, entryTime="08:00", status="Closed", exitDate=TODAY, exitTime="08:30", exitPrice="100.4", pnl=400),
-    # yesterday: three closed dollar-down trades, the 3rd past your 2 on one idea
+    # yesterday: three closed dollar-down trades (risk only: no flag for the number of trades on an idea)
     fx("y1", "FundingPips", "EURUSD", "Long", "1.16", "1.15", 100000, status="Closed", date=ago(1), exitDate=ago(1), entryTime="10:00", exitTime="10:30", exitPrice="1.161", pnl=100),
     fx("y2", "FundingPips", "NZDUSD", "Long", "0.60", "0.59", 100000, status="Closed", date=ago(1), exitDate=ago(1), entryTime="11:00", exitTime="11:30", exitPrice="0.601", pnl=100),
     fx("y3", "FundingPips", "USDCHF", "Short", "0.80", "0.81", 100000 / 0.8, status="Closed", date=ago(1), exitDate=ago(1), entryTime="12:00", exitTime="12:30", exitPrice="0.799", pnl=100),
@@ -74,7 +74,8 @@ with sync_playwright() as p:
     check("DXY ↓" in d and "dollar down" in d and "3 open" in d, f"EURUSD + GBPUSD bought and USDJPY sold: DXY ↓, 3 open; AUDUSD at breakeven isn't one of them ({d!r})")
     check("$1.5K · 0.8% + 1 unknown" in d, "risk if every stop hits: $1.5K, 0.75% of the funded $200K; USDJPY without a stop counted apart, not as 0")
     check("2.3× leverage" in d, f"leverage: ($232K + $134K + $100K) / $200K = 2.3× ({d!r})")
-    check("4 today" in d and "over your 2 a day" in d, "today's trades on the idea: 4 (the breakeven one was still a trade taken), over your 2")
+    check("today" not in d and "a day" not in d, "no count of trades on the idea: risk only")
+    check("if every stop hits · 1.3% left of your 2%" in d, f"the room left under your 2%: what the next trade on the dollar may risk ({d!r})")
     check(pg.locator("[data-exposure-missing='be']").count() == 0, "breakeven: no 'no stop' row, no stop buttons")
     g = txt(row(pg, "prop|GOLD"))
     check("Gold ↑" in g and "$1.0K · 0.5%" in g and "2.0× leverage" in g, f"gold: $1,000 of $200K, $400K = 2× ({g!r})")
@@ -111,9 +112,9 @@ with sync_playwright() as p:
     st = pg.evaluate("JSON.parse(localStorage.getItem('nsf_settings'))")
     check(st.get("thesisMaxRiskPct") == 0.5 and st.get("thesisMaxLev", {}).get("DXY") == 1.5 and st.get("thesisMaxLev", {}).get("GOLD") is None, "saved: 0.5%, DXY 1.5×, gold no limit")
 
-    # the same-thesis flag on yesterday's 3rd dollar-down trade
-    fl = {i: [f for f in T_(pg, i).get("behaviourFlags") or [] if f.startswith("Same thesis")] for i in ("y1", "y2", "y3")}
-    check(fl == {"y1": [], "y2": [], "y3": ["Same thesis (3rd on DXY ↓ today)"]}, f"the 3rd closed trade on one idea that day is flagged ({fl})")
+    # risk only: three closed dollar-down trades in a day aren't flagged for it
+    fl = [f for i in ("y1", "y2", "y3") for f in T_(pg, i).get("behaviourFlags") or [] if f.startswith("Same thesis")]
+    check(fl == [], f"no flag for the number of trades on one idea ({fl})")
 
     # ── one account on its own ──
     seed(pg, "prop")
@@ -131,7 +132,7 @@ with sync_playwright() as p:
     pg.locator("nav.sidebar").get_by_role("button", name=re.compile("^Trades")).first.click(); pg.wait_for_timeout(300)
     pg.get_by_role("button", name=re.compile("^Notifications")).first.click(); pg.wait_for_timeout(250)
     nt = txt(pg.get_by_role("dialog", name="Notifications"))
-    check("DXY ↓: 0.8% at risk, over your 0.5% · 4th trade today, over your 2" in nt, f"the dollar, past your 0.5% and your 2 a day ({nt!r})")
+    check("DXY ↓: 0.8% at risk, over your 0.5%" in nt and "trade today" not in nt, f"the dollar, past your 0.5%; no count of trades ({nt!r})")
     check("Gold" not in nt and "Oil" not in nt, "gold at exactly 0.5% isn't past it; the challenge's oil isn't in the funded ideas")
     check("FN 50K: every open stop would break the daily limit (120% of your 5%)" in nt, "the challenge's daily limit does warn: breaking it fails the challenge")
     check(not re.search(r"[$₹]", nt), "percentages only: the bell shows no money")

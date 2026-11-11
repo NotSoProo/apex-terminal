@@ -23,7 +23,7 @@ export function SettingsModal({ at = null, member = false, cloudCtl, settings, c
     stopPresets: presetsOf(settings).join(", "),
     maxTradesDay: String(+settings.maxTradesDay > 0 ? +settings.maxTradesDay : 3),
     propMaxTradesDay: String(+settings.propMaxTradesDay > 0 ? +settings.propMaxTradesDay : 3),
-    thesisMaxTrades: String(thesisLimits(settings).trades), thesisMaxRiskPct: String(thesisLimits(settings).riskPct),
+    thesisMaxRiskPct: String(thesisLimits(settings).riskPct),
     ...Object.fromEntries(THESIS_IDS.map(id => [`lev_${id}`, str(settings.thesisMaxLev?.[id])])),
     reviewReminder: reviewOn(settings) ? "on" : "off",
   }));
@@ -49,8 +49,7 @@ export function SettingsModal({ at = null, member = false, cloudCtl, settings, c
     const perDay = (v) => Math.max(1, Math.round(+v) || 3);
     if (ch("maxTradesDay")) patch.maxTradesDay = perDay(s.maxTradesDay);
     if (ch("propMaxTradesDay")) patch.propMaxTradesDay = perDay(s.propMaxTradesDay);
-    // thesis exposure (#54): trades a day on one idea (whole, ≥ 1), risk % if every stop hits, optional leverage per idea
-    if (ch("thesisMaxTrades")) patch.thesisMaxTrades = Math.max(1, Math.round(+s.thesisMaxTrades) || 2);
+    // thesis exposure (#54): risk % if every stop on one idea hits, optional leverage per idea
     if (ch("thesisMaxRiskPct")) patch.thesisMaxRiskPct = +s.thesisMaxRiskPct > 0 ? +s.thesisMaxRiskPct : 2;
     if (THESIS_IDS.some(id => ch(`lev_${id}`))) patch.thesisMaxLev = Object.fromEntries(THESIS_IDS.map(id => [id, +s[`lev_${id}`] > 0 ? +s[`lev_${id}`] : null]));
     if (ch("stopPresets")) { patch.stopPresets = presets.length ? presets : DEFAULT_SETTINGS.stopPresets; patch.stopPresetsRisk = true; } // saved as % risked
@@ -110,10 +109,9 @@ export function SettingsModal({ at = null, member = false, cloudCtl, settings, c
         </div>
 
         <h3 className="sub-head">Exposure by idea</h3>
-        <p className="nsf-hint" style={{ marginTop: -6 }}>Trades leaning the same way on DXY, gold, oil or the Nifty 50 count as one idea: EURUSD and GBPUSD bought and USDJPY sold all lean dollar-down. The Dashboard shows what every open stop on an idea would lose and its leverage; past these, it turns amber or red.</p>
+        <p className="nsf-hint" style={{ marginTop: -6 }}>Trades leaning the same way on DXY, gold, oil or the Nifty 50 count as one idea: EURUSD and GBPUSD bought and USDJPY sold all lean dollar-down. Take as many trades on an idea as you like: the Dashboard adds up what every open stop on it would lose (a stop at breakeven or better counts nothing) and warns past your limit, here and in the 🔔.</p>
         <div className="g2-fixed" style={{ gap: 14 }}>
-          <Input label="Trades a day on one idea" type="number" inputMode="numeric" min="1" step="1" value={s.thesisMaxTrades} onChange={up("thesisMaxTrades")} placeholder="2" hint="The next one is flagged, and you say if it was another idea" />
-          <Input label="Risk on one idea (%)" type="number" value={s.thesisMaxRiskPct} onChange={up("thesisMaxRiskPct")} placeholder="2" hint="If every open stop on it hits, of the capital behind those trades" />
+          <Input label="Risk on one idea (%)" type="number" value={s.thesisMaxRiskPct} onChange={up("thesisMaxRiskPct")} placeholder="2" hint="If every open stop on it hits. Prop: of your funded accounts together" />
         </div>
         <div className="g2-fixed" style={{ gap: 14 }}>
           {THESIS_IDS.map(id => <Input key={id} label={<>{THESES[id].name} leverage (×) <span className="opt">· optional</span></>} type="number" value={s[`lev_${id}`]} onChange={up(`lev_${id}`)} placeholder="no limit" />)}

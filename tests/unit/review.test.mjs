@@ -10,9 +10,8 @@ import { activeFlagsOf, chargesInr, chargesOf, flagText, grossOf, netOf, setRUni
 
 const near = (a, b, tol = 0.01, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg || ""} expected ${b}, got ${a}`);
 let n = 0;
-// a market no idea leans on (#54), so the thesis cap stays out of these rules' tests
-const T = (o) => ({ id: `x${++n}`, qty: "1", multiplier: 1, direction: "Long", status: "Closed", platform: "Kite", source: "manual", market: "Tata Motors",
-  stockName: "TATAMOTORS", date: "2026-10-20", exitDate: "2026-10-20", entryTime: "10:00", exitTime: "10:30", ...o });
+const T = (o) => ({ id: `x${++n}`, qty: "1", multiplier: 1, direction: "Long", status: "Closed", platform: "Kite", source: "manual", market: "Nifty 50",
+  stockName: "NIFTY", date: "2026-10-20", exitDate: "2026-10-20", entryTime: "10:00", exitTime: "10:30", ...o });
 const flagsOf = (list, settings) => Object.fromEntries(detectBehaviourFlags(list, [], settings).map(t => [t.id, t.behaviourFlags]));
 
 test("Cut before stop: a loser closed before its stop, not one stopped out", () => {

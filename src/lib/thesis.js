@@ -28,9 +28,6 @@ import { canonSymbol } from "./prop.js";
 import { isOpen, isOwnUsdTrade, isUsd, platformOf, riskOf } from "./trades.js";
 import { CONTRACT_MULTIPLIERS } from "./constants.js";
 
-/** 1st, 2nd, 3rd, 4th, 11th, 21st */
-export const nth = (n) => { const t = n % 100, u = n % 10; return n + (t >= 11 && t <= 13 ? "th" : ["th", "st", "nd", "rd"][u] || "th"); };
-
 export const THESES = {
   DXY: { name: "DXY", long: "dollar up", short: "dollar down" },
   GOLD: { name: "Gold", long: "gold up", short: "gold down" },
@@ -144,10 +141,9 @@ export const fundedTogether = (accounts) => {
   return { accounts: list, ids: new Set(list.map(a => a.id)), size: list.reduce((s, a) => s + (+a.size || 0), 0) };
 };
 
-/** Your limits per idea (Settings → Thesis exposure): trades a day leaning one way, risk % if every stop hits, and an
- *  optional leverage per idea (blank: no limit, only shown) */
+/** Your limits per idea (Settings → Exposure by idea): the risk % if every stop on it hits (any number of trades), and
+ *  an optional leverage per idea (blank: no limit, only shown) */
 export const thesisLimits = (settings) => ({
-  trades: +settings?.thesisMaxTrades > 0 ? Math.round(+settings.thesisMaxTrades) : 2,
   riskPct: +settings?.thesisMaxRiskPct > 0 ? +settings.thesisMaxRiskPct : 2,
   lev: Object.fromEntries(THESIS_IDS.map(id => [id, +settings?.thesisMaxLev?.[id] > 0 ? +settings.thesisMaxLev[id] : null])),
 });
@@ -159,14 +155,6 @@ const past = (x, lim) => lim != null && x != null && x > lim + OVER;
 
 /** What's over your limits in a group: { risk, lev } booleans */
 export const overLimits = (g, limits) => ({ risk: past(g.riskPct, limits.riskPct), lev: past(g.levNet, limits.lev[g.thesis]) });
-
-/** How many trades were entered on a day in a world leaning one way on an idea, open or closed, as the same-thesis
- *  flag counts them: plans, paper trades and positions carried in from before your history aside */
-export const enteredOn = (trades, day, world, thesis, sign) => trades.filter(t => {
-  if (t.date !== day || t.carriedIn || t.source === "plan" || t.isPaper || !t.direction || worldKey(t) !== world) return false;
-  const l = leanOf(t);
-  return l?.thesis === thesis && l.sign === sign;
-}).length;
 
 /**
  * What exposure() needs, the same on the Dashboard card and the 🔔:
@@ -211,20 +199,19 @@ export const levText = (x, lim = null) => shown(x, lim, "×");
 export const pctText = (p, lim = null) => shown(p, lim, "%");
 
 /**
- * For the 🔔: each idea with open trades past one of your limits (risk if every stop hits, leverage, trades today on
- * it), and each prop account whose daily loss limit every open stop would break. Percentages only: the bell shows no
+ * For the 🔔: each idea with open trades past one of your limits (risk if every stop hits, however many trades; the
+ * optional leverage), and each prop account whose daily loss limit every open stop would break. Percentages only: the bell shows no
  * money, so it reads the same with amounts hidden. ideaTrades: the trades the ideas are judged on (on prop, the funded
  * accounts together); trades: all of them, for each account's daily limit (a challenge fails on it too).
  *   [{ key, text, level: "red" | "amber" }]
  */
-export const ideasOver = ({ trades, ideaTrades = trades, settings, opts, day, propStates = [] }) => {
+export const ideasOver = ({ trades, ideaTrades = trades, settings, opts, propStates = [] }) => {
   const limits = thesisLimits(settings), out = [];
   for (const g of exposure(ideaTrades, opts)) {
-    const over = overLimits(g, limits), n = enteredOn(ideaTrades, day, g.world, g.thesis, g.sign);
+    const over = overLimits(g, limits);
     const parts = [
       over.risk && `${pctText(g.riskPct, limits.riskPct)} at risk, over your ${limits.riskPct}%`,
       over.lev && `${levText(g.levNet, limits.lev[g.thesis])} leverage, over your ${limits.lev[g.thesis]}×`,
-      n > limits.trades && `${nth(n)} trade today, over your ${limits.trades}`,
     ].filter(Boolean);
     // Exness: named, and its tap opens Exness (the Personal view is your ₹ money)
     const own = g.world !== "₹" && g.world !== "prop";

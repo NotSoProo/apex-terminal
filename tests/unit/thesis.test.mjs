@@ -2,7 +2,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { exposure, leanOf, notionalOf, optionOf, overLimits, thesisLabel, thesisLimits, worldKey } from "../../src/lib/thesis.js";
-import { reflagAll } from "../../src/lib/flags.js";
 
 const P = (id, sym, dir, extra = {}) => ({ id, status: "Open", platform: "FundedNext", cur: "$", market: sym, stockName: sym, direction: dir, qty: "1", date: "2026-11-10", entryTime: "10:00", ...extra });
 const near = (a, b, tol = 1e-6) => assert.ok(Math.abs(a - b) <= tol, `${a} ≈ ${b}`);
@@ -91,40 +90,12 @@ test("exposure per idea: risk if every stop hits, leverage, hedges, missing stop
 });
 
 test("limits: editable, with defaults; over is past them", () => {
-  assert.deepEqual(thesisLimits({}), { trades: 2, riskPct: 2, lev: { DXY: null, GOLD: null, OIL: null, NIFTY: null } });
+  assert.deepEqual(thesisLimits({}), { riskPct: 2, lev: { DXY: null, GOLD: null, OIL: null, NIFTY: null } });
   const L = thesisLimits({ thesisMaxTrades: 3, thesisMaxRiskPct: 1.5, thesisMaxLev: { DXY: 10 } });
-  assert.equal(L.trades, 3); assert.equal(L.riskPct, 1.5); assert.equal(L.lev.DXY, 10); assert.equal(L.lev.GOLD, null);
+  assert.equal(L.trades, undefined, "no trades-a-day limit: risk only"); assert.equal(L.riskPct, 1.5); assert.equal(L.lev.DXY, 10); assert.equal(L.lev.GOLD, null);
   assert.deepEqual(overLimits({ thesis: "DXY", riskPct: 1.6, levNet: 9 }, L), { risk: true, lev: false });
   assert.deepEqual(overLimits({ thesis: "DXY", riskPct: 1.5, levNet: 10.5 }, L), { risk: false, lev: true });
   assert.deepEqual(overLimits({ thesis: "GOLD", riskPct: null, levNet: 50 }, L), { risk: false, lev: false }, "no leverage limit set: only shown");
-});
-
-test("the same idea past your trades a day: the 3rd is flagged; opposite leans and other worlds don't add up", () => {
-  const C = (id, sym, dir, tm, extra = {}) => P(id, sym, dir, { status: "Closed", entry: "1", exitPrice: "1.01", multiplier: 1, pnl: 1, exitDate: "2026-11-10", entryTime: tm, exitTime: "23:00", ...extra });
-  const day = [C("a", "EURUSD", "Long", "10:00"), C("b", "GBPUSD", "Long", "11:00"), C("u", "USDCAD", "Long", "11:30"), C("c", "USDJPY", "Short", "12:00"), C("d", "NZDUSD", "Long", "13:00")];
-  const f = Object.fromEntries(reflagAll(day, { propMaxTradesDay: 9 }).map(t => [t.id, (t.behaviourFlags || []).filter(x => x.startsWith("Same thesis"))]));
-  assert.deepEqual(f, { a: [], b: [], u: [], c: ["Same thesis (3rd on DXY ↓ today)"], d: ["Same thesis (4th on DXY ↓ today)"] });
-  assert.ok(reflagAll(day, { propMaxTradesDay: 9, thesisMaxTrades: 4 }).every(t => !(t.behaviourFlags || []).some(x => x.startsWith("Same thesis"))), "your own limit");
-  // Kite's gold and prop's gold are different worlds
-  const K = (id, tm) => ({ id, status: "Closed", platform: "Kite", market: "GOLDM", stockName: "GOLDM26DECFUT", direction: "Long", entry: "1", exitPrice: "1.01", qty: "1", pnl: 1, date: "2026-11-10", exitDate: "2026-11-10", entryTime: tm, exitTime: "23:00" });
-  const mixed = [K("k1", "09:00"), K("k2", "09:30"), C("x1", "XAUUSD", "Long", "10:00")];
-  assert.ok(reflagAll(mixed, { propMaxTradesDay: 9, maxTradesDay: 9 }).every(t => !(t.behaviourFlags || []).some(x => x.startsWith("Same thesis"))));
-});
-
-test("today's trades on an idea: plans, paper and carried-in positions don't count", async () => {
-  const { enteredOn } = await import("../../src/lib/thesis.js");
-  const day = "2026-11-10";
-  const list = [
-    P("a", "EURUSD", "Long", { date: day }),
-    { ...P("p", "EURUSD", "Long", { date: day }), source: "plan", status: "Planned" },   // the plan for "a"
-    P("x", "EURUSD", "Long", { date: day, isPaper: true }),
-    P("c", "GBPUSD", "Long", { date: day, carriedIn: true }),
-    P("s", "USDJPY", "Long", { date: day }),                                             // the other way: dollar up
-    P("y", "NZDUSD", "Long", { date: "2026-11-09" }),
-    { ...P("k", "EURUSD", "Long", { date: day }), direction: "" },                       // a P&L only
-  ];
-  assert.equal(enteredOn(list, day, "prop", "DXY", -1), 1);
-  assert.equal(enteredOn(list, day, "prop", "DXY", 1), 1);
 });
 
 test("a prop account's daily limit if every stop hits: today's result less every stop", async () => {
@@ -149,15 +120,11 @@ test("the bell: ideas past your limits and accounts every stop would take past t
     P("u", "AUDUSD", "Long", { date: "2026-11-09", entry: "0.65", stopLoss: "0.649", multiplier: 100000 }),
   ];
   const st = { dailyAmt: 5000, todayPnl: -4000, rules: { daily: 5 }, size: 100000 };
-  const out = ideasOver({ trades, settings, opts: exposureOpts(settings, null), day, propStates: [{ acct: { id: "FundedNext", name: "FN 100K" }, st }] });
+  const out = ideasOver({ trades, settings, opts: exposureOpts(settings, null), propStates: [{ acct: { id: "FundedNext", name: "FN 100K" }, st }] });
   assert.deepEqual(out.map(x => [x.key, x.level]), [["prop|DXY", "red"], ["prop|GOLD", "amber"], ["daily|FundedNext", "red"]]);
   assert.match(out[0].text, /^DXY ↓: 1\.6% at risk, over your 1%$/);
   assert.equal(out[1].text, "Gold ↑: 4.0× leverage, over your 3×");
   assert.match(out[2].text, /FN 100K: every open stop would break the daily limit \(\d+% of your 5%\)/);
-  // three today on the dollar: the 3rd is past your 2
-  const more = [...trades, P("n", "NZDUSD", "Long", { date: day, entry: "0.6", stopLoss: "0.5999", multiplier: 100000 }), P("a", "AUDUSD", "Long", { date: day, entry: "0.65", stopLoss: "0.6499", multiplier: 100000 })];
-  const dxy = ideasOver({ trades: more, settings: { ...settings, thesisMaxRiskPct: 9 }, opts: exposureOpts(settings, null), day }).find(x => x.key === "prop|DXY");
-  assert.equal(dxy.text, "DXY ↓: 3rd trade today, over your 2"); assert.equal(dxy.level, "amber");
 });
 
 
@@ -216,7 +183,7 @@ test("the bell on prop: ideas from the funded accounts together, the daily limit
   const settings = { thesisMaxRiskPct: 0.5, accounts: { FundedNext: { name: "FN 100K", size: 100000, program: "fn-2step", phase: "funded" }, FN2: { name: "FN 50K", kind: "prop", firm: "FundedNext", size: 50000, program: "fn-2step", phase: "p1" } } };
   const ch = P("c", "XAUUSD", "Long", { platform: "FN2", date: "2026-11-10", entry: "4000", stopLoss: "3990", multiplier: 100, qty: "3" }); // $3,000 on the challenge
   const st = { dailyAmt: 2500, todayPnl: 0, rules: { daily: 5 }, size: 50000 };
-  const out = ideasOver({ trades: [ch], ideaTrades: [], settings, opts: exposureOpts(settings, null, null, { propTotal: 100000 }), day: "2026-11-10", propStates: [{ acct: { id: "FN2", name: "FN 50K" }, st }] });
+  const out = ideasOver({ trades: [ch], ideaTrades: [], settings, opts: exposureOpts(settings, null, null, { propTotal: 100000 }), propStates: [{ acct: { id: "FN2", name: "FN 50K" }, st }] });
   assert.deepEqual(out.map(x => [x.key, x.account]), [["daily|FN2", "FN2"]], "no gold alert from a challenge; its daily limit still warns");
 });
 
@@ -235,7 +202,7 @@ test("Exness: its capital at today's open (an older trade doesn't lift it); its 
   const one = exposure([A], o)[0], two = exposure([A, B], o)[0];
   assert.equal(one.capital, 1000); assert.equal(two.capital, 1000, "today's open, whichever day each trade was entered");
   assert.ok(two.riskPct > one.riskPct, "a trade added raises the %");
-  const bell = ideasOver({ trades: [A, B], settings: s, opts: o, day: T });
+  const bell = ideasOver({ trades: [A, B], settings: s, opts: o });
   assert.equal(bell.length, 1); assert.equal(bell[0].account, "ExnessUSD", "its tap opens Exness");
   assert.match(bell[0].text, /^Exness · Gold ↑: 2\.1% at risk, over your 1\.8%$/);
   setOwnUsdAccounts([]);
@@ -249,4 +216,18 @@ test("past a limit, a figure never rounds back onto it", async () => {
   // a hair over (two 1% stops rounded to the paisa) is at the limit, not past it
   assert.equal(pctText(2.00001, 2), "2.0%"); assert.deepEqual(overLimits({ thesis: "DXY", riskPct: 2.00001, levNet: 1.6001 }, { riskPct: 2, lev: { DXY: 1.6 } }), { risk: false, lev: false });
   assert.equal(pctText(2.006, 2), "2.01%", "past it: rounded up, never onto the limit");
+});
+
+test("risk only: any number of trades on one idea; warned once what every stop would lose passes your %", async () => {
+  const { exposureOpts, ideasOver } = await import("../../src/lib/thesis.js");
+  const settings = { thesisMaxRiskPct: 3, accounts: { FundedNext: { name: "FN 100K", size: 100000, program: "fn-2step", phase: "funded" } } };
+  const opts = exposureOpts(settings, null, null, { propTotal: 100000 });
+  // dollar-down trades risking $400 each (0.4%) on a $100K funded total
+  const sym = ["EURUSD", "GBPUSD", "AUDUSD", "NZDUSD"];
+  const t = Array.from({ length: 8 }, (_, i) => P(`t${i}`, sym[i % 4], "Long", { entry: "1.0000", stopLoss: "0.9960", multiplier: 100000 }));
+  assert.deepEqual(ideasOver({ trades: t.slice(0, 7), settings, opts }), [], "seven trades, 2.8%: under your 3%, no warning however many");
+  const eight = ideasOver({ trades: t, settings, opts });
+  assert.deepEqual(eight.map(x => [x.text, x.level]), [["DXY ↓: 3.2% at risk, over your 3%", "red"]], "the eighth takes it to 3.2%");
+  const be = t.map((x, i) => i === 0 ? { ...x, stopLoss: x.entry } : x);
+  assert.deepEqual(ideasOver({ trades: be, settings, opts }), [], "one moved to breakeven counts nothing: back to 2.8%");
 });

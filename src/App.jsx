@@ -913,13 +913,13 @@ export default function App({ big }) {
   const reviewing = reviewOn(settings), reviewSince = reviewSinceOf(settings);
   // Ideas past your limits right now (#54): risk if every stop hits, leverage, trades today on one idea (on prop, the
   // funded accounts together, as the Dashboard's card), and each prop account's daily limit if every stop hits
-  const ideasDay = today(); // a new day starts a new count, and today's open
+  const ideasDay = today(); // a new day: capital at the new day's open
   const ideas = useMemo(() => {
     const list = tview.filter(t => !isPlan(t) && worldOfTrade(t) === world);
-    if (world !== "prop") return ideasOver({ trades: list, settings, opts: exposureOpts(settings, capital, kiteLive), day: ideasDay });
+    if (world !== "prop") return ideasOver({ trades: list, settings, opts: exposureOpts(settings, capital, kiteLive) });
     const funded = fundedTogether(worldAccounts(settings, "prop"));
-    return ideasOver({ trades: list, ideaTrades: list.filter(t => funded.ids.has(platformOf(t))), settings, opts: exposureOpts(settings, capital, null, { propTotal: funded.size }), day: ideasDay, propStates });
-  }, [tview, world, settings, capital, kiteLive, propStates, ideasDay]);
+    return ideasOver({ trades: list, ideaTrades: list.filter(t => funded.ids.has(platformOf(t))), settings, opts: exposureOpts(settings, capital, null, { propTotal: funded.size }), propStates });
+  }, [tview, world, settings, capital, kiteLive, propStates, ideasDay]); // eslint-disable-line react-hooks/exhaustive-deps
   const needs = useMemo(() => needsYouItems({ trades: tview.filter(t => !isPlan(t) && worldOfTrade(t) === world), kiteLive: world === "prop" ? null : kiteLive, reviews: world === "prop" ? null : reviews,
     propStates: world === "prop" ? propStates : [], ledger: world === "prop" ? ledgerOf(settings) : [], reviewSince: reviewing ? reviewSince : null, ideas }), [tview, world, kiteLive, reviews, propStates, settings, reviewing, reviewSince, ideas]);
   const otherWorld = world === "prop" ? "personal" : "prop";
@@ -1264,7 +1264,7 @@ export default function App({ big }) {
         if (!Object.keys(patch).length) return;
         setSettings(prev => ({ ...prev, ...patch }));
         // a new daily limit: the overtrading flags follow it now, not at the next load
-        if ("maxTradesDay" in patch || "propMaxTradesDay" in patch || "thesisMaxTrades" in patch) setTrades(prev => reflagAll(prev, { ...settingsRef.current, ...patch }));
+        if ("maxTradesDay" in patch || "propMaxTradesDay" in patch) setTrades(prev => reflagAll(prev, { ...settingsRef.current, ...patch }));
         notify("Settings saved");
       }} hideMode={hideMode} setHideMode={setHideMode} onClose={() => { setModal(null); setSettingsAt(null); }} onExport={exportData} backup={backup} notify={notify} openAccounts={openAccounts}
         data={{ trades, fills, ignored, onImport: () => { setModal(null); setSettingsAt(null); go("import"); }, onReflag: () => { reflag(trades); notify("Behaviour flags re-analysed"); }, onRestore: restoreDeletedKite, onClearKite: clearKite, onClearAll: clearAll }} />}
