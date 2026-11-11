@@ -92,9 +92,10 @@ export const readHtml = (text) => {
   return rows;
 };
 
-/** A File (or { name, bytes }) → rows */
+/** A File (or { name, bytes }) → rows. A File has its own bytes() method in newer browsers (recent Chrome, Safari 18,
+ *  Firefox 128): only bytes already read count here, else the file is read. */
 export const readReportFile = async (file) => {
-  const bytes = file.bytes || new Uint8Array(await file.arrayBuffer());
+  const bytes = file.bytes instanceof Uint8Array ? file.bytes : new Uint8Array(await file.arrayBuffer());
   const name = String(file.name || "");
   if (bytes[0] === 0x50 && bytes[1] === 0x4b) return readXlsx(bytes); // "PK": a zip, so .xlsx
   if (/\.xlsx$/i.test(name)) throw new Error("this .xlsx file is damaged");

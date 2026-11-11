@@ -9,7 +9,7 @@ import { MonthlyReviewModal, WeeklyReviewModal } from "./components/Reviews.jsx"
 import { Bell, NotificationsModal, ReviewBar } from "./components/Notify.jsx";
 import { SettingsModal } from "./components/Settings.jsx";
 import { autoAllowance, cloudCall, cloudError, coreOf, deviceName, otherJournalMsg, PUSH_DEBOUNCE_MS, PULL_MIN_GAP_MS, sameCore, startKiteLogin, syncCore, SYNC_LABELS, SYNC_TIMING, whoOf, whoseLabel, WHOSE_KEY } from "./lib/cloud.js";
-import { accountById, accountFees, accountShares, accountsOf, isOwnUsd, newAccountId, ownUsdIds, PERSONAL, PROP, setMemberApp, viewOf, worldOfTrade, WORLDS } from "./lib/accounts.js";
+import { accountById, accountFees, accountShares, accountsOf, isOwnUsd, newAccountId, ownUsdIds, PERSONAL, PROP, setMemberApp, viewOf, worldAccounts, worldOfTrade, WORLDS } from "./lib/accounts.js";
 import { capitalModel, ledgerOf, pledgedOn, rUnits, withPledgedLog } from "./lib/capital.js";
 import { riskOn } from "./lib/risk.js";
 import { DISPLAY_MODES, DISPLAY_NAMES, DEFAULT_SETTINGS } from "./lib/constants.js";
@@ -20,6 +20,7 @@ import { pledgedMarginOf } from "./lib/investments.js";
 import { mtfHoldings, withMtfLog } from "./lib/mtf.js";
 import { combineGroups } from "./lib/groups.js";
 import { needsYouItems } from "./lib/needs.js";
+import { exposureOpts, fundedTogether, ideasOver } from "./lib/thesis.js";
 import { foldTwin, loggedTwins } from "./lib/twins.js";
 import { reviewOn, reviewSinceOf, toReview } from "./lib/review.js";
 import { mergeData } from "./lib/merge.js";
@@ -739,6 +740,8 @@ export default function App({ big }) {
   };
   // A stop for an open position that had none (the calculator and Open positions): its risk is known from then on (LG1)
   const setStop = (id, v) => { reflag(prev => prev.map(x => x.id === id ? withStop(x, v) : x)); notify("Stop saved"); };
+  // An open option's delta (#54): its size in Exposure by idea is strike × delta
+  const setDelta = (id, v) => { setTrades(prev => prev.map(x => x.id === id ? { ...x, delta: v } : x)); notify("Delta saved"); };
   const exportData = (suffix = "") => {
     const data = { trades, fills, ignored, settings, reviews, kiteLive, exportedAt: new Date().toISOString(), version: 40 };
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
@@ -908,8 +911,17 @@ export default function App({ big }) {
 
   // ── What needs you (lib/needs.js): the dashboard card, the 🔔 and the daily review all read this ──
   const reviewing = reviewOn(settings), reviewSince = reviewSinceOf(settings);
+  // Ideas past your limits right now (#54): risk if every stop hits, leverage, trades today on one idea (on prop, the
+  // funded accounts together, as the Dashboard's card), and each prop account's daily limit if every stop hits
+  const ideasDay = today(); // a new day: capital at the new day's open
+  const ideas = useMemo(() => {
+    const list = tview.filter(t => !isPlan(t) && worldOfTrade(t) === world);
+    if (world !== "prop") return ideasOver({ trades: list, settings, opts: exposureOpts(settings, capital, kiteLive) });
+    const funded = fundedTogether(worldAccounts(settings, "prop"));
+    return ideasOver({ trades: list, ideaTrades: list.filter(t => funded.ids.has(platformOf(t))), settings, opts: exposureOpts(settings, capital, null, { propTotal: funded.size }), propStates });
+  }, [tview, world, settings, capital, kiteLive, propStates, ideasDay]); // eslint-disable-line react-hooks/exhaustive-deps
   const needs = useMemo(() => needsYouItems({ trades: tview.filter(t => !isPlan(t) && worldOfTrade(t) === world), kiteLive: world === "prop" ? null : kiteLive, reviews: world === "prop" ? null : reviews,
-    propStates: world === "prop" ? propStates : [], ledger: world === "prop" ? ledgerOf(settings) : [], reviewSince: reviewing ? reviewSince : null }), [tview, world, kiteLive, reviews, propStates, settings, reviewing, reviewSince]);
+    propStates: world === "prop" ? propStates : [], ledger: world === "prop" ? ledgerOf(settings) : [], reviewSince: reviewing ? reviewSince : null, ideas }), [tview, world, kiteLive, reviews, propStates, settings, reviewing, reviewSince, ideas]);
   const otherWorld = world === "prop" ? "personal" : "prop";
   const otherReview = useMemo(() => reviewing ? toReview(tview.filter(t => !isPlan(t) && worldOfTrade(t) === otherWorld), reviewSince).length : 0, [tview, otherWorld, reviewing, reviewSince]);
   const reviewItem = needs.find(x => x.kind === "review") || null;
@@ -975,6 +987,12 @@ export default function App({ big }) {
     else if (item.kind === "ledger") openAccounts("ledger");
     else if (item.kind === "view") setAccount(item.account);
     else if (item.kind === "close") document.getElementById("open-positions")?.scrollIntoView({ behavior: "smooth", block: "center" });
+    // the Exposure card: the account a daily-limit alert is about, else every account in the world (on prop, the funded
+    // ones together)
+    else if (item.kind === "exposure") {
+      setAccount(item.account || (world === "prop" ? PROP : PERSONAL)); go("dashboard");
+      setTimeout(() => document.getElementById("exposure")?.scrollIntoView({ behavior: "smooth", block: "start" }), 150);
+    }
     else if (item.kind === "weekly") setModal("weekly");
     else if (item.kind === "monthly") setModal("monthly");
     else if (item.kind === "kite") kiteLogin();
@@ -1208,7 +1226,7 @@ export default function App({ big }) {
           )}
           {reviewing && !(page === "trades" && journalReviewing) && <ReviewBar here={reviewItem} other={otherReview} world={world} onReview={(w) => onNeed({ kind: "review", world: w, since: reviewSince })} onSkip={skipReview} onTurnOff={turnOffReview} />}
           {page === "trades" && <AccountBar account={view.id} setAccount={setAccount} settings={settings} world={world} />}
-          {page === "dashboard" && <Dashboard key={dashAt} startPeriod={dashStart} kiteLive={view.id === "All" || view.id === "Kite" ? kiteLive : null} onKiteSync={cloud.enabled ? kiteSync : null} kiteBusy={kiteBusy} trades={viewTrades} allTrades={tview} settings={settings} setSettings={setSettings} disp={disp} view={view} capital={viewCapital} allCapital={capital} setAccount={setAccount} needs={offBar(needs)} reviewBar={barShown} plans={plans} onCloseManual={closeManualTrade} onEditManual={editTrade} onSettle={settleKitePosition} onSetStop={setStop} twins={twins.filter(p => !p.sure)} onFoldLogged={(p) => foldLogged([p])} onDeleteTrade={deleteTrade} mtfBuys={mtfBuys} onNeed={onNeed} go={go} onAdd={() => setQuickAdd({ prefill: null })} openAccounts={openAccounts} propStates={propStates} propActions={propActions} />}
+          {page === "dashboard" && <Dashboard key={dashAt} startPeriod={dashStart} kiteLive={view.id === "All" || view.id === "Kite" ? kiteLive : null} onKiteSync={cloud.enabled ? kiteSync : null} kiteBusy={kiteBusy} trades={viewTrades} allTrades={tview} settings={settings} setSettings={setSettings} disp={disp} view={view} capital={viewCapital} allCapital={capital} setAccount={setAccount} needs={offBar(needs)} reviewBar={barShown} plans={plans} onCloseManual={closeManualTrade} onEditManual={editTrade} onSettle={settleKitePosition} onSetStop={setStop} onSetDelta={setDelta} exposureLive={world === "prop" ? null : kiteLive} twins={twins.filter(p => !p.sure)} onFoldLogged={(p) => foldLogged([p])} onDeleteTrade={deleteTrade} mtfBuys={mtfBuys} onNeed={onNeed} go={go} onAdd={() => setQuickAdd({ prefill: null })} openAccounts={openAccounts} propStates={propStates} propActions={propActions} />}
           {page === "trades" && <Journal key={journalPreset?.at || "j"} preset={journalPreset} trades={tview} view={view} capital={capital} setTrades={setTrades} reflag={reflag} settings={settings} setSettings={setSettings} disp={disp} udisp={udisp} plans={plans} onDelete={deleteTrade} onEdit={editTrade} onAdd={() => setQuickAdd({ prefill: null })} onWeekly={openWeekly} go={go}
             onReviewMode={(ids) => openReview(world, ids)} onReviewFilter={setJournalReviewing} />}
           {page === "import" && <Import world={world} settings={settings} onImportMt5={importMt5} onImportPaste={importPaste} currentAccount={views?.prop} disp={propDisp} capOf={usdCapOf} kite={{ live: kiteLive, busy: kiteBusy, sync: kiteSync, cloudOn: cloud.enabled }} openSettings={(section) => openSettingsAt(section)} trades={trades} fills={fills} ignored={ignored} onImportFills={applyKiteFills} notify={notify} />}
