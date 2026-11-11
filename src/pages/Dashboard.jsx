@@ -392,7 +392,7 @@ function MoneyCard({ pm, view, totalNet, pName, disp, openAccounts }) {
   );
 }
 
-export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, settings, setSettings, disp, view, capital, allCapital = capital, setAccount, needs = [], plans, onCloseManual, onEditManual, onSettle, onNeed, go, onAdd, openAccounts, propStates = [], propActions, twins, onFoldLogged, onDeleteTrade, onSetStop, onSetDelta, mtfBuys = [], reviewBar = false, startPeriod = null }) {
+export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, settings, setSettings, disp, view, capital, allCapital = capital, setAccount, needs = [], plans, onCloseManual, onEditManual, onSettle, onNeed, go, onAdd, openAccounts, propStates = [], propActions, twins, onFoldLogged, onDeleteTrade, onSetStop, onSetDelta, exposureLive = null, mtfBuys = [], reviewBar = false, startPeriod = null }) {
   // startPeriod: opened on a period for this visit only (the phone strip's Today), leaving the remembered one alone
   const [savedPeriod, setSavedPeriod] = usePersisted("nsf_period", "month");
   const [period, setPeriodNow] = useState(() => startPeriod || savedPeriod);
@@ -719,7 +719,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
             {left && (
               <div className="stack" style={{ gap: 16, minWidth: 0 }}>
                 {hasOpen && <OpenPositions trades={trades} settings={settings} disp={d} onCloseManual={onCloseManual} onEditManual={onEditManual} onSettle={onSettle} onSetStop={onSetStop} kiteLive={kiteLive} onKiteSync={onKiteSync} kiteBusy={kiteBusy} early={earlyExitStats(closedTrades)} twins={twins} onFoldLogged={onFoldLogged} onDeleteTrade={onDeleteTrade} />}
-                {hasOpen && <ExposureCard trades={trades} allTrades={allTrades} view={view} settings={settings} capital={allCapital} kiteLive={kiteLive} disp={d} propStates={propWorld ? propStates : []} onSetStop={onSetStop} onSetDelta={onSetDelta} />}
+                {hasOpen && <ExposureCard trades={trades} allTrades={allTrades} view={view} settings={settings} capital={allCapital} kiteLive={exposureLive} disp={d} propStates={propWorld ? propStates : []} onSetStop={onSetStop} onSetDelta={onSetDelta} />}
                 <PlansCard plans={openPlans} notTaken={notTaken} settings={settings} hidden={disp.mode === "hidden"} onEdit={plans.edit} onEnter={plans.enter} onCancel={plans.cancel} onReopen={plans.reopen} onRemove={plans.remove} />
               </div>
             )}

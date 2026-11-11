@@ -240,3 +240,10 @@ test("Exness: its capital at today's open (an older trade doesn't lift it); its 
   assert.match(bell[0].text, /^Exness · Gold ↑: 2\.1% at risk, over your 1\.8%$/);
   setOwnUsdAccounts([]);
 });
+
+test("past a limit, a figure never rounds back onto it", async () => {
+  const { levText, pctText } = await import("../../src/lib/thesis.js");
+  assert.equal(levText(1.625, 1.6), "1.63×"); assert.equal(levText(1.625), "1.6×");
+  assert.equal(pctText(2.04, 2), "2.04%"); assert.equal(pctText(1.96, 2), "2.0%", "under it: as usual");
+  assert.equal(pctText(10.4, 10), "10.40%"); assert.equal(levText(null, 2), "—");
+});

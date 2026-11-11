@@ -199,8 +199,14 @@ export const dailyIfStopsHit = (open, st) => {
 };
 
 const oneDp = (x) => (Math.round(x * 10 + 1e-6) / 10).toFixed(1);
-export const levText = (x) => x == null ? "—" : `${x < 10 ? oneDp(x) : Math.round(x)}×`;
-export const pctText = (p) => p == null ? "—" : `${p < 10 ? oneDp(p) : Math.round(p)}%`;
+// Past a limit, a figure never rounds back onto it ("1.6×, over your 1.6×" read wrong): two decimals then
+const shown = (x, lim, unit) => {
+  if (x == null) return "—";
+  const t = x < 10 ? oneDp(x) : String(Math.round(x));
+  return `${lim != null && x > lim + 1e-9 && +t <= lim ? x.toFixed(2) : t}${unit}`;
+};
+export const levText = (x, lim = null) => shown(x, lim, "×");
+export const pctText = (p, lim = null) => shown(p, lim, "%");
 
 /**
  * For the 🔔: each idea with open trades past one of your limits (risk if every stop hits, leverage, trades today on
@@ -214,8 +220,8 @@ export const ideasOver = ({ trades, ideaTrades = trades, settings, opts, day, pr
   for (const g of exposure(ideaTrades, opts)) {
     const over = overLimits(g, limits), n = enteredOn(ideaTrades, day, g.world, g.thesis, g.sign);
     const parts = [
-      over.risk && `${pctText(g.riskPct)} at risk, over your ${limits.riskPct}%`,
-      over.lev && `${levText(g.levNet)} leverage, over your ${limits.lev[g.thesis]}×`,
+      over.risk && `${pctText(g.riskPct, limits.riskPct)} at risk, over your ${limits.riskPct}%`,
+      over.lev && `${levText(g.levNet, limits.lev[g.thesis])} leverage, over your ${limits.lev[g.thesis]}×`,
       n > limits.trades && `${nth(n)} trade today, over your ${limits.trades}`,
     ].filter(Boolean);
     // Exness: named, and its tap opens Exness (the Personal view is your ₹ money)

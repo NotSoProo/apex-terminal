@@ -12,7 +12,7 @@ import { C } from "../ui/theme.js";
 
 const DELTAS = [0.25, 0.5, 0.75, 1];
 // an idea's leverage, or "—" while every option on it still needs a delta
-const levOf = (g) => g.gross === 0 && g.noDelta.length ? "—" : lev(g.levNet);
+const levOf = (g, lim = null) => g.gross === 0 && g.noDelta.length ? "—" : lev(g.levNet, lim);
 const dailyColor = (share) => share >= 1 ? C.red : share >= 0.8 ? C.amber : undefined;
 
 /**
@@ -52,7 +52,7 @@ export function ExposureCard({ trades, allTrades = trades, view = null, settings
   const inR = disp.mode === "R" || (disp.capHidden && disp.mode === "numbers");
   const riskText = (g) => inR
     ? amt(-g.risk, { ...disp, mode: "R", cur: g.cur, cap: g.capital }, { cur: g.cur })
-    : `${amt(-g.risk, { ...disp, cur: g.cur }, { cur: g.cur })}${g.riskPct != null ? ` · ${pctTxt(g.riskPct)}` : ""}`;
+    : `${amt(-g.risk, { ...disp, cur: g.cur }, { cur: g.cur })}${g.riskPct != null ? ` · ${pctTxt(g.riskPct, limits.riskPct)}` : ""}`;
   // the funded total in dollars (not R: it's the base the % is of), masked when amounts are hidden
   const sub = together ? (together.size > 0
       ? <>Funded accounts together, as a % of their combined {amt(together.size, { ...disp, mode: disp.mode === "hidden" ? "hidden" : "numbers", cur: "$" }, { cur: "$" })}. Pick an account to see it on its own.</>
@@ -106,7 +106,7 @@ export function ExposureCard({ trades, allTrades = trades, view = null, settings
                 </div>
                 <div className="row-meta">if every stop hits{over.risk ? ` · over your ${limits.riskPct}%` : ""}</div>
                 <div className="tnum" data-exposure-lev style={{ fontSize: 13, color: over.lev ? C.amber : undefined }}>
-                  {levOf(g)} leverage{g.hedged ? ` · ${lev(g.levGross)} gross` : ""}{g.noDelta.length ? ` + ${g.noDelta.length} option${g.noDelta.length === 1 ? "" : "s"} without a delta` : ""}
+                  {levOf(g, limits.lev[g.thesis])} leverage{g.hedged ? ` · ${lev(g.levGross)} gross` : ""}{g.noDelta.length ? ` + ${g.noDelta.length} option${g.noDelta.length === 1 ? "" : "s"} without a delta` : ""}
                   {over.lev ? ` · over your ${limits.lev[g.thesis]}×` : ""}
                 </div>
               </div>
