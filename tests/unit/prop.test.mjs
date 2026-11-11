@@ -316,6 +316,12 @@ test("FundedNext's trade details copied on a phone: labels then values, the same
   assert.equal(rowsBad.rows, 4); assert.equal(rowsBad.positions.length, 3);
   assert.equal(parsePaste(rowsText.replace("+$2,000.00\n+2.00%\n", "+$2,000.00\n"), { utcOf: IST }).positions[0].profit, 2000, "no %: the one amount is the profit");
   assert.equal(parsePaste(rowsText.replace("+$2,000.00\n+2.00%\n", "3\n+$2,000.00\n+2.00%\n"), { utcOf: IST }).positions[0].profit, 2000, "a stray number ahead: the amount before the %");
+  assert.equal(parsePaste(rowsText.replace("-5.00 USD\n", "-5.00 USD\n7.00\n"), { utcOf: IST }).positions.filter(p => p.ticket === "1001").length, 0, "a stray after Commission's value: left out, never read as the commission");
+  const tableAndRows = parsePaste(readFileSync(new URL("fn_paste.txt", FX), "utf8") + rowsText, { utcOf: IST });
+  assert.equal(tableAndRows.rows, 4, "the history table's rows don't count as phone trades"); assert.equal(tableAndRows.positions.length, 4);
+  const noId1 = (x) => x.replace(/Trade ID\n1001\n/, "Trade ID\n").replace(/Trade Duration\n1001\n/, "Trade Duration\n");
+  const twoOrders = parsePaste(noId1(rowsText.split("Trading Cycle History").slice(0, 2).join("Trading Cycle History")) + noId1(text.split("Trading Cycle History").slice(0, 2).join("Trading Cycle History")), { utcOf: IST });
+  assert.equal(twoOrders.positions.length, 1, "one trade copied both ways without its ID: once");
   // other ways it can come: no section titles, the side before the labels, "Swap:", a # on the ID, a button's text in
   // between, a JPY pair, a correct Net PnL
   const jpy = parsePaste(["USDJPY", "Sell", "Swap:", "Commission:", "Net PnL:", "$400.80", "+0.20%", "0.00 USD", "-10.00 USD", "$390.80", "Lots", "Open Price", "Close Price",
