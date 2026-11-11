@@ -2,9 +2,11 @@
 //
 // A trade is reviewed when it has a grade, a setup, an answer to "clear draw on liquidity?", every behaviour flag
 // answered ("Yes, it was" or "No, I had a reason"), and for an early exit you owned up to, what price did after you got
-// out. Or when you skipped it in the daily review (counted, never silent). The review always asks for the stop (it
+// out; on a prop trade on one of the bias markets, the day's bias (#51). Or when you skipped it in the daily review
+// (counted, never silent). The review always asks for the stop (it
 // shows what you risked, and lets the app see an exit before it) but a trade without one can still be finished.
 import { activeFlagsOf, allFlagsOf, closedDate, flagLabel, isClosed, remember, rMultipleOf, rUnitOf, yourRiskOf } from "./trades.js";
+import { needsDailyBias } from "./bias.js";
 
 export const GRADES = ["A+", "A", "B", "C"];
 // Extra size is for A+ setups. Before A+ existed, A was the top grade and meant exactly that, so trades closed before
@@ -45,7 +47,7 @@ export const earlyExitFlag = (t) => activeFlagsOf(t).find(f => EARLY_FLAGS.has(f
 
 /** What's still missing on a trade's review: [] when done. Worked out once per trade object (an edit makes a new one);
  * the journal asks for every trade's each time it opens. Read the list, don't change it. */
-export const reviewGaps = (t) => remember(t, "rg", () => {
+const tradeGaps = (t) => remember(t, "rg", () => {
   const gaps = [];
   if (!t.grade) gaps.push("grade");
   if (!t.setupTag) gaps.push("setup");
@@ -56,8 +58,11 @@ export const reviewGaps = (t) => remember(t, "rg", () => {
   if (early && flagAnswer(t, early) === "yes" && !t.afterExit) gaps.push("after exit");
   return gaps;
 });
+// The daily bias lives with the market and the day (settings), not the trade, so it's asked after the trade's own
+// answers (#51: prop trades on a market; Kite, Offline and Exness may leave it)
+export const reviewGaps = (t) => { const g = tradeGaps(t); return needsDailyBias(t) ? [...g, "daily bias"] : g; };
 export const isReviewed = (t) => !!t.reviewSkipped || reviewGaps(t).length === 0;
-export const GAP_LABEL = { grade: "grade", setup: "setup", liquidity: "draw on liquidity", stop: "your stop", flags: "flags to answer", "after exit": "after you got out" };
+export const GAP_LABEL = { grade: "grade", setup: "setup", liquidity: "draw on liquidity", "daily bias": "daily bias", stop: "your stop", flags: "flags to answer", "after exit": "after you got out" };
 
 /** A closed trade with a review still open (trades logged as a P&L only have nothing to review) */
 export const needsReview = (t) => isClosed(t) && !!t.direction && !isReviewed(t);

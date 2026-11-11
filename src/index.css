@@ -476,7 +476,7 @@ input[type=number] { -moz-appearance: textfield; }
 .review-need { display: inline-block; flex: none; width: 6px; height: 6px; margin-left: 6px; border-radius: 3px; background: var(--amber); vertical-align: middle; }
 .bias-row { display: grid; gap: 6px; justify-content: stretch; }
 .bias-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; }
-.bias-label { width: 52px; flex: none; font-size: 13px; font-weight: 600; }
+.bias-label { width: 60px; flex: none; font-size: 13px; font-weight: 600; }
 .bias-side { font-size: 12px; font-weight: 600; }
 .bias-note { font-size: 13px; color: var(--text-3); padding-left: 62px; }
 .bias-input { min-height: 38px; padding: 7px 10px; font-size: 14px; }
@@ -484,7 +484,7 @@ input[type=number] { -moz-appearance: textfield; }
 @media (max-width: 480px) { .bias-note { padding-left: 0; } .bias-row .bias-input { margin-left: 0; width: 100%; } }
 /* Weekly review: bias for the week, per instrument */
 .bias-sym { display: flex; flex-wrap: wrap; gap: 8px 14px; padding: 10px 0; border-top: 1px solid var(--border); }
-.bias-sym-name { width: 92px; flex: none; font-weight: 700; font-size: 14px; padding-top: 6px; }
+.bias-sym-name { width: 128px; flex: none; font-weight: 700; font-size: 14px; padding-top: 6px; }
 .bias-field { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; }
 .bias-field .bias-input { flex: 1 1 160px; min-width: 0; width: auto; }
 .sub-head { font-size: 12px; font-weight: 650; color: var(--text-3); text-transform: uppercase; letter-spacing: .06em; margin: 20px 0 10px; }
@@ -616,6 +616,7 @@ kbd { font-family: var(--font-mono); font-size: 11px; padding: 1px 6px; border-r
 .danger-zone { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--red) 40%, transparent); border-radius: var(--radius-sm); }
 .eq-range { display: flex; justify-content: flex-end; margin: -6px 0 8px; }
 .bias-sym-key { display: block; font-size: 11px; font-weight: 500; letter-spacing: .02em; }
+@media (max-width: 600px) { .bias-sym-name { width: 100%; padding-top: 0; } }
 .empty-period { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 14px 18px; font-size: 14px; }
 @media (max-width: 1099px) { .overview-grid, .overview-grid.no-open > .side-stack { grid-template-columns: minmax(0, 1fr); } }
 .need-row {
@@ -789,6 +790,11 @@ kbd { font-family: var(--font-mono); font-size: 11px; padding: 1px 6px; border-r
 .finish-head .review-status { margin: 0; }
 .finish-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 14px 22px; align-items: start; }
 .finish-liq { grid-column: 1 / -1; padding: 0; border: 0; }
+/* The day's bias on the trade's market (#51), beside the monthly and weekly */
+.finish-bias { grid-column: 1 / -1; }
+.finish-bias > .check-row { padding: 0; border: 0; }
+.bias-mw { font-size: 12px; font-weight: 600; color: var(--text-3); margin-left: 8px; white-space: nowrap; }
+.bias-ask { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin-top: 8px; padding: 10px 12px; border-radius: var(--radius-sm); background: color-mix(in srgb, var(--amber) 10%, var(--surface-2)); font-size: 13px; }
 .finish-stop { display: flex; flex-wrap: wrap; gap: 10px 12px; align-items: flex-start; margin-top: 14px; }
 .next-dock { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
 .more-toggle { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; margin: 6px 0 2px; padding: 0 4px; border: 0; background: none; color: var(--text-2); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; border-radius: 8px; }
