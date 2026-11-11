@@ -160,12 +160,62 @@ test("the bell: ideas past your limits and accounts every stop would take past t
   assert.equal(dxy.text, "DXY ↓: 3rd trade today, over your 2"); assert.equal(dxy.level, "amber");
 });
 
-test("an option's delta goes with its plan to the trade it links to", async () => {
-  const { newPlan, linkPlan } = await import("../../src/lib/plans.js");
-  const p = newPlan({ platform: "Kite", stockName: "NIFTY 25000 CE", market: "Nifty Options", multiplier: 65, direction: "Long", isOption: true, entry: "120", stopLoss: "80", qty: "1", delta: 0.52 }, Date.parse("2026-11-10T04:00:00Z"));
-  assert.equal(p.delta, 0.52);
-  assert.equal(newPlan({ platform: "Kite", stockName: "NIFTY26NOVFUT", direction: "Long", delta: 0.5 }).delta, undefined, "a future has no delta");
-  const t = { id: "t", source: "kite_import", platform: "Kite", stockName: "NIFTY26N1825000CE", direction: "Long", status: "Open", entry: "121", qty: "65" };
-  assert.equal(linkPlan([p, t], p.id, "t").find(x => x.id === "t").delta, 0.52);
-  assert.equal(linkPlan([p, { ...t, delta: 0.6 }], p.id, "t").find(x => x.id === "t").delta, 0.6, "a delta of its own stays");
+
+test("a stop at breakeven or better: the trade leaves the exposure and the daily line", async () => {
+  const { dailyIfStopsHit, stopLocked } = await import("../../src/lib/thesis.js");
+  const e = P("e", "EURUSD", "Long", { entry: "1.16", stopLoss: "1.155", multiplier: 100000 });          // $500 at the stop
+  const be = P("b", "GBPUSD", "Long", { entry: "1.34", stopLoss: "1.34", multiplier: 100000 });          // at the entry
+  const locked = P("l", "USDJPY", "Short", { entry: "150", stopLoss: "149.5", multiplier: 100000 / 150 }); // profit locked
+  assert.equal(stopLocked(be), true); assert.equal(stopLocked(locked), true); assert.equal(stopLocked(e), false);
+  assert.equal(stopLocked(P("n", "EURUSD", "Long", { entry: "1.16" })), false, "no stop isn't breakeven");
+  const g = exposure([e, be, locked], { capOf: () => 100000 })[0];
+  assert.deepEqual(g.trades.map(t => t.id), ["e"], "only the trade that can still lose"); assert.equal(g.noStop.length, 0);
+  near(g.levNet, 1.16, 1e-9, "its leverage alone");
+  const d = dailyIfStopsHit([e, be, locked], { dailyAmt: 5000, todayPnl: 0, rules: { daily: 5 }, size: 100000 });
+  near(d.used, 500, 1e-6); assert.equal(d.noStop, 0, "breakeven isn't 'without a stop'");
+  assert.equal(dailyIfStopsHit([be], { dailyAmt: 5000, todayPnl: 0 }), null, "nothing left to lose: no line");
+});
+
+test("prop, funded accounts together: one pool of their combined size; challenges aside", async () => {
+  const { exposureOpts, fundedTogether } = await import("../../src/lib/thesis.js");
+  const { accountsOf } = await import("../../src/lib/accounts.js");
+  const settings = { accounts: {
+    FundedNext: { name: "FN 100K", size: 100000, program: "fn-2step", phase: "funded" },
+    FundingPips: { name: "FP 100K", size: 100000, program: "fp-2step", phase: "funded" },
+    FN2: { name: "FN 50K", kind: "prop", firm: "FundedNext", size: 50000, program: "fn-2step", phase: "p1" }, // a challenge
+    Old: { name: "Old 25K", kind: "prop", firm: "FundedNext", size: 25000, program: "fn-2step", phase: "funded", status: "failed" },
+  } };
+  const f = fundedTogether(accountsOf(settings));
+  assert.equal(accountsOf(settings).filter(a => a.kind === "prop").length, 4, "all four are prop accounts");
+  assert.deepEqual([...f.ids].sort(), ["FundedNext", "FundingPips"], "the challenge and the failed account aside"); assert.equal(f.size, 200000);
+  const gold = P("x", "XAUUSD", "Long", { entry: "4000", stopLoss: "3990", multiplier: 100 });           // $1,000 on FN
+  const g = exposure([gold], exposureOpts(settings, null, null, { propTotal: f.size }))[0];
+  assert.equal(g.capital, 200000, "all the funded accounts, not only the one the idea is on"); near(g.riskPct, 0.5, 1e-9);
+  // a second trade on the other account only adds
+  const two = exposure([gold, { ...gold, id: "y", platform: "FundingPips" }], exposureOpts(settings, null, null, { propTotal: f.size }))[0];
+  assert.equal(two.capital, 200000); near(two.riskPct, 1, 1e-9);
+  // one account on its own: its size
+  near(exposure([gold], exposureOpts(settings, null))[0].riskPct, 1, 1e-9);
+});
+
+test("your ₹ money is one pot: all your ₹ capital, split or not; a trade added only raises the %", async () => {
+  const { exposureOpts } = await import("../../src/lib/thesis.js");
+  const { capitalModel } = await import("../../src/lib/capital.js");
+  const { today } = await import("../../src/lib/dates.js");
+  const nifty = (id, platform, sl) => ({ id, status: "Open", platform, market: "NIFTY", stockName: "NIFTY26NOVFUT", direction: "Long", qty: "75", multiplier: 1, entry: "25000", stopLoss: sl, date: today() });
+  for (const [settings, pot] of [[{ totalCapital: 2000000 }, 2000000], [{ totalCapital: 3000000, accounts: { Kite: { startCapital: 2000000 }, Offline: { startCapital: 1000000 } } }, 3000000]]) {
+    const o = exposureOpts(settings, capitalModel([], settings));
+    const one = exposure([nifty("k", "Kite", "24800")], o)[0], two = exposure([nifty("k", "Kite", "24800"), nifty("o", "Offline", "24900")], o)[0];
+    assert.equal(two.capital, pot, "all your ₹ capital, not only the accounts the idea is on");
+    near(one.riskPct, 15000 / pot * 100, 1e-9); near(two.riskPct, 22500 / pot * 100, 1e-9);
+  }
+});
+
+test("the bell on prop: ideas from the funded accounts together, the daily limit for every account", async () => {
+  const { exposureOpts, ideasOver } = await import("../../src/lib/thesis.js");
+  const settings = { thesisMaxRiskPct: 0.5, accounts: { FundedNext: { name: "FN 100K", size: 100000, program: "fn-2step", phase: "funded" }, FN2: { name: "FN 50K", kind: "prop", firm: "FundedNext", size: 50000, program: "fn-2step", phase: "p1" } } };
+  const ch = P("c", "XAUUSD", "Long", { platform: "FN2", date: "2026-11-10", entry: "4000", stopLoss: "3990", multiplier: 100, qty: "3" }); // $3,000 on the challenge
+  const st = { dailyAmt: 2500, todayPnl: 0, rules: { daily: 5 }, size: 50000 };
+  const out = ideasOver({ trades: [ch], ideaTrades: [], settings, opts: exposureOpts(settings, null, null, { propTotal: 100000 }), day: "2026-11-10", propStates: [{ acct: { id: "FN2", name: "FN 50K" }, st }] });
+  assert.deepEqual(out.map(x => [x.key, x.account]), [["daily|FN2", "FN2"]], "no gold alert from a challenge; its daily limit still warns");
 });

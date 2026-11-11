@@ -49,9 +49,8 @@ export const newPlan = (f, now = Date.now()) => {
     direction: f.direction === "Short" ? "Short" : "Long", isOption: !!f.isOption,
     entry: String(f.entry ?? ""), stopLoss: String(f.stopLoss ?? ""), target: String(f.target ?? ""), qty: String(f.qty ?? ""),
     confidence: conf(f.confidence), date: istYmd(now), plannedAt: now,
-    // An option bought for a futures setup also keeps the futures levels it was planned on, and its delta (#54)
+    // An option bought for a futures setup also keeps the futures levels it was planned on
     ...(f.under && typeof f.under === "object" ? { under: f.under } : {}),
-    ...(f.isOption && +f.delta > 0 ? { delta: +f.delta } : {}),
   };
   return { ...p, history: [{ at: now, ...pick(p) }] };
 };
@@ -150,15 +149,13 @@ const tidyLinks = (trades) => {
   return trades.map(t => ids.has(t.id) ? omit(t, ["planId"]) : t);
 };
 
-/** Point a trade at a plan: the plan is marked filled, and the trade picks up the plan's stop and target if it has none,
- *  and an option the delta it was planned at (its leverage on the idea, #54). */
+/** Point a trade at a plan: the plan is marked filled, and the trade picks up the plan's stop and target if it has none. */
 export const linkPlan = (trades, planId, tradeId) => {
   const p = trades.find(x => x.id === planId), t = trades.find(x => x.id === tradeId);
   if (!p || !t) return trades;
   return trades.map(x => {
     if (x.id === planId) return { ...x, status: "Filled", tradeId, filledAt: entryStamp(t) };
-    if (x.id === tradeId) return { ...omit(x, ["noPlan"]), planId, stopLoss: +x.stopLoss > 0 ? x.stopLoss : p.stopLoss || "", target: +x.target > 0 ? x.target : p.target || "",
-      ...(+p.delta > 0 && !(+x.delta > 0) ? { delta: p.delta } : {}) };
+    if (x.id === tradeId) return { ...omit(x, ["noPlan"]), planId, stopLoss: +x.stopLoss > 0 ? x.stopLoss : p.stopLoss || "", target: +x.target > 0 ? x.target : p.target || "" };
     if (x.planId === planId) return omit(x, ["planId"]); // one trade per plan
     return x;
   });

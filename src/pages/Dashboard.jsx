@@ -719,7 +719,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
             {left && (
               <div className="stack" style={{ gap: 16, minWidth: 0 }}>
                 {hasOpen && <OpenPositions trades={trades} settings={settings} disp={d} onCloseManual={onCloseManual} onEditManual={onEditManual} onSettle={onSettle} onSetStop={onSetStop} kiteLive={kiteLive} onKiteSync={onKiteSync} kiteBusy={kiteBusy} early={earlyExitStats(closedTrades)} twins={twins} onFoldLogged={onFoldLogged} onDeleteTrade={onDeleteTrade} />}
-                {hasOpen && <ExposureCard trades={trades} allTrades={allTrades} settings={settings} capital={allCapital} kiteLive={kiteLive} disp={d} propStates={propWorld ? propStates : []} onSetStop={onSetStop} onSetDelta={onSetDelta} />}
+                {hasOpen && <ExposureCard trades={trades} allTrades={allTrades} view={view} settings={settings} capital={allCapital} kiteLive={kiteLive} disp={d} propStates={propWorld ? propStates : []} onSetStop={onSetStop} onSetDelta={onSetDelta} />}
                 <PlansCard plans={openPlans} notTaken={notTaken} settings={settings} hidden={disp.mode === "hidden"} onEdit={plans.edit} onEnter={plans.enter} onCancel={plans.cancel} onReopen={plans.reopen} onRemove={plans.remove} />
               </div>
             )}

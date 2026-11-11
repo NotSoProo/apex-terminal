@@ -49,7 +49,7 @@ export const needsYouItems = ({ trades, kiteLive, reviews, propStates = [], ledg
   }
   // Open trades past your limits on one idea, and prop accounts every open stop would take past the daily limit
   // (thesis.js ideasOver): the Exposure card on the Dashboard
-  for (const x of ideas) items.push({ kind: "exposure", key: x.key, text: x.text, action: "View", level: x.level });
+  for (const x of ideas) items.push({ kind: "exposure", key: x.key, text: x.text, action: "View", level: x.level, ...(x.account ? { account: x.account } : {}) });
   const waiting = ledger.filter(e => e.type === "payout" && !e.amount && e.usd > 0);
   for (const e of waiting.slice(0, 3)) items.push({ kind: "ledger", text: `Payout of $${e.usd.toLocaleString("en-US")} on ${fmtDay(e.date)}: add the ₹ received`, action: "Add" });
   const stale = trades.filter(t => staleOf(t, kiteLive)).length;

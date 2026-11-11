@@ -11,13 +11,17 @@
 //
 // Per idea and per world (your ₹ accounts, Exness on its own, prop accounts together), two numbers:
 //   risk     what every open stop on that idea would lose, in money and % of the capital behind those trades. A trade
-//            with no stop has no known risk: it's listed apart, never counted as 0.
+//            with no stop has no known risk: it's listed apart, never counted as 0. A trade whose stop is at its entry
+//            or past it (breakeven, profit locked) has nothing left to lose at the stop and leaves the exposure.
+//            The capital: your ₹ money is one pot (all of it, Kite and Offline, plus pledged margin); Exness its own;
+//            prop accounts either together (the funded ones, as a % of their combined size) or one account on its own.
 //   leverage the position's size against that capital (the gap risk a stop doesn't cover). Futures, pairs and metals
 //            at full size (units × price: the live price from Kite where there is one, else the entry); options at
 //            strike × delta (the app has no live underlying price, and near the money the strike is close to it).
 //            An option without a delta yet is listed apart, like a missing stop. Hedges net off for leverage (net)
 //            but not for risk: both stops can hit, so risk is always gross.
-import { tradeCapital } from "./capital.js";
+import { pledgedOn, tradeCapital } from "./capital.js";
+import { today } from "./dates.js";
 import { contractOf, instrumentKey } from "./instruments.js";
 import { canonSymbol } from "./prop.js";
 import { isOpen, isOwnUsdTrade, isUsd, platformOf, riskOf } from "./trades.js";
@@ -96,7 +100,7 @@ export const notionalOf = (t, livePrice = null) => {
 export const exposure = (trades, { capOf, liveOf = () => null, poolOf = platformOf } = {}) => {
   const groups = new Map();
   for (const t of trades) {
-    if (!isOpen(t)) continue;
+    if (!isOpen(t) || stopLocked(t)) continue;
     const lean = leanOf(t);
     if (!lean) continue;
     const world = worldKey(t), key = `${world}|${lean.thesis}`;
@@ -124,7 +128,18 @@ export const exposure = (trades, { capOf, liveOf = () => null, poolOf = platform
       sign: g.net !== 0 ? Math.sign(g.net) : Math.sign(g.trades.reduce((s, t) => s + (leanOf(t)?.sign || 0), 0)) || 1,
       hedged: new Set(g.trades.map(t => leanOf(t)?.sign)).size > 1,
     };
-  }).sort((a, b) => (b.riskPct ?? -1) - (a.riskPct ?? -1) || b.trades.length - a.trades.length);
+  }).sort((a, b) => { const d = (b.riskPct ?? -1) - (a.riskPct ?? -1); return Math.abs(d) > 1e-9 ? d : b.trades.length - a.trades.length; });
+};
+
+/** A stop at the entry or past it (breakeven, or profit locked): nothing left to lose at the stop, so the trade leaves
+ *  the exposure (risk, leverage and the daily line). Only a gap past the stop could still cost. */
+export const stopLocked = (t) => { const e = +t.entry, s = +t.stopLoss; return e > 0 && s > 0 && (t.direction === "Short" ? s <= e : s >= e); };
+
+/** Prop accounts together (#54): the live funded accounts among those given (challenges aside), and their combined
+ *  size: { accounts, ids, size } */
+export const fundedTogether = (accounts) => {
+  const list = accounts.filter(a => a.kind === "prop" && a.phase === "funded" && a.status === "active" && !a.archived);
+  return { accounts: list, ids: new Set(list.map(a => a.id)), size: list.reduce((s, a) => s + (+a.size || 0), 0) };
 };
 
 /** Your limits per idea (Settings → Thesis exposure): trades a day leaning one way, risk % if every stop hits, and an
@@ -150,17 +165,19 @@ export const enteredOn = (trades, day, world, thesis, sign) => trades.filter(t =
 }).length;
 
 /**
- * What exposure() needs, the same everywhere it's shown (the Dashboard card, the calculators, the 🔔):
- *   capOf   the capital behind a trade (capital.js; prop accounts by their size)
- *   poolOf  one pool per prop account, per own $ account, and for your ₹ accounts per capital: Kite and Offline share
- *           one unless you've split it (capital.of hands back the same model then)
- *   liveOf  Kite's last price for a position, where a sync has one
+ * What exposure() needs, the same on the Dashboard card and the 🔔:
+ *   poolOf / capOf  your ₹ money is one pot: all your ₹ capital at today's open (Kite and Offline, split or not) plus
+ *                   the margin pledged holdings give. Exness: its own capital. Prop: with propTotal (the funded
+ *                   accounts together) one pool of that size; without it, each account its own size.
+ *   liveOf          Kite's last price for a position, where a sync has one
  */
-export const exposureOpts = (settings, capital, kiteLive = null) => {
+export const exposureOpts = (settings, capital, kiteLive = null, { propTotal = null } = {}) => {
   const live = new Map((kiteLive?.positions || []).map(p => [p.sym, p.last]));
+  const usdCap = tradeCapital(settings, capital || { on: () => 0 }), day = today();
+  const prop = (t) => isUsd(t) && !isOwnUsdTrade(t);
   return {
-    capOf: tradeCapital(settings, capital || { on: () => 0 }),
-    poolOf: (t) => isUsd(t) && !isOwnUsdTrade(t) ? `prop:${platformOf(t)}` : capital?.of ? capital.of(platformOf(t)) : capital,
+    capOf: (t) => !isUsd(t) ? (capital?.on ? capital.on(day) : 0) + pledgedOn(settings, day) : prop(t) && propTotal != null ? propTotal : usdCap(t),
+    poolOf: (t) => !isUsd(t) ? "₹" : !prop(t) ? platformOf(t) : propTotal != null ? "prop" : `prop:${platformOf(t)}`,
     liveOf: (t) => platformOf(t) === "Kite" ? live.get(t.stockName) ?? null : null,
   };
 };
@@ -168,6 +185,7 @@ export const exposureOpts = (settings, capital, kiteLive = null) => {
 /** A prop account's daily loss limit if every open stop on it hits today: today's closed result (a profit gives room)
  *  less every stop, against the limit. st is the account's state (prop.js accountState). null with nothing open. */
 export const dailyIfStopsHit = (open, st) => {
+  open = open.filter(t => !stopLocked(t)); // breakeven or better: nothing to lose at the stop
   if (!open.length || !(st?.dailyAmt > 0)) return null;
   const risk = open.reduce((v, t) => v + (riskOf(t) || 0), 0);
   const used = Math.max(0, risk - (st.todayPnl || 0));
@@ -181,13 +199,14 @@ export const pctText = (p) => p == null ? "—" : `${p < 10 ? oneDp(p) : Math.ro
 /**
  * For the 🔔: each idea with open trades past one of your limits (risk if every stop hits, leverage, trades today on
  * it), and each prop account whose daily loss limit every open stop would break. Percentages only: the bell shows no
- * money, so it reads the same with amounts hidden.
+ * money, so it reads the same with amounts hidden. ideaTrades: the trades the ideas are judged on (on prop, the funded
+ * accounts together); trades: all of them, for each account's daily limit (a challenge fails on it too).
  *   [{ key, text, level: "red" | "amber" }]
  */
-export const ideasOver = ({ trades, settings, opts, day, propStates = [] }) => {
+export const ideasOver = ({ trades, ideaTrades = trades, settings, opts, day, propStates = [] }) => {
   const limits = thesisLimits(settings), out = [];
-  for (const g of exposure(trades, opts)) {
-    const over = overLimits(g, limits), n = enteredOn(trades, day, g.world, g.thesis, g.sign);
+  for (const g of exposure(ideaTrades, opts)) {
+    const over = overLimits(g, limits), n = enteredOn(ideaTrades, day, g.world, g.thesis, g.sign);
     const parts = [
       over.risk && `${pctText(g.riskPct)} at risk, over your ${limits.riskPct}%`,
       over.lev && `${levText(g.levNet)} leverage, over your ${limits.lev[g.thesis]}×`,

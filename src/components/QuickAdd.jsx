@@ -137,8 +137,6 @@ export function QuickAdd({ settings, prefill, editing, fromPlan, onSave, onClose
       // charges follow what it was: MCX, futures, options (premiums) or shares (intraday or delivery by the exit date)
       segment: usd ? "" : (f.market || "").startsWith("MCX") ? "COM" : f.kind === "cash" ? "EQ" : f.market === "Stocks" ? "EQ_DELIVERY" : "FO",
       isOption: !usd && (f.kind ? f.kind === "opt" : !!f.isOption),
-      // the options calculator's delta, for the option's leverage on its idea (#54)
-      ...(!editing && !usd && (f.kind ? f.kind === "opt" : !!f.isOption) && +f.delta > 0 ? { delta: +f.delta } : {}),
     });
   };
   const next = () => { if (!canNext) return; if (step >= lastStep) save(); else setStep(step + 1); };

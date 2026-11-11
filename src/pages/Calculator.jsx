@@ -1,6 +1,5 @@
 import { useState, useEffect } from "react";
 import { AddStop } from "../components/AddStop.jsx";
-import { ThesisAfter } from "../components/Exposure.jsx";
 import { ConfidenceBadge } from "../components/Plans.jsx";
 import { OptionsCalc } from "./OptionsCalc.jsx";
 import { worldAccounts } from "../lib/accounts.js";
@@ -75,11 +74,8 @@ export function Calculator({ settings, setSettings, trades, disp, capital, pledg
   const ownRisk = c.riskPct === "" || c.riskPct == null;
   const riskPct = ownRisk ? yours : +c.riskPct || 0;
   const riskBudget = capAcct * riskPct / 100;
+  const mult = isProp ? (isCustom ? (+c.customMult || 1) : (USD_MULTIPLIERS[c.market] || +c.multiplier || 1)) : (+c.multiplier || 0);
   const entry = +c.entry || 0, stop = +c.sl || 0;
-  // A pair priced from the dollar (USD/JPY, USD/CAD, USD/CHF) pays its profit in the other currency: $ per point is the
-  // contract over the price, as MT5 reports it and the journal keeps it (100,000 would be yen, sizing ~150× too small)
-  const usdBase = isProp && /^USD\/[A-Z]{3}$/.test(c.market) && entry > 0;
-  const mult = isProp ? (isCustom ? (+c.customMult || 1) : usdBase ? USD_MULTIPLIERS[c.market] / entry : (USD_MULTIPLIERS[c.market] || +c.multiplier || 1)) : (+c.multiplier || 0);
   const direction = c.direction;
   const isLong = direction === "Long";
   const perUnitRisk = entry && stop ? Math.abs(entry - stop) : 0;
@@ -200,8 +196,6 @@ export function Calculator({ settings, setSettings, trades, disp, capital, pledg
         </div>
       </div>
 
-      <ThesisAfter trade={ready ? { ...tradeFields(), stockName: tradeFields().instrument, cur } : null} trades={trades} settings={settings} capital={capital} disp={disp} />
-
       {addingStops && noStop.length > 0 && onSetStop && (
         <Card title="Add the stops" sub="Each position's risk counts in the total once it has a stop. The journal keeps it when the trade closes." toneColor={C.amber}>
           <div className="stack" style={{ gap: 12 }}>
@@ -229,7 +223,7 @@ export function Calculator({ settings, setSettings, trades, disp, capital, pledg
     <div className="stack" style={{ gap: 16 }}>
       <Segmented label="Calculator" variant="accent" options={[["size", "Position size"], ["options", "Options"]]} value={calcMode} onChange={setCalcMode} className="seg-auto" />
 
-      {calcMode === "options" && <OptionsCalc settings={settings} setSettings={setSettings} capital={capital} pledged={pledged} disp={disp} isMobile={isMobile} onLockPlan={onLockPlan} onLogTrade={onLogTrade} openAccounts={openAccounts} trades={trades} />}
+      {calcMode === "options" && <OptionsCalc settings={settings} setSettings={setSettings} capital={capital} pledged={pledged} disp={disp} isMobile={isMobile} onLockPlan={onLockPlan} onLogTrade={onLogTrade} openAccounts={openAccounts} />}
       {calcMode === "size" && (
         <div className="calc-grid">
           <div className="stack" style={{ gap: 16 }}>

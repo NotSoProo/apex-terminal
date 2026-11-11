@@ -42,6 +42,7 @@ SEED = [
 SETTINGS = {
     "totalCapital": 2000000, "inrCapital": 2000000, "defaultRiskPct": 1, "maxRiskPct": 2.5, "weeklyCeilingPct": 2,
     "reviewReminder": True, "reviewSince": REVIEW_FROM,
+    "thesisMaxTrades": 9,  # the seed's gold trades today stay under the per-idea limit: DB1 is about the review nudge alone
     "accounts": {"Kite": {"startCapital": 2000000}, "Offline": {"startCapital": 0},
                  "FundedNext": {"name": "FN Lite 50K", "size": 50000, "program": "fn-lite", "phase": "p1", "start": ago(60)},
                  "FundingPips": {"name": "FundingPips 100K", "size": 100000, "phase": "p1", "start": ago(30)}},

@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { ThesisAfter } from "../components/Exposure.jsx";
 import { ConfidenceBadge } from "../components/Plans.jsx";
 import { worldAccounts } from "../lib/accounts.js";
 import { amt, px } from "../lib/money.js";
@@ -14,7 +13,7 @@ const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "es"}`;
 
 // Position size on a prop account. Your risk per trade, but never more than what's left under your own daily stop, the
 // firm's daily limit and the max-loss line (prop.js), with the commission counted in the risk.
-export function PropCalc({ settings, propStates, trades, capital = null, disp, isMobile, onLogTrade, onLockPlan, openAccounts, go, viewIds = [] }) {
+export function PropCalc({ settings, propStates, trades, disp, isMobile, onLogTrade, onLockPlan, openAccounts, go, viewIds = [] }) {
   const accounts = worldAccounts(settings, "prop").filter(a => a.kind === "prop");
   const [c, setC] = usePersisted("nsf_pcalc", { account: "", sym: "XAUUSD", direction: "Long", entry: "", sl: "", target: "", riskPct: "", custom: "", contract: "", confidence: "" });
   const up = (patch) => setC(prev => ({ ...prev, ...patch }));
@@ -93,8 +92,6 @@ export function PropCalc({ settings, propStates, trades, capital = null, disp, i
           <div className="inset"><Stat size="sm" label="Commission" value={m(cpl * lots)} sub={`${m(cpl)} per lot`} /></div>
         </div>
       )}
-      <ThesisAfter trade={ready ? { ...fields(), stockName: sym, cur: "$" } : null} trades={trades} settings={settings} capital={capital} disp={disp}
-        propState={propStates.find(x => x.acct.id === acct.id) || null} />
       {st?.progress != null && ready && reward != null && !targetWrong && <p className="nsf-hint">A win here takes the account to {Math.round(((st.balance - size) + reward) / st.tgtAmt * 100)}% of its target.</p>}
       {ready && (
         <Card title="Lock a plan" sub="Saved with its time; when the MT5 import brings the trade in, it links itself to this plan.">
