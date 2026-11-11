@@ -310,8 +310,8 @@ table on the day it opened is found too. A trade's details (the eye icon, one or
 time to the second and the trade ID: the times are read on the firm's clock, with a switch for India time, and the
 details fill in the same trade pasted from the table. Copied on a phone, the details come out either as each section's labels
 and then their values (selected on the page) or row by row, each label before its own value (copied from a screenshot);
-either way with the profit at the top without a label ( amounts with "USD" after them, the open date with dots and
-the close date with dashes); they're read into the same trades as the computer's, on their own clock setting. Each value
+either way with the profit at the top without a label, amounts with "USD" after them, the open date with dots and
+the close date with dashes. They're read into the same trades as the computer's, on their own clock setting. Each value
 has to be the kind its label takes, or that trade is left out and the import says so, rather than reading it wrong. That
 page's Net PnL adds the commission back instead of taking it off, so the net comes from the profit, the commission and the
 swap (the import says so when the page disagrees). Both layouts can be pasted together; a trade ID counts once. When the MT5 report comes, it finds pasted trades by the trade ID
