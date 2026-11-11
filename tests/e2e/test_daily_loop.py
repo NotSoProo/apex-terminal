@@ -241,6 +241,17 @@ with sync_playwright() as p:
     ph.evaluate("window.scrollTo(0, document.querySelector(\"[data-trade-id='k1']\").getBoundingClientRect().top + scrollY)"); ph.wait_for_timeout(300)
     db = dock.bounding_box() if dock.count() else None
     check(db is not None and db["y"] + db["height"] <= 844 - 60, f"JR4: Next pinned above the tab bar on a phone ({db})")
+    # #52: with a trade open and scrolled into, tapping the next one opens it at the top, under the top bar. Safari has no
+    # scroll anchoring, so the page is told not to anchor, as on an iPhone.
+    ph.add_style_tag(content="* { overflow-anchor: none !important; }")
+    if o.locator("[data-more][aria-expanded='false']").count(): o.locator("[data-more]").first.click()
+    ph.wait_for_timeout(200)
+    nxt = ph.evaluate("(() => { const r = [...document.querySelectorAll('[data-trade-row]')]; const i = r.findIndex(x => x.dataset.tradeId === 'k1'); return r[i + 1]?.dataset.tradeId; })()")
+    ph.evaluate("window.scrollTo(0, document.querySelector(\"[data-trade-id='k1']\").getBoundingClientRect().bottom + scrollY - 700)"); ph.wait_for_timeout(200)
+    ph.evaluate(f"document.querySelector(\"[data-trade-id='{nxt}'] .trade-toggle\").click()"); ph.wait_for_timeout(400)
+    pos = ph.evaluate(f"(() => {{ const bar = document.querySelector('.topbar').getBoundingClientRect().bottom; return Math.round(document.querySelector(\"[data-trade-id='{nxt}']\").getBoundingClientRect().top - bar); }})()")
+    check(nxt and 0 <= pos <= 20 and ph.locator("[data-trade-id='k1'].open").count() == 0, f"#52: the trade tapped below an open one starts at the top, {pos}px under the top bar (was its bottom)")
+    ph.evaluate(f"document.querySelector(\"[data-trade-id='{nxt}'] .trade-toggle\").click()"); ph.wait_for_timeout(200)
     ph.locator("nav.tabbar").get_by_role("button", name="Dashboard").click(); ph.wait_for_timeout(300)
     ph.locator("header").get_by_role("button", name="Settings").click(); ph.wait_for_timeout(400)
     ph.locator("[data-to-import]").click(); ph.wait_for_timeout(400)
