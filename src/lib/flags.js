@@ -20,12 +20,14 @@ export const detectBehaviourFlags = (newTrades, existingTrades, settings = {}) =
   // whole history for every trade (with years of trades that scan was millions of steps on each re-flag).
   const byClose = new Map(), byEntry = new Map();
   const add = (map, k, t) => { const a = map.get(k); if (a) a.push(t); else map.set(k, [t]); };
-  // Each world has its own day: Kite and Offline together, prop accounts together, each with its own limit (your
-  // trades a day, Settings). Exness (your own $, a small account for testing ideas) is judged on its own: its trades
-  // never count towards your other accounts' day (overtrading, revenge, adding to a loser), nor theirs towards it.
-  const side = (t) => isOwnUsdTrade(t) ? platformOf(t) : isUsd(t) ? "|prop" : "";
+  // Exness (your own $, a small account for testing ideas) is judged on its own: its trades never count towards your
+  // other accounts' day (overtrading, revenge, adding to a loser), nor theirs towards it. Revenge and adding to a loser
+  // are about you, so a Kite loss and a prop entry right after it are judged together; the trade count is per world
+  // (world()): Kite and Offline together, prop accounts together, each against its own limit (trades a day, Settings).
+  const side = (t) => isOwnUsdTrade(t) ? platformOf(t) : "";
+  const world = (t) => side(t) || (isUsd(t) ? "|prop" : "");
   // a position carried in from before your history has no real entry day: it isn't one of that day's trades
-  for (const t of all) { add(byClose, closedDate(t) + side(t), t); if (!t.carriedIn) add(byEntry, t.date + side(t), t); }
+  for (const t of all) { add(byClose, closedDate(t) + side(t), t); if (!t.carriedIn) add(byEntry, t.date + world(t), t); }
 
   // A day's trades in the order you took them (#50): by entry time to the second (the seconds from the firm's clock
   // where there is one: firms sit whole or half hours from India, so the seconds match). Trades logged without a time
@@ -51,8 +53,8 @@ export const detectBehaviourFlags = (newTrades, existingTrades, settings = {}) =
 
   const getNet = t => netInr(t);
   const personalMax = +settings.maxTradesDay > 0 ? +settings.maxTradesDay : 3;
-  const propMax = +settings.propMaxTradesDay > 0 ? +settings.propMaxTradesDay : personalMax;
-  const maxOf = (t) => side(t) === "|prop" ? propMax : personalMax;
+  const propMax = +settings.propMaxTradesDay > 0 ? +settings.propMaxTradesDay : 3;
+  const maxOf = (t) => world(t) === "|prop" ? propMax : personalMax;
   // Minutes between two HH:MM times (null if either missing)
   const minsBetween = (a, b) => {
     if (!a || !b || a === "00:00" || b === "00:00") return null;
@@ -79,7 +81,7 @@ export const detectBehaviourFlags = (newTrades, existingTrades, settings = {}) =
 
     // 2. OVERTRADING — only the trades past your max trades/day (default 3), in the order you took them: with a limit
     //    of 2 and four trades, the 3rd and 4th. The count stays in the text; answers go by the name, so they carry over.
-    const dayCount = (byEntry.get(tradeDate + side(trade)) || []).length;
+    const dayCount = (byEntry.get(tradeDate + world(trade)) || []).length;
     const place = placeOf.get(trade.id);
     if (!trade.carriedIn && place > maxOf(trade)) flags.push(`Overtrading (${nth(place)} of ${dayCount} trades)`);
 
@@ -131,7 +133,7 @@ export const detectBehaviourFlags = (newTrades, existingTrades, settings = {}) =
     //    loss on the same instrument. User confirms Genuine vs Tilt during review (reentryVerdict).
     if (hasTimes) {
       const sym = trade.stockName || trade.market;
-      const sameSymToday = (byEntry.get(tradeDate + side(trade)) || []).filter(t => (t.stockName||t.market) === sym);
+      const sameSymToday = (byEntry.get(tradeDate + world(trade)) || []).filter(t => (t.stockName||t.market) === sym); // the same symbol is in one world
       const priorSameSym = sameSymToday.filter(t => (t.entryTime||"00:00") < tradeTime && (t.entryTime||"00:00") !== "00:00");
       const entryIndex = priorSameSym.length; // 0 = first, so >=2 means this is the 3rd+ entry
       const recentLoss = bookedLossesBefore.some(x => (x.t.stockName || x.t.market) === sym && x.mins !== null && x.mins <= 60);

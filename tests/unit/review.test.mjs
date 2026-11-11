@@ -207,7 +207,15 @@ test("overtrading: only the trades past your daily limit, in the order you took 
   assert.deepEqual(flagged(worlds), ["k3"], "3 personal trades past a limit of 2; prop's 2 within its own");
   assert.deepEqual(reflagAll(worlds, { maxTradesDay: 2, propMaxTradesDay: 1 }).filter(t => (t.behaviourFlags || []).length).map(t => t.id).sort(), ["k3", "p2"]);
   assert.deepEqual(reflagAll(worlds, { maxTradesDay: 5, propMaxTradesDay: 1 }).filter(t => (t.behaviourFlags || []).length).map(t => t.id), ["p2"], "prop's own limit");
-  assert.equal(reflagAll(worlds, { maxTradesDay: 1 }).find(t => t.id === "p2").behaviourFlags[0], "Overtrading (2nd of 2 trades)", "prop's limit follows yours until you set its own");
+  assert.ok(!reflagAll(worlds, { maxTradesDay: 1 }).find(t => t.id === "p2").behaviourFlags?.length, "prop's own default of 3, whatever yours is");
+  // revenge is about you: a Kite loss booked at 10:00 and a prop entry at 10:15 are judged together
+  const kLoss = at("kl", "09:30", { exitTime: "10:00", pnl: -500, exitPrice: "99" });
+  const pIn = P("pr", "10:15");
+  assert.ok(reflagAll([kLoss, pIn], {}).find(t => t.id === "pr").behaviourFlags.includes("Revenge trade"));
+  // tilt re-entry still sees a prop day's entries on one symbol (3rd entry within an hour of a loss on it)
+  const pl = (id, tm, extra) => at(id, tm, { platform: "FundedNext", cur: "$", market: "XAUUSD", stockName: "XAUUSD", ...extra });
+  const tilt = [pl("x1", "09:00", { exitTime: "09:10", pnl: -50, exitPrice: "99" }), pl("x2", "09:15", { exitTime: "09:20", pnl: -50, exitPrice: "99" }), pl("x3", "09:30")];
+  assert.ok(reflagAll(tilt, { propMaxTradesDay: 9 }).find(t => t.id === "x3").behaviourFlags?.some(f => f.startsWith("Tilt re-entry")), "a prop tilt re-entry is still caught");
   // a position carried in from before isn't one of the day's trades and is never flagged
   const carried = [at("x", "09:00", { carriedIn: true }), at("y", "09:30"), at("z", "10:00")];
   assert.ok(reflagAll(carried, { maxTradesDay: 2 }).every(t => !(t.behaviourFlags || []).length));

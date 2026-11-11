@@ -21,7 +21,7 @@ export function SettingsModal({ at = null, member = false, cloudCtl, settings, c
     defaultRiskPct: String(settings.defaultRiskPct ?? 1), maxRiskPct: String(settings.maxRiskPct ?? 2.5), addRiskPct: str(settings.addRiskPct),
     stopPresets: presetsOf(settings).join(", "),
     maxTradesDay: String(+settings.maxTradesDay > 0 ? +settings.maxTradesDay : 3),
-    propMaxTradesDay: String(+settings.propMaxTradesDay > 0 ? +settings.propMaxTradesDay : +settings.maxTradesDay > 0 ? +settings.maxTradesDay : 3),
+    propMaxTradesDay: String(+settings.propMaxTradesDay > 0 ? +settings.propMaxTradesDay : 3),
     reviewReminder: reviewOn(settings) ? "on" : "off",
   }));
   const [s, setS] = useState(init);
