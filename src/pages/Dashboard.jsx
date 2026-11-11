@@ -507,9 +507,9 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
       if (potential > captured && captured > 0) { leftOnTable += (potential - captured) * qty * mult; earlyCount++; }
     }
     if (flags.includes("SL not followed") && entry && sl && exit_) {
-      const plannedLoss = Math.abs(entry - sl) * qty * mult;
-      const actualLoss = Math.max(0, -net(t));
-      if (actualLoss > plannedLoss) { stopLeak += actualLoss - plannedLoss; stopCount++; }
+      // the price beyond the stop, at your share: the charges a stopped trade pays anyway aren't leak
+      const beyond = isLong ? sl - exit_ : exit_ - sl;
+      if (beyond > 0) { stopLeak += beyond * qty * mult; stopCount++; }
     }
     const isTilt = t.reentryVerdict === "tilt" || (flags.some(f => f.startsWith("Tilt re-entry")) && t.reentryVerdict !== "genuine");
     if (isTilt && net(t) < 0) { tiltLoss += -net(t); tiltCount++; }
@@ -765,7 +765,8 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
             {drawdown.amount > 0 && (() => {
               // Capital at the high: what was in the account(s) then, plus the P&L made up to it (a period's curve starts
               // from the capital at its start)
-              const atPeak = usdView ? disp.cap : eqWhole ? capital.contributed(drawdown.peakDate || "0000") : capital.on(rFrom);
+              // (deposits and withdrawals up to the high included). Prop: the account size.
+              const atPeak = usdView && view.world === "prop" ? disp.cap : capital.contributed(drawdown.peakDate || rFrom || "0000") + (eqWhole ? 0 : capital.pnlBefore(rFrom));
               const base = atPeak > 0 ? atPeak + drawdown.peak : 0;
               const span = `${drawdown.peakDate ? fmtDay(drawdown.peakDate, { day: "numeric", month: "short", year: "2-digit" }) : "the start"} → ${fmtDay(drawdown.troughDate, { day: "numeric", month: "short", year: "2-digit" })}`;
               return (

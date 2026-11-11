@@ -4,7 +4,7 @@ import { useDraft } from "../ui/hooks.js";
 import { today, addDays, weekStart, shiftMonth, fmtDay, istDayOfMonth, istWeekday } from "../lib/dates.js";
 import { overDefault, riskLimits, tradeCapital } from "../lib/capital.js";
 import { amt, fmt, pct } from "../lib/money.js";
-import { curOf, isOwnUsdTrade, isUsd, netInr, netOf, riskPctOf, rOf, closedDate, isClosed, activeFlagsOf, flagLabel } from "../lib/trades.js";
+import { curOf, fmtR, isOwnUsdTrade, isUsd, netInr, netOf, riskPctOf, rOf, closedDate, isClosed, activeFlagsOf, flagLabel } from "../lib/trades.js";
 import { isPremium, pendingFlags, reviewGaps } from "../lib/review.js";
 import { mistakesOf } from "../lib/reviewFields.js";
 
@@ -158,9 +158,11 @@ export function WeeklyReviewModal({ trades, settings, setSettings, disp, capital
   if (overRisk > 0) flagCounts["Over default risk (not an A+ setup)"] = overRisk;
   const topFlags = Object.entries(flagCounts).sort((a, b) => b[1] - a[1]).slice(0, 4);
 
-  const sorted = [...closed].sort((a, b) => netInr(b) - netInr(a));
+  // ranked in R where every trade has one (₹, Exness and prop trades each against their own capital), else at ₹
+  const inR = closed.every(t => rOf(t) != null), score = (t) => inR ? rOf(t) : netInr(t);
+  const sorted = [...closed].sort((a, b) => score(b) - score(a));
   const bestT = sorted[0], worstT = sorted.length > 1 ? sorted[sorted.length - 1] : null;
-  const tName = (t) => t ? `${labelOf(t)} ${amt(netOf(t), disp, { signed: true, cur: curOf(t) })}` : "—";
+  const tName = (t) => t ? `${labelOf(t)} ${disp.mode === "R" && rOf(t) != null ? fmtR(rOf(t)) : amt(netOf(t), disp, { signed: true, cur: curOf(t) })}` : "—";
 
   const gapsOf = new Map(closed.map(t => [t.id, reviewGaps(t)]));
   // Skipping in the daily review lets a trade go quiet, never disappear: the week still counts it as open

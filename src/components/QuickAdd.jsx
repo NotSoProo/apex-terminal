@@ -17,12 +17,15 @@ const QA_INSTRUMENTS = {
     { label: "BankNifty", market: "BankNifty", mult: 30 }, { label: "Stock / other", market: "Stock Futures", mult: 1, custom: true },
   ],
 };
+// A cross (EURGBP, GBPJPY) earns a currency that isn't the dollar: its $ per point depends on a rate the app doesn't
+// have, so you type it (a closed one's comes from its P&L, as an MT5 report's does)
+const isCross = (sym) => { const i = symbolInfo(sym); return i?.kind === "fx" && !i.sym.endsWith("USD") && !i.sym.startsWith("USD"); };
 // Prop instruments, the ones you trade most first
 const usdChoices = (trades) => {
   const n = new Map();
   for (const t of trades || []) if (isUsd(t)) { const k = canonSymbol(t.stockName || t.market); n.set(k, (n.get(k) || 0) + 1); }
   const list = [...PROP_SYMBOLS].sort((a, b) => (n.get(b.sym) || 0) - (n.get(a.sym) || 0)).slice(0, 11);
-  return [...list.map(x => ({ label: x.sym, market: x.sym, mult: x.contract, sym: x.sym })), { label: "Other", market: "Custom", mult: 1, custom: true }];
+  return [...list.map(x => ({ label: x.sym, market: x.sym, mult: isCross(x.sym) ? "" : x.contract, sym: x.sym })), { label: "Other", market: "Custom", mult: 1, custom: true }];
 };
 const newId = () => "m_" + Date.now();
 const QA_STEPS = ["account", "instrument", "direction", "prices", "size", "pnl"];
@@ -86,7 +89,7 @@ export function QuickAdd({ settings, prefill, editing, fromPlan, onSave, onClose
   const isOpen = !f.exitPrice;
   const mult = +f.multiplier || 1;
   const sym = usd ? canonSymbol(f.instrument) : "";
-  const autoPnl = (f.entry && f.exitPrice && f.qty) ? (usd ? usdMove(sym, f.direction, +f.entry, +f.exitPrice, +f.qty, mult) : (f.direction === "Long" ? +f.exitPrice - +f.entry : +f.entry - +f.exitPrice) * +f.qty * mult) : null;
+  const autoPnl = (f.entry && f.exitPrice && f.qty) ? (usd ? usdMove(sym, f.direction, +f.entry, +f.exitPrice, +f.qty, mult) ?? (isCross(sym) && +f.multiplier > 0 ? (f.direction === "Long" ? +f.exitPrice - +f.entry : +f.entry - +f.exitPrice) * +f.qty * mult : null) : (f.direction === "Long" ? +f.exitPrice - +f.entry : +f.entry - +f.exitPrice) * +f.qty * mult) : null;
   // Prop: the commission the firm charges for this many lots (you can change it), and any swap
   const autoComm = usd && +f.qty > 0 ? Math.round(commissionPerLot(acct, sym) * +f.qty * 100) / 100 : 0;
   const commVal = f.commissionEdited ? f.commission : String(autoComm || "");
@@ -114,7 +117,9 @@ export function QuickAdd({ settings, prefill, editing, fromPlan, onSave, onClose
     const pnlNum = isOpen ? 0 : (pnlVal === "" ? 0 : +pnlVal);
     const costs = usd && !isOpen ? { commission: -(+commVal || 0), swap: +f.swap || 0 } : {};
     // a dollar-based pair's $ per point depends on the price: kept at the entry, for risk and R
-    const multOut = usd && symbolInfo(sym)?.kind === "fx" && sym.startsWith("USD") ? Math.round(pointValue(sym, +f.entry) * 100) / 100 : mult;
+    const move = (f.direction === "Long" ? +f.exitPrice - +f.entry : +f.entry - +f.exitPrice) * +f.qty;
+    const multOut = usd && symbolInfo(sym)?.kind === "fx" && sym.startsWith("USD") ? Math.round(pointValue(sym, +f.entry) * 100) / 100
+      : usd && isCross(sym) && !isOpen && pnlNum && Math.abs(move) > 0 ? Math.abs(Math.round(pnlNum / move * 100) / 100) : mult;
     const review = editing ? {} : { setupTag: "", checklist: {}, mistakeTag: null };
     onSave({
       ...review,
@@ -213,7 +218,7 @@ export function QuickAdd({ settings, prefill, editing, fromPlan, onSave, onClose
 
         {QA_STEPS[step] === "size" && <>
           <QaTitle headRef={headRef}>How many lots?</QaTitle>
-          <p className="qa-hint">{usd && symbolInfo(sym)?.kind === "fx" && sym.startsWith("USD") ? `${f.instrument} earns its quote currency; the P&L is converted at your exit price, like MT5 does.` : `${f.instrument} moves ${cur}${mult.toLocaleString("en-IN")} per point per lot. Change it if your contract differs.`}</p>
+          <p className="qa-hint">{usd && symbolInfo(sym)?.kind === "fx" && sym.startsWith("USD") ? `${f.instrument} earns its quote currency; the P&L is converted at your exit price, like MT5 does.` : usd && isCross(sym) ? `${f.instrument} earns ${sym.slice(3)}, not dollars: type its $ per point per lot (a yen cross: 100,000 ÷ USDJPY, about 640; EURGBP: 100,000 × GBPUSD). For a closed trade it's then taken from the P&L you type.` : `${f.instrument} moves ${cur}${mult.toLocaleString("en-IN")} per point per lot. Change it if your contract differs.`}</p>
           <div className="g2-fixed" style={{ gap: 10 }}>
             <Input label="Lots / quantity" type="number" value={f.qty} onChange={e => up({ qty: e.target.value, pnlEdited: false })} placeholder="0" autoFocus />
             <Input label={`${cur} per point, per lot`} type="number" value={f.multiplier} onChange={e => up({ multiplier: e.target.value, pnlEdited: false })} />
