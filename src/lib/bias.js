@@ -142,6 +142,8 @@ const fnoStock = (t) => {
   if (isUsd(t)) return false;
   const k = instrumentKey(t);
   if (!k || INSTRUMENT_NAMES[k] || INDICES.has(k)) return false;
+  // NSE currency futures and options (USDINR, EURINR…) aren't stocks: no bias
+  if (t.segment === "CDS" || /^(USD|EUR|GBP|JPY)INR/.test(k) || /^(USD|EUR|GBP|JPY)INR/i.test(String(t.stockName || "")) || /currency/i.test(String(t.market || ""))) return false;
   return t.segment === "FO" || !!t.isOption || !!contractOf(t.stockName) || /^stock (futures|options)$/i.test(String(t.market || "").trim());
 };
 
@@ -166,13 +168,17 @@ export const tradeBias = (settings, t) => {
   const lean = biasLeanOf(t);
   if (!lean || !t.date) return null;
   const b = biasFor(settings, lean.market, t.date);
-  if (b?.macro || b?.weekly) return { ...lean, ...b };
+  if (b?.macro && b?.weekly) return { ...lean, ...b };
+  // an older per-instrument bias, level by level, for whatever the market doesn't have yet
   const old = biasFor(settings, instrumentOf(t), t.date);
   if (!old?.macro && !old?.weekly) return { ...lean, ...(b || {}) };
   // the instrument's bias in its own terms: EURUSD up is DXY down; an option's underlying, not the option
   const opt = optionOf(t), rel = lean.sign * (t.direction === "Short" ? -1 : 1) * (opt && !opt.call ? -1 : 1);
   const turn = (v) => v && rel < 0 ? FLIP[v] : v;
-  return { ...lean, ...(b || {}), macro: turn(old.macro), macroNote: old.macroNote, macroWeek: old.macroWeek, weekly: turn(old.weekly), weeklyNote: old.weeklyNote, weeklyFrom: old.weekly ? weekStart(t.date) : null };
+  const out = { ...lean, ...(b || {}) };
+  if (!b?.macro && old.macro) Object.assign(out, { macro: turn(old.macro), macroNote: old.macroNote, macroWeek: old.macroWeek });
+  if (!b?.weekly && old.weekly) Object.assign(out, { weekly: turn(old.weekly), weeklyNote: old.weeklyNote, weeklyFrom: old.weeklyFrom });
+  return out;
 };
 
 /** Does a bias (in the market's terms) side with a trade's lean? true / false / null (neutral, unset) */

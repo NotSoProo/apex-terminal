@@ -143,3 +143,18 @@ test("a week saved per instrument before #51 still reads, in the market's terms"
   const b = tradeBias(s, t);
   assert.equal(b.market, "DXY"); assert.equal(b.macro, "Bearish", "EURUSD up is DXY down"); assert.equal(b.weekly, "Bullish");
 });
+
+test("the old per-instrument bias fills only the levels the market doesn't have yet", () => {
+  let s = withBias({}, "2026-10-26", "EURUSD", { macro: "Bullish" });
+  s = withBias(s, "2026-11-09", "DXY", { weekly: "Bearish" });
+  const b = tradeBias(s, P("o2", "EURUSD", "Long", { date: "2026-11-11" }));
+  assert.equal(b.weekly, "Bearish", "the market's weekly"); assert.equal(b.macro, "Bearish", "the old EURUSD monthly (up) still stands, as DXY down");
+  s = withBias(s, "2026-11-09", "DXY", { macro: "Bullish" });
+  assert.equal(tradeBias(s, P("o3", "EURUSD", "Long", { date: "2026-11-11" })).macro, "Bullish", "once the market has its own, that wins");
+});
+
+test("NSE currency futures aren't F&O stocks: no bias", () => {
+  for (const [s, seg] of [["USDINR26NOVFUT", "CDS"], ["EURINR26NOVFUT", "FO"], ["GBPINR26NOV85CE", undefined]])
+    assert.equal(biasLeanOf({ platform: "Kite", market: s, stockName: s, direction: "Long", segment: seg }), null, s);
+  assert.equal(biasLeanOf({ platform: "Kite", market: "RELIANCE26NOVFUT", stockName: "RELIANCE26NOVFUT", direction: "Long", segment: "FO" })?.market, "NIFTY");
+});

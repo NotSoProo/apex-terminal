@@ -11,7 +11,7 @@ import { flagAnswer, GRADES, isPremium, needsReview, pendingFlags, reviewGaps, r
 import { isPlan, logEdit, openPlans as openPlansOf, planFits } from "../lib/plans.js";
 import { OLD_NOTES, SETUP_TAGS } from "../lib/constants.js";
 import { BIAS_MARKET_NAMES, BIAS_OPTS, biasArrow, instrumentOf, leanSides, sidesWith, tradeBias, withBias } from "../lib/bias.js";
-import { cmp, today, fmtDay, daysBetween } from "../lib/dates.js";
+import { cmp, today, fmtDay, daysBetween, weekStart as weekOf } from "../lib/dates.js";
 import { px, amt } from "../lib/money.js";
 import { accountNetOf, chartOf, isUsd, platformOf, curOf, chargesOf, chargesInr, grossOf, netOf, shareOf, usdCostsOf, riskPctOf, rOf, fmtR, nameOf, closedDate, isClosed, isOpen, scalingFlagsOf, activeFlagsOf, allFlagsOf, flagLabel, flagText } from "../lib/trades.js";
 
@@ -580,7 +580,7 @@ function BiasBlock({ t, settings, setSettings, update, onWeekly }) {
         <span className="nsf-label" style={{ margin: 0 }}>Bias</span>
         {b ? <span data-bias-summary style={{ fontSize: 14 }} className="tnum">{name} · <span style={{ color: biasCol(b.macro) }}>M {biasArrow(b.macro)}</span> <span style={{ color: biasCol(b.weekly) }}>W {biasArrow(b.weekly)}</span> <span style={{ color: biasCol(b.daily) }}>D {biasArrow(b.daily)}</span></span>
           : <span className="nsf-hint">No bias market for {instrumentName(instrumentOf(t)) || "this instrument"}</span>}
-        {b && !b.macro && !b.weekly && !b.daily && onWeekly && <button type="button" className="link-btn" style={{ fontSize: 13 }} onClick={onWeekly} data-bias-set>Set {name} in the weekly review</button>}
+        {b && !b.macro && !b.weekly && !b.daily && onWeekly && t.date >= weekOf(today()) && <button type="button" className="link-btn" style={{ fontSize: 13 }} onClick={onWeekly} data-bias-set>Set {name} in the weekly review</button>}
         {side != null && <span className="bias-side" style={{ color: side ? C.green : C.amber }}>{side ? "✓ with the trade" : "against the trade"}</span>}
         <button type="button" className="link-btn" style={{ fontSize: 13, marginLeft: "auto" }} aria-expanded={more} onClick={() => setMore(m => !m)} data-bias-more>{more ? "Less" : b ? "Change, notes & LTF" : "LTF"}</button>
       </div>
