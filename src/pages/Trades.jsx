@@ -71,7 +71,19 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
   useLayoutEffect(() => {
     const id = tapped.current;
     tapped.current = null;
-    if (id && id === expanded) lineUp(id);
+    if (!id || id !== expanded) return;
+    lineUp(id);
+    // Rows that go off-screen stop being drawn and keep a guessed height (content-visibility), so the page above can
+    // still shift a frame or two later: aim again once it settles, unless you've started scrolling or typing yourself.
+    const n = ++aim.current;
+    const yours = ["wheel", "touchstart", "keydown"];
+    const stop = () => { aim.current++; off(); };
+    const off = () => yours.forEach(e => window.removeEventListener(e, stop));
+    yours.forEach(e => window.addEventListener(e, stop, { passive: true }));
+    const again = () => { if (aim.current === n) lineUp(id); };
+    requestAnimationFrame(() => requestAnimationFrame(again));
+    const late = setTimeout(() => { again(); off(); }, 250);
+    return () => { clearTimeout(late); off(); };
   }, [expanded]);
   const pick = useCallback((id) => setPicked(prev => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; }), []);
   const split = useCallback((groupId) => reflag(prev => ungroup(prev, groupId)), [reflag]);
@@ -133,6 +145,9 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
         const at = toggles.findIndex(b => idOf(b) === cur);
         const i = at < 0 ? 0 : e.key === "j" ? Math.min(toggles.length - 1, at + 1) : Math.max(0, at - 1);
         toggles[i].focus(); toggles[i].scrollIntoView({ block: "nearest" });
+        // nearest ignores the sticky top bar: a trade moved up to behind it lines up just under it instead
+        const bar = document.querySelector(".topbar")?.getBoundingClientRect().bottom || 0;
+        if (toggles[i].getBoundingClientRect().top < bar) lineUp(idOf(toggles[i]));
         return;
       }
       const t = cur ? list.find(x => x.id === cur) : null;
