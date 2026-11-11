@@ -115,7 +115,7 @@ with sync_playwright() as p:
     o = pg.locator(f"[data-trade-id='{ids[0]}']")
     body = o.locator(".trade-body")
     check(body.locator("> *").first.get_attribute("data-finish") is not None, "JR2: the Finish block comes first")
-    check(o.locator("[data-more]").get_attribute("aria-expanded") == "false" and o.get_by_label("Mistake").count() == 0, "JR2: mistake, bias and the rest folded under More")
+    check(o.locator("[data-more]").get_attribute("aria-expanded") == "false" and o.locator("[data-review-sheets]").count() == 0, "JR2: mistakes, bias and the rest folded under More")
     o.locator("[data-check='liquidity']").get_by_role("button", name="Yes").click(); pg.wait_for_timeout(200)
     fl = o.locator("[data-finish-flags]")
     if fl.count(): fl.get_by_role("button", name=re.compile("Yes, it was|No, I had a reason")).first.click(); pg.wait_for_timeout(200)

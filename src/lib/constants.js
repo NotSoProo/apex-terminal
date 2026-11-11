@@ -45,13 +45,13 @@ export const MOODS = [["Calm", "green"], ["Hesitant", "amber"], ["Tilt", "red"],
 // toggle a line, in order. win / loss: asked on winning or losing trades only.
 const YES_NO = [["Yes", "green"], ["No", "red"]];
 export const CHECKS = [
-  { key: "liquidity", label: "Clear draw on liquidity?", options: YES_NO },
-  { key: "planVsImpulse", label: "Traded my plan, or impulse?", options: [["Plan", "green"], ["Impulse", "red"]] },
-  { key: "filterBroken", label: "Broke a no-trade / low-probability filter?", options: [["Yes", "red"], ["No", "green"]] },
-  { key: "filterAvoid", label: "Would the filter have kept me out?", options: [["Yes", "amber"], ["No", "textM"]], loss: true },
-  { key: "managed", label: "Managed the position well?", options: YES_NO },
-  { key: "profitsOk", label: "Happy with how I took profits?", options: YES_NO, win: true },
-  { key: "takeAgain", label: "Would I take it again?", options: YES_NO },
+  { key: "liquidity", label: "Clear draw on liquidity?", short: "Draw on liquidity", options: YES_NO },
+  { key: "planVsImpulse", label: "Traded my plan, or impulse?", short: "Plan or impulse", options: [["Plan", "green"], ["Impulse", "red"]] },
+  { key: "filterBroken", label: "Broke a no-trade / low-probability filter?", short: "Broke a filter", options: [["Yes", "red"], ["No", "green"]] },
+  { key: "filterAvoid", label: "Would the filter have kept me out?", short: "Filter would've kept me out", options: [["Yes", "amber"], ["No", "textM"]], loss: true },
+  { key: "managed", label: "Managed the position well?", short: "Managed well", options: YES_NO },
+  { key: "profitsOk", label: "Happy with how I took profits?", short: "Happy with profits", options: YES_NO, win: true },
+  { key: "takeAgain", label: "Would I take it again?", short: "Take it again", options: YES_NO },
 ];
 export const EXIT_TYPES = [["Target", "green"], ["Stop", "red"], ["Trailed", "green"], ["Stopped at BE", "textM"], ["Closed early (fear)", "amber"], ["Closed early (plan changed)", "textM"]];
 // What failed in the analysis (top-down, as the weekly review and the trade's own bias name it)
@@ -59,7 +59,7 @@ export const FAILED_PARTS = ["Macro", "Weekly", "Daily", "LTF"];
 export const NOTHING_FAILED = "None";
 // Every review field a trade carries, for copying a review onto combined orders. The ones no longer asked stay on
 // older trades: whyEntered and whatWentWrong show there as earlier notes; riskFollowed and entryTiming are only kept.
-export const REVIEW_KEYS = ["liquidity", "exitType", "dailyBias", "dailyNote", "ltfBias", "ltfNote", "failed", "plannedTarget", "whatLearned",
+export const REVIEW_KEYS = ["mistakes", "liquidity", "exitType", "dailyBias", "dailyNote", "ltfBias", "ltfNote", "failed", "plannedTarget", "whatLearned",
   ...CHECKS.map(c => c.key), "riskFollowed", "entryTiming", "whyEntered", "whatWentWrong"];
 export const OLD_NOTES = [["whyEntered", "Why did you enter?"], ["whatWentWrong", "What went wrong or right?"]];
 

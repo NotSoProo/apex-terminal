@@ -4,7 +4,7 @@ failed; the execution checklist (losing trades get the filter question, winners 
 planned target with their reward:risk; older notes kept. Made-up trades only."""
 import datetime as dt, re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, axe, check, finish, launch, nsf, ready, reset
+from _nsf import BASE, axe, check, finish, launch, nsf, ready, reset, sheet
 
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 D = dt.datetime.now(IST).date()
@@ -62,13 +62,14 @@ with sync_playwright() as p:
     bias.get_by_role("group", name="Daily bias").get_by_role("button", name="Bull").click(); pg.wait_for_timeout(200)
     check(not T(pg)["loss"].get("dailyBias"), "tapping the picked one clears it")
 
-    failed = loss.get_by_role("group", name=re.compile("^What failed"))
+    failed = sheet(loss, "failed", "What failed?")
     failed.get_by_role("button", name="LTF", exact=True).click(); failed.get_by_role("button", name="Daily", exact=True).click(); pg.wait_for_timeout(200)
     check(T(pg)["loss"].get("failed") == ["LTF", "Daily"], f"what failed: more than one ({T(pg)['loss'].get('failed')})")
     failed.get_by_role("button", name="Nothing failed").click(); pg.wait_for_timeout(200)
     check(T(pg)["loss"].get("failed") == ["None"], "nothing failed clears the rest")
+    failed.get_by_role("button", name="Done").click(); pg.wait_for_timeout(200)
 
-    ex = loss.get_by_role("group", name="Execution")
+    ex = sheet(loss, "execution", "Execution")
     qs = [ex.locator("[data-check]").nth(i).get_attribute("data-check") for i in range(ex.locator("[data-check]").count())]
     check(qs == ["planVsImpulse", "filterBroken", "filterAvoid", "managed", "takeAgain"], f"a losing trade: the filter question, no profits question ({qs})")
     check(loss.locator("[data-finish] [data-check='liquidity']").count() == 1, "the draw on liquidity is asked in Finish, with the grade and setup")
@@ -77,6 +78,9 @@ with sync_playwright() as p:
     ex.get_by_role("group", name="Would the filter have kept me out?").get_by_role("button", name="Yes").click(); pg.wait_for_timeout(250)
     t = T(pg)["loss"]
     check((t.get("planVsImpulse"), t.get("filterBroken"), t.get("filterAvoid")) == ("Impulse", "Yes", "Yes"), "execution answers saved")
+    ex.get_by_role("button", name="Done").click(); pg.wait_for_timeout(200)
+    row = loss.locator("[data-sheet-row='execution']").inner_text()
+    check("Plan or impulse: Impulse" in row and "Broke a filter: Yes" in row, f"the row shows only the answers given ({row!r})")
     status = loss.locator("[data-review]").inner_text()
     check("grade · setup · draw on liquidity" in status, f"still needed: grade, setup and liquidity, nothing new ({status!r})")
     check(loss.locator(".review-need").count() == 3, "an amber dot on each needed question")
@@ -100,9 +104,10 @@ with sync_playwright() as p:
     # ── The winning trade: the profits question, its older note kept ──
     win.locator(".trade-toggle").click(); pg.wait_for_timeout(400)
     win.locator("[data-more]").click(); pg.wait_for_timeout(200)
-    ex = win.get_by_role("group", name="Execution")
+    ex = sheet(win, "execution", "Execution")
     qs = [ex.locator("[data-check]").nth(i).get_attribute("data-check") for i in range(ex.locator("[data-check]").count())]
     check("profitsOk" in qs and "filterAvoid" not in qs, f"a winner: the profits question, not the filter one ({qs})")
+    ex.get_by_role("button", name="Done").click(); pg.wait_for_timeout(200)
     check("old note: swept the high" in win.locator('[data-old-note="whyEntered"]').inner_text(), "an earlier 'why did you enter' note still shows")
     win.get_by_role("group", name="Setup").get_by_role("button", name="Gene", exact=True).click(); pg.wait_for_timeout(200)
     check(T(pg)["win"].get("setupTag") == "Gene", "setup in one tap")

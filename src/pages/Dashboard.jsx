@@ -20,6 +20,7 @@ import { isUsd, platformOf, chargesOf, cleanStreakOf, closedAt, costsOf, grossOf
 import { isPlan, istStamp } from "../lib/plans.js";
 import { kiteSyncedToday, staleOf } from "../lib/needs.js";
 import { earlyExitStats, GRADES } from "../lib/review.js";
+import { mistakesOf } from "../lib/reviewFields.js";
 
 import { useIsMobile, usePersisted } from "../ui/hooks.js";
 import { Icon, Btn, IconBtn, Segmented, Badge, Card, Stat, Meter, Empty, Input } from "../ui/kit.jsx";
@@ -878,7 +879,8 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
           {/* The mistakes you tagged, here with the rest of your discipline rather than above the journal's trades (JR5) */}
           {(() => {
             const tags = {};
-            filtered.forEach(t => { if (t.mistakeTag) { const m = tags[t.mistakeTag] = tags[t.mistakeTag] || { n: 0, pnl: 0 }; m.n++; m.pnl += net(t); } });
+            // every mistake on a trade: a trade with two counts under both
+            filtered.forEach(t => { for (const k of mistakesOf(t)) { const m = tags[k] = tags[k] || { n: 0, pnl: 0 }; m.n++; m.pnl += net(t); } });
             const top = Object.entries(tags).sort((a, b) => b[1].n - a[1].n || a[1].pnl - b[1].pnl).slice(0, 5);
             return (
               <Card title="Top mistakes" sub={top.length ? `The mistakes you tagged · ${pName}` : `None tagged ${pName}`} data-top-mistakes>
@@ -887,7 +889,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
                     <div><div style={{ fontSize: 14, fontWeight: 600 }}>{tag}</div><div className="row-meta tnum">{m.n}×</div></div>
                     <span className="tnum" style={{ fontWeight: 650, color: tone(m.pnl) }}>{money(m.pnl, { signed: true })}</span>
                   </div>
-                )) : <p className="nsf-hint" style={{ margin: 0 }}>Tag a mistake under More on a trade to see which ones cost you.</p>}
+                )) : <p className="nsf-hint" style={{ margin: 0 }}>Tag mistakes under More on a trade (as many as happened) to see which ones cost you.</p>}
               </Card>
             );
           })()}

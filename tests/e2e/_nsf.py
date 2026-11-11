@@ -88,8 +88,13 @@ def reset(pg):
     ready(pg)
     pg.evaluate("() => { localStorage.clear(); try { indexedDB.deleteDatabase('nsf'); } catch (e) {} }")
 
+def sheet(row, key, title):
+    """Open one of a trade's review sheets (#53: mistakes, what failed, execution, mood, exit) and return the dialog"""
+    row.locator(f"[data-sheet-row='{key}']").click(); row.page.wait_for_timeout(150)
+    return row.page.get_by_role("dialog", name=title)
+
 def open_trade(row, more=True, wait=250):
-    """Open a trade row in the journal, and its More: Finish comes first and the rest (mistake, bias, execution,
+    """Open a trade row in the journal, and its More: Finish comes first and the rest (mistakes, bias, execution,
     plan, risk, details, notes) folds under More until the review is done (JR2). No-op on whatever is already open."""
     t = row.locator(".trade-toggle")
     if t.get_attribute("aria-expanded") != "true": t.click(); row.page.wait_for_timeout(wait)

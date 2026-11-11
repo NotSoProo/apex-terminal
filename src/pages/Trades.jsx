@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useId } from "react";
 import { FinishBlock } from "../components/Finish.jsx";
+import { ReviewSheets } from "../components/ReviewSheets.jsx";
 import { PeriodTabs, RangeBar } from "../components/Period.jsx";
 import { TradePlan } from "../components/Plans.jsx";
 import { accountName, accountsOf, isOwnUsd } from "../lib/accounts.js";
@@ -8,13 +9,13 @@ import { canCombine, groupSuggestions, groupTrades, ungroup } from "../lib/group
 import { periodRange } from "../lib/periods.js";
 import { flagAnswer, GRADES, isPremium, needsReview, pendingFlags, reviewGaps, reviewOn, reviewSinceOf } from "../lib/review.js";
 import { isPlan, logEdit, openPlans as openPlansOf, planFits } from "../lib/plans.js";
-import { CHECKS, EXIT_TYPES, FAILED_PARTS, MOODS, MISTAKE_TAGS, NOTHING_FAILED, OLD_NOTES, SETUP_TAGS } from "../lib/constants.js";
+import { OLD_NOTES, SETUP_TAGS } from "../lib/constants.js";
 import { BIASES, biasFor, instrumentOf, sidesWith } from "../lib/bias.js";
 import { cmp, today, fmtDay, daysBetween, weekStart as weekOf } from "../lib/dates.js";
 import { px, amt } from "../lib/money.js";
 import { accountNetOf, chartOf, isUsd, platformOf, curOf, chargesOf, chargesInr, grossOf, netOf, shareOf, usdCostsOf, riskPctOf, rOf, fmtR, nameOf, closedDate, isClosed, isOpen, scalingFlagsOf, activeFlagsOf, allFlagsOf, flagLabel, flagText } from "../lib/trades.js";
 
-import { Icon, Btn, IconBtn, Chip, Badge, Card, Stat, Alert, Empty, Input, Select, Textarea, Group, Toggle } from "../ui/kit.jsx";
+import { Icon, Btn, IconBtn, Chip, Badge, Card, Stat, Alert, Empty, Input, Select, Textarea, Toggle } from "../ui/kit.jsx";
 import { useDraft, useIsMobile, usePersisted } from "../ui/hooks.js";
 import { C, GRADE_COLORS, cx, tone } from "../ui/theme.js";
 import { codeOf, instrumentName, labelOf } from "../lib/instruments.js";
@@ -462,45 +463,13 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, made = nul
             settings={settings} riskPct={riskPct} yourRisk={yourRisk} share={share} cap={cap} onNext={onNext} docked={isMobile} />
           <button type="button" className="more-toggle" aria-expanded={more} aria-controls={moreId} onClick={() => setMore(m => !m)} data-more>
             <Icon name="chevD" size={16} style={{ transform: more ? "rotate(180deg)" : undefined }} />
-            {more ? "Less" : "More"}<span className="faint">{more ? "" : " · mistake, bias, execution, mood, exit, risk, notes"}</span>
+            {more ? "Less" : "More"}<span className="faint">{more ? "" : " · mistakes, bias, execution, mood, exit, risk, notes"}</span>
           </button>
           {more && <div id={moreId}>
           <div className="review-grid">
-            <div className="stack" style={{ gap: 18, minWidth: 0 }}>
-              <Select label="Mistake" value={t.mistakeTag || ""} onChange={e => update(t.id, { mistakeTag: e.target.value || null })} options={[{ value: "", label: "None" }, ...MISTAKE_TAGS]} />
-              {t.direction && <BiasBlock t={t} settings={settings} update={update} onWeekly={onWeekly} />}
-              {t.direction && (
-                <Group label={<>What failed? <span className="opt">· tap all that did</span></>}>
-                  <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
-                    {FAILED_PARTS.map(f => { const on = (t.failed || []).includes(f); return <Chip key={f} className="square" on={on} color={C.red} onClick={() => update(t.id, { failed: on ? (t.failed || []).filter(x => x !== f) : [...(t.failed || []).filter(x => x !== NOTHING_FAILED), f] })}>{f}</Chip>; })}
-                    {(() => { const on = (t.failed || []).includes(NOTHING_FAILED); return <Chip className="square" on={on} color={C.green} onClick={() => update(t.id, { failed: on ? [] : [NOTHING_FAILED] })}>Nothing failed</Chip>; })()}
-                  </div>
-                </Group>
-              )}
-            </div>
-            <div className="stack" style={{ gap: 18, minWidth: 0 }}>
-              <div role="group" aria-label="Execution">
-                <div className="nsf-label" style={{ marginBottom: 6 }}>Execution</div>
-                <div className="check-list">
-                  {CHECKS.filter(q => q.key !== "liquidity" && (!q.loss || net < 0) && (!q.win || net > 0)).map(q => (
-                    <div key={q.key} className="check-row" data-check={q.key}>
-                      <span className="check-q">{q.label}</span>
-                      <Toggle label={q.label} value={t[q.key]} options={q.options} onChange={v => update(t.id, { [q.key]: v })} />
-                    </div>
-                  ))}
-                </div>
-              </div>
-              <Group label="How I felt">
-                <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
-                  {MOODS.map(([m, col]) => <Chip key={m} className="square" on={t.mood === m} color={C[col]} onClick={() => update(t.id, { mood: t.mood === m ? null : m })}>{m}</Chip>)}
-                </div>
-              </Group>
-              <Group label="Exit reason">
-                <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
-                  {EXIT_TYPES.map(([opt, col]) => { const on = t.exitType === opt; return <Chip key={opt} className="square" on={on} color={C[col] || C.accent} onClick={() => updateAndReflag(t.id, { exitType: on ? null : opt })}>{opt}</Chip>; })}
-                </div>
-              </Group>
-            </div>
+            {/* Mistakes, what failed, execution, mood, exit: only what's picked; a tap opens its sheet (#53) */}
+            <ReviewSheets t={t} net={net} name={`${name} · ${t.direction || "P&L only"}`} update={update} updateAndReflag={updateAndReflag} />
+            {t.direction && <div className="stack" style={{ gap: 18, minWidth: 0 }}><BiasBlock t={t} settings={settings} update={update} onWeekly={onWeekly} /></div>}
           </div>
 
           <h3 className="sub-head">Risk</h3>
