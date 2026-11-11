@@ -26,6 +26,23 @@ export const detectBehaviourFlags = (newTrades, existingTrades, settings = {}) =
   // a position carried in from before your history has no real entry day: it isn't one of that day's trades
   for (const t of all) { add(byClose, closedDate(t) + side(t), t); if (!t.carriedIn) add(byEntry, t.date + side(t), t); }
 
+  // A day's trades in the order you took them (#50): by entry time, then the firm's clock to the second where there is
+  // one; trades logged without a time come after the timed ones, in the order they were logged. Each trade's place in
+  // that order is what overtrading judges, so only the trades past your limit are flagged, not every trade that day.
+  const placeOf = new Map(), order = new Map(all.map((t, i) => [t.id, i]));
+  const timed = (t) => t.entryTime && t.entryTime !== "00:00" ? t.entryTime : null;
+  for (const day of byEntry.values()) {
+    [...day].sort((a, b) => {
+      const ta = timed(a), tb = timed(b);
+      if (ta && tb && ta !== tb) return ta < tb ? -1 : 1;
+      if (!ta !== !tb) return ta ? -1 : 1;
+      const sa = String(a.srvOpen || ""), sb = String(b.srvOpen || "");
+      if (ta && sa && sb && sa !== sb) return sa < sb ? -1 : 1;
+      return order.get(a.id) - order.get(b.id);
+    }).forEach((t, i) => placeOf.set(t.id, i + 1));
+  }
+  const nth = (n) => { const t = n % 100, u = n % 10; return n + (t >= 11 && t <= 13 ? "th" : ["th", "st", "nd", "rd"][u] || "th"); };
+
   const getNet = t => netInr(t);
   const maxPerDay = +settings.maxTradesDay > 0 ? +settings.maxTradesDay : 3;
   // Minutes between two HH:MM times (null if either missing)
@@ -52,9 +69,11 @@ export const detectBehaviourFlags = (newTrades, existingTrades, settings = {}) =
     //    Needs real times on both sides; without them we do NOT flag.
     if (bookedLossesBefore.some(x => x.mins !== null && x.mins <= 30)) flags.push("Revenge trade");
 
-    // 2. OVERTRADING — strictly above the user's max trades/day (default 3).
+    // 2. OVERTRADING — only the trades past your max trades/day (default 3), in the order you took them: with a limit
+    //    of 2 and four trades, the 3rd and 4th. The count stays in the text; answers go by the name, so they carry over.
     const dayCount = (byEntry.get(tradeDate + side(trade)) || []).length;
-    if (dayCount > maxPerDay && !trade.carriedIn) flags.push(`Overtrading (${dayCount} trades)`);
+    const place = placeOf.get(trade.id);
+    if (!trade.carriedIn && place > maxPerDay) flags.push(`Overtrading (${nth(place)} of ${dayCount} trades)`);
 
     // 3. ADDING TO LOSER — same symbol re-entered after a loss on it was booked earlier the same day.
     const sym0 = trade.stockName || trade.market;

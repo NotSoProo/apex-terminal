@@ -83,7 +83,9 @@ with sync_playwright() as p:
     pg.get_by_role("dialog", name="Settings").get_by_role("button", name="Close").click(); pg.wait_for_timeout(200)
     T = by_id(pg)
     check(T["t1"]["behaviourFlags"] == ["Cut before stop"], f"a loser closed at half its stop is flagged 'Cut before stop' ({T['t1']['behaviourFlags']})")
-    check(all(T[f"t1{j}"]["behaviourFlags"][0].startswith("Overtrading") for j in range(4)), "four separate silver orders read as overtrading")
+    ot = {k: [f for f in (T[k].get("behaviourFlags") or []) if f.startswith("Overtrading")] for k in ("t10", "t11", "t12", "t13", "t40")}
+    check(ot == {"t10": [], "t11": [], "t12": [], "t13": ["Overtrading (4th of 5 trades)"], "t40": ["Overtrading (5th of 5 trades)"]},
+          f"five entries that day, limit 3: only the 4th and 5th are overtrading ({ot})")
     check(T["t20"]["behaviourFlags"] == ["Closed early"] and T["t22"]["behaviourFlags"] == ["Revenge trade"], f"closed early and revenge flagged ({T['t20']['behaviourFlags']}, {T['t22']['behaviourFlags']})")
 
     # Review opens review mode: those trades, one per screen, oldest first (JR3, BI1)
