@@ -194,6 +194,20 @@ test("overtrading: only the trades past your daily limit, in the order you took 
   assert.deepEqual(reflagAll(sec, { maxTradesDay: 2 }).filter(t => (t.behaviourFlags || []).length).map(t => t.id), ["p"]);
   const untimed = [at("u1", ""), at("t1", "09:00"), at("u2", "00:00"), at("t2", "09:30")];
   assert.deepEqual(reflagAll(untimed, { maxTradesDay: 2 }).filter(t => (t.behaviourFlags || []).length).map(t => t.id).sort(), ["u1", "u2"]);
+  // logged without times, newest first in the list (as Quick add keeps it): the last one you logged is the 4th
+  const logged = [at("T4", ""), at("T3", ""), at("T2", ""), at("T1", "")];
+  assert.deepEqual(reflagAll(logged, { maxTradesDay: 3 }).filter(t => (t.behaviourFlags || []).length).map(t => t.id), ["T4"]);
+  // one minute, some with the firm's seconds and some without: the same order whatever the list's order
+  const mixed = [at("A", "10:00", { srvOpen: "2026-11-10 07:30:30" }), at("B", "10:00"), at("C", "10:00", { srvOpen: "2026-11-10 07:30:10" })];
+  const flagged = (l) => reflagAll(l, { maxTradesDay: 2 }).filter(t => (t.behaviourFlags || []).length).map(t => t.id);
+  assert.deepEqual(flagged(mixed), ["A"]); assert.deepEqual(flagged([...mixed].reverse()), ["A"]);
+  // one limit per world: Kite & Offline together, prop together, each with its own; Exness on its own
+  const P = (id, tm) => at(id, tm, { platform: "FundedNext", cur: "$", market: "XAUUSD", stockName: "XAUUSD" });
+  const worlds = [at("k1", "09:20"), at("k2", "09:40"), at("k3", "10:10"), P("p1", "20:00"), P("p2", "20:30")];
+  assert.deepEqual(flagged(worlds), ["k3"], "3 personal trades past a limit of 2; prop's 2 within its own");
+  assert.deepEqual(reflagAll(worlds, { maxTradesDay: 2, propMaxTradesDay: 1 }).filter(t => (t.behaviourFlags || []).length).map(t => t.id).sort(), ["k3", "p2"]);
+  assert.deepEqual(reflagAll(worlds, { maxTradesDay: 5, propMaxTradesDay: 1 }).filter(t => (t.behaviourFlags || []).length).map(t => t.id), ["p2"], "prop's own limit");
+  assert.equal(reflagAll(worlds, { maxTradesDay: 1 }).find(t => t.id === "p2").behaviourFlags[0], "Overtrading (2nd of 2 trades)", "prop's limit follows yours until you set its own");
   // a position carried in from before isn't one of the day's trades and is never flagged
   const carried = [at("x", "09:00", { carriedIn: true }), at("y", "09:30"), at("z", "10:00")];
   assert.ok(reflagAll(carried, { maxTradesDay: 2 }).every(t => !(t.behaviourFlags || []).length));
