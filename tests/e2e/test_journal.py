@@ -334,8 +334,8 @@ with sync_playwright() as p:
     pp.locator("[data-trade-row]").first.locator(".trade-toggle").click(); pp.wait_for_timeout(400)
     pp.locator("[data-next-review]").click(); pp.wait_for_timeout(2200)
     at = pp.evaluate("""() => { const el = document.querySelector('[data-trade-id="t245"]'); const a = el.getBoundingClientRect().top;
-      el.scrollIntoView({ block: 'start' }); return [Math.round(a), Math.round(el.getBoundingClientRect().top), el.classList.contains('open')]; }""")
-    check(at[2] and abs(at[0] - at[1]) <= 4, f"[phone] Next to review opened the 46th row and scrolled it to the top {at}")
+      const bar = document.querySelector('.topbar').getBoundingClientRect().bottom; return [Math.round(a), Math.round(bar + 8), el.classList.contains('open')]; }""")
+    check(at[2] and abs(at[0] - at[1]) <= 4, f"[phone] Next to review opened the 46th row and lined it up just under the top bar {at}")
     pp.close()
     b.close()
 finish(errs)
