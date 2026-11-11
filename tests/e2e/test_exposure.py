@@ -75,7 +75,7 @@ with sync_playwright() as p:
     check("$1.5K · 0.8% + 1 unknown" in d, "risk if every stop hits: $1.5K, 0.75% of the funded $200K; USDJPY without a stop counted apart, not as 0")
     check("2.3× leverage" in d, f"leverage: ($232K + $134K + $100K) / $200K = 2.3× ({d!r})")
     check("today" not in d and "a day" not in d, "no count of trades on the idea: risk only")
-    check("if every stop hits · 1.3% left of your 2%" in d, f"the room left under your 2%: what the next trade on the dollar may risk ({d!r})")
+    check("if every stop hits · room unknown: 1 without a stop" in d, f"USDJPY has no stop: the room left isn't known, not counted as if it risked 0 ({d!r})")
     check(pg.locator("[data-exposure-missing='be']").count() == 0, "breakeven: no 'no stop' row, no stop buttons")
     g = txt(row(pg, "prop|GOLD"))
     check("Gold ↑" in g and "$1.0K · 0.5%" in g and "2.0× leverage" in g, f"gold: $1,000 of $200K, $400K = 2× ({g!r})")
@@ -92,6 +92,7 @@ with sync_playwright() as p:
     check(T_(pg, "j")["stopLoss"] == "151.5", f"the 1% stop: 151.5 on a short at 150 ({T_(pg, 'j')['stopLoss']})")
     d = txt(row(pg, "prop|DXY"))
     check("$2.5K · 1.3%" in d and "unknown" not in d and pg.locator("[data-exposure-missing='j']").count() == 0, f"now known: $2.5K, 1.25% of $200K ({d!r})")
+    check("if every stop hits · 0.75% left of your 2%" in d, f"and the room left under your 2%: 0.75%, rounded down ({d!r})")
     check("$4.0K of $5.0K · 80%" in daily(pg, "FundedNext"), f"and FN's daily line: 80% of the 5% ({daily(pg, 'FundedNext')!r})")
 
     # the trade runs, its stop goes to breakeven: it leaves the card

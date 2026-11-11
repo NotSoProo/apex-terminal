@@ -13,6 +13,8 @@ const DELTAS = [0.25, 0.5, 0.75, 1];
 // an idea's leverage, or "—" while every option on it still needs a delta
 const levOf = (g, lim = null) => g.gross === 0 && g.noDelta.length ? "—" : lev(g.levNet, lim);
 const dailyColor = (share) => share >= 1 ? C.red : share >= 0.8 ? C.amber : undefined;
+// the room left under a limit, rounded down (never more than is left): two decimals under 1%, else one
+const roomTxt = (x) => `${x < 1 ? (Math.floor(x * 100 + 1e-6) / 100).toFixed(2) : (Math.floor(x * 10 + 1e-6) / 10).toFixed(1)}%`;
 
 /**
  * How much rides on each idea (#54): per idea (DXY, gold, oil, Nifty) and world, what every open stop would lose (any
@@ -83,8 +85,9 @@ export function ExposureCard({ trades, allTrades = trades, view = null, settings
         {!groups.length && challenges > 0 && <p className="nsf-hint" data-exposure-none>No funded account has an idea open. Challenges show on their own: pick the account.</p>}
         {groups.map(g => {
           const over = overLimits(g, limits), risky = over.risk || over.lev;
-          // room left on the idea before your limit: what the next trade on it may risk
-          const left = g.riskPct != null && !over.risk ? Math.max(0, limits.riskPct - g.riskPct) : null;
+          // room left on the idea before your limit: what the next trade on it may risk. Unknown while a trade on it
+          // has no stop (its risk isn't 0)
+          const left = g.riskPct != null && !over.risk && !g.noStop.length ? Math.max(0, limits.riskPct - g.riskPct) : null;
           return (
             <div key={g.key} className="list-row" data-exposure-row={g.key} style={{ flexWrap: "wrap", alignItems: "flex-start", gap: 6, borderLeft: risky ? `3px solid ${over.risk ? C.red : C.amber}` : undefined, paddingLeft: risky ? 10 : undefined }}>
               <div style={{ flex: "1 1 200px", minWidth: 0 }}>
@@ -100,7 +103,7 @@ export function ExposureCard({ trades, allTrades = trades, view = null, settings
                 <div className="tnum" data-exposure-risk style={{ fontSize: 14, fontWeight: 650, color: over.risk ? C.red : undefined }}>
                   {riskText(g)}{g.noStop.length ? ` + ${g.noStop.length} unknown` : ""}
                 </div>
-                <div className="row-meta" data-exposure-room>if every stop hits{over.risk ? ` · over your ${limits.riskPct}%` : left != null ? ` · ${pctTxt(left)} left of your ${limits.riskPct}%` : ""}</div>
+                <div className="row-meta" data-exposure-room>if every stop hits{over.risk ? ` · over your ${limits.riskPct}%` : left != null ? ` · ${roomTxt(left)} left of your ${limits.riskPct}%` : !over.risk && g.noStop.length ? ` · room unknown: ${g.noStop.length} without a stop` : ""}</div>
                 <div className="tnum" data-exposure-lev style={{ fontSize: 13, color: over.lev ? C.amber : undefined }}>
                   {levOf(g, limits.lev[g.thesis])} leverage{g.hedged ? ` · ${lev(g.levGross)} gross` : ""}{g.noDelta.length ? ` + ${g.noDelta.length} option${g.noDelta.length === 1 ? "" : "s"} without a delta` : ""}
                   {over.lev ? ` · over your ${limits.lev[g.thesis]}×` : ""}
