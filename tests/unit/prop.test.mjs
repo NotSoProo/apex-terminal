@@ -303,6 +303,19 @@ test("FundedNext's trade details copied on a phone: labels then values, the same
   const third = mergeMt5(second.trades, buildTrades(await load("mt5_report.xlsx"), { account: "fn" }), { account: "fn" });
   assert.equal(third.added, 0); assert.equal(third.matched, 7); assert.equal(third.trades.length, 7);
   near(third.trades.reduce((s, t) => s + netOf(t), 0), 6722.51, 0.01, "nothing doubled");
+  // row by row (copied from a screenshot): the same trades, keys and all
+  const rowsText = readFileSync(new URL("fn_phone_rows.txt", FX), "utf8");
+  const rows = parsePaste(rowsText, { utcOf: IST });
+  assert.equal(rows.layout, "phone"); assert.equal(rows.rows, 4); assert.equal(rows.netOff, 4);
+  assert.deepEqual(rows.positions, ph.positions, "row by row reads exactly as labels-then-values");
+  assert.deepEqual(parsePaste(rowsText + text, { utcOf: IST }).positions.map(p => p.ticket), ["1001", "1004", "1006", "1007"], "both orders pasted together: each trade once");
+  const rowsDay = mergeMt5(first.trades, buildPasted(rows, { account: "fn" }), { account: "fn" });
+  assert.equal(rowsDay.updated, 4); assert.equal(rowsDay.added, 0);
+  // a stray value in a row: that trade is left out, not read wrong; a % after the profit is fine
+  const rowsBad = parsePaste(rowsText.replace("Lots\n1\n", "Lots\n1\n7\n"), { utcOf: IST });
+  assert.equal(rowsBad.rows, 4); assert.equal(rowsBad.positions.length, 3);
+  assert.equal(parsePaste(rowsText.replace("+$2,000.00\n+2.00%\n", "+$2,000.00\n"), { utcOf: IST }).positions[0].profit, 2000, "no %: the one amount is the profit");
+  assert.equal(parsePaste(rowsText.replace("+$2,000.00\n+2.00%\n", "3\n+$2,000.00\n+2.00%\n"), { utcOf: IST }).positions[0].profit, 2000, "a stray number ahead: the amount before the %");
   // other ways it can come: no section titles, the side before the labels, "Swap:", a # on the ID, a button's text in
   // between, a JPY pair, a correct Net PnL
   const jpy = parsePaste(["USDJPY", "Sell", "Swap:", "Commission:", "Net PnL:", "$400.80", "+0.20%", "0.00 USD", "-10.00 USD", "$390.80", "Lots", "Open Price", "Close Price",

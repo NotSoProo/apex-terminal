@@ -10,6 +10,7 @@ PASTE = open(os.path.join(FIXTURES, "mt5_paste.txt")).read()
 FN_TABLE = open(os.path.join(FIXTURES, "fn_paste.txt")).read()
 FN_DETAILS = open(os.path.join(FIXTURES, "fn_details.txt")).read()
 FN_PHONE = open(os.path.join(FIXTURES, "fn_phone.txt")).read()
+FN_PHONE_ROWS = open(os.path.join(FIXTURES, "fn_phone_rows.txt")).read()
 REPORT = os.path.join(FIXTURES, "mt5_report.xlsx")
 def card(pg, title): return pg.locator("section.nsf-card").filter(has=pg.get_by_role("heading", name=title, exact=True)).first
 def trades(pg): return [t for t in nsf(pg, "trades") if t.get("source") != "plan"]
@@ -139,6 +140,10 @@ with sync_playwright() as p:
         txt = c.inner_text()
         check("from a computer and a phone (4 trades)" in txt and c.locator("[data-paste-dropped]").count() == 0 and "The computer's times are" in txt and "The phone's times are" in txt, f"[{label}] both layouts in one paste, the two trades in both counted once, each layout with its clock")
         check(re.search(r"New\s*0", txt) and re.search(r"Already in\s*4", txt) and c.get_by_role("button", name="Nothing new").is_disabled(), f"[{label}] all four already in: nothing doubles")
+        # the same four copied row by row (as from a screenshot): read, and already in
+        c.get_by_label("Trade history").fill(FN_PHONE_ROWS); pg.wait_for_timeout(300)
+        txt = c.inner_text()
+        check("from the phone (4 trades)" in txt and re.search(r"Already in\s*4", txt) and re.search(r"New\s*0", txt), f"[{label}] row by row: read, and nothing doubles")
         c.get_by_label("Trade history").fill(""); pg.wait_for_timeout(200)
         # In R: 1% of the account the trades go into (FN 100K), not of both 100K accounts added up
         pg.evaluate("localStorage.setItem('nsf_hide', JSON.stringify('R'))"); pg.reload(); ready(pg); pg.wait_for_timeout(400)
