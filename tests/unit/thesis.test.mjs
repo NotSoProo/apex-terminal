@@ -246,4 +246,7 @@ test("past a limit, a figure never rounds back onto it", async () => {
   assert.equal(levText(1.625, 1.6), "1.63×"); assert.equal(levText(1.625), "1.6×");
   assert.equal(pctText(2.04, 2), "2.04%"); assert.equal(pctText(1.96, 2), "2.0%", "under it: as usual");
   assert.equal(pctText(10.4, 10), "10.40%"); assert.equal(levText(null, 2), "—");
+  // a hair over (two 1% stops rounded to the paisa) is at the limit, not past it
+  assert.equal(pctText(2.00001, 2), "2.0%"); assert.deepEqual(overLimits({ thesis: "DXY", riskPct: 2.00001, levNet: 1.6001 }, { riskPct: 2, lev: { DXY: 1.6 } }), { risk: false, lev: false });
+  assert.equal(pctText(2.006, 2), "2.01%", "past it: rounded up, never onto the limit");
 });

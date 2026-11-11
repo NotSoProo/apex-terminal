@@ -152,11 +152,13 @@ export const thesisLimits = (settings) => ({
   lev: Object.fromEntries(THESIS_IDS.map(id => [id, +settings?.thesisMaxLev?.[id] > 0 ? +settings.thesisMaxLev[id] : null])),
 });
 
+// Past a limit means past it by more than rounding: two 1% stops (each rounded to the paisa) come to 2.00001%, which
+// is at a 2% limit, not over it
+const OVER = 0.005;
+const past = (x, lim) => lim != null && x != null && x > lim + OVER;
+
 /** What's over your limits in a group: { risk, lev } booleans */
-export const overLimits = (g, limits) => ({
-  risk: g.riskPct != null && g.riskPct > limits.riskPct + 1e-9,
-  lev: limits.lev[g.thesis] != null && g.levNet != null && g.levNet > limits.lev[g.thesis] + 1e-9,
-});
+export const overLimits = (g, limits) => ({ risk: past(g.riskPct, limits.riskPct), lev: past(g.levNet, limits.lev[g.thesis]) });
 
 /** How many trades were entered on a day in a world leaning one way on an idea, open or closed, as the same-thesis
  *  flag counts them: plans, paper trades and positions carried in from before your history aside */
@@ -199,11 +201,11 @@ export const dailyIfStopsHit = (open, st) => {
 };
 
 const oneDp = (x) => (Math.round(x * 10 + 1e-6) / 10).toFixed(1);
-// Past a limit, a figure never rounds back onto it ("1.6×, over your 1.6×" read wrong): two decimals then
+// Past a limit, a figure never rounds back onto it ("1.6×, over your 1.6×" read wrong): two decimals then, rounded up
 const shown = (x, lim, unit) => {
   if (x == null) return "—";
   const t = x < 10 ? oneDp(x) : String(Math.round(x));
-  return `${lim != null && x > lim + 1e-9 && +t <= lim ? x.toFixed(2) : t}${unit}`;
+  return `${past(x, lim) && +t <= lim ? (Math.ceil(x * 100 - 1e-9) / 100).toFixed(2) : t}${unit}`;
 };
 export const levText = (x, lim = null) => shown(x, lim, "×");
 export const pctText = (p, lim = null) => shown(p, lim, "%");
