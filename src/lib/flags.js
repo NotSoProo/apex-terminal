@@ -137,7 +137,7 @@ export const detectBehaviourFlags = (newTrades, existingTrades, settings = {}) =
       const priorSameSym = sameSymToday.filter(t => (t.entryTime||"00:00") < tradeTime && (t.entryTime||"00:00") !== "00:00");
       const entryIndex = priorSameSym.length; // 0 = first, so >=2 means this is the 3rd+ entry
       const recentLoss = bookedLossesBefore.some(x => (x.t.stockName || x.t.market) === sym && x.mins !== null && x.mins <= 60);
-      if (entryIndex >= 2 && recentLoss) flags.push(`Tilt re-entry (${entryIndex+1}th today)`);
+      if (entryIndex >= 2 && recentLoss) flags.push(`Tilt re-entry (${nth(entryIndex + 1)} today)`);
     }
 
     return { ...trade, behaviourFlags: flags };
