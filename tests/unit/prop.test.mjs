@@ -12,6 +12,15 @@ import { netOf } from "../../src/lib/trades.js";
 
 const FX = new URL("../fixtures/", import.meta.url);
 const load = async (name) => parseReport(await readReportFile({ name, bytes: new Uint8Array(readFileSync(new URL(name, FX))) }));
+test("a report chosen as a File reads, though newer browsers give every File a bytes() method", async () => {
+  for (const name of ["mt5_report.xlsx", "mt5_report.html"]) {
+    const file = new File([readFileSync(new URL(name, FX))], name);
+    assert.equal(typeof file.bytes, "function", "this runtime's File has bytes(), as browsers do now");
+    const fromFile = parseReport(await readReportFile(file));
+    assert.ok(fromFile.positions.length > 0, `${name}: read, not "damaged"`);
+    assert.deepEqual(fromFile.positions, (await load(name)).positions, `${name}: the same as from its bytes`);
+  }
+});
 const near = (a, b, tol = 0.01, msg = "") => assert.ok(Math.abs(a - b) <= tol, `${msg} expected ${b}, got ${a}`);
 const byId = (list) => Object.fromEntries(list.map(t => [t.positions.join("+"), t]));
 
