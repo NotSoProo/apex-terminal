@@ -1,8 +1,21 @@
 """The app opens with no connection (service worker + data in IndexedDB), its fonts are self-hosted, nothing breaks the
-Content Security Policy, and cloud calls still go to the network with the service worker in place."""
-import json
+Content Security Policy, and cloud calls still go to the network with the service worker in place.
+
+No connection here means the server is gone: the build is served from a server this test owns, which it shuts down
+before reloading. (Playwright's own offline switch, from 1.6x on, also fails what the service worker serves from its
+cache on a reload, which a real browser offline doesn't.)"""
+import functools, http.server, json, os, threading
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, PASSCODE as PASS, Cloud, check, finish, launch, fast_sync_js
+from _nsf import PASSCODE as PASS, Cloud, check, finish, launch, fast_sync_js
+
+DIST = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "dist")
+class Static(http.server.SimpleHTTPRequestHandler):
+    extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map, ".js": "text/javascript", ".css": "text/css",
+                      ".woff2": "font/woff2", ".svg": "image/svg+xml", ".webmanifest": "application/manifest+json"}
+    def log_message(self, *a): pass
+server = http.server.ThreadingHTTPServer(("localhost", 0), functools.partial(Static, directory=DIST))
+threading.Thread(target=server.serve_forever, daemon=True).start()
+BASE = f"http://localhost:{server.server_address[1]}/"
 
 CSP_WATCH = "window.__csp = []; document.addEventListener('securitypolicyviolation', e => window.__csp.push(e.violatedDirective + ' ' + e.blockedURI));"
 trade = {"id": "off1", "source": "manual", "platform": "Offline", "market": "MCX Gold Mini", "stockName": "Gold Mini", "direction": "Long",
@@ -35,14 +48,14 @@ with sync_playwright() as p:
     check(cloud.state is not None and cloud.state["data"]["trades"][0]["id"] == "off1", "cloud sync works with the service worker in place")
     pg.keyboard.press("Escape"); pg.wait_for_timeout(150)
 
-    # No connection at all: the app still opens, with your data
-    ctx.set_offline(True)
+    # No connection at all: the server is gone. The app still opens, with your data
+    server.shutdown(); server.server_close()
     pg.reload(); pg.wait_for_timeout(1500)
+    check(pg.evaluate("fetch('/favicon-32.png', { cache: 'no-store' }).then(() => 'reached', () => 'no connection')") == "no connection", "really no connection (a file the app doesn't keep can't be fetched)")
     check(pg.locator("nav").get_by_role("button", name="Dashboard").count() >= 1, "app opens offline")
     check(pg.evaluate("window.__nsf && window.__nsf.data().trades.length") == 1, "with this device's data")
     pg.locator("nav").get_by_role("button", name="Trades").click(); pg.wait_for_timeout(300)
     check("Gold Mini" in pg.inner_text("main"), "trades page works offline")
-    ctx.set_offline(False)
 
     check(pg.evaluate("window.__csp") == [], f"no Content Security Policy violations {pg.evaluate('window.__csp')}")
     check(not outside, f"no requests to other sites {outside[:3]}")
