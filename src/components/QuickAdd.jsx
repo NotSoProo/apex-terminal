@@ -2,8 +2,8 @@ import { useState, useEffect, useRef } from "react";
 import { accountById, activeAccounts, worldAccounts } from "../lib/accounts.js";
 import { today } from "../lib/dates.js";
 import { fmt } from "../lib/money.js";
-import { canonSymbol, commissionPerLot, pointValue, PROP_SYMBOLS, symbolInfo } from "../lib/prop.js";
-import { isUsd } from "../lib/trades.js";
+import { canonSymbol, commissionPerLot, pointValue, PROP_SYMBOLS, symbolInfo, usdMove } from "../lib/prop.js";
+import { isUsd, multOf } from "../lib/trades.js";
 
 import { Btn, IconBtn, Meter, Alert, Input, Segmented, UnsavedBar } from "../ui/kit.jsx";
 import { C } from "../ui/theme.js";
@@ -24,16 +24,6 @@ const usdChoices = (trades) => {
   const list = [...PROP_SYMBOLS].sort((a, b) => (n.get(b.sym) || 0) - (n.get(a.sym) || 0)).slice(0, 11);
   return [...list.map(x => ({ label: x.sym, market: x.sym, mult: x.contract, sym: x.sym })), { label: "Other", market: "Custom", mult: 1, custom: true }];
 };
-// $ value of a trade's price move: quote-in-dollar pairs and metals move contract × lots per point; dollar-based pairs
-// (USDCAD, USDJPY) earn the quote currency, converted at the exit price as MT5 does
-const usdMove = (sym, dir, entry, exit, qty, mult) => {
-  const d = (dir === "Long" ? exit - entry : entry - exit) * qty;
-  const info = symbolInfo(sym);
-  if (info?.kind === "fx" && info.sym.startsWith("USD")) return d * info.contract / exit;
-  if (info?.kind === "fx" && !info.sym.endsWith("USD")) return null; // EURJPY, EURGBP: needs a rate we don't have — type the P&L
-  const pv = pointValue(sym, exit);
-  return d * (pv || mult);
-};
 const newId = () => "m_" + Date.now();
 const QA_STEPS = ["account", "instrument", "direction", "prices", "size", "pnl"];
 const QaTitle = ({ headRef, children }) => <h2 ref={headRef} tabIndex={-1} className="qa-q">{children}</h2>;
@@ -42,7 +32,7 @@ const QaTitle = ({ headRef, children }) => <h2 ref={headRef} tabIndex={-1} class
 const formOf = (t) => {
   const usd = isUsd(t);
   const preset = usd ? symbolInfo(t.stockName) : QA_INSTRUMENTS.INR.find(it => !it.custom && it.market === t.market && it.label === (t.stockName || ""));
-  const mult = +t.multiplier || 1;
+  const mult = multOf(t);
   const auto = t.exitPrice && t.entry && t.qty ? (t.direction === "Long" ? +t.exitPrice - +t.entry : +t.entry - +t.exitPrice) * +t.qty * mult : null;
   return {
     platform: t.platform || "Kite", instrument: t.stockName || t.market || "", market: t.market || "", multiplier: String(mult), customPick: !preset,

@@ -11,12 +11,11 @@ import { ledgerOf, propMoney } from "../lib/capital.js";
 import { investmentsOf } from "../lib/investments.js";
 import { InvestmentsCard } from "../components/Investments.jsx";
 import { CHARGE_PARTS, segOf } from "../lib/charges.js";
-import { CONTRACT_MULTIPLIERS } from "../lib/constants.js";
 import { cmp, pad2, today, addDays, weekStart, monthStart, shiftMonth, fmtDay, fmtClock } from "../lib/dates.js";
 import { fmt, fmtAbs, px, amt, axisAmt, pct } from "../lib/money.js";
 import { periodRange, periodName } from "../lib/periods.js";
 import { maxDrawdown, thinSeries } from "../lib/series.js";
-import { isUsd, platformOf, chargesOf, cleanStreakOf, closedAt, costsOf, grossOf, netOf, rOf, riskedROf, closedDate, isClosed, isOpen, activeFlagsOf, flagLabel } from "../lib/trades.js";
+import { isUsd, multOf, shareOf, platformOf, chargesOf, cleanStreakOf, closedAt, costsOf, grossOf, netOf, rOf, riskedROf, closedDate, isClosed, isOpen, activeFlagsOf, flagLabel } from "../lib/trades.js";
 import { isPlan, istStamp } from "../lib/plans.js";
 import { kiteSyncedToday, staleOf } from "../lib/needs.js";
 import { earlyExitStats, GRADES } from "../lib/review.js";
@@ -498,7 +497,8 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
   const moodAgg = {};
   filtered.forEach(t => {
     const entry = +t.entry, sl = +t.stopLoss, exit_ = +t.exitPrice, qty = +t.qty;
-    const mult = +t.multiplier || CONTRACT_MULTIPLIERS[t.market] || 1;
+    // at your share of the account (Offline: half), like the P&L it's set against
+    const mult = multOf(t) * shareOf(t);
     const isLong = t.direction === "Long";
     const flags = activeFlagsOf(t);
     if (flags.some(f => f.startsWith("Closed early")) && entry && exit_ && t.target) {

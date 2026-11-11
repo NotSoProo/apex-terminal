@@ -78,10 +78,13 @@ const moneyShare = (t) => t?.parts ? 1 : shareOf(t);
 const scaleCharges = (c, k) => !c || k === 1 ? c : Object.fromEntries(Object.entries(c).map(([key, v]) => [key, typeof v === "number" ? v * k : v]));
 // The flat commission: per lot traded, once for the round trip ("trade") or on each side ("side"; an open trade has
 // paid one). Nothing else: no STT, exchange charges, GST or stamp duty.
+/** ₹ (or $) per point per unit of quantity: the trade's own multiplier, else its market's contract size, else 1. The one
+ *  rule for P&L, risk, charges and lots, so a trade's charges are never worked out on a size its P&L isn't. */
+export const multOf = (t) => +t?.multiplier || CONTRACT_MULTIPLIERS[t?.market] || 1;
 // Lots: trades added here keep lots with the contract's ₹ per point as the multiplier; older ones may keep units with a
 // multiplier of 1. Quantity × multiplier over the contract's size gives lots either way (else the quantity as entered).
 export const lotsOf = (t) => {
-  const qty = Math.abs(+t.qty || 0), mult = +t.multiplier || 1, contract = CONTRACT_MULTIPLIERS[t.market];
+  const qty = Math.abs(+t.qty || 0), mult = multOf(t), contract = CONTRACT_MULTIPLIERS[t.market];
   return contract > 0 ? Math.round(qty * mult / contract * 100) / 100 : qty;
 };
 const flatCharges = (t, f) => {
@@ -111,7 +114,7 @@ export const personalCapital = (s) => +s.totalCapital || +s.inrCapital || 0; // 
 // below a short's) risks nothing, so there's no risk to show.
 export const riskOf = (t) => {
   const entry = +t.entry, sl = +t.stopLoss, qty = +t.qty;
-  const mult = +t.multiplier || CONTRACT_MULTIPLIERS[t.market] || 1;
+  const mult = multOf(t);
   if (!entry || !sl || !qty) return null;
   if ((t.direction === "Long" && sl >= entry) || (t.direction === "Short" && sl <= entry)) return null;
   return Math.abs(entry - sl) * qty * mult;
@@ -119,7 +122,7 @@ export const riskOf = (t) => {
 /** The stop that risks pct% of the capital behind the trade (cap, in the trade's currency): the other way round from
  *  riskPctOf. A prop pair keeps its 5 decimals. null when the size or the capital isn't known, or the stop would be ≤ 0. */
 export const stopForRisk = (t, pct, cap) => {
-  const entry = +t.entry, qty = +t.qty, mult = +t.multiplier || CONTRACT_MULTIPLIERS[t.market] || 1;
+  const entry = +t.entry, qty = +t.qty, mult = multOf(t);
   if (!(entry > 0) || !(qty > 0) || !(cap > 0) || !(pct > 0)) return null;
   const dist = pct / 100 * cap / (qty * mult), stop = t.direction === "Short" ? entry + dist : entry - dist;
   // a price the market can show: ₹ to 2 decimals; $ to the fewest (2 to 5) that keep the risk within 0.5% of the aim
@@ -255,7 +258,7 @@ export const flagLabel = (f) => f.split(" (")[0].trim();
 
 export const calcMetrics = (t) => {
   const entry = +t.entry, sl = +t.stopLoss, target = +t.target, qty = +t.qty;
-  const mult = +t.multiplier || CONTRACT_MULTIPLIERS[t.market] || 1;
+  const mult = multOf(t);
   const isLong = t.direction === "Long";
   let pnl = t.pnl;
   // Trust stored P&L (Kite is authoritative). Recompute only when none exists.

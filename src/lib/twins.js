@@ -11,10 +11,10 @@
 import { KITE_COMPUTED } from "./kite.js";
 import { staleOf } from "./needs.js";
 import { isPlan, planKey, symbolKey } from "./plans.js";
-import { closedDate, isClosed, platformOf } from "./trades.js";
+import { closedDate, isClosed, multOf, platformOf } from "./trades.js";
 
 const norm = (s) => String(s || "").toUpperCase().replace(/[^A-Z0-9&]/g, "");
-const units = (t) => (t.status === "Open" ? +t.openQty || +t.qty || 0 : +t.qty || 0) * (+t.multiplier || 1);
+const units = (t) => (t.status === "Open" ? +t.openQty || +t.qty || 0 : +t.qty || 0) * multOf(t);
 const near = (a, b, tol) => a > 0 && b > 0 && Math.abs(a - b) <= b * tol;
 
 const sameInstrument = (m, k) => {

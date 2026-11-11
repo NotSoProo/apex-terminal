@@ -1,4 +1,5 @@
 import { today } from "./dates.js";
+import { CONTRACT_MULTIPLIERS } from "./constants.js";
 
 // Zerodha rate card (zerodha.com/charges). STT on F&O changed on 1 Oct 2024 and again on 1 Apr 2026
 // (Budget 2026: futures 0.02% → 0.05%, options 0.1% → 0.15%), so the rate follows the date of each side.
@@ -57,7 +58,7 @@ export const calcCharges = (t) => {
   const qty = +t.qty || 0;
   const entry = +t.entry || 0;
   const exit_ = +t.exitPrice || 0;
-  const mult = +t.multiplier || 1;
+  const mult = +t.multiplier || CONTRACT_MULTIPLIERS[t.market] || 1; // as trades.js multOf (which imports this file)
   const seg = segOf(t);
   const short = t.direction === "Short";
   // Charges follow the side, not the order: a short's entry is the sell.

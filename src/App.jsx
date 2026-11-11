@@ -25,13 +25,13 @@ import { foldTwin, loggedTwins } from "./lib/twins.js";
 import { reviewOn, reviewSinceOf, toReview } from "./lib/review.js";
 import { mergeData } from "./lib/merge.js";
 import { buildTrades, goneKeys, ignoreKey, isPropKey, mergeMt5, pasteIgnoreKey, payoutsFrom } from "./lib/mt5.js";
-import { accountState, firmDaysKey, startToInclude } from "./lib/prop.js";
+import { accountState, commissionPerLot, firmDaysKey, startToInclude, usdMove } from "./lib/prop.js";
 import { amt, pct } from "./lib/money.js";
 import { autoLinkPlans, cancelPlan, editPlan, isPlan, linkPlan, newPlan, reopenPlan, unlinkPlan, withStop } from "./lib/plans.js";
 import { store, saveBig, saveSyncBase, storageMode, SYNC_BASE_KEY, viewingMember } from "./lib/storage.js";
 import { lastMember, leaveMembers, memberName, openMember } from "./lib/members.js";
 import { MemberBar } from "./components/Members.jsx";
-import { isUsd, netOf, closedDate, isClosed, isOpen, activeFlagsOf, platformOf, cleanStreakOf, closedAt, readableTrades, resultRunOf, setAccountFees, setAccountShares, setOwnUsdAccounts, setRUnit, tradeDatesOk } from "./lib/trades.js";
+import { isUsd, multOf, netOf, closedDate, isClosed, isOpen, activeFlagsOf, platformOf, cleanStreakOf, closedAt, readableTrades, resultRunOf, setAccountFees, setAccountShares, setOwnUsdAccounts, setRUnit, tradeDatesOk } from "./lib/trades.js";
 import { Calculator } from "./pages/Calculator.jsx";
 import { PropCalc } from "./pages/PropCalc.jsx";
 import { Dashboard } from "./pages/Dashboard.jsx";
@@ -733,9 +733,13 @@ export default function App({ big }) {
     if (sure.length) foldLogged(sure);
   }, [twins, foldLogged]);
   const closeManualTrade = (t, exitPx, exitDt) => {
-    const mult = +t.multiplier || 1;
-    const pnl = (t.direction === "Long" ? +exitPx - +t.entry : +t.entry - +exitPx) * (+t.qty || 0) * mult;
-    reflag(trades.map(x => x.id === t.id ? { ...x, exitPrice: String(exitPx), exitDate: exitDt, status: "Closed", pnl: Math.round(pnl * 100) / 100 } : x));
+    // as the trade form works it out: a dollar-based pair (USDJPY) earns yen, converted at the exit; a prop trade pays
+    // its commission on closing (the form charges it only on a closed trade)
+    const mult = multOf(t), qty = +t.qty || 0, usd = isUsd(t);
+    const move = (t.direction === "Long" ? +exitPx - +t.entry : +t.entry - +exitPx) * qty * mult;
+    const pnl = usd ? usdMove(t.stockName || t.market, t.direction, +t.entry, +exitPx, qty, mult) ?? move : move;
+    const costs = usd && !(+t.commission) ? { commission: -(Math.round(commissionPerLot(accountById(settings, platformOf(t)), t.stockName || t.market) * qty * 100) / 100) } : {};
+    reflag(trades.map(x => x.id === t.id ? { ...x, exitPrice: String(exitPx), exitDate: exitDt, status: "Closed", pnl: Math.round(pnl * 100) / 100, ...costs } : x));
     notify(`${labelOf(t)} closed`);
   };
   // A stop for an open position that had none (the calculator and Open positions): its risk is known from then on (LG1)
