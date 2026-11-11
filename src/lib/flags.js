@@ -1,5 +1,5 @@
 
-import { netInr, closedDate, isOwnUsdTrade, platformOf } from "./trades.js";
+import { netInr, closedDate, isOwnUsdTrade, isUsd, platformOf } from "./trades.js";
 import { combineGroups } from "./groups.js";
 
 // When a trade's loss was actually booked: its last exit order's time (Kite fills carry it). Unknown → null,
@@ -21,13 +21,40 @@ export const detectBehaviourFlags = (newTrades, existingTrades, settings = {}) =
   const byClose = new Map(), byEntry = new Map();
   const add = (map, k, t) => { const a = map.get(k); if (a) a.push(t); else map.set(k, [t]); };
   // Exness (your own $, a small account for testing ideas) is judged on its own: its trades never count towards your
-  // other accounts' day (overtrading, revenge, adding to a loser), nor theirs towards it
+  // other accounts' day (overtrading, revenge, adding to a loser), nor theirs towards it. Revenge and adding to a loser
+  // are about you, so a Kite loss and a prop entry right after it are judged together; the trade count is per world
+  // (world()): Kite and Offline together, prop accounts together, each against its own limit (trades a day, Settings).
   const side = (t) => isOwnUsdTrade(t) ? platformOf(t) : "";
+  const world = (t) => side(t) || (isUsd(t) ? "|prop" : "");
   // a position carried in from before your history has no real entry day: it isn't one of that day's trades
-  for (const t of all) { add(byClose, closedDate(t) + side(t), t); if (!t.carriedIn) add(byEntry, t.date + side(t), t); }
+  for (const t of all) { add(byClose, closedDate(t) + side(t), t); if (!t.carriedIn) add(byEntry, t.date + world(t), t); }
+
+  // A day's trades in the order you took them (#50): by entry time to the second (the seconds from the firm's clock
+  // where there is one: firms sit whole or half hours from India, so the seconds match). Trades logged without a time
+  // come after the timed ones, in the order you logged them. The list keeps the newest first, so further down it means
+  // logged earlier. Each trade's place in that order is what overtrading judges, so only the trades past your limit
+  // are flagged, not every trade that day.
+  const placeOf = new Map(), order = new Map(all.map((t, i) => [t.id, i]));
+  const keyOf = (t) => {
+    const tm = t.entryTime && t.entryTime !== "00:00" ? String(t.entryTime) : null;
+    if (!tm) return null;
+    const sec = /\d{2}:\d{2}:(\d{2})/.exec(String(t.srvOpen || ""))?.[1];
+    return tm.length === 5 ? `${tm}:${sec || "00"}` : tm;
+  };
+  for (const day of byEntry.values()) {
+    [...day].sort((a, b) => {
+      const ka = keyOf(a), kb = keyOf(b);
+      if (ka && kb && ka !== kb) return ka < kb ? -1 : 1;
+      if (!ka !== !kb) return ka ? -1 : 1;
+      return order.get(b.id) - order.get(a.id);
+    }).forEach((t, i) => placeOf.set(t.id, i + 1));
+  }
+  const nth = (n) => { const t = n % 100, u = n % 10; return n + (t >= 11 && t <= 13 ? "th" : ["th", "st", "nd", "rd"][u] || "th"); };
 
   const getNet = t => netInr(t);
-  const maxPerDay = +settings.maxTradesDay > 0 ? +settings.maxTradesDay : 3;
+  const personalMax = +settings.maxTradesDay > 0 ? +settings.maxTradesDay : 3;
+  const propMax = +settings.propMaxTradesDay > 0 ? +settings.propMaxTradesDay : 3;
+  const maxOf = (t) => world(t) === "|prop" ? propMax : personalMax;
   // Minutes between two HH:MM times (null if either missing)
   const minsBetween = (a, b) => {
     if (!a || !b || a === "00:00" || b === "00:00") return null;
@@ -52,9 +79,11 @@ export const detectBehaviourFlags = (newTrades, existingTrades, settings = {}) =
     //    Needs real times on both sides; without them we do NOT flag.
     if (bookedLossesBefore.some(x => x.mins !== null && x.mins <= 30)) flags.push("Revenge trade");
 
-    // 2. OVERTRADING — strictly above the user's max trades/day (default 3).
-    const dayCount = (byEntry.get(tradeDate + side(trade)) || []).length;
-    if (dayCount > maxPerDay && !trade.carriedIn) flags.push(`Overtrading (${dayCount} trades)`);
+    // 2. OVERTRADING — only the trades past your max trades/day (default 3), in the order you took them: with a limit
+    //    of 2 and four trades, the 3rd and 4th. The count stays in the text; answers go by the name, so they carry over.
+    const dayCount = (byEntry.get(tradeDate + world(trade)) || []).length;
+    const place = placeOf.get(trade.id);
+    if (!trade.carriedIn && place > maxOf(trade)) flags.push(`Overtrading (${nth(place)} of ${dayCount} trades)`);
 
     // 3. ADDING TO LOSER — same symbol re-entered after a loss on it was booked earlier the same day.
     const sym0 = trade.stockName || trade.market;
@@ -104,11 +133,11 @@ export const detectBehaviourFlags = (newTrades, existingTrades, settings = {}) =
     //    loss on the same instrument. User confirms Genuine vs Tilt during review (reentryVerdict).
     if (hasTimes) {
       const sym = trade.stockName || trade.market;
-      const sameSymToday = (byEntry.get(tradeDate + side(trade)) || []).filter(t => (t.stockName||t.market) === sym);
+      const sameSymToday = (byEntry.get(tradeDate + world(trade)) || []).filter(t => (t.stockName||t.market) === sym); // the same symbol is in one world
       const priorSameSym = sameSymToday.filter(t => (t.entryTime||"00:00") < tradeTime && (t.entryTime||"00:00") !== "00:00");
       const entryIndex = priorSameSym.length; // 0 = first, so >=2 means this is the 3rd+ entry
       const recentLoss = bookedLossesBefore.some(x => (x.t.stockName || x.t.market) === sym && x.mins !== null && x.mins <= 60);
-      if (entryIndex >= 2 && recentLoss) flags.push(`Tilt re-entry (${entryIndex+1}th today)`);
+      if (entryIndex >= 2 && recentLoss) flags.push(`Tilt re-entry (${nth(entryIndex + 1)} today)`);
     }
 
     return { ...trade, behaviourFlags: flags };

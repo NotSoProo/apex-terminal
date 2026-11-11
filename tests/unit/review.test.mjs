@@ -142,7 +142,7 @@ test("prop orders combined: commission and swap add up, P&L stays in $", () => {
 test("flags judge a combined trade as one: lot-split orders aren't overtrading", () => {
   const legs = [1, 2, 3, 4].map(i => T({ entry: "100", exitPrice: "101", pnl: 1, entryTime: `10:0${i}`, exitTime: "10:30" }));
   let list = reflagAll(legs, { maxTradesDay: 3 });
-  assert.ok(list.every(t => t.behaviourFlags[0].startsWith("Overtrading")), "four separate entries: overtrading");
+  assert.deepEqual(list.map(t => (t.behaviourFlags || [])[0] || ""), ["", "", "", "Overtrading (4th of 4 trades)"], "four separate entries: the 4th is past the limit of 3");
   list = reflagAll(groupTrades(list, legs.map(t => t.id)), { maxTradesDay: 3 });
   assert.ok(list.every(t => !(t.behaviourFlags || []).length), "one trade: nothing to flag");
   const cut = legs.map(t => ({ ...t, stopLoss: "90", exitPrice: "95", pnl: -5 }));
@@ -180,3 +180,46 @@ test("early exits show what the trade actually made in your R", () => {
   } finally { setRUnit(null); }
   assert.equal(flagText(t, "Cut before stop"), "Cut before stop", "no capital set: just the name");
 });
+
+test("overtrading: only the trades past your daily limit, in the order you took them (#50)", () => {
+  const at = (id, entryTime, extra = {}) => T({ id, entry: "100", exitPrice: "101", pnl: 1, entryTime, exitTime: "15:00", ...extra });
+  // logged out of order: the limit is 2, so the 3rd and 4th by entry time are the overtrades
+  const day = [at("d", "11:40"), at("a", "09:20"), at("c", "11:05"), at("b", "10:15")];
+  const flags = Object.fromEntries(reflagAll(day, { maxTradesDay: 2 }).map(t => [t.id, (t.behaviourFlags || []).filter(f => f.startsWith("Overtrading"))]));
+  assert.deepEqual(flags, { a: [], b: [], c: ["Overtrading (3rd of 4 trades)"], d: ["Overtrading (4th of 4 trades)"] });
+  // within the limit: nothing
+  assert.ok(reflagAll(day.slice(0, 2), { maxTradesDay: 2 }).every(t => !(t.behaviourFlags || []).length));
+  // the same minute: the firm's clock to the second decides; no time: after the timed ones, in the order logged
+  const sec = [at("p", "10:00", { srvOpen: "2026-11-10 07:30:40" }), at("q", "10:00", { srvOpen: "2026-11-10 07:30:05" }), at("r", "10:00", { srvOpen: "2026-11-10 07:30:20" })];
+  assert.deepEqual(reflagAll(sec, { maxTradesDay: 2 }).filter(t => (t.behaviourFlags || []).length).map(t => t.id), ["p"]);
+  const untimed = [at("u1", ""), at("t1", "09:00"), at("u2", "00:00"), at("t2", "09:30")];
+  assert.deepEqual(reflagAll(untimed, { maxTradesDay: 2 }).filter(t => (t.behaviourFlags || []).length).map(t => t.id).sort(), ["u1", "u2"]);
+  // logged without times, newest first in the list (as Quick add keeps it): the last one you logged is the 4th
+  const logged = [at("T4", ""), at("T3", ""), at("T2", ""), at("T1", "")];
+  assert.deepEqual(reflagAll(logged, { maxTradesDay: 3 }).filter(t => (t.behaviourFlags || []).length).map(t => t.id), ["T4"]);
+  // one minute, some with the firm's seconds and some without: the same order whatever the list's order
+  const mixed = [at("A", "10:00", { srvOpen: "2026-11-10 07:30:30" }), at("B", "10:00"), at("C", "10:00", { srvOpen: "2026-11-10 07:30:10" })];
+  const flagged = (l) => reflagAll(l, { maxTradesDay: 2 }).filter(t => (t.behaviourFlags || []).length).map(t => t.id);
+  assert.deepEqual(flagged(mixed), ["A"]); assert.deepEqual(flagged([...mixed].reverse()), ["A"]);
+  // one limit per world: Kite & Offline together, prop together, each with its own; Exness on its own
+  const P = (id, tm) => at(id, tm, { platform: "FundedNext", cur: "$", market: "XAUUSD", stockName: "XAUUSD" });
+  const worlds = [at("k1", "09:20"), at("k2", "09:40"), at("k3", "10:10"), P("p1", "20:00"), P("p2", "20:30")];
+  assert.deepEqual(flagged(worlds), ["k3"], "3 personal trades past a limit of 2; prop's 2 within its own");
+  assert.deepEqual(reflagAll(worlds, { maxTradesDay: 2, propMaxTradesDay: 1 }).filter(t => (t.behaviourFlags || []).length).map(t => t.id).sort(), ["k3", "p2"]);
+  assert.deepEqual(reflagAll(worlds, { maxTradesDay: 5, propMaxTradesDay: 1 }).filter(t => (t.behaviourFlags || []).length).map(t => t.id), ["p2"], "prop's own limit");
+  assert.ok(!reflagAll(worlds, { maxTradesDay: 1 }).find(t => t.id === "p2").behaviourFlags?.length, "prop's own default of 3, whatever yours is");
+  // revenge is about you: a Kite loss booked at 10:00 and a prop entry at 10:15 are judged together
+  const kLoss = at("kl", "09:30", { exitTime: "10:00", pnl: -500, exitPrice: "99" });
+  const pIn = P("pr", "10:15");
+  assert.ok(reflagAll([kLoss, pIn], {}).find(t => t.id === "pr").behaviourFlags.includes("Revenge trade"));
+  // tilt re-entry still sees a prop day's entries on one symbol (3rd entry within an hour of a loss on it)
+  const pl = (id, tm, extra) => at(id, tm, { platform: "FundedNext", cur: "$", market: "XAUUSD", stockName: "XAUUSD", ...extra });
+  const tilt = [pl("x1", "09:00", { exitTime: "09:10", pnl: -50, exitPrice: "99" }), pl("x2", "09:15", { exitTime: "09:20", pnl: -50, exitPrice: "99" }), pl("x3", "09:30")];
+  assert.ok(reflagAll(tilt, { propMaxTradesDay: 9 }).find(t => t.id === "x3").behaviourFlags?.some(f => f.startsWith("Tilt re-entry")), "a prop tilt re-entry is still caught");
+  // a position carried in from before isn't one of the day's trades and is never flagged
+  const carried = [at("x", "09:00", { carriedIn: true }), at("y", "09:30"), at("z", "10:00")];
+  assert.ok(reflagAll(carried, { maxTradesDay: 2 }).every(t => !(t.behaviourFlags || []).length));
+  // an answer you gave carries over: it goes by the name, not the count
+  assert.equal(flagAnswer({ behaviourFlags: ["Overtrading (3rd of 4 trades)"], flagAnswers: { Overtrading: { a: "no" } } }, "Overtrading (3rd of 4 trades)"), "no");
+});
+

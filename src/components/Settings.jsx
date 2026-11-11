@@ -20,6 +20,8 @@ export function SettingsModal({ at = null, member = false, cloudCtl, settings, c
     weeklyCeilingPct: str(settings.weeklyCeilingPct),
     defaultRiskPct: String(settings.defaultRiskPct ?? 1), maxRiskPct: String(settings.maxRiskPct ?? 2.5), addRiskPct: str(settings.addRiskPct),
     stopPresets: presetsOf(settings).join(", "),
+    maxTradesDay: String(+settings.maxTradesDay > 0 ? +settings.maxTradesDay : 3),
+    propMaxTradesDay: String(+settings.propMaxTradesDay > 0 ? +settings.propMaxTradesDay : 3),
     reviewReminder: reviewOn(settings) ? "on" : "off",
   }));
   const [s, setS] = useState(init);
@@ -40,6 +42,10 @@ export function SettingsModal({ at = null, member = false, cloudCtl, settings, c
     if (ch("defaultRiskPct")) patch.defaultRiskPct = +s.defaultRiskPct || 1;
     if (ch("maxRiskPct")) patch.maxRiskPct = +s.maxRiskPct || 2.5;
     if (ch("addRiskPct")) patch.addRiskPct = s.addRiskPct === "" ? "" : Math.max(0, +s.addRiskPct || 0);
+    // trades a day: whole numbers, at least 1 (empty or 0 keeps the default of 3)
+    const perDay = (v) => Math.max(1, Math.round(+v) || 3);
+    if (ch("maxTradesDay")) patch.maxTradesDay = perDay(s.maxTradesDay);
+    if (ch("propMaxTradesDay")) patch.propMaxTradesDay = perDay(s.propMaxTradesDay);
     if (ch("stopPresets")) { patch.stopPresets = presets.length ? presets : DEFAULT_SETTINGS.stopPresets; patch.stopPresetsRisk = true; } // saved as % risked
     // Turned back on: it counts from today, not from everything that closed while it was off
     if (ch("reviewReminder")) Object.assign(patch, s.reviewReminder === "on" ? { reviewReminder: true, reviewSince: today() } : { reviewReminder: false });
@@ -88,6 +94,13 @@ export function SettingsModal({ at = null, member = false, cloudCtl, settings, c
         </div>
         {riskBad && <Alert color={C.red} role="alert">Default risk can't be higher than max risk.</Alert>}
         <Input label="Quick-stop presets (% of capital risked)" value={s.stopPresets} onChange={up("stopPresets")} placeholder="0.25, 0.5, 1, 2" hint={`One-tap buttons when reviewing a trade: each sets the stop that risked that much of the account. Up to 4 · now: ${presets.length ? presets.map(p => p + "%").join(" · ") : "default"}`} />
+
+        <h3 className="sub-head">Trades a day</h3>
+        <p className="nsf-hint" style={{ marginTop: -6 }}>Past this many in a day, a trade is flagged as overtrading (only the ones past it, in the order you took them). {member ? "All your prop accounts count together." : "Each world has its own day: Kite and Offline count together, prop accounts together. Exness counts on its own."}</p>
+        <div className="g2-fixed" style={{ gap: 14 }}>
+          {!member && <Input label="Personal: Kite & Offline" type="number" inputMode="numeric" min="1" step="1" value={s.maxTradesDay} onChange={up("maxTradesDay")} placeholder="3" />}
+          <Input label={member ? "Trades a day" : "Prop: all prop accounts"} type="number" inputMode="numeric" min="1" step="1" value={s.propMaxTradesDay} onChange={up("propMaxTradesDay")} placeholder="3" />
+        </div>
 
         <h3 className="sub-head">Daily review</h3>
         <Group label="Daily review reminder" hint={s.reviewReminder === "on"
