@@ -4,7 +4,7 @@ import { accountName } from "../lib/accounts.js";
 import { tradeCapital } from "../lib/capital.js";
 import { labelOf } from "../lib/instruments.js";
 import { amt, px } from "../lib/money.js";
-import { dailyIfStopsHit, enteredOn, exposure, exposureOpts, fundedTogether, levText as lev, optionOf, overLimits, pctText as pctTxt, thesisLabel, thesisLimits, thesisSide } from "../lib/thesis.js";
+import { dailyIfStopsHit, deltaOf, enteredOn, exposure, exposureOpts, fundedTogether, leanOf, levText as lev, optionOf, overLimits, pctText as pctTxt, stopLocked, thesisLabel, thesisLimits, thesisSide } from "../lib/thesis.js";
 import { isOpen, isUsd, platformOf, presetsOf, riskOf, stopForRisk } from "../lib/trades.js";
 import { today } from "../lib/dates.js";
 import { Badge, Btn, Card } from "../ui/kit.jsx";
@@ -27,7 +27,9 @@ export function ExposureCard({ trades, allTrades = trades, view = null, settings
   const prop = view?.world === "prop", one = prop && view.accounts.length === 1;
   const together = prop && !one ? fundedTogether(view.accounts) : null;
   const inScope = (t) => !prop || (one ? platformOf(t) === view.accounts[0].id : together.ids.has(platformOf(t)));
-  const shown = trades.filter(inScope);
+  // Kite or Offline on its own: your ₹ money is one pot, so the card shows all of it (as the bell does)
+  const rupeeOne = !prop && view?.cur === "₹" && view.accounts.length === 1;
+  const shown = rupeeOne ? allTrades.filter(t => !isUsd(t) && t.source !== "plan") : trades.filter(inScope);
   const groups = exposure(shown, exposureOpts(settings, capital, kiteLive, together ? { propTotal: together.size } : {}));
   const limits = thesisLimits(settings);
   const day = today();
@@ -41,8 +43,8 @@ export function ExposureCard({ trades, allTrades = trades, view = null, settings
     const d = dailyIfStopsHit(shown.filter(t => isOpen(t) && platformOf(t) === acct.id), st);
     return d && { id: acct.id, ...d };
   }).filter(Boolean);
-  // open trades on challenges, left out of the funded accounts together
-  const challenges = together ? trades.filter(t => isOpen(t) && !inScope(t)).length : 0;
+  // open trades on an idea on challenges, left out of the funded accounts together
+  const challenges = together ? trades.filter(t => isOpen(t) && !inScope(t) && leanOf(t) && !stopLocked(t)).length : 0;
   if (!groups.length && !daily.length && !challenges) return null;
   const many = new Set(groups.map(g => g.world)).size > 1;
   const worldName = (w) => w === "₹" ? "Kite & Offline" : w === "prop" ? "Prop" : accountName(settings, w);
@@ -51,13 +53,17 @@ export function ExposureCard({ trades, allTrades = trades, view = null, settings
   const riskText = (g) => inR
     ? amt(-g.risk, { ...disp, mode: "R", cur: g.cur, cap: g.capital }, { cur: g.cur })
     : `${amt(-g.risk, { ...disp, cur: g.cur }, { cur: g.cur })}${g.riskPct != null ? ` · ${pctTxt(g.riskPct)}` : ""}`;
-  const sub = together ? <>Funded accounts together, as a % of their combined {amt(together.size, { ...disp, cur: "$" }, { cur: "$" })}. Pick an account to see it on its own.</>
+  // the funded total in dollars (not R: it's the base the % is of), masked when amounts are hidden
+  const sub = together ? (together.size > 0
+      ? <>Funded accounts together, as a % of their combined {amt(together.size, { ...disp, mode: disp.mode === "hidden" ? "hidden" : "numbers", cur: "$" }, { cur: "$" })}. Pick an account to see it on its own.</>
+      : "No live funded account. Pick an account to see it on its own.")
     : one ? `${view.accounts[0].name} on its own, as a % of its size.`
+    : rupeeOne ? "Kite and Offline together: your ₹ money is one pot, as a % of all of it."
     : "What every open stop would lose, and how big the positions are against the capital behind them.";
 
   const missing = (t) => {
     const opt = optionOf(t);
-    const needsStop = riskOf(t) == null, needsDelta = opt && !(+t.delta > 0);
+    const needsStop = riskOf(t) == null, needsDelta = opt && deltaOf(t) == null;
     if (!needsStop && !needsDelta) return null;
     const cap = capOf(t);
     return (

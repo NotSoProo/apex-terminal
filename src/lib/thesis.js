@@ -20,6 +20,7 @@
 //            strike × delta (the app has no live underlying price, and near the money the strike is close to it).
 //            An option without a delta yet is listed apart, like a missing stop. Hedges net off for leverage (net)
 //            but not for risk: both stops can hit, so risk is always gross.
+import { accountName } from "./accounts.js";
 import { pledgedOn, tradeCapital } from "./capital.js";
 import { today } from "./dates.js";
 import { contractOf, instrumentKey } from "./instruments.js";
@@ -77,7 +78,8 @@ export const leanOf = (t) => {
 /** The world a trade's exposure belongs to: "₹" (Kite, Offline), Exness's own id, or "prop" */
 export const worldKey = (t) => isOwnUsdTrade(t) ? platformOf(t) : isUsd(t) ? "prop" : "₹";
 
-const deltaOf = (t) => { const d = Math.abs(+t.delta); return d > 0 && d <= 1 ? d : d > 1 && d <= 100 ? d / 100 : null; };
+/** An option's delta as 0–1 (Kite's −0.38 for a put is 0.38; 40 typed is 0.4), or null when it hasn't one */
+export const deltaOf = (t) => { const d = Math.abs(+t.delta); return d > 0 && d <= 1 ? d : d > 1 && d <= 100 ? d / 100 : null; };
 
 /** A trade's size in its own currency (units × price; options strike × delta), or null when an option has no delta yet */
 export const notionalOf = (t, livePrice = null) => {
@@ -167,16 +169,20 @@ export const enteredOn = (trades, day, world, thesis, sign) => trades.filter(t =
 /**
  * What exposure() needs, the same on the Dashboard card and the 🔔:
  *   poolOf / capOf  your ₹ money is one pot: all your ₹ capital at today's open (Kite and Offline, split or not) plus
- *                   the margin pledged holdings give. Exness: its own capital. Prop: with propTotal (the funded
- *                   accounts together) one pool of that size; without it, each account its own size.
+ *                   the margin pledged holdings give. Exness: its own capital at today's open. Prop: with propTotal
+ *                   (the funded accounts together) one pool of that size; without it, each account its own size.
  *   liveOf          Kite's last price for a position, where a sync has one
  */
 export const exposureOpts = (settings, capital, kiteLive = null, { propTotal = null } = {}) => {
   const live = new Map((kiteLive?.positions || []).map(p => [p.sym, p.last]));
   const usdCap = tradeCapital(settings, capital || { on: () => 0 }), day = today();
   const prop = (t) => isUsd(t) && !isOwnUsdTrade(t);
+  // today's open, not the capital on the trade's own entry day (an older trade would lift the capital behind the idea)
+  const openOf = (m) => m?.on ? m.on(day) : 0;
   return {
-    capOf: (t) => !isUsd(t) ? (capital?.on ? capital.on(day) : 0) + pledgedOn(settings, day) : prop(t) && propTotal != null ? propTotal : usdCap(t),
+    capOf: (t) => !isUsd(t) ? openOf(capital) + pledgedOn(settings, day)
+      : !prop(t) ? openOf(capital?.of ? capital.of(platformOf(t)) : capital)
+      : propTotal != null ? propTotal : usdCap(t),
     poolOf: (t) => !isUsd(t) ? "₹" : !prop(t) ? platformOf(t) : propTotal != null ? "prop" : `prop:${platformOf(t)}`,
     liveOf: (t) => platformOf(t) === "Kite" ? live.get(t.stockName) ?? null : null,
   };
@@ -212,7 +218,9 @@ export const ideasOver = ({ trades, ideaTrades = trades, settings, opts, day, pr
       over.lev && `${levText(g.levNet)} leverage, over your ${limits.lev[g.thesis]}×`,
       n > limits.trades && `${nth(n)} trade today, over your ${limits.trades}`,
     ].filter(Boolean);
-    if (parts.length) out.push({ key: g.key, text: `${thesisLabel(g.thesis, g.sign)}: ${parts.join(" · ")}`, level: over.risk ? "red" : "amber" });
+    // Exness: named, and its tap opens Exness (the Personal view is your ₹ money)
+    const own = g.world !== "₹" && g.world !== "prop";
+    if (parts.length) out.push({ key: g.key, text: `${own ? `${accountName(settings, g.world)} · ` : ""}${thesisLabel(g.thesis, g.sign)}: ${parts.join(" · ")}`, level: over.risk ? "red" : "amber", ...(own ? { account: g.world } : {}) });
   }
   for (const { acct, st } of propStates) {
     const d = dailyIfStopsHit(trades.filter(t => isOpen(t) && platformOf(t) === acct.id), st);

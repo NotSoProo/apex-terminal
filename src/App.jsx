@@ -913,12 +913,13 @@ export default function App({ big }) {
   const reviewing = reviewOn(settings), reviewSince = reviewSinceOf(settings);
   // Ideas past your limits right now (#54): risk if every stop hits, leverage, trades today on one idea (on prop, the
   // funded accounts together, as the Dashboard's card), and each prop account's daily limit if every stop hits
+  const ideasDay = today(); // a new day starts a new count, and today's open
   const ideas = useMemo(() => {
     const list = tview.filter(t => !isPlan(t) && worldOfTrade(t) === world);
-    if (world !== "prop") return ideasOver({ trades: list, settings, opts: exposureOpts(settings, capital, kiteLive), day: today() });
+    if (world !== "prop") return ideasOver({ trades: list, settings, opts: exposureOpts(settings, capital, kiteLive), day: ideasDay });
     const funded = fundedTogether(worldAccounts(settings, "prop"));
-    return ideasOver({ trades: list, ideaTrades: list.filter(t => funded.ids.has(platformOf(t))), settings, opts: exposureOpts(settings, capital, null, { propTotal: funded.size }), day: today(), propStates });
-  }, [tview, world, settings, capital, kiteLive, propStates]);
+    return ideasOver({ trades: list, ideaTrades: list.filter(t => funded.ids.has(platformOf(t))), settings, opts: exposureOpts(settings, capital, null, { propTotal: funded.size }), day: ideasDay, propStates });
+  }, [tview, world, settings, capital, kiteLive, propStates, ideasDay]);
   const needs = useMemo(() => needsYouItems({ trades: tview.filter(t => !isPlan(t) && worldOfTrade(t) === world), kiteLive: world === "prop" ? null : kiteLive, reviews: world === "prop" ? null : reviews,
     propStates: world === "prop" ? propStates : [], ledger: world === "prop" ? ledgerOf(settings) : [], reviewSince: reviewing ? reviewSince : null, ideas }), [tview, world, kiteLive, reviews, propStates, settings, reviewing, reviewSince, ideas]);
   const otherWorld = world === "prop" ? "personal" : "prop";

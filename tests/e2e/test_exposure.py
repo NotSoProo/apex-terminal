@@ -153,6 +153,8 @@ with sync_playwright() as p:
     pg.locator("[data-exposure-missing='o']").get_by_role("button", name="0.5").click(); pg.wait_for_timeout(300)
     n = txt(nf)
     check(T_(pg, "o").get("delta") == 0.5 and "0.5× leverage" in n and "without a delta" not in n, f"delta 0.5: 75 × 25,000 × 0.5 / ₹20L = 0.5× ({n!r})")
+    chip(pg, "Kite")
+    check("Kite and Offline together" in txt(card) and row(pg, "₹|NIFTY").count() == 1, f"Kite's own view: still your one ₹ pot, as the bell sees it ({txt(card)[:100]!r})")
 
     # ── the calculators are as they were ──
     pg.locator("nav.sidebar").get_by_role("button", name="Calculator").click(); pg.wait_for_timeout(300)

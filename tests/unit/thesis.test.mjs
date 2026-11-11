@@ -219,3 +219,24 @@ test("the bell on prop: ideas from the funded accounts together, the daily limit
   const out = ideasOver({ trades: [ch], ideaTrades: [], settings, opts: exposureOpts(settings, null, null, { propTotal: 100000 }), day: "2026-11-10", propStates: [{ acct: { id: "FN2", name: "FN 50K" }, st }] });
   assert.deepEqual(out.map(x => [x.key, x.account]), [["daily|FN2", "FN2"]], "no gold alert from a challenge; its daily limit still warns");
 });
+
+test("Exness: its capital at today's open (an older trade doesn't lift it); its bell alert named, opening Exness", async () => {
+  const { exposureOpts, ideasOver } = await import("../../src/lib/thesis.js");
+  const { capitalModel } = await import("../../src/lib/capital.js");
+  const { setOwnUsdAccounts } = await import("../../src/lib/trades.js");
+  const { ownUsdIds } = await import("../../src/lib/accounts.js");
+  const { today } = await import("../../src/lib/dates.js");
+  const T = today(), s = { totalCapital: 1e6, thesisMaxRiskPct: 1.8, accounts: { ExnessUSD: { startCapital: 1500 } } };
+  setOwnUsdAccounts(ownUsdIds(s));
+  const X = (id, o) => ({ id, platform: "ExnessUSD", cur: "$", market: "XAUUSD", stockName: "XAUUSD", direction: "Long", multiplier: 100, entry: "4000", stopLoss: "3990", status: "Open", ...o });
+  const loss = X("c", { status: "Closed", date: "2026-11-06", exitDate: "2026-11-06", qty: "1", exitPrice: "3995", pnl: -500 });
+  const A = X("a", { date: T, qty: "0.02" }), B = X("b", { date: "2026-11-05", qty: "0.001" });
+  const o = exposureOpts(s, capitalModel([loss, A, B], s));
+  const one = exposure([A], o)[0], two = exposure([A, B], o)[0];
+  assert.equal(one.capital, 1000); assert.equal(two.capital, 1000, "today's open, whichever day each trade was entered");
+  assert.ok(two.riskPct > one.riskPct, "a trade added raises the %");
+  const bell = ideasOver({ trades: [A, B], settings: s, opts: o, day: T });
+  assert.equal(bell.length, 1); assert.equal(bell[0].account, "ExnessUSD", "its tap opens Exness");
+  assert.match(bell[0].text, /^Exness · Gold ↑: 2\.1% at risk, over your 1\.8%$/);
+  setOwnUsdAccounts([]);
+});
