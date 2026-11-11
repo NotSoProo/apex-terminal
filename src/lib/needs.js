@@ -35,7 +35,7 @@ export const reviewDaysText = (days) => {
  * The to-do list for one world. `reviewSince` is where the daily review counts from (null: the reminder is off).
  * Each item: { kind, text, action, level? ("red" | "amber" | "green"), ...what its action needs }
  */
-export const needsYouItems = ({ trades, kiteLive, reviews, propStates = [], ledger = [], reviewSince = null }) => {
+export const needsYouItems = ({ trades, kiteLive, reviews, propStates = [], ledger = [], reviewSince = null, ideas = [] }) => {
   const closed = trades.filter(isClosed);
   const since = reviewWindowStart();
   const recent = closed.filter(t => closedDate(t) >= since);
@@ -47,6 +47,9 @@ export const needsYouItems = ({ trades, kiteLive, reviews, propStates = [], ledg
     else if (st.myRoom != null && st.myRoom <= 0) items.push({ kind: "view", account: acct.id, text: `${acct.name}: your daily stop is hit`, action: "View", level: "amber" });
     else if (st.ready) items.push({ kind: "view", account: acct.id, text: `${acct.name} reached its target`, action: "Pass it", level: "green" });
   }
+  // Open trades past your limits on one idea, and prop accounts every open stop would take past the daily limit
+  // (thesis.js ideasOver): the Exposure card on the Dashboard
+  for (const x of ideas) items.push({ kind: "exposure", key: x.key, text: x.text, action: "View", level: x.level });
   const waiting = ledger.filter(e => e.type === "payout" && !e.amount && e.usd > 0);
   for (const e of waiting.slice(0, 3)) items.push({ kind: "ledger", text: `Payout of $${e.usd.toLocaleString("en-US")} on ${fmtDay(e.date)}: add the ₹ received`, action: "Add" });
   const stale = trades.filter(t => staleOf(t, kiteLive)).length;

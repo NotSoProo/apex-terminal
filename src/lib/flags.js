@@ -1,6 +1,6 @@
 
 import { netInr, closedDate, isOwnUsdTrade, isUsd, platformOf } from "./trades.js";
-import { leanOf, thesisLabel, thesisLimits } from "./thesis.js";
+import { leanOf, nth, thesisLabel, thesisLimits } from "./thesis.js";
 import { combineGroups } from "./groups.js";
 
 // When a trade's loss was actually booked: its last exit order's time (Kite fills carry it). Unknown → null,
@@ -63,7 +63,6 @@ export const detectBehaviourFlags = (newTrades, existingTrades, settings = {}) =
     });
   }
   const perThesis = thesisLimits(settings).trades;
-  const nth = (n) => { const t = n % 100, u = n % 10; return n + (t >= 11 && t <= 13 ? "th" : ["th", "st", "nd", "rd"][u] || "th"); };
 
   const getNet = t => netInr(t);
   const personalMax = +settings.maxTradesDay > 0 ? +settings.maxTradesDay : 3;

@@ -1,20 +1,18 @@
 import { useState } from "react";
 import { AddStop } from "./AddStop.jsx";
 import { accountName } from "../lib/accounts.js";
-import { tradeCapital } from "../lib/capital.js";
 import { labelOf } from "../lib/instruments.js";
 import { amt, px } from "../lib/money.js";
-import { exposure, optionOf, overLimits, thesisLabel, thesisLimits, thesisSide, leanOf, worldKey } from "../lib/thesis.js";
-import { isOwnUsdTrade, isUsd, platformOf, presetsOf, riskOf, stopForRisk } from "../lib/trades.js";
+import { dailyIfStopsHit, enteredOn, exposure, exposureOpts, levText as lev, nth, optionOf, overLimits, pctText as pctTxt, thesisLabel, thesisLimits, thesisSide, leanOf, worldKey } from "../lib/thesis.js";
+import { isOpen, isUsd, platformOf, presetsOf, riskOf, stopForRisk } from "../lib/trades.js";
 import { today } from "../lib/dates.js";
 import { Badge, Btn, Card } from "../ui/kit.jsx";
 import { C } from "../ui/theme.js";
 
 const DELTAS = [0.25, 0.5, 0.75, 1];
-// one decimal, rounded half up past float noise (0.7499999 is 0.75: 0.8)
-const one = (x) => (Math.round(x * 10 + 1e-6) / 10).toFixed(1);
-const lev = (x) => x == null ? "—" : `${x < 10 ? one(x) : Math.round(x)}×`;
-const pctTxt = (p) => p == null ? "—" : `${p < 10 ? one(p) : Math.round(p)}%`;
+// an idea's leverage, or "—" while every option on it still needs a delta
+const levOf = (g) => g.gross === 0 && g.noDelta.length ? "—" : lev(g.levNet);
+const dailyColor = (share) => share >= 1 ? C.red : share >= 0.8 ? C.amber : undefined;
 
 /**
  * How much rides on each idea (#54): per idea (DXY, gold, oil, Nifty) and world, what every open stop would lose and
@@ -23,24 +21,16 @@ const pctTxt = (p) => p == null ? "—" : `${p < 10 ? one(p) : Math.round(p)}%`;
  */
 export function ExposureCard({ trades, allTrades = trades, settings, capital, kiteLive, disp, propStates = [], onSetStop, onSetDelta }) {
   const [stopping, setStopping] = useState(null);
-  const capOf = tradeCapital(settings, capital);
-  const live = new Map((kiteLive?.positions || []).map(p => [p.sym, p.last]));
-  // one pool of capital per prop account, per own $ account, and for your ₹ accounts per capital (Kite and Offline
-  // share one unless you've split it): counted once
-  const poolOf = (t) => isUsd(t) && !isOwnUsdTrade(t) ? `prop:${platformOf(t)}` : capital?.of ? capital.of(platformOf(t)) : capital;
-  const groups = exposure(trades, { capOf, poolOf, liveOf: (t) => platformOf(t) === "Kite" ? live.get(t.stockName) ?? null : null });
+  const opts = exposureOpts(settings, capital, kiteLive), capOf = opts.capOf;
+  const groups = exposure(trades, opts);
   const limits = thesisLimits(settings);
   const day = today();
-  // today's trades in a world leaning one way on an idea (open or closed), against your trades a day on one idea
-  const todayOn = (world, thesis, sign) => allTrades.filter(t => t.date === day && !t.carriedIn && worldKey(t) === world && leanOf(t)?.thesis === thesis && leanOf(t)?.sign === sign).length;
+  // today's trades in a world leaning one way on an idea (open or closed; not plans), against your trades a day on one
+  const todayOn = (world, thesis, sign) => enteredOn(allTrades, day, world, thesis, sign);
   // Prop: each account with something open, its daily limit if every stop hits today
   const daily = propStates.map(({ acct, st }) => {
-    const open = trades.filter(t => t.status === "Open" && platformOf(t) === acct.id);
-    if (!open.length || !(st?.dailyAmt > 0)) return null;
-    const risk = open.reduce((v, t) => v + (riskOf(t) || 0), 0), noStop = open.filter(t => riskOf(t) == null).length;
-    // the day's result if every open stop hits: what's closed today (a profit gives room), less every stop
-    const used = Math.max(0, risk - (st.todayPnl || 0));
-    return { id: acct.id, used, of: st.dailyAmt, share: used / st.dailyAmt, noStop, pct: st.rules?.daily, size: st.size };
+    const d = dailyIfStopsHit(trades.filter(t => isOpen(t) && platformOf(t) === acct.id), st);
+    return d && { id: acct.id, ...d };
   }).filter(Boolean);
   if (!groups.length && !daily.length) return null;
   const many = new Set(groups.map(g => g.world)).size > 1;
@@ -69,7 +59,7 @@ export function ExposureCard({ trades, allTrades = trades, settings, capital, ki
   };
 
   return (
-    <Card title="Exposure by idea" sub="What every open stop would lose, and how big the positions are against the capital behind them.">
+    <Card id="exposure" title="Exposure by idea" sub="What every open stop would lose, and how big the positions are against the capital behind them.">
       <div className="stack" style={{ gap: 4 }} data-exposure>
         {groups.map(g => {
           const over = overLimits(g, limits), n = todayOn(g.world, g.thesis, g.sign), overN = n > limits.trades;
@@ -91,7 +81,7 @@ export function ExposureCard({ trades, allTrades = trades, settings, capital, ki
                 </div>
                 <div className="row-meta">if every stop hits{over.risk ? ` · over your ${limits.riskPct}%` : ""}</div>
                 <div className="tnum" data-exposure-lev style={{ fontSize: 13, color: over.lev ? C.amber : undefined }}>
-                  {g.gross === 0 && g.noDelta.length ? "—" : lev(g.levNet)} leverage{g.hedged ? ` · ${lev(g.levGross)} gross` : ""}{g.noDelta.length ? ` + ${g.noDelta.length} option${g.noDelta.length === 1 ? "" : "s"} without a delta` : ""}
+                  {levOf(g)} leverage{g.hedged ? ` · ${lev(g.levGross)} gross` : ""}{g.noDelta.length ? ` + ${g.noDelta.length} option${g.noDelta.length === 1 ? "" : "s"} without a delta` : ""}
                   {over.lev ? ` · over your ${limits.lev[g.thesis]}×` : ""}
                 </div>
               </div>
@@ -104,7 +94,7 @@ export function ExposureCard({ trades, allTrades = trades, settings, capital, ki
           {daily.map(x => (
             <div key={x.id} className="list-row" data-exposure-daily={x.id} style={{ gap: "2px 8px", flexWrap: "wrap" }}>
               <span className="row-title" style={{ flex: "0 0 auto", whiteSpace: "nowrap" }}>{accountName(settings, x.id)}</span>
-              <span className="tnum" style={{ marginLeft: "auto", textAlign: "right", color: x.share >= 1 ? C.red : x.share >= 0.8 ? C.amber : undefined, fontWeight: 600 }}>
+              <span className="tnum" style={{ marginLeft: "auto", textAlign: "right", color: dailyColor(x.share), fontWeight: 600 }}>
                 {amt(x.used, { ...disp, cur: "$", cap: x.size }, { cur: "$" })} of {amt(x.of, { ...disp, cur: "$", cap: x.size }, { cur: "$" })} · {Math.round(x.share * 100)}% of your {x.pct}%{x.noStop ? ` + ${x.noStop} without a stop` : ""}
               </span>
             </div>
@@ -112,5 +102,71 @@ export function ExposureCard({ trades, allTrades = trades, settings, capital, ki
         </div>}
       </div>
     </Card>
+  );
+}
+
+/**
+ * Before you take a trade (#54): the idea it leans on, with what's already open on it, before → after: the risk if
+ * every stop hits, the leverage, and its place among today's trades on that idea, against your limits. Nothing for a
+ * trade that leans on none of the four. On a prop account with other trades open, its daily loss limit if every stop
+ * hits today, this one included (the calculator's own room counts closed trades only).
+ *   trade      the trade the calculator would log (its fields); null while it isn't sized yet
+ *   propState  { acct, st } for a prop account
+ */
+export function ThesisAfter({ trade, trades, settings, capital, disp, propState = null }) {
+  if (!trade) return null;
+  const t = { id: "__calc", status: "Open", date: today(), ...trade };
+  const real = trades.filter(x => x.source !== "plan" && x.id !== t.id);
+  const lean = leanOf(t);
+  let idea = null;
+  if (lean) {
+    const opts = exposureOpts(settings, capital), world = worldKey(t), key = `${world}|${lean.thesis}`;
+    const before = exposure(real, opts).find(g => g.key === key) || null;
+    const after = exposure([...real, t], opts).find(g => g.key === key);
+    const limits = thesisLimits(settings), n = enteredOn(real, today(), world, lean.thesis, lean.sign) + 1;
+    idea = { key, before, after, limits, n, over: overLimits(after, limits), overN: n > limits.trades, hedge: !!before && before.sign !== lean.sign };
+  }
+  const others = propState ? real.filter(x => isOpen(x) && platformOf(x) === propState.acct.id) : [];
+  const daily = others.length ? dailyIfStopsHit([...others, t], propState.st) : null;
+  if (!idea && !daily) return null;
+  const risky = idea && (idea.over.risk || idea.over.lev || idea.overN);
+  const edge = idea?.over.risk || daily?.share >= 1 ? C.red : risky || daily?.share >= 0.8 ? C.amber : null;
+  // a line: what it is on the left, the figures on the right (only the figures in the number font)
+  const line = (k, label, value, color) => (
+    <div className="between" data-after={k} style={{ gap: "2px 10px", flexWrap: "wrap", alignItems: "baseline", fontSize: 13, color }}>
+      <span className={color ? undefined : "muted"}>{label}</span>
+      <span style={{ textAlign: "right", marginLeft: "auto" }}>{value}</span>
+    </div>
+  );
+  const limit = (over, text) => <span className="faint" style={{ fontSize: 12 }}>{over ? ` · over your ${text}` : ` · your limit ${text}`}</span>;
+  return (
+    <div className="inset stack" data-thesis-after={idea?.key || ""} style={{ gap: 6, borderLeft: edge ? `3px solid ${edge}` : undefined }}>
+      {idea && <>
+        <div>
+          <div className="nsf-stat-label">After this trade, on one idea</div>
+          <div className="row" style={{ gap: 6, flexWrap: "wrap", marginTop: 2 }}>
+            <span className="row-title">{thesisLabel(lean.thesis, lean.sign)}</span>
+            <span className="row-meta" style={{ marginTop: 0 }}>{thesisSide(lean.thesis, lean.sign)} · {idea.before ? `${idea.before.trades.length} open on it` : "nothing else open on it"}</span>
+            {idea.hedge && <Badge color={C.blue}>hedge</Badge>}
+          </div>
+        </div>
+        {line("risk", "Risk if every stop hits", <>
+          <span className="tnum">{idea.before ? `${pctTxt(idea.before.riskPct)} → ` : ""}<b>{pctTxt(idea.after.riskPct)}</b></span>{idea.after.noStop.length ? ` + ${idea.after.noStop.length} unknown` : ""}
+          {limit(idea.over.risk, `${idea.limits.riskPct}%`)}
+        </>, idea.over.risk ? C.red : undefined)}
+        {line("lev", "Leverage", <>
+          <span className="tnum">{idea.before ? `${levOf(idea.before)} → ` : ""}<b>{levOf(idea.after)}</b></span>{idea.after.hedged ? <> net · <span className="tnum">{lev(idea.after.levGross)}</span> gross</> : ""}
+          {idea.after.noDelta.length ? ` + ${idea.after.noDelta.length} option${idea.after.noDelta.length === 1 ? "" : "s"} without a delta` : ""}
+          {idea.over.lev ? limit(true, `${idea.limits.lev[lean.thesis]}×`) : ""}
+        </>, idea.over.lev ? C.amber : undefined)}
+        {line("count", "Today on this idea", <><b>{nth(idea.n)}</b> trade{limit(idea.overN, `${idea.limits.trades} a day`)}</>, idea.overN ? C.amber : undefined)}
+        {idea.hedge && <div className="nsf-hint">Against your open {thesisLabel(lean.thesis, idea.before.sign)}: the leverage nets off, but both stops count in the risk.</div>}
+      </>}
+      {daily && <div style={{ borderTop: idea ? `1px solid ${C.border}` : undefined, paddingTop: idea ? 6 : 0 }}>
+        {line("daily", `${accountName(settings, propState.acct.id)}'s daily limit if every stop hits today, this one too`, <>
+          <span className="tnum"><b>{amt(daily.used, { ...disp, cur: "$", cap: daily.size }, { cur: "$" })}</b> of {amt(daily.of, { ...disp, cur: "$", cap: daily.size }, { cur: "$" })}</span> · {Math.round(daily.share * 100)}% of your {daily.pct}%{daily.noStop ? ` + ${daily.noStop} without a stop` : ""}
+        </>, dailyColor(daily.share))}
+      </div>}
+    </div>
   );
 }

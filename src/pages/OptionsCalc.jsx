@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ThesisAfter } from "../components/Exposure.jsx";
 import { ConfidenceBadge } from "../components/Plans.jsx";
 import { activeAccounts } from "../lib/accounts.js";
 import { addDays, today } from "../lib/dates.js";
@@ -16,7 +17,7 @@ const speedLabel = (d) => d < 1 ? `${Math.round(d * 24)} hours` : `${+d.toFixed(
 
 // Options for a futures setup: your stop and target come from the futures chart; this turns them into the premium
 // levels for the option you're looking at, sizes it for your risk, and sets it next to the future and nearby strikes.
-export function OptionsCalc({ settings, setSettings, capital, pledged = 0, disp, isMobile, onLockPlan, onLogTrade, openAccounts }) {
+export function OptionsCalc({ settings, setSettings, capital, pledged = 0, disp, isMobile, onLockPlan, onLogTrade, openAccounts, trades = [] }) {
   const [saved, setO] = usePersisted("nsf_opt", DEF);
   const o = { ...DEF, ...saved };
   const set = (k) => (e) => setO(prev => ({ ...DEF, ...prev, [k]: e.target.value, ...(k === "premium" || k === "strike" ? { estimated: false } : {}) }));
@@ -42,6 +43,8 @@ export function OptionsCalc({ settings, setSettings, capital, pledged = 0, disp,
   const fields = () => ({
     platform: account.id, multiplier: inst.lot, direction: "Long", isOption: true, market: inst.market,
     entry: String(r.levels.entry), stopLoss: String(r.levels.sl), target: String(r.levels.target), qty: String(r.option.lots || 1),
+    // the delta it's priced at: the option's leverage on its idea counts at strike × delta (#54)
+    ...(r.greeks?.delta ? { delta: Math.round(Math.abs(r.greeks.delta) * 100) / 100 } : {}),
   });
   const lock = () => {
     onLockPlan({ ...fields(), stockName: name, cur: "₹", confidence: o.confidence || "",
@@ -75,6 +78,8 @@ export function OptionsCalc({ settings, setSettings, capital, pledged = 0, disp,
         {r.warnings.map(w => <Alert key={w.kind} color={w.kind === "size" || w.kind === "late" ? C.red : C.amber} style={{ marginTop: 8 }}>{w.text}</Alert>)}
         {o.estimated && <Alert color={C.blue} icon="info" style={{ marginTop: 8 }}>The premium for this strike is an estimate. Type Kite's premium (and delta) to price it exactly.</Alert>}
       </Card>
+
+      <ThesisAfter trade={r.option.lots > 0 ? { ...fields(), stockName: name, cur: "₹" } : null} trades={trades} settings={settings} capital={capital} disp={disp} />
 
       <Card title="Option vs future" sub={`The same setup, each sized for your ${riskPct}% risk (${m(r.budget)})`}>
         <div className="scroll-x">

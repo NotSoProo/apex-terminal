@@ -16,6 +16,11 @@ test("which idea a trade leans on: the dollar, gold, oil, the Nifty", () => {
   assert.deepEqual(leanOf(P("a", "XAUUSD", "Long")), { thesis: "GOLD", sign: 1 }, "gold isn't a currency");
   assert.deepEqual(leanOf(P("a", "XAGUSD", "Short")), { thesis: "GOLD", sign: -1 }, "silver goes with gold");
   assert.deepEqual(leanOf(P("a", "USOIL", "Long")), { thesis: "OIL", sign: 1 });
+  // the calculator's own names
+  assert.deepEqual(leanOf(P("a", "Oil (WTI/USOIL)", "Short")), { thesis: "OIL", sign: -1 });
+  assert.deepEqual(leanOf(P("a", "XAU/USD (Gold)", "Long")), { thesis: "GOLD", sign: 1 });
+  assert.deepEqual(leanOf(P("a", "USD/JPY", "Long")), { thesis: "DXY", sign: 1 });
+  assert.equal(leanOf(P("a", "Natural Gas", "Long")), null);
   assert.equal(leanOf(P("a", "US30", "Long")), null);
   // ₹: MCX metals and crude, and the Nifty's own F&O (no stocks)
   const K = (sym, dir, extra = {}) => ({ id: "k", status: "Open", platform: "Kite", market: sym, stockName: sym, direction: dir, qty: "75", ...extra });
@@ -104,4 +109,63 @@ test("the same idea past your trades a day: the 3rd is flagged; opposite leans a
   const K = (id, tm) => ({ id, status: "Closed", platform: "Kite", market: "GOLDM", stockName: "GOLDM26DECFUT", direction: "Long", entry: "1", exitPrice: "1.01", qty: "1", pnl: 1, date: "2026-11-10", exitDate: "2026-11-10", entryTime: tm, exitTime: "23:00" });
   const mixed = [K("k1", "09:00"), K("k2", "09:30"), C("x1", "XAUUSD", "Long", "10:00")];
   assert.ok(reflagAll(mixed, { propMaxTradesDay: 9, maxTradesDay: 9 }).every(t => !(t.behaviourFlags || []).some(x => x.startsWith("Same thesis"))));
+});
+
+test("today's trades on an idea: plans, paper and carried-in positions don't count", async () => {
+  const { enteredOn } = await import("../../src/lib/thesis.js");
+  const day = "2026-11-10";
+  const list = [
+    P("a", "EURUSD", "Long", { date: day }),
+    { ...P("p", "EURUSD", "Long", { date: day }), source: "plan", status: "Planned" },   // the plan for "a"
+    P("x", "EURUSD", "Long", { date: day, isPaper: true }),
+    P("c", "GBPUSD", "Long", { date: day, carriedIn: true }),
+    P("s", "USDJPY", "Long", { date: day }),                                             // the other way: dollar up
+    P("y", "NZDUSD", "Long", { date: "2026-11-09" }),
+    { ...P("k", "EURUSD", "Long", { date: day }), direction: "" },                       // a P&L only
+  ];
+  assert.equal(enteredOn(list, day, "prop", "DXY", -1), 1);
+  assert.equal(enteredOn(list, day, "prop", "DXY", 1), 1);
+});
+
+test("a prop account's daily limit if every stop hits: today's result less every stop", async () => {
+  const { dailyIfStopsHit } = await import("../../src/lib/thesis.js");
+  const open = [P("e", "EURUSD", "Long", { entry: "1.16", stopLoss: "1.155", multiplier: 100000, qty: "2" }), P("j", "USDJPY", "Short", { entry: "150", multiplier: 100000 / 150 })];
+  const st = { dailyAmt: 5000, todayPnl: -1000, rules: { daily: 5 }, size: 100000 };
+  const d = dailyIfStopsHit(open, st);
+  near(d.used, 2000, 1e-6); near(d.share, 0.4, 1e-9);
+  assert.deepEqual({ ...d, used: 0, share: 0 }, { used: 0, of: 5000, share: 0, noStop: 1, pct: 5, size: 100000 }, "$1,000 lost today + $1,000 at the stop; USDJPY without a stop counted apart");
+  assert.equal(dailyIfStopsHit(open, { ...st, todayPnl: 3000 }).used, 0, "a good day leaves room: never below 0");
+  assert.equal(dailyIfStopsHit([], st), null);
+  assert.equal(dailyIfStopsHit(open, { ...st, dailyAmt: 0 }), null, "no daily limit");
+});
+
+test("the bell: ideas past your limits and accounts every stop would take past the daily limit", async () => {
+  const { exposureOpts, ideasOver } = await import("../../src/lib/thesis.js");
+  const settings = { thesisMaxRiskPct: 1, thesisMaxLev: { GOLD: 3 }, accounts: { FundedNext: { name: "FN 100K", size: 100000, program: "fn-2step" } } };
+  const day = "2026-11-10";
+  const trades = [
+    P("e", "EURUSD", "Long", { date: day, entry: "1.16", stopLoss: "1.15", multiplier: 100000, qty: "1.5" }),   // $1,500: 1.5%
+    P("g", "XAUUSD", "Long", { date: day, entry: "4000", stopLoss: "3999", multiplier: 100, qty: "1" }),         // $100, 4× leverage
+    P("u", "AUDUSD", "Long", { date: "2026-11-09", entry: "0.65", stopLoss: "0.649", multiplier: 100000 }),
+  ];
+  const st = { dailyAmt: 5000, todayPnl: -4000, rules: { daily: 5 }, size: 100000 };
+  const out = ideasOver({ trades, settings, opts: exposureOpts(settings, null), day, propStates: [{ acct: { id: "FundedNext", name: "FN 100K" }, st }] });
+  assert.deepEqual(out.map(x => [x.key, x.level]), [["prop|DXY", "red"], ["prop|GOLD", "amber"], ["daily|FundedNext", "red"]]);
+  assert.match(out[0].text, /^DXY ↓: 1\.6% at risk, over your 1%$/);
+  assert.equal(out[1].text, "Gold ↑: 4.0× leverage, over your 3×");
+  assert.match(out[2].text, /FN 100K: every open stop would break the daily limit \(\d+% of your 5%\)/);
+  // three today on the dollar: the 3rd is past your 2
+  const more = [...trades, P("n", "NZDUSD", "Long", { date: day, entry: "0.6", stopLoss: "0.5999", multiplier: 100000 }), P("a", "AUDUSD", "Long", { date: day, entry: "0.65", stopLoss: "0.6499", multiplier: 100000 })];
+  const dxy = ideasOver({ trades: more, settings: { ...settings, thesisMaxRiskPct: 9 }, opts: exposureOpts(settings, null), day }).find(x => x.key === "prop|DXY");
+  assert.equal(dxy.text, "DXY ↓: 3rd trade today, over your 2"); assert.equal(dxy.level, "amber");
+});
+
+test("an option's delta goes with its plan to the trade it links to", async () => {
+  const { newPlan, linkPlan } = await import("../../src/lib/plans.js");
+  const p = newPlan({ platform: "Kite", stockName: "NIFTY 25000 CE", market: "Nifty Options", multiplier: 65, direction: "Long", isOption: true, entry: "120", stopLoss: "80", qty: "1", delta: 0.52 }, Date.parse("2026-11-10T04:00:00Z"));
+  assert.equal(p.delta, 0.52);
+  assert.equal(newPlan({ platform: "Kite", stockName: "NIFTY26NOVFUT", direction: "Long", delta: 0.5 }).delta, undefined, "a future has no delta");
+  const t = { id: "t", source: "kite_import", platform: "Kite", stockName: "NIFTY26N1825000CE", direction: "Long", status: "Open", entry: "121", qty: "65" };
+  assert.equal(linkPlan([p, t], p.id, "t").find(x => x.id === "t").delta, 0.52);
+  assert.equal(linkPlan([p, { ...t, delta: 0.6 }], p.id, "t").find(x => x.id === "t").delta, 0.6, "a delta of its own stays");
 });

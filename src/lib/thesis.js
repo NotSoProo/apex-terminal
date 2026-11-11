@@ -17,10 +17,14 @@
 //            strike × delta (the app has no live underlying price, and near the money the strike is close to it).
 //            An option without a delta yet is listed apart, like a missing stop. Hedges net off for leverage (net)
 //            but not for risk: both stops can hit, so risk is always gross.
+import { tradeCapital } from "./capital.js";
 import { contractOf, instrumentKey } from "./instruments.js";
 import { canonSymbol } from "./prop.js";
 import { isOpen, isOwnUsdTrade, isUsd, platformOf, riskOf } from "./trades.js";
 import { CONTRACT_MULTIPLIERS } from "./constants.js";
+
+/** 1st, 2nd, 3rd, 4th, 11th, 21st */
+export const nth = (n) => { const t = n % 100, u = n % 10; return n + (t >= 11 && t <= 13 ? "th" : ["th", "st", "nd", "rd"][u] || "th"); };
 
 export const THESES = {
   DXY: { name: "DXY", long: "dollar up", short: "dollar down" },
@@ -52,8 +56,10 @@ export const leanOf = (t) => {
       if (sym.slice(0, 3) === "USD") return { thesis: "DXY", sign: long ? 1 : -1 };
       return null;
     }
-    if (GOLD.has(sym)) return { thesis: "GOLD", sign: long ? 1 : -1 };
-    if (OIL.has(sym)) return { thesis: "OIL", sign: long ? 1 : -1 };
+    // the symbol, else any word of the name (the calculator's "Oil (WTI/USOIL)")
+    const words = [sym, ...String(t.stockName || t.market || "").toUpperCase().split(/[^A-Z0-9]+/)];
+    if (words.some(w => GOLD.has(w))) return { thesis: "GOLD", sign: long ? 1 : -1 };
+    if (words.some(w => OIL.has(w))) return { thesis: "OIL", sign: long ? 1 : -1 };
     return null;
   }
   const key = instrumentKey(t), opt = optionOf(t);
@@ -134,6 +140,67 @@ export const overLimits = (g, limits) => ({
   risk: g.riskPct != null && g.riskPct > limits.riskPct + 1e-9,
   lev: limits.lev[g.thesis] != null && g.levNet != null && g.levNet > limits.lev[g.thesis] + 1e-9,
 });
+
+/** How many trades were entered on a day in a world leaning one way on an idea, open or closed, as the same-thesis
+ *  flag counts them: plans, paper trades and positions carried in from before your history aside */
+export const enteredOn = (trades, day, world, thesis, sign) => trades.filter(t => {
+  if (t.date !== day || t.carriedIn || t.source === "plan" || t.isPaper || !t.direction || worldKey(t) !== world) return false;
+  const l = leanOf(t);
+  return l?.thesis === thesis && l.sign === sign;
+}).length;
+
+/**
+ * What exposure() needs, the same everywhere it's shown (the Dashboard card, the calculators, the 🔔):
+ *   capOf   the capital behind a trade (capital.js; prop accounts by their size)
+ *   poolOf  one pool per prop account, per own $ account, and for your ₹ accounts per capital: Kite and Offline share
+ *           one unless you've split it (capital.of hands back the same model then)
+ *   liveOf  Kite's last price for a position, where a sync has one
+ */
+export const exposureOpts = (settings, capital, kiteLive = null) => {
+  const live = new Map((kiteLive?.positions || []).map(p => [p.sym, p.last]));
+  return {
+    capOf: tradeCapital(settings, capital || { on: () => 0 }),
+    poolOf: (t) => isUsd(t) && !isOwnUsdTrade(t) ? `prop:${platformOf(t)}` : capital?.of ? capital.of(platformOf(t)) : capital,
+    liveOf: (t) => platformOf(t) === "Kite" ? live.get(t.stockName) ?? null : null,
+  };
+};
+
+/** A prop account's daily loss limit if every open stop on it hits today: today's closed result (a profit gives room)
+ *  less every stop, against the limit. st is the account's state (prop.js accountState). null with nothing open. */
+export const dailyIfStopsHit = (open, st) => {
+  if (!open.length || !(st?.dailyAmt > 0)) return null;
+  const risk = open.reduce((v, t) => v + (riskOf(t) || 0), 0);
+  const used = Math.max(0, risk - (st.todayPnl || 0));
+  return { used, of: st.dailyAmt, share: used / st.dailyAmt, noStop: open.filter(t => riskOf(t) == null).length, pct: st.rules?.daily, size: st.size };
+};
+
+const oneDp = (x) => (Math.round(x * 10 + 1e-6) / 10).toFixed(1);
+export const levText = (x) => x == null ? "—" : `${x < 10 ? oneDp(x) : Math.round(x)}×`;
+export const pctText = (p) => p == null ? "—" : `${p < 10 ? oneDp(p) : Math.round(p)}%`;
+
+/**
+ * For the 🔔: each idea with open trades past one of your limits (risk if every stop hits, leverage, trades today on
+ * it), and each prop account whose daily loss limit every open stop would break. Percentages only: the bell shows no
+ * money, so it reads the same with amounts hidden.
+ *   [{ key, text, level: "red" | "amber" }]
+ */
+export const ideasOver = ({ trades, settings, opts, day, propStates = [] }) => {
+  const limits = thesisLimits(settings), out = [];
+  for (const g of exposure(trades, opts)) {
+    const over = overLimits(g, limits), n = enteredOn(trades, day, g.world, g.thesis, g.sign);
+    const parts = [
+      over.risk && `${pctText(g.riskPct)} at risk, over your ${limits.riskPct}%`,
+      over.lev && `${levText(g.levNet)} leverage, over your ${limits.lev[g.thesis]}×`,
+      n > limits.trades && `${nth(n)} trade today, over your ${limits.trades}`,
+    ].filter(Boolean);
+    if (parts.length) out.push({ key: g.key, text: `${thesisLabel(g.thesis, g.sign)}: ${parts.join(" · ")}`, level: over.risk ? "red" : "amber" });
+  }
+  for (const { acct, st } of propStates) {
+    const d = dailyIfStopsHit(trades.filter(t => isOpen(t) && platformOf(t) === acct.id), st);
+    if (d && d.share >= 1) out.push({ key: `daily|${acct.id}`, account: acct.id, text: `${acct.name}: every open stop would break the daily limit (${Math.round(d.share * 100)}% of your ${d.pct}%)`, level: "red" });
+  }
+  return out;
+};
 
 /** How an idea and a lean read: "DXY ↓ (dollar down)" */
 export const thesisLabel = (thesis, sign) => `${THESES[thesis]?.name || thesis} ${sign < 0 ? "↓" : "↑"}`;
