@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { SYNC_LABELS, cloudError, whoseLabel } from "../lib/cloud.js";
 import { presetsOf } from "../lib/trades.js";
+import { THESES, THESIS_IDS, thesisLimits } from "../lib/thesis.js";
 import { DEFAULT_SETTINGS, DISPLAY_MODES, DISPLAY_NAMES } from "../lib/constants.js";
 import { fmtDay, fmtClock, today } from "../lib/dates.js";
 import { reviewOn, reviewSinceOf } from "../lib/review.js";
@@ -22,6 +23,8 @@ export function SettingsModal({ at = null, member = false, cloudCtl, settings, c
     stopPresets: presetsOf(settings).join(", "),
     maxTradesDay: String(+settings.maxTradesDay > 0 ? +settings.maxTradesDay : 3),
     propMaxTradesDay: String(+settings.propMaxTradesDay > 0 ? +settings.propMaxTradesDay : 3),
+    thesisMaxRiskPct: String(thesisLimits(settings).riskPct),
+    ...Object.fromEntries(THESIS_IDS.map(id => [`lev_${id}`, str(settings.thesisMaxLev?.[id])])),
     reviewReminder: reviewOn(settings) ? "on" : "off",
   }));
   const [s, setS] = useState(init);
@@ -46,6 +49,9 @@ export function SettingsModal({ at = null, member = false, cloudCtl, settings, c
     const perDay = (v) => Math.max(1, Math.round(+v) || 3);
     if (ch("maxTradesDay")) patch.maxTradesDay = perDay(s.maxTradesDay);
     if (ch("propMaxTradesDay")) patch.propMaxTradesDay = perDay(s.propMaxTradesDay);
+    // thesis exposure (#54): risk % if every stop on one idea hits, optional leverage per idea
+    if (ch("thesisMaxRiskPct")) patch.thesisMaxRiskPct = +s.thesisMaxRiskPct > 0 ? +s.thesisMaxRiskPct : 2;
+    if (THESIS_IDS.some(id => ch(`lev_${id}`))) patch.thesisMaxLev = Object.fromEntries(THESIS_IDS.map(id => [id, +s[`lev_${id}`] > 0 ? +s[`lev_${id}`] : null]));
     if (ch("stopPresets")) { patch.stopPresets = presets.length ? presets : DEFAULT_SETTINGS.stopPresets; patch.stopPresetsRisk = true; } // saved as % risked
     // Turned back on: it counts from today, not from everything that closed while it was off
     if (ch("reviewReminder")) Object.assign(patch, s.reviewReminder === "on" ? { reviewReminder: true, reviewSince: today() } : { reviewReminder: false });
@@ -100,6 +106,15 @@ export function SettingsModal({ at = null, member = false, cloudCtl, settings, c
         <div className="g2-fixed" style={{ gap: 14 }}>
           {!member && <Input label="Personal: Kite & Offline" type="number" inputMode="numeric" min="1" step="1" value={s.maxTradesDay} onChange={up("maxTradesDay")} placeholder="3" />}
           <Input label={member ? "Trades a day" : "Prop: all prop accounts"} type="number" inputMode="numeric" min="1" step="1" value={s.propMaxTradesDay} onChange={up("propMaxTradesDay")} placeholder="3" />
+        </div>
+
+        <h3 className="sub-head">Exposure by idea</h3>
+        <p className="nsf-hint" style={{ marginTop: -6 }}>Trades leaning the same way on DXY, gold, oil or the Nifty 50 count as one idea: EURUSD and GBPUSD bought and USDJPY sold all lean dollar-down. Take as many trades on an idea as you like: the Dashboard adds up what every open stop on it would lose (a stop at breakeven or better counts nothing) and warns past your limit, here and in the 🔔.</p>
+        <div className="g2-fixed" style={{ gap: 14 }}>
+          <Input label="Risk on one idea (%)" type="number" value={s.thesisMaxRiskPct} onChange={up("thesisMaxRiskPct")} placeholder="2" hint="If every open stop on it hits. Prop: of your funded accounts together" />
+        </div>
+        <div className="g2-fixed" style={{ gap: 14 }}>
+          {THESIS_IDS.map(id => <Input key={id} label={<>{THESES[id].name} leverage (×) <span className="opt">· optional</span></>} type="number" value={s[`lev_${id}`]} onChange={up(`lev_${id}`)} placeholder="no limit" />)}
         </div>
 
         <h3 className="sub-head">Daily review</h3>
