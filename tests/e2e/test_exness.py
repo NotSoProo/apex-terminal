@@ -105,10 +105,10 @@ with sync_playwright() as p:
     ph.reload(); ph.wait_for_timeout(900)
     chip(ph, "Exness")
     strip = ph.locator("[data-risk=strip]").inner_text()
-    check("Risk 1%" in strip and "$10" not in strip, f"[phone] capital hidden: Exness's risk as 1% ({strip!r})")
+    check("At risk —" in strip and "$" not in strip.split("At risk")[1].split("\n")[0], f"[phone] Exness: nothing open at risk, capital hidden ({strip!r})")
     ph.locator("[data-risk=strip]").get_by_role("button", name="Show capital").click(); ph.wait_for_timeout(150)
     strip = ph.locator("[data-risk=strip]").inner_text()
-    check("$10" in strip, f"[phone] the risk strip shows Exness's 1% in $ ({strip!r})")
+    check("$1.0K" in strip and "₹" not in strip, f"[phone] Exness: its own $ capital on the strip ({strip!r})")
     for label in ["Dashboard", "Trades"]:
         nav(ph, label, True)
         ow = ph.evaluate("document.documentElement.scrollWidth - window.innerWidth")
