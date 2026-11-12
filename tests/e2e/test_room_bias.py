@@ -58,7 +58,7 @@ with sync_playwright() as p:
     check(row.locator(".today-bar[data-red]").count() == 1 and "One more loss" in why, f"red, with the reason ({why!r})")
     pg.locator("[data-bell]").first.click() if pg.locator("[data-bell]").count() else pg.get_by_role("button", name=re.compile("^Notifications|needs you", re.I)).first.click()
     pg.wait_for_timeout(300)
-    check(pg.get_by_text(re.compile("FP 100K: one more loss breaks the daily limit, with what's open")).count() >= 1, "the bell says it")
+    check(pg.get_by_text(re.compile("FP 100K: your daily stop is hit")).count() >= 1, "the bell says it (your own 2.5% stop goes first)")
     pg.keyboard.press("Escape"); pg.wait_for_timeout(200)
     # an open profit adds no room
     row.locator("[data-room]").click(); row.get_by_label("Open P&L now ($)").fill("800"); row.get_by_label("Open P&L now ($)").press("Enter"); pg.wait_for_timeout(300)

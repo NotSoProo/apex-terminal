@@ -49,6 +49,15 @@ export const srvToMs = (s, tz = "ny") => {
   const asUtc = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0));
   return asUtc - srvOffset(tz, asUtc) * 3600e3;
 };
+/** When a report was made: its header's date in server time, or, if that's in the future (a terminal that writes the
+ *  PC's time), in India's; never later than now */
+export const reportMs = (s, tz = "ny", now = Date.now()) => {
+  const srvMs = srvToMs(s, tz);
+  if (srvMs == null) return null;
+  if (srvMs <= now + 60e3) return srvMs;
+  const ist = srvMs + srvOffset(tz, srvMs) * 3600e3 - 5.5 * 3600e3;
+  return ist <= now + 60e3 ? ist : null;
+};
 /** What's open on a prop account now: settings.floating[id] = { v ($, MT5's Profit), at (ms), src: "typed" | "report" }.
  *  Only today's (the firm's day): it clears itself at the daily reset. null when there's none. */
 export const floatingOf = (settings, acct, now = Date.now()) => {
@@ -314,7 +323,11 @@ export const accountState = (acct, trades, ledger, settings, now = Date.now()) =
   const myRoom = myAmt == null ? null : myAmt + Math.min(0, todayPnl);
   // The firms count open trades too: an open loss you've given (typed, or from today's MT5 report) comes off the room.
   // An open profit doesn't add any until it's closed.
-  const floating = floatingOf(settings, acct, now);
+  // An open figure from before a trade on the account closed is stale: that trade's result is in today's P&L now, and
+  // its open loss would count twice. It's set aside (floatingStale) until you give a new one.
+  const given = floatingOf(settings, acct, now);
+  const closedSince = given && mine.some(x => x.day === today && (srvToMs(x.key, tz) ?? 0) > given.at && !/99:99/.test(x.key));
+  const floating = closedSince ? null : given;
   const openLoss = floating ? Math.min(0, floating.v) : 0;
   const roomNow = roomToday == null ? null : roomToday + openLoss;
   const myRoomNow = myRoom == null ? null : myRoom + openLoss;
@@ -388,7 +401,7 @@ export const accountState = (acct, trades, ledger, settings, now = Date.now()) =
 
   return {
     tz, today, rules: r, size, balance: bal, pnl: bal - size + paidOut, trades: mine.length,
-    dayStart, todayPnl, todayCount: todayRec?.n || 0, dailyAmt, roomToday, roomNow, floating, myPct, myAmt, myRoom, myRoomNow,
+    dayStart, todayPnl, todayCount: todayRec?.n || 0, dailyAmt, roomToday, roomNow, floating, floatingStale: !!closedSince, myPct, myAmt, myRoom, myRoomNow,
     maxFloor, roomMax, peak, riskPct, riskAmt,
     lossesToday: count(roomNow), lossesMine: count(myRoomNow), lossesMax: count(roomMax),
     tgtAmt, progress, tradingDays, daysLeft, ready,

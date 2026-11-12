@@ -26,7 +26,7 @@ import { foldTwin, loggedTwins } from "./lib/twins.js";
 import { reviewOn, reviewSinceOf, toReview } from "./lib/review.js";
 import { mergeData } from "./lib/merge.js";
 import { buildTrades, goneKeys, ignoreKey, isPropKey, mergeMt5, pasteIgnoreKey, payoutsFrom } from "./lib/mt5.js";
-import { accountState, commissionPerLot, firmDaysKey, srvToday, srvToMs, startToInclude, usdMove } from "./lib/prop.js";
+import { accountState, commissionPerLot, firmDaysKey, reportMs, srvToday, startToInclude, usdMove } from "./lib/prop.js";
 import { amt, pct } from "./lib/money.js";
 import { autoLinkPlans, cancelPlan, editPlan, isPlan, linkPlan, newPlan, reopenPlan, unlinkPlan, withStop } from "./lib/plans.js";
 import { store, saveBig, saveSyncBase, storageMode, SYNC_BASE_KEY, viewingMember } from "./lib/storage.js";
@@ -1018,7 +1018,7 @@ export default function App({ big }) {
     const own = isOwnUsd(accountById(cur.settings, id)); // Exness: your own money, Personal; no prop payouts
     const payouts = own ? {} : payoutsFrom(report, id, cur.settings, tz);
     // what's open at the report's time (nothing open is $0): today's, and newer than what you typed, or it's left alone
-    const at = report.floating != null && report.generated ? srvToMs(report.generated, tz) : null;
+    const at = report.floating != null && report.generated ? reportMs(report.generated, tz) : null;
     const was = cur.settings.floating?.[id];
     const floating = !own && at && srvToday(tz, at) === srvToday(tz) && !(was?.at >= at) ? { v: report.floating, at, src: "report" } : null;
     setSettings(prev => ({

@@ -80,6 +80,7 @@ function RoomNow({ acct, st, m, onSet }) {
       <button type="button" className="room-btn tnum" onClick={() => onSet && setEdit(f ? String(f.v) : "")} disabled={!onSet} aria-label={`Room today ${m(Math.max(0, st.roomNow))}: tap to add what's open now`} data-room>
         {m(Math.max(0, st.roomNow))} <span className="faint" style={{ fontSize: 12, fontWeight: 500 }}>room</span>
       </button>
+      {!f && st.floatingStale && <span className="room-note" data-floating-stale>a trade closed since your open figure: tap to update</span>}
       {f && <span className="room-note" data-floating>{f.v < 0 ? <>incl. <span className="tnum">{m(f.v, { signed: true })}</span> open</> : <>open <span className="tnum">{m(f.v, { signed: true })}</span>, counts once closed</>} · {istTime(f.at)}</span>}
     </span>
   );
@@ -102,14 +103,14 @@ export function Cockpit({ acct, st, disp, actions, stops = null }) {
     );
   }
   const todayRed = st.dailyAmt != null && (st.roomNow < st.riskAmt || (stops && stops.share >= 1));
-  const tone2 = st.breached ? C.red : st.ready ? C.green : st.myRoom != null && st.myRoom <= 0 ? C.amber : undefined;
+  const tone2 = st.breached ? C.red : st.ready ? C.green : st.myRoomNow != null && st.myRoomNow <= 0 ? C.amber : undefined;
   return (
     <div id={`cockpit-${acct.id}`}>
     <Card title={acct.name} sub={head} toneColor={tone2} aside={<Badge color={status.color}>{status.label}</Badge>} className="cockpit">
       <div className="stack" style={{ gap: 10, marginBottom: 6 }}>
         {st.maxBreach && <Alert color={C.red} role="alert"><b>Closed trades alone took this account below its max-loss line</b> ({m(st.maxFloor)}) on {day(st.maxBreach.day)}. If {acct.firm || "the firm"} hasn't failed it, check the rules below match your account.</Alert>}
         {!st.maxBreach && st.dailyBreach && <Alert color={C.red} role="alert"><b>Closed trades broke the daily limit on {day(st.dailyBreach.day)}</b> (down {m(-st.dailyBreach.low)} at its lowest, against {m(st.dailyBreach.amt)}). If the account is still live, check the rules below match it.</Alert>}
-        {!st.breached && st.myRoom != null && st.myRoom <= 0 && <Alert color={C.amber}><b>Your daily stop is hit</b> ({m(st.todayPnl, { signed: true })} today). Done for today; the firm's limit is {m(st.roomToday)} away.</Alert>}
+        {!st.breached && st.myRoomNow != null && st.myRoomNow <= 0 && <Alert color={C.amber}><b>Your daily stop is hit</b> ({m(st.todayPnl + Math.min(0, st.floating?.v || 0), { signed: true })} today{st.floating?.v < 0 ? ", with what's open" : ""}). Done for today; the firm's limit is {m(Math.max(0, st.roomNow))} away.</Alert>}
         {st.ready && <Alert color={C.green} icon="check"><b>Target reached{r.minDays ? ` and ${r.minDays} trading days done` : ""}.</b> {next ? `Mark it passed to start ${PHASE_LABEL[next.phase]}.` : "Mark it passed."}</Alert>}
       </div>
 
@@ -130,7 +131,7 @@ export function Cockpit({ acct, st, disp, actions, stops = null }) {
           {todayRed && !st.breached && <span className="s today-why" role="status" data-today-why>{stops && stops.share >= 1 ? <>If every open stop hits: <b className="tnum">{m(stops.used - st.dailyAmt)}</b> past the limit</> : <>One more loss at your size breaks the limit</>}</span>}
           <span className="s">
             <b style={{ color: st.lossesToday === 0 ? C.red : C.text }}>{plural(st.lossesToday, "loss")}</b> at your {st.riskPct}% before the firm's {r.daily}% limit
-            {st.myAmt != null && <> · your stop ({+st.myPct.toFixed(2)}%): <b className="tnum" style={{ color: st.lossesMine === 0 ? C.amber : C.text }}>{m(Math.max(0, st.myRoom))} left</b></>}
+            {st.myAmt != null && <> · your stop ({+st.myPct.toFixed(2)}%): <b className="tnum" style={{ color: st.lossesMine === 0 ? C.amber : C.text }}>{m(Math.max(0, st.myRoomNow))} left</b></>}
             {st.todayCount ? <> · today <span className="tnum" style={{ color: tone(st.todayPnl) }}>{m(st.todayPnl, { signed: true })}</span></> : null}
           </span>
         </div>
@@ -189,7 +190,7 @@ export function Cockpit({ acct, st, disp, actions, stops = null }) {
         <Btn size="sm" variant="ghost" icon="sliders" onClick={() => actions.open(acct.id)}>Rules &amp; limits</Btn>
         {acct.status === "active" && <Btn size="sm" variant="quiet" onClick={() => actions.fail(acct)}>Failed</Btn>}
       </div>
-      {st.dailyAmt != null && !st.floating && <p className="nsf-hint" style={{ marginTop: 10 }}>{acct.firm || "The firm"} counts open trades too: tap the room to add what's open now (MT5's Profit). Today's MT5 report adds it for you.</p>}
+      {st.dailyAmt != null && !st.floating && !st.floatingStale && <p className="nsf-hint" style={{ marginTop: 10 }}>{acct.firm || "The firm"} counts open trades too: tap the room to add what's open now (MT5's Profit). Today's MT5 report adds it for you.</p>}
     </Card>
     </div>
   );

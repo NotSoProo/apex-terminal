@@ -451,3 +451,25 @@ test("an open loss comes off today's room until the firm's day ends; an open pro
   assert.equal(floatingOf({ floating: { FP: { v: -1, at: now + 3600e3 } } }, acct, now), null, "not from the future");
   assert.equal(firmToday("ny", at("2026-11-12 00:00:30")), "2026-11-12", "server midnight starts the firm's day");
 });
+
+import { reportMs } from "../../src/lib/prop.js";
+
+test("an open figure from before a trade closed is set aside, not counted twice", () => {
+  const acct = { id: "FP", kind: "prop", firm: "FundingPips", program: "fp-2step", phase: "funded", size: 100000, start: "2026-11-01", tz: "ny", risk: 1 };
+  const now = srvToMs("2026-11-12 13:00:00", "ny");
+  const closed = (t) => ({ id: "c", platform: "FP", cur: "$", status: "Closed", date: "2026-11-12", exitDate: "2026-11-12", srvOpen: "2026-11-12 09:00:00", srvClose: `2026-11-12 ${t}`, pnl: -400, commission: 0, swap: 0 });
+  const s = { floating: { FP: { v: -400, at: srvToMs("2026-11-12 10:00:00", "ny") } } };
+  const after = stateOf(acct, [closed("12:00:00")], [], s, now);
+  assert.equal(after.roomNow, 4600, "the −$400 is in today's P&L now, once");
+  assert.equal(after.floating, null); assert.equal(after.floatingStale, true);
+  const before = stateOf(acct, [closed("09:30:00")], [], s, now);
+  assert.equal(before.roomNow, 4200, "a trade closed before the figure: both count");
+  assert.equal(before.floatingStale, false);
+});
+
+test("a report's time: server time, or the PC's (India) when that reads as the future", () => {
+  const now = Date.UTC(2026, 10, 12, 6, 0); // 11:30 IST, 08:00 server (UTC+2)
+  assert.equal(reportMs("2026-11-12 07:45:00", "ny", now), Date.UTC(2026, 10, 12, 5, 45), "server time, 15 minutes ago");
+  assert.equal(reportMs("2026-11-12 11:20:00", "ny", now), Date.UTC(2026, 10, 12, 5, 50), "11:20 can't be server time yet: it's India's");
+  assert.equal(reportMs("2026-11-12 23:00:00", "ny", now), null, "the future either way");
+});
