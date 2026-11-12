@@ -13,7 +13,7 @@ export const underlyingOf = (sym) => {
   return s;
 };
 
-export const ENGINE_VERSION = 4; // bump when the Kite position builder changes, to rebuild stored positions once
+export const ENGINE_VERSION = 5; // bump when the Kite position builder changes, to rebuild stored positions once
 
 export const rebuildKite = (trades, fills, ignored, settings) => {
   const skip = new Set(ignored);
@@ -29,7 +29,7 @@ export const rebuildKite = (trades, fills, ignored, settings) => {
   const live = goneSyms.size ? carries.filter(f => !skip.has(f.key) || goneSyms.has(f.sym)) : carries.filter(f => !skip.has(f.key));
   const byKey = new Map(stream.map(f => [f.key, f]));
   const gone = (p) => goneSyms.has(p.stockName) && (p.fillKeys.every(k => skip.has(k)) || p.fillKeys.some(k => skip.has(k) && /^carry:/.test(k)));
-  const built = buildKitePositions(trimStandIns(withCarries(stream, live))).filter(p => !isInvestment(p, byKey) && !gone(p));
+  const built = buildKitePositions(reconcileKite(stream, live)).filter(p => !isInvestment(p, byKey) && !gone(p));
   return reflagAll(mergeKitePositions(base, built), settings);
 };
 
@@ -60,6 +60,29 @@ export const trimStandIns = (fills) => {
     if (used > 1e-7) keep.set(s.key, used);
   }
   return fills.flatMap(f => !isStandInExit(f) ? [f] : !keep.has(f.key) ? [] : Math.abs(keep.get(f.key) - f.qty) < 1e-7 ? [f] : [{ ...f, qty: keep.get(f.key) }]);
+};
+
+// ── Carried-in records and exits added by hand, together ──
+// Kite's carried-in record is the truth about what you held at a day's open; an exit added by hand is a stand-in that
+// steps aside once real fills close the position. The two meet: a stand-in counted in "what you held" would make a
+// carried-in record look short of it and invent an entry nobody took (a 500 position read as 1,500, then asked to be
+// closed again: an exit typed for a position real fills had already closed). So the carried-in gaps are worked out
+// only with the stand-ins still needed, and which ones are needed depends on those gaps. Both are settled together,
+// from real fills alone first, until they agree (two rounds in practice).
+export const reconcileKite = (fills, carries) => {
+  const stand = fills.filter(isStandInExit);
+  if (!stand.length) return trimStandIns(withCarries(fills, carries));
+  const real = fills.filter(f => !isStandInExit(f));
+  const gapsOf = (base) => withCarries(base, carries).filter(f => f.carried && f.source === CARRY);
+  const sig = (list) => list.map(f => `${f.key}:${f.qty}`).sort().join("|");
+  let gaps = gapsOf(real);
+  for (let i = 0; i < 6; i++) {
+    const kept = trimStandIns([...real, ...gaps, ...stand]).filter(isStandInExit);
+    const next = gapsOf([...real, ...kept]);
+    if (sig(next) === sig(gaps)) break;
+    gaps = next;
+  }
+  return trimStandIns([...real, ...gaps, ...stand]);
 };
 
 // ── Investments aren't trades ──

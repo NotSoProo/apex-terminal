@@ -77,3 +77,19 @@ test("an exit added by hand steps aside for real fills, and never closes a later
   const half = fill("c2", "buy", 200, 6000, "2026-10-27", "11:00");
   assert.equal(trimStandIns([open, settle, half]).find(f => f.key === settle.key).qty, 300, "partly closed by real fills: the stand-in keeps only what's still open");
 });
+
+test("an exit typed for a position real fills already closed doesn't invent an entry for the next one", () => {
+  const C = (side, qty, price, date) => carryFills([{ sym: SYM, side, qty, price, exchange: "MCX", product: "NRML" }], date)[0];
+  // bought and sold for real; then an exit was typed for it anyway (it read as still open); later a new 500 is held
+  const real = [fill("a1", "buy", 1000, 6100, "2026-10-12", "13:00"), fill("a2", "sell", 1000, 6300, "2026-10-14", "20:00"),
+    fill("b1", "buy", 500, 5980, "2026-11-10", "20:00"), fill("b2", "sell", 500, 6020, "2026-11-12", "11:00")];
+  const typed = { ...fill("x", "sell", 1000, 6100, "2026-10-15", "15:30"), key: `settle:MCX:${SYM}:2026-10-15:1000`, via: "settlement" };
+  const ts = rebuildKite([], [...real, typed, C("buy", 500, 5980, "2026-11-11"), C("buy", 500, 5980, "2026-11-12")], [], {});
+  assert.deepEqual(ts.map(t => [t.date, t.status, t.qty, !!t.carriedIn]), [["2026-10-12", "Closed", "1000", false], ["2026-11-10", "Closed", "500", false]],
+    "500, as Kite holds it: not 1,500 with a carried-in 1,000 nobody bought");
+  assert.equal(ts[1].pnl, 20000);
+  // an exit typed for one Kite really closed on a missed day still counts, and a new one opened that day comes in carried
+  const missed = rebuildKite([], [real[0], { ...typed, key: `settle:MCX:${SYM}:2026-10-13:1000`, date: "2026-10-13", ts: "2026-10-13T15:30:00" },
+    C("buy", 500, 5900, "2026-10-14")], [], {});
+  assert.deepEqual(missed.map(t => [t.date, t.status, t.qty, !!t.carriedIn]), [["2026-10-12", "Closed", "1000", false], ["2026-10-14", "Open", "500", true]]);
+});
