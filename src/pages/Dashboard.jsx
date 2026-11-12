@@ -3,6 +3,8 @@ import { AreaChart, Area, ResponsiveContainer, XAxis, YAxis, Tooltip, CartesianG
 import { AccountBar } from "../components/AccountBar.jsx";
 import { AddStop } from "../components/AddStop.jsx";
 import { ExposureCard } from "../components/Exposure.jsx";
+import { BiasEdgeCard } from "../components/BiasEdge.jsx";
+import { dailyIfStopsHit } from "../lib/thesis.js";
 import { PeriodTabs, RangeBar } from "../components/Period.jsx";
 import { Cockpit, CockpitMini, RunsCard } from "../components/Cockpit.jsx";
 import { PlanningCard, PlansCard } from "../components/Plans.jsx";
@@ -645,7 +647,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
       </div>
       {period === "custom" && <RangeBar range={range} setRange={setRange} />}
 
-      {single && <Cockpit acct={single.acct} st={single.st} disp={disp} actions={propActions} />}
+      {single && <Cockpit acct={single.acct} st={single.st} disp={disp} actions={propActions} stops={dailyIfStopsHit((allTrades || trades).filter(t => isOpen(t) && platformOf(t) === single.acct.id), single.st)} />}
       {propWorld && !single && view.kind === "prop" && view.accounts.length === 1 && (() => { const a = view.accounts[0]; return a.archived ? <p className="nsf-hint">{a.name} is {a.status === "failed" ? "a failed" : a.status === "passed" ? "a passed" : "an archived"} account. Its trades and history stay here.</p> : null; })()}
       {propWorld && overview && !single && liveProps.length > 0 && (
         <section aria-label="Prop accounts" className="cockpit-grid">
@@ -951,6 +953,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
           </Card>
 
           <ReviewSaysCard trades={filtered} net={net} money={money} pName={pName} />
+          <BiasEdgeCard settings={settings} trades={filtered} pName={pName} />
 
           <Card title="Breakdown" sub={pName.charAt(0).toUpperCase() + pName.slice(1)}>
             <Segmented label="Group by" options={[["instrument", "Instrument"], ["setup", "Setup"], ["segment", "Segment"], ["account", "Account"]]} value={breakdownTab} onChange={setBreakdownTab} />

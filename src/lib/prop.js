@@ -4,8 +4,8 @@
 // Phase 1 → Phase 2 → Funded, linked by settings.accounts[id].run. The rules come from the account's program (the
 // presets below, checked against the firms' own pages in October 2026) and can be overridden per account.
 //
-// Everything is worked out from closed trades only. The firms also count open (floating) losses, so the room shown
-// is "as of your last closed trade" and can look better than reality while a trade is open.
+// Worked out from closed trades. The firms count open (floating) losses too, so today's room also takes off the open
+// loss you've given it, typed or from today's MT5 report (floatingOf); without one it's "as of your last closed trade".
 import { cmp, isDay } from "./dates.js";
 import { isClosed, netOf, platformOf } from "./trades.js";
 
@@ -42,6 +42,30 @@ export const utcOfSrv = (s, tz = "ny") => {
 export const srvOfUtc = (ms, tz = "ny") => isoOf(ms + srvOffset(tz, ms) * HOUR);
 /** Today on the firm's clock */
 export const srvToday = (tz = "ny", now = Date.now()) => srvOfUtc(now, tz).slice(0, 10);
+/** Server time ("2026-11-12 10:42:07") → ms */
+export const srvToMs = (s, tz = "ny") => {
+  const m = String(s || "").match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?/);
+  if (!m) return null;
+  const asUtc = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0));
+  return asUtc - srvOffset(tz, asUtc) * 3600e3;
+};
+/** When a report was made: its header's date in server time, or, if that's in the future (a terminal that writes the
+ *  PC's time), in India's; never later than now */
+export const reportMs = (s, tz = "ny", now = Date.now()) => {
+  const srvMs = srvToMs(s, tz);
+  if (srvMs == null) return null;
+  if (srvMs <= now + 60e3) return srvMs;
+  const ist = srvMs + srvOffset(tz, srvMs) * 3600e3 - 5.5 * 3600e3;
+  return ist <= now + 60e3 ? ist : null;
+};
+/** What's open on a prop account now: settings.floating[id] = { v ($, MT5's Profit), at (ms), src: "typed" | "report" }.
+ *  Only today's (the firm's day): it clears itself at the daily reset. null when there's none. */
+export const floatingOf = (settings, acct, now = Date.now()) => {
+  const f = settings?.floating?.[acct?.id];
+  if (!f || !Number.isFinite(+f.v) || !(f.at > 0) || f.at > now + 60e3) return null;
+  const tz = acct.tz || "ny";
+  return srvToday(tz, f.at) === srvToday(tz, now) ? { v: +f.v, at: f.at, src: f.src || "typed" } : null;
+};
 /** Today on every firm clock at once: changes whenever any of them rolls over (BrightFunded's an hour after the rest) */
 export const firmDaysKey = (now = Date.now()) => SERVER_TZ.map(([tz]) => srvToday(tz, now)).join("|");
 /** { date, time } in India for a moment */
@@ -297,6 +321,16 @@ export const accountState = (acct, trades, ledger, settings, now = Date.now()) =
   const myPct = myStopPct(acct);
   const myAmt = myPct ? myPct / 100 * size : null;
   const myRoom = myAmt == null ? null : myAmt + Math.min(0, todayPnl);
+  // The firms count open trades too: an open loss you've given (typed, or from today's MT5 report) comes off the room.
+  // An open profit doesn't add any until it's closed.
+  // An open figure from before a trade on the account closed is stale: that trade's result is in today's P&L now, and
+  // its open loss would count twice. It's set aside (floatingStale) until you give a new one.
+  const given = floatingOf(settings, acct, now);
+  const closedSince = given && mine.some(x => x.day === today && (srvToMs(x.key, tz) ?? 0) > given.at && !/99:99/.test(x.key));
+  const floating = closedSince ? null : given;
+  const openLoss = floating ? Math.min(0, floating.v) : 0;
+  const roomNow = roomToday == null ? null : roomToday + openLoss;
+  const myRoomNow = myRoom == null ? null : myRoom + openLoss;
   const maxFloor = floorAt(peak);
   const roomMax = bal - maxFloor;
   const riskPct = riskPctOf(acct, settings), riskAmt = riskPct / 100 * size;
@@ -367,9 +401,9 @@ export const accountState = (acct, trades, ledger, settings, now = Date.now()) =
 
   return {
     tz, today, rules: r, size, balance: bal, pnl: bal - size + paidOut, trades: mine.length,
-    dayStart, todayPnl, todayCount: todayRec?.n || 0, dailyAmt, roomToday, myPct, myAmt, myRoom,
+    dayStart, todayPnl, todayCount: todayRec?.n || 0, dailyAmt, roomToday, roomNow, floating, floatingStale: !!closedSince, myPct, myAmt, myRoom, myRoomNow,
     maxFloor, roomMax, peak, riskPct, riskAmt,
-    lossesToday: count(roomToday), lossesMine: count(myRoom), lossesMax: count(roomMax),
+    lossesToday: count(roomNow), lossesMine: count(myRoomNow), lossesMax: count(roomMax),
     tgtAmt, progress, tradingDays, daysLeft, ready,
     worstDay, closest, dailyBreach, maxBreach, breached,
     funded, unpaid, payable, cushion: cushionAmt, share: payable * split / 100, split, lastPayout, nextPayout, firstTrade, consistency, profitDays, lossWin,

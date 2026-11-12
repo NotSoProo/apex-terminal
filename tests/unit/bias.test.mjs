@@ -158,3 +158,33 @@ test("NSE currency futures aren't F&O stocks: no bias", () => {
     assert.equal(biasLeanOf({ platform: "Kite", market: s, stockName: s, direction: "Long", segment: seg }), null, s);
   assert.equal(biasLeanOf({ platform: "Kite", market: "RELIANCE26NOVFUT", stockName: "RELIANCE26NOVFUT", direction: "Long", segment: "FO" })?.market, "NIFTY");
 });
+
+import { biasEdge, BIAS_EDGE_MIN } from "../../src/lib/bias.js";
+import { setRUnit } from "../../src/lib/trades.js";
+
+test("bias edge: average R by how a trade sat with the monthly, weekly and daily", () => {
+  setRUnit(() => 1000); // 1R = $1,000
+  let s = withBias({}, "2026-11-09", "DXY", { macro: "Bullish", weekly: "Bullish" });
+  s = withBias(s, "2026-11-11", "DXY", { daily: "Bullish" });
+  s = withBias(s, "2026-11-12", "DXY", { daily: "Bearish" });
+  s = withBias(s, "2026-11-13", "XAUUSD", { macro: "Bearish", weekly: "Bullish", daily: "Bullish" });
+  const trades = [
+    P("a1", "USDJPY", "Long", { pnl: 2000 }),                     // DXY up: all three with it, +2R
+    P("a2", "EURUSD", "Short", { pnl: -500 }),                    // EURUSD sold is DXY up: all with, −0.5R
+    P("x1", "USDJPY", "Long", { date: "2026-11-12", pnl: -1000, ltfBias: "Bullish" }), // the daily says DXY down: against, −1R
+    P("m1", "XAUUSD", "Long", { date: "2026-11-13", pnl: 1500, ltfBias: "Bearish" }),  // daily and weekly with, monthly against: mixed
+    P("n1", "USDJPY", "Long", { date: "2026-11-10", pnl: 300 }),  // no daily that day
+    P("c1", "EURGBP", "Long", { pnl: 900 }),                      // a cross: no bias market
+    P("o1", "USDJPY", "Long", { status: "Open" }),
+  ];
+  const e = biasEdge(s, trades);
+  assert.deepEqual([e.all.n, e.mixed.n, e.against.n, e.noDaily], [2, 1, 1, 1]);
+  assert.equal(e.all.avgR, 0.75); assert.equal(e.all.win, 0.5);
+  assert.equal(e.against.avgR, -1); assert.equal(e.mixed.avgR, 1.5);
+  assert.deepEqual(e.markets.map(m => [m.market, m.with.n, m.against.n]), [["DXY", 2, 1], ["XAUUSD", 1, 0]]);
+  assert.deepEqual([e.ltf.with.n, e.ltf.against.n], [1, 1], "the LTF: Bullish on a long is with it, Bearish on a long against");
+  assert.equal(e.ltf.against.avgR, 1.5);
+  assert.equal(BIAS_EDGE_MIN, 20);
+  setRUnit(null);
+  assert.equal(biasEdge(s, trades).all.n, 0, "no R (no capital): not counted");
+});

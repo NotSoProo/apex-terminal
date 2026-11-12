@@ -173,6 +173,8 @@ export const parseReport = (rows) => {
     name: meta.name || "", login, currency: parts[0] || "USD", server: parts[1] || "", demo: /demo/i.test(parts[2] || ""), hedge: !/netting/i.test(parts[3] || ""),
     company: meta.company || "", generated: meta.date ? srv(meta.date) : "", positions, orders, deals, ops, deposit,
     withdrawals: ops.filter(o => o.amount < 0), openCount: open ? open.data.length : 0, balance,
+    // what's open, at the report's time: its Profit and Swap (null when the report has no such table)
+    floating: open ? Math.round(open.data.reduce((s, r) => s + (cellNum(get(r, open.cols, "profit")) || 0) + (cellNum(get(r, open.cols, "swap")) || 0), 0) * 100) / 100 : null,
   };
 };
 
