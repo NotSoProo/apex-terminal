@@ -110,3 +110,13 @@ test("a full close typed, then a new position opened on a missed day near the ol
   assert.deepEqual(ts.map(t => [t.status, t.qty, !!t.carriedIn]), [["Closed", "1000", false], ["Open", "500", true]]);
   assert.equal(ts[0].pnl, 100000);
 });
+
+test("a scalp in and out on the typed day doesn't count as the real close", () => {
+  const C = (side, qty, price, date) => carryFills([{ sym: SYM, side, qty, price, exchange: "MCX", product: "NRML" }], date)[0];
+  const typed = { ...fill("x", "sell", 1000, 5900, "2026-11-03", "15:30"), key: `settle:MCX:${SYM}:2026-11-03:1000`, via: "settlement" };
+  const ts = rebuildKite([], [fill("b0", "buy", 1000, 5800, "2026-11-02", "10:00"), fill("q1", "buy", 200, 5810, "2026-11-03", "09:15"),
+    fill("q2", "sell", 200, 5815, "2026-11-03", "09:25"), typed, C("buy", 500, 5860, "2026-11-05")], [], {});
+  const closed = ts.filter(t => t.status === "Closed"), open = ts.filter(t => t.status === "Open");
+  assert.equal(closed.reduce((n, t) => n + t.pnl, 0), 101000, "the typed full close (+1,00,000) and the scalp (+1,000)");
+  assert.deepEqual(open.map(t => [t.qty, !!t.carriedIn]), [["500", true]], "the new 500 comes in from Kite's record");
+});
