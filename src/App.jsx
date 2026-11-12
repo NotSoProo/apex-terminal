@@ -20,6 +20,7 @@ import { pledgedMarginOf } from "./lib/investments.js";
 import { mtfHoldings, withMtfLog } from "./lib/mtf.js";
 import { combineGroups } from "./lib/groups.js";
 import { needsYouItems } from "./lib/needs.js";
+import { setBiasSettings } from "./lib/bias.js";
 import { exposureOpts, fundedTogether, ideasOver } from "./lib/thesis.js";
 import { foldTwin, loggedTwins } from "./lib/twins.js";
 import { reviewOn, reviewSinceOf, toReview } from "./lib/review.js";
@@ -57,7 +58,9 @@ const MAIN_NAV = ["dashboard", "trades", "calculator", "import"];
 // big = { nsf_trades, nsf_fills, nsf_ignored } read from IndexedDB before the first render (see main.jsx)
 const loadInitial = (big = {}) => {
   const settings = { ...DEFAULT_SETTINGS, ...store.get("nsf_settings", {}) };
-  setAccountFees(accountFees(settings)); setAccountShares(accountShares(settings)); setOwnUsdAccounts(ownUsdIds(settings));
+  // The daily bias is required from the day this arrived (#51): a history reviewed before stays reviewed
+  if (!settings.dailyBiasFrom) settings.dailyBiasFrom = today();
+  setAccountFees(accountFees(settings)); setAccountShares(accountShares(settings)); setOwnUsdAccounts(ownUsdIds(settings)); setBiasSettings(settings);
   // Stored data is checked on the way in: one damaged record must never take the app down
   const arr = (v) => Array.isArray(v) ? v : [];
   let fills = arr(big.nsf_fills).filter(f => f && typeof f === "object" && f.key);
@@ -126,6 +129,7 @@ export default function App({ big }) {
   const [settings, setSettings] = useState(init.settings);
   setAccountFees(accountFees(settings)); setAccountShares(accountShares(settings)); // before anything below prices a trade (no-ops unless they changed)
   setOwnUsdAccounts(ownUsdIds(settings)); // Exness: your own $ (Personal), not a prop firm's
+  setBiasSettings(settings); // the daily bias a prop trade's review asks for (#51) lives with the market and the day
   const [fills, setFills] = useState(init.fills);
   const [ignored, setIgnored] = useState(init.ignored);
   const [trades, setTrades] = useState(init.trades);
@@ -276,7 +280,7 @@ export default function App({ big }) {
     const cur = latest.current.data;
     const m = mergeData(base, cur, remote.data || {}, { keepLocal: keepLocalOnce.current });
     const s = { ...DEFAULT_SETTINGS, ...m.settings };
-    setAccountFees(accountFees(s)); setAccountShares(accountShares(s)); setOwnUsdAccounts(ownUsdIds(s));
+    setAccountFees(accountFees(s)); setAccountShares(accountShares(s)); setOwnUsdAccounts(ownUsdIds(s)); setBiasSettings(s);
     const norm = normalizeKiteData(m, s);
     // Kite positions are rebuilt from the combined fills, carrying over grades and notes from either side
     const mergedTrades = hasKiteFills(norm.fills) ? rebuildKite(norm.trades, norm.fills, norm.ignored, s) : reflagAll(norm.trades, s);
@@ -923,7 +927,7 @@ export default function App({ big }) {
   const needs = useMemo(() => needsYouItems({ trades: tview.filter(t => !isPlan(t) && worldOfTrade(t) === world), kiteLive: world === "prop" ? null : kiteLive, reviews: world === "prop" ? null : reviews,
     propStates: world === "prop" ? propStates : [], ledger: world === "prop" ? ledgerOf(settings) : [], reviewSince: reviewing ? reviewSince : null, ideas }), [tview, world, kiteLive, reviews, propStates, settings, reviewing, reviewSince, ideas]);
   const otherWorld = world === "prop" ? "personal" : "prop";
-  const otherReview = useMemo(() => reviewing ? toReview(tview.filter(t => !isPlan(t) && worldOfTrade(t) === otherWorld), reviewSince).length : 0, [tview, otherWorld, reviewing, reviewSince]);
+  const otherReview = useMemo(() => reviewing ? toReview(tview.filter(t => !isPlan(t) && worldOfTrade(t) === otherWorld), reviewSince).length : 0, [tview, otherWorld, reviewing, reviewSince, settings.bias, settings.dailyBiasFrom]); // eslint-disable-line react-hooks/exhaustive-deps
   const reviewItem = needs.find(x => x.kind === "review") || null;
   const kiteToday = kiteNeedsLogin && kiteSnooze !== today() && [1, 2, 3, 4, 5].includes(istWeekday());
   // The review bar is the daily review's one place on screen: while it shows, the bell and Needs you leave it out, so
@@ -1257,7 +1261,7 @@ export default function App({ big }) {
         closeQuickAdd();
         notify(quickAdd.editing ? `${t.stockName} updated` : t.status === "Open" ? `${t.stockName} saved as open` : `${t.stockName} saved`);
       }} />}
-      {reviewMode && <ReviewMode ids={reviewMode.ids} trades={tview} settings={settings} capital={capital} dispOf={tradeDisp} update={updateTrade} updateAndReflag={updateTradeAndReflag}
+      {reviewMode && <ReviewMode ids={reviewMode.ids} trades={tview} settings={settings} setSettings={setSettings} capital={capital} dispOf={tradeDisp} update={updateTrade} updateAndReflag={updateTradeAndReflag}
         onClose={() => setReviewMode(null)} onWeekly={reviewMode.world === "prop" ? null : () => { setReviewMode(null); setModal("weekly"); }} />}
       {modal === "keys" && <KeysModal onClose={() => setModal(null)} />}
       {modal === "settings" && <SettingsModal at={settingsAt} member={cloudInfo?.role === "member"} capShown={capShown} setCapShown={setCapShown} cloudCtl={cloudCtl} settings={settings} capitalNow={capital.now()} oneR={world === "personal" && risk.cur !== "$" ? { amount: risk.oneR, name: risk.name } : null} weekCapital={capital.on(weekStart())} onSave={(patch) => {

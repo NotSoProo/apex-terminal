@@ -20,7 +20,7 @@ import { KeyCombo } from "./Keys.jsx";
 const KEYS = [["1–4", "Grade A+ · A · B · C"], ["s", "Next setup"], ["y / n", "Clear draw on liquidity"], ["→ or Enter", "Next trade"], ["←", "Back"], ["Esc", "Close"]];
 const ADVANCE_MS = 900;
 
-export function ReviewMode({ ids, trades, settings, capital, dispOf, update, updateAndReflag, onClose, onWeekly }) {
+export function ReviewMode({ ids, trades, settings, setSettings, capital, dispOf, update, updateAndReflag, onClose, onWeekly }) {
   const [i, setI] = useState(0);
   const [stay, setStay] = useState(null); // the trade you asked to stay on: no moving on by itself
   const byId = new Map(trades.map(t => [t.id, t]));
@@ -108,7 +108,7 @@ export function ReviewMode({ ids, trades, settings, capital, dispOf, update, upd
         <div className="tnum faint" style={{ fontSize: 13, minWidth: 48, textAlign: "right" }} data-review-pos>{t ? `${i + 1} of ${list.length}` : `${list.length} of ${list.length}`}</div>
       </div>
       <div className="qa-inner review-mode-body" onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
-        {t ? <ReviewCard key={t.id} t={t} settings={settings} capital={capital} disp={dispOf(t)} update={update} updateAndReflag={updateAndReflag} headRef={headRef}
+        {t ? <ReviewCard key={t.id} t={t} settings={settings} setSettings={setSettings} capital={capital} disp={dispOf(t)} update={update} updateAndReflag={updateAndReflag} headRef={headRef}
           onNext={next} advancing={advancing} onStay={() => setStay(t.id)} />
           : <ReviewDone list={list} onClose={onClose} onWeekly={onWeekly} onBack={back} headRef={headRef} />}
       </div>
@@ -123,7 +123,7 @@ export function ReviewMode({ ids, trades, settings, capital, dispOf, update, upd
   );
 }
 
-function ReviewCard({ t, settings, capital, disp, update, updateAndReflag, headRef, onNext, advancing, onStay }) {
+function ReviewCard({ t, settings, setSettings, capital, disp, update, updateAndReflag, headRef, onNext, advancing, onStay }) {
   const cur = curOf(t), net = netOf(t), r = rOf(t), share = shareOf(t);
   const capOf = tradeCapital(settings, capital), riskPct = riskPctOf(t, capOf), yourRisk = riskPct != null ? riskPct * share : null;
   const money = (n, o) => amt(n, disp, { cur, ...o }); // as the journal shows it: R in R mode, ••• when hidden
@@ -150,7 +150,7 @@ function ReviewCard({ t, settings, capital, disp, update, updateAndReflag, headR
         </a>
       )}
       <FinishBlock t={t} gaps={gaps} pending={pending.length} allFlags={allFlagsOf(t)} update={update} updateAndReflag={updateAndReflag} stopDraft={stopDraft} setStop={(v) => updateAndReflag(t.id, logged("stopLoss", v))}
-        settings={settings} riskPct={riskPct} yourRisk={yourRisk} share={share} cap={capOf(t)} onNext={null} />
+        settings={settings} setSettings={setSettings} riskPct={riskPct} yourRisk={yourRisk} share={share} cap={capOf(t)} onNext={null} />
       {advancing && (
         <div className="review-advancing" role="status" data-advancing>
           <span><Icon name="check" size={15} /> Reviewed. Next trade…</span>

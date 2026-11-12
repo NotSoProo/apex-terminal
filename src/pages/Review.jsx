@@ -1,4 +1,4 @@
-import { biasInstruments, biasFor } from "../lib/bias.js";
+import { BIAS_MARKETS, biasFor } from "../lib/bias.js";
 import { addDays, fmtDay, istDayOfMonth, istWeekday, shiftMonth, today, weekStart } from "../lib/dates.js";
 import { codeOf, labelOf } from "../lib/instruments.js";
 import { amt } from "../lib/money.js";
@@ -16,8 +16,9 @@ export function ReviewPage({ world, trades, settings, reviews, reviewing, review
   const money = (t) => amt(netOf(t), dispOf(t), { signed: true, cur: curOf(t) }); // as the journal shows it
   const wk = istWeekday() === 1 ? addDays(weekStart(), -7) : weekStart(); // Monday reviews last week
   const weekSaved = !!reviews?.["week_" + wk];
-  const syms = world === "prop" ? [] : biasInstruments(settings, trades, weekStart());
-  const biasSet = syms.filter(s => { const b = biasFor(settings, s, weekStart()); return b?.macro && b?.weekly; }).length;
+  // the four bias markets (#51), as they stand today
+  const syms = BIAS_MARKETS.map(([m]) => m);
+  const biasSet = syms.filter(s => { const b = biasFor(settings, s, today()); return b?.macro && b?.weekly; }).length;
   const month = istDayOfMonth() <= 10 ? shiftMonth(today().slice(0, 7), -1) : today().slice(0, 7);
   const monthName = new Date(+month.slice(0, 4), +month.slice(5) - 1, 1).toLocaleDateString("en-GB", { month: "long" });
   return (
@@ -52,7 +53,7 @@ export function ReviewPage({ world, trades, settings, reviews, reviewing, review
       {world !== "prop" && (
         <Card title="Weekly review" sub={`${fmtDay(wk)} – ${fmtDay(addDays(wk, 6))}${weekSaved ? " · saved" : ""}`} toneColor={weekSaved ? undefined : C.accent}
           aside={<Btn variant={weekSaved ? "ghost" : "primary"} onClick={onWeekly} data-open-weekly>{weekSaved ? "Open" : "Start"}</Btn>}>
-          <p className="nsf-hint" style={{ margin: 0 }}>{syms.length ? `Bias for this week: ${biasSet} of ${syms.length} instruments set. ` : ""}What worked, what didn't, and one rule to enforce next week.</p>
+          <p className="nsf-hint" style={{ margin: 0 }}>{syms.length ? `Bias for this week: ${biasSet} of ${syms.length} markets set. ` : ""}What worked, what didn't, and one rule to enforce next week.</p>
         </Card>
       )}
       <Card title="Monthly review" sub={`${monthName}${reviews?.[month] ? " · saved" : ""}`}

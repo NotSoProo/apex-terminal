@@ -1,7 +1,8 @@
-"""The trade review, slimmed down, and the weekly bias: macro and weekly set once a week per instrument in the weekly
-review, shown in each trade's review with whether it sided with the trade; daily and LTF picked per trade; what
-failed; the execution checklist (losing trades get the filter question, winners the profits one); stop, target and
-planned target with their reward:risk; older notes kept. Made-up trades only."""
+"""The trade review, slimmed down, and the three-level bias (#51): monthly and weekly on four markets (DXY, XAUUSD,
+USOIL, Nifty 50), set in the weekly review and changeable from a day; each trade reads its bias through them (EURUSD
+sold is a bet on DXY up); the daily bias, one per market and day, asked in Finish and needed to finish a prop trade;
+the question when it goes against the weekly; "Against daily" on the trade; what failed; the execution checklist
+(losing trades get the filter question, winners the profits one); older notes kept. Made-up trades only."""
 import datetime as dt, re
 from playwright.sync_api import sync_playwright
 from _nsf import BASE, axe, check, finish, launch, nsf, ready, reset, sheet
@@ -12,23 +13,26 @@ d = lambda n: (D + dt.timedelta(days=n)).isoformat()
 monday = lambda day: day - dt.timedelta(days=day.weekday())
 WK = (D + dt.timedelta(days=1)).isoformat() if D.weekday() == 6 else monday(D).isoformat()  # the week the weekly review sets
 TRADE_WK = monday(D - dt.timedelta(days=1)).isoformat()  # the trades are from yesterday
-P = lambda i, **k: {"id": i, "source": "manual", "platform": "FundingPips", "cur": "$", "direction": "Short", "status": "Closed", "market": "GBP/CHF", "stockName": "GBPCHF",
-                    "entry": "1.10300", "stopLoss": "1.10600", "exitPrice": "1.10600", "qty": "1", "multiplier": 100000, "commission": 0, "swap": 0, "pnl": -372,
-                    "date": d(-1), "exitDate": d(-1), "entryTime": "11:00", "exitTime": "12:00", **k}
-SEED = [P("loss"), P("win", exitPrice="1.09700", pnl=744, entryTime="14:00", exitTime="15:00", whyEntered="old note: swept the high"),
+DAY = d(-1)
+P = lambda i, **k: {"id": i, "source": "manual", "platform": "FundingPips", "cur": "$", "direction": "Short", "status": "Closed", "market": "EURUSD", "stockName": "EURUSD",
+                    "entry": "1.10300", "stopLoss": "1.10600", "exitPrice": "1.10600", "qty": "1", "multiplier": 100000, "commission": 0, "swap": 0, "pnl": -300,
+                    "date": DAY, "exitDate": DAY, "entryTime": "11:00", "exitTime": "12:00", **k}
+SEED = [P("loss"), P("win", market="GBPUSD", stockName="GBPUSD", entry="1.30300", stopLoss="1.30600", exitPrice="1.29700", pnl=600, entryTime="14:00", exitTime="15:00", whyEntered="old note: swept the high"),
         {"id": "kite", "source": "manual", "platform": "Kite", "direction": "Long", "status": "Closed", "market": "MCX", "stockName": "CRUDEOIL26NOVFUT", "segment": "COM",
          "entry": "6000", "exitPrice": "6050", "stopLoss": "5980", "qty": "1", "multiplier": 100, "pnl": 5000, "date": d(-2), "exitDate": d(-2), "entryTime": "10:00", "exitTime": "11:00"}]
-BIAS = {TRADE_WK: {"GBPCHF": {"macro": "Bearish", "macroNote": "the bigger story", "weekly": "Bullish", "weeklyNote": "into the high"}}}
+BIAS = {TRADE_WK: {"DXY": {"macro": "Bearish", "macroNote": "the bigger story", "weekly": "Bullish", "weeklyNote": "into the high"}}}
 
 def nav(pg, name, mobile=False):
     (pg.locator("nav.tabbar") if mobile else pg.locator("nav.sidebar")).get_by_role("button", name=re.compile("^" + re.escape(name))).first.click(); pg.wait_for_timeout(350)
 def T(pg): return {t["id"]: t for t in nsf(pg, "trades")}
+def B(pg, day=DAY): return (nsf(pg, "settings").get("bias") or {}).get(day, {}).get("DXY", {})
+def txt(loc): return re.sub(r"\s+", " ", loc.inner_text()) if loc.count() else ""
 def seed(pg, world="prop"):
     pg.goto(BASE); reset(pg)
-    pg.evaluate("""([t, bias, world]) => { localStorage.setItem('nsf_trades', JSON.stringify(t));
-      localStorage.setItem('nsf_settings', JSON.stringify({ totalCapital: 1000000, bias, reviewSince: '2000-01-01',
+    pg.evaluate("""([t, bias, world, from]) => { localStorage.setItem('nsf_trades', JSON.stringify(t));
+      localStorage.setItem('nsf_settings', JSON.stringify({ totalCapital: 1000000, bias, reviewSince: '2000-01-01', dailyBiasFrom: from,
         accounts: { FundingPips: { name: 'FundingPips', kind: 'prop', firm: 'FundingPips', program: 'fp-1step', phase: 'p1', size: 100000 } } }));
-      localStorage.setItem('nsf_world', JSON.stringify(world)); }""", [SEED, BIAS, world])
+      localStorage.setItem('nsf_world', JSON.stringify(world)); }""", [SEED, BIAS, world, d(-7)])
     pg.reload(); ready(pg); pg.wait_for_timeout(800)
 
 with sync_playwright() as p:
@@ -38,29 +42,46 @@ with sync_playwright() as p:
     seed(pg)
     nav(pg, "Trades")
     rows = pg.locator("[data-trade-row]")
-    win = rows.filter(has_text="+$744").first if rows.filter(has_text="+$744").count() else rows.nth(0)
-    loss = [rows.nth(i) for i in range(rows.count()) if "−$372" in rows.nth(i).inner_text()][0]
+    win = pg.locator("[data-trade-id='win']"); loss = pg.locator("[data-trade-id='loss']")
 
-    # ── The losing trade ──
+    # ── The losing trade: EURUSD sold, a bet on DXY up ──
     loss.locator(".trade-toggle").click(); pg.wait_for_timeout(400)
-    # Finish first (JR2): the bias, what failed and the execution checks sit under More until the review is done
-    check(loss.locator("[data-more]").get_attribute("aria-expanded") == "false" and loss.locator("[data-bias]").count() == 0, "the bias waits under More while the review is open")
+    fb = loss.locator("[data-finish-bias]")
+    check(fb.get_attribute("data-finish-bias") == "DXY", "Finish asks the daily bias on the trade's market: DXY for EURUSD")
+    check("M ↓ W ↑ D" in txt(fb), f"beside the monthly and weekly as they stood that day ({txt(fb)!r})")
+    status = txt(loss.locator("[data-review]"))
+    check("daily bias" in status and loss.locator("[data-finish-bias] .review-need").count() == 1, f"a prop trade needs it to finish ({status!r})")
+    # Finish first (JR2): the bias details, what failed and the execution checks sit under More
+    check(loss.locator("[data-more]").get_attribute("aria-expanded") == "false" and loss.locator("[data-bias]").count() == 0, "the bias details wait under More")
     loss.locator("[data-more]").click(); pg.wait_for_timeout(200)
     bias = loss.locator("[data-bias]")
-    check(bias.get_attribute("data-bias") == "GBPCHF", "the review knows the instrument")
-    # One line on the trade (JR8): what's set and whether the trade went with it; notes, daily and LTF a tap away
-    summ = bias.locator("[data-bias-summary]").inner_text()
-    check(summ == "Bear macro · Bull weekly" and bias.locator('[data-bias-row]').count() == 0, f"one bias line, details folded ({summ!r})")
+    summ = txt(bias.locator("[data-bias-summary]"))
+    check(bias.get_attribute("data-bias") == "DXY" and summ == "DXY · M ↓ W ↑ D ?", f"one line: the market and its three ({summ!r})")
+    check("with the trade" in txt(bias), "the weekly (DXY up) sides with EURUSD sold")
+
+    # the daily, against the weekly: asked whether the weekly changed
+    fb.get_by_role("group", name="DXY daily bias").get_by_role("button", name="Bear").click(); pg.wait_for_timeout(250)
+    check(B(pg).get("daily") == "Bearish" and "daily bias" not in txt(loss.locator("[data-review]")), "picked: saved for DXY that day, no longer needed")
+    check(loss.locator("[data-against-daily]").count() == 1 and loss.get_by_text("Against daily", exact=True).count() == 1, "EURUSD sold against DXY down: said on the trade, not a flag")
+    check(not any(f.lower().startswith("against") for f in T(pg)["loss"].get("behaviourFlags") or []), "no flag for it")
+    ask = loss.locator("[data-bias-ask]")
+    check(ask.count() == 1 and "weekly DXY is Bull" in txt(ask), f"the weekly says up, the daily down: has the weekly changed? ({txt(ask)!r})")
+    ask.get_by_role("button", name=re.compile("^Yes: Bear from")).click(); pg.wait_for_timeout(250)
+    check(B(pg).get("weekly") == "Bearish" and (nsf(pg, "settings")["bias"][TRADE_WK]["DXY"]["weekly"] == "Bullish" or TRADE_WK == DAY), "yes: the weekly is Bearish from this trade's day; before it stays Bullish")
+    check(loss.locator("[data-bias-ask]").count() == 0 and "W ↓" in txt(fb), "asked once, answered")
+    # changed again: the daily up against the weekly now down; this time it hasn't changed
+    fb.get_by_role("group", name="DXY daily bias").get_by_role("button", name="Bull").click(); pg.wait_for_timeout(250)
+    loss.locator("[data-bias-ask]").get_by_role("button", name="No, just today").click(); pg.wait_for_timeout(250)
+    check(B(pg).get("keepWeekly") is True and B(pg).get("weekly") == "Bearish" and loss.locator("[data-bias-ask]").count() == 0, "no: the weekly stays, not asked again that day")
+    check(loss.get_by_text("Against daily", exact=True).count() == 0, "with the daily now: no chip")
+    # the monthly, changed from the trade, from its day on
     bias.locator("[data-bias-more]").click(); pg.wait_for_timeout(150)
-    macro = bias.locator('[data-bias-row="Macro"]').inner_text(); weekly = bias.locator('[data-bias-row="Weekly"]').inner_text()
-    check("Bearish" in macro and "with the trade" in macro and "the bigger story" in macro, f"macro from the weekly review, with a short: sides with it ({macro!r})")
-    check("Bullish" in weekly and "against the trade" in weekly, f"weekly bullish against a short ({weekly!r})")
-    bias.get_by_role("group", name="Daily bias").get_by_role("button", name="Bull").click(); pg.wait_for_timeout(200)
-    check(T(pg)["loss"].get("dailyBias") == "Bullish" and "against the trade" in bias.locator('[data-bias-row="Daily"]').inner_text(), "daily picked: Bullish, against the short")
-    note = bias.get_by_label("Daily in one line"); note.fill("swept the Asia high"); note.blur(); pg.wait_for_timeout(400)
-    check(T(pg)["loss"].get("dailyNote") == "swept the Asia high", "the daily line is saved")
-    bias.get_by_role("group", name="Daily bias").get_by_role("button", name="Bull").click(); pg.wait_for_timeout(200)
-    check(not T(pg)["loss"].get("dailyBias"), "tapping the picked one clears it")
+    mrow = bias.locator('[data-bias-row="Macro"]')
+    check("counts from" in txt(mrow), "a change here counts from the trade's day on")
+    mrow.get_by_role("group", name="Monthly bias for DXY").get_by_role("button", name="Bull").click(); pg.wait_for_timeout(200)
+    check(B(pg).get("macro") == "Bullish", "the monthly changed from that day")
+    lt = bias.get_by_role("group", name="LTF bias"); lt.get_by_role("button", name="Bear").click(); pg.wait_for_timeout(200)
+    check(T(pg)["loss"].get("ltfBias") == "Bearish", "the LTF is the trade's own")
 
     failed = sheet(loss, "failed", "What failed?")
     failed.get_by_role("button", name="LTF", exact=True).click(); failed.get_by_role("button", name="Daily", exact=True).click(); pg.wait_for_timeout(200)
@@ -113,23 +134,29 @@ with sync_playwright() as p:
     check(T(pg)["win"].get("setupTag") == "Gene", "setup in one tap")
     win.locator(".trade-toggle").click(); pg.wait_for_timeout(200)
 
-    # ── Weekly review: set the bias for the week ──
+    # the other dollar trade that day shares the daily
+    win.locator(".trade-toggle").click(); pg.wait_for_timeout(400)
+    check(win.locator("[data-finish-bias]").get_by_role("button", name="Bull").get_attribute("aria-pressed") == "true", "GBPUSD that day: DXY's daily already there")
+    win.locator(".trade-toggle").click(); pg.wait_for_timeout(200)
+
+    # ── Weekly review: the four markets ──
     nav(pg, "Weekly review")
     wkb = pg.locator("[data-bias-week]")
     check(wkb.get_attribute("data-bias-week") == WK, f"the bias is for the week of {WK} ({wkb.get_attribute('data-bias-week')})")
     syms = [wkb.locator("[data-bias-sym]").nth(i).get_attribute("data-bias-sym") for i in range(wkb.locator("[data-bias-sym]").count())]
-    check("GBPCHF" in syms and "CRUDEOIL" in syms, f"the instruments you trade, named without the contract ({syms})")
-    g = wkb.locator('[data-bias-sym="GBPCHF"]')
-    check(g.locator("[data-carried]").count() == (1 if WK != TRADE_WK else 0), "an earlier week's macro shows as carried")
+    check(syms == ["DXY", "XAUUSD", "USOIL", "NIFTY"], f"four markets, nothing else ({syms})")
+    started = WK <= D.isoformat() and D.weekday() > 0
+    check((wkb.locator("[data-bias-from]").count() == 1) == started, "during the week: a change counts from a day you pick")
+    g = wkb.locator('[data-bias-sym="XAUUSD"]')
     g.get_by_role("group", name="Weekly").get_by_role("button", name="Bear").click(); pg.wait_for_timeout(200)
     line = g.get_by_label("Weekly in one line"); line.fill("drawing to last month's low"); line.blur(); pg.wait_for_timeout(400)
-    c = wkb.locator('[data-bias-sym="CRUDEOIL"]')
-    c.get_by_role("group", name="Macro").get_by_role("button", name="Bull").click(); pg.wait_for_timeout(200)
-    bias = nsf(pg, "settings").get("bias", {})
-    check(bias.get(WK, {}).get("GBPCHF", {}).get("weekly") == "Bearish" and bias[WK]["GBPCHF"].get("weeklyNote") == "drawing to last month's low", "the week's bias is saved as you pick it")
-    check(bias.get(WK, {}).get("CRUDEOIL", {}).get("macro") == "Bullish", "and per instrument")
-    wkb.get_by_label("Add an instrument").fill("xauusd"); wkb.get_by_role("button", name="Add", exact=True).click(); pg.wait_for_timeout(200)
-    check(wkb.locator('[data-bias-sym="XAUUSD"]').count() == 1, "an instrument added by hand")
+    from_day = D.isoformat() if started else WK
+    x = (nsf(pg, "settings").get("bias") or {}).get(from_day, {}).get("XAUUSD", {})
+    check(x.get("weekly") == "Bearish" and x.get("weeklyNote") == "drawing to last month's low", f"saved from {from_day}")
+    if started:
+        wkb.get_by_label("A change counts from").select_option(WK); pg.wait_for_timeout(150)
+        wkb.locator('[data-bias-sym="USOIL"]').get_by_role("group", name="Monthly").get_by_role("button", name="Bull").click(); pg.wait_for_timeout(200)
+        check((nsf(pg, "settings").get("bias") or {}).get(WK, {}).get("USOIL", {}).get("macro") == "Bullish", "back-dated to Monday")
     axe(pg, "weekly review with the bias")
     pg.close()
 
@@ -141,6 +168,9 @@ with sync_playwright() as p:
     ph.locator("[data-trade-row]").first.locator(".trade-toggle").click(); ph.wait_for_timeout(400)
     ow = ph.evaluate("document.documentElement.scrollWidth - window.innerWidth")
     check(ow <= 0, f"[phone] no sideways scroll with the review open ({ow}px)")
+    pfb = ph.locator("[data-finish-bias]").first
+    bx = pfb.bounding_box() if pfb.count() else None
+    check(bx is not None and bx["x"] >= 0 and bx["x"] + bx["width"] <= 390, "[phone] the daily bias row fits")
     ph.close()
     b.close()
 finish(errs)

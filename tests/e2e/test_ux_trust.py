@@ -209,7 +209,7 @@ with sync_playwright() as p:
     check(row.locator("[data-bias-row]").count() == 0 and row.locator("[data-bias-more]").count() == 1, "JR8: the bias is one line, details folded")
     check(row.locator("[data-bias-set]").count() == 1, "JR8: nothing set: a link to the weekly review")
     row.locator("[data-bias-more]").click(); pg.wait_for_timeout(150)
-    check(row.locator("[data-bias-row='Daily']").count() == 1 and row.locator("[data-bias-row='LTF']").count() == 1, "JR8: daily and LTF a tap away")
+    check(row.locator("[data-bias-row='Macro']").count() == 1 and row.locator("[data-bias-row='Weekly']").count() == 1 and row.locator("[data-bias-row='LTF']").count() == 1, "JR8: monthly, weekly and LTF a tap away")
 
     # ── DB2 / DB3 / DB4 / DB9 on the dashboard ──
     nav(pg, "Dashboard")

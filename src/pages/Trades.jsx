@@ -10,7 +10,7 @@ import { periodRange } from "../lib/periods.js";
 import { flagAnswer, GRADES, isPremium, needsReview, pendingFlags, reviewGaps, reviewOn, reviewSinceOf } from "../lib/review.js";
 import { isPlan, logEdit, openPlans as openPlansOf, planFits } from "../lib/plans.js";
 import { OLD_NOTES, SETUP_TAGS } from "../lib/constants.js";
-import { BIASES, biasFor, instrumentOf, sidesWith } from "../lib/bias.js";
+import { BIAS_MARKET_NAMES, BIAS_OPTS, biasArrow, instrumentOf, leanSides, sidesWith, tradeBias, withBias } from "../lib/bias.js";
 import { cmp, today, fmtDay, daysBetween, weekStart as weekOf } from "../lib/dates.js";
 import { px, amt } from "../lib/money.js";
 import { accountNetOf, chartOf, isUsd, platformOf, curOf, chargesOf, chargesInr, grossOf, netOf, shareOf, usdCostsOf, riskPctOf, rOf, fmtR, nameOf, closedDate, isClosed, isOpen, scalingFlagsOf, activeFlagsOf, allFlagsOf, flagLabel, flagText } from "../lib/trades.js";
@@ -109,13 +109,14 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
   const q = search.trim().toLowerCase();
   const [from, to] = periodRange(period, range);
   const keep = reviewOnly ? expanded : null; // the one you just finished stays in "Needs review" until you close it
-  const list = listOf(closedTrades, q, filterSetup, filterResult, filterFlag, reviewOnly, keep, overRiskOnly, overDefault, noStopOnly, since, from, to);
+  // the daily bias a prop trade needs (#51) is with the settings: a change there changes what needs review
+  const list = listOf(closedTrades, q, filterSetup, filterResult, filterFlag, reviewOnly, keep, overRiskOnly, overDefault, noStopOnly, since, from, to, settings?.bias);
   const listTotal = totalFor(list, disp, usdDisp);
   const dayList = daysOf(list);
-  const needsReviewCount = reviewCountOf(closedTrades, since);
+  const needsReviewCount = reviewCountOf(closedTrades, since, settings?.bias);
   // The chip counts every trade; the review bar counts from the day the daily review began: the chip says both (DB1)
   const dailySince = reviewOn(settings) && !since ? reviewSinceOf(settings) : "";
-  const dailyCount = dailySince ? dailyCountOf(closedTrades, dailySince) : null;
+  const dailyCount = dailySince ? dailyCountOf(closedTrades, dailySince, settings?.bias) : null;
   const { overRiskCount, noStopCount, allFlags } = countsOf(closedTrades, overDefault);
   // Orders that look like one trade split by size limits (manual and pasted ones; Kite and MT5 merge their own)
   const suggestions = suggestionsOf(trades, view, settings.groupDismissed);
@@ -287,7 +288,7 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
                 <span style={{ fontWeight: 600 }}>{total(dayList[g.date])}</span>
               </h2>
               {g.items.map(t => (
-                <TradeRow key={t.id} t={t} open={expanded === t.id} onToggle={toggle} riskPct={riskPct.get(t.id) ?? null} made={made.get(t.id) ?? null} cap={capMap.get(t.id) || 0} selecting={selecting} picked={picked.has(t.id)} onPick={pick} onSplit={split}
+                <TradeRow key={t.id} t={t} setSettings={setSettings} open={expanded === t.id} onToggle={toggle} riskPct={riskPct.get(t.id) ?? null} made={made.get(t.id) ?? null} cap={capMap.get(t.id) || 0} selecting={selecting} picked={picked.has(t.id)} onPick={pick} onSplit={split}
                   plan={t.planId ? plansById.get(t.planId) || null : null} candidates={expanded === t.id && !t.planId ? waiting.filter(p => planFits(p, t)) : NONE}
                   update={update} updateAndReflag={updateAndReflag} settings={settings} limits={limitsOf(t)} disp={dispOf(t)} onDelete={remove} onEdit={onEdit} onWeekly={onWeekly} plans={plans}
                   onNext={expanded === t.id && nextId ? openNext : null} />
@@ -367,7 +368,7 @@ function totalOf(list, disp, usdDisp) {
 }
 
 const NO_LIMITS = { def: 1, max: 2.5 };
-const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, made = null, cap = 0, plan, candidates, update, updateAndReflag, settings, limits = NO_LIMITS, disp, onDelete, onEdit, onWeekly, onNext = null, plans, selecting, picked, onPick, onSplit }) {
+const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, made = null, cap = 0, plan, candidates, update, updateAndReflag, settings, setSettings, limits = NO_LIMITS, disp, onDelete, onEdit, onWeekly, onNext = null, plans, selecting, picked, onPick, onSplit }) {
   const bodyId = useId();
   const net = netOf(t);
   const cur = curOf(t);
@@ -387,6 +388,8 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, made = nul
   const overMax = riskPct != null && riskPct > maxRisk;
   const overDef = overDefault(riskPct, limits);
   const scaled = (t.entryLegs || []).length > 1 || (t.exitLegs || []).length > 1;
+  // traded against the day's bias on its market (#51): said on the trade, not a flag
+  const tb = tradeBias(settings, t), againstDaily = tb && leanSides(tb.daily, tb.sign) === false ? BIAS_MARKET_NAMES[tb.market] : null;
   const held = t.exitDate && t.date ? daysBetween(t.date, t.exitDate) : null;
   const name = labelOf(t), code = codeOf(t); // Silver Mini · Nov fut, with SILVERM26NOVFUT underneath (JR1)
   const isLong = (t.direction || "Long") === "Long";
@@ -433,6 +436,7 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, made = nul
               {scaled && <Badge color={C.blue}>Scaled</Badge>}
               {plan && <Badge color={C.accent} title="Linked to a plan">Planned</Badge>}
               {chart && <Badge color={C.textM} title="Has a chart">Chart</Badge>}
+              {againstDaily && <Badge color={C.amber} title={`Against your daily bias on ${againstDaily}`}>Against daily</Badge>}
             </div>
             <div className="row-meta tnum" style={{ marginTop: 4 }}>
               {code && <span data-code>{code} · </span>}{accountName(settings, platformOf(t))}{share < 1 ? ` (${Math.round(share * 100)}% yours)` : ""} · {t.qty} @ {px(t.entry, isUsd(t))}{t.exitPrice ? ` → ${px(t.exitPrice, isUsd(t))}` : ""}{t.entryTime && t.entryTime !== "00:00" ? ` · ${t.entryTime}` : ""}{held ? ` · ${held}d held` : ""}
@@ -460,7 +464,7 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, made = nul
         <div id={bodyId} className="trade-body">
           {/* Finish: the four answers that close the review, first; everything else under More (JR2) */}
           <FinishBlock t={t} gaps={gaps} pending={pending.length} allFlags={allFlags} update={update} updateAndReflag={updateAndReflag} stopDraft={stopDraft} setStop={(v) => updateAndReflag(t.id, logged("stopLoss", v))}
-            settings={settings} riskPct={riskPct} yourRisk={yourRisk} share={share} cap={cap} onNext={onNext} docked={isMobile} />
+            settings={settings} setSettings={setSettings} riskPct={riskPct} yourRisk={yourRisk} share={share} cap={cap} onNext={onNext} docked={isMobile} />
           <button type="button" className="more-toggle" aria-expanded={more} aria-controls={moreId} onClick={() => setMore(m => !m)} data-more>
             <Icon name="chevD" size={16} style={{ transform: more ? "rotate(180deg)" : undefined }} />
             {more ? "Less" : "More"}<span className="faint">{more ? "" : " · mistakes, bias, execution, mood, exit, risk, notes"}</span>
@@ -469,7 +473,7 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, made = nul
           <div className="review-grid">
             {/* Mistakes, what failed, execution, mood, exit: only what's picked; a tap opens its sheet (#53) */}
             <ReviewSheets t={t} net={net} name={`${name} · ${t.direction || "P&L only"}`} update={update} updateAndReflag={updateAndReflag} />
-            {t.direction && <div className="stack" style={{ gap: 18, minWidth: 0 }}><BiasBlock t={t} settings={settings} update={update} onWeekly={onWeekly} /></div>}
+            {t.direction && <div className="stack" style={{ gap: 18, minWidth: 0 }}><BiasBlock t={t} settings={settings} setSettings={setSettings} update={update} onWeekly={onWeekly} /></div>}
           </div>
 
           <h3 className="sub-head">Risk</h3>
@@ -560,34 +564,40 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, made = nul
   );
 });
 
-// Your bias, top down. Macro and weekly come from the weekly review (set once for the instrument, Sundays); daily and
-// LTF are this trade's, with a line each. Each says whether it sided with the trade.
-const BIAS_OPTS = BIASES.map(([v, l]) => [v, v === "Bullish" ? "green" : v === "Bearish" ? "red" : "textM", l]);
-// One line: the bias you set for this instrument and week (and the day's, if you gave one), whether the trade went with
-// it, and the rest a tap away; a link to the weekly review when nothing is set (JR8)
-const biasWord = (v) => BIASES.find(([b]) => b === v)?.[1] || v;
-function BiasBlock({ t, settings, update, onWeekly }) {
-  const sym = instrumentOf(t), b = biasFor(settings, sym, t.date);
-  const [more, setMore] = useState(() => !!(t.dailyBias || t.ltfBias || t.dailyNote || t.ltfNote));
-  const parts = [[b?.macro, "macro"], [b?.weekly, "weekly"], [t.dailyBias, "daily"], [t.ltfBias, "LTF"]].filter(([v]) => v).map(([v, k]) => `${biasWord(v)} ${k}`);
-  const side = sidesWith(b?.weekly || b?.macro || t.dailyBias, t.direction);
+// The trade's bias (#51): the market it reads from (DXY for EURUSD, the other way round), the monthly and weekly as
+// they stood on its day, each changeable here from that day on (forgot to change it mid-week? set it from the
+// trade's day and every trade since reads it); the daily is asked in Finish. The LTF stays the trade's own.
+const biasCol = (v) => v === "Bullish" ? C.green : v === "Bearish" ? C.red : C.textM;
+function BiasBlock({ t, settings, setSettings, update, onWeekly }) {
+  const b = tradeBias(settings, t);
+  const [more, setMore] = useState(() => !!(t.ltfBias || t.ltfNote || t.dailyBias || t.dailyNote));
+  const name = b ? BIAS_MARKET_NAMES[b.market] || b.market : "";
+  const set = (patch) => setSettings?.(s => withBias(s, t.date, b.market, patch));
+  const side = b ? leanSides(b.daily || b.weekly || b.macro, b.sign) : null;
   return (
-    <div role="group" aria-label="Bias" data-bias={sym}>
+    <div role="group" aria-label="Bias" data-bias={b?.market || ""}>
       <div className="row bias-summary" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
         <span className="nsf-label" style={{ margin: 0 }}>Bias</span>
-        {parts.length ? <span data-bias-summary style={{ fontSize: 14 }}>{parts.join(" · ")}</span>
-          : onWeekly ? <button type="button" className="link-btn" style={{ fontSize: 13 }} onClick={onWeekly} data-bias-set>Not set for {instrumentName(sym) || "this instrument"}: set it in the weekly review</button>
-            : <span className="nsf-hint">Not set for {instrumentName(sym) || "this instrument"}</span>}
+        {b ? <span data-bias-summary style={{ fontSize: 14 }} className="tnum">{name} · <span style={{ color: biasCol(b.macro) }}>M {biasArrow(b.macro)}</span> <span style={{ color: biasCol(b.weekly) }}>W {biasArrow(b.weekly)}</span> <span style={{ color: biasCol(b.daily) }}>D {biasArrow(b.daily)}</span></span>
+          : <span className="nsf-hint">No bias market for {instrumentName(instrumentOf(t)) || "this instrument"}</span>}
+        {b && !b.macro && !b.weekly && !b.daily && onWeekly && t.date >= weekOf(today()) && <button type="button" className="link-btn" style={{ fontSize: 13 }} onClick={onWeekly} data-bias-set>Set {name} in the weekly review</button>}
         {side != null && <span className="bias-side" style={{ color: side ? C.green : C.amber }}>{side ? "✓ with the trade" : "against the trade"}</span>}
-        <button type="button" className="link-btn" style={{ fontSize: 13, marginLeft: "auto" }} aria-expanded={more} onClick={() => setMore(m => !m)} data-bias-more>{more ? "Less" : "Notes, daily & LTF"}</button>
+        <button type="button" className="link-btn" style={{ fontSize: 13, marginLeft: "auto" }} aria-expanded={more} onClick={() => setMore(m => !m)} data-bias-more>{more ? "Less" : b ? "Change, notes & LTF" : "LTF"}</button>
       </div>
       {more && (
         <div className="check-list" style={{ marginTop: 8 }}>
-          <BiasLine label="Macro" value={b?.macro} note={b?.macroNote} direction={t.direction} locked empty={`Not set for ${instrumentName(sym) || "this instrument"}`} />
-          <BiasLine label="Weekly" value={b?.weekly} note={b?.weeklyNote} direction={t.direction} locked empty={`Not set for the week of ${fmtDay(t.date ? weekOf(t.date) : today())}`} />
-          <BiasLine label="Daily" value={t.dailyBias} note={t.dailyNote} direction={t.direction} onPick={v => update(t.id, { dailyBias: v })} onNote={v => update(t.id, { dailyNote: v })} placeholder="Daily in one line" />
+          {b && [["Macro", "macro", "macroNote", "Monthly"], ["Weekly", "weekly", "weeklyNote", "Weekly"]].map(([row, k, nk, long]) => (
+            <div key={k} className="check-row bias-row" data-bias-row={row}>
+              <div className="bias-head">
+                <span className="bias-label">{long}</span>
+                <Toggle label={`${long} bias for ${name}`} value={b[k]} options={BIAS_OPTS} onChange={v => set({ [k]: v })} />
+              </div>
+              <span className="bias-note">{b[nk] ? `${b[nk]} · ` : ""}{setSettings ? `A change here counts from ${fmtDay(t.date)} on` : ""}</span>
+            </div>
+          ))}
+          {!b?.daily && t.dailyBias && <BiasLine label="Daily" value={t.dailyBias} note={t.dailyNote} direction={t.direction} locked empty="" />}
           <BiasLine label="LTF" value={t.ltfBias} note={t.ltfNote} direction={t.direction} onPick={v => update(t.id, { ltfBias: v })} onNote={v => update(t.id, { ltfNote: v })} placeholder="LTF in one line" />
-          {onWeekly && <button type="button" className="link-btn" style={{ fontSize: 12, justifySelf: "start" }} onClick={onWeekly}>Macro &amp; weekly: set in the weekly review</button>}
+          {onWeekly && <button type="button" className="link-btn" style={{ fontSize: 12, justifySelf: "start" }} onClick={onWeekly}>Monthly &amp; weekly for all four markets: the weekly review</button>}
         </div>
       )}
     </div>

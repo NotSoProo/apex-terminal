@@ -63,6 +63,98 @@ test("same as last week fills only what this week hasn't set", () => {
   s = withBias(s, "2026-10-26", "EURUSD", { weekly: "Bullish" });
   s = withBias(s, "2026-11-02", "EURUSD", { weekly: "Neutral" });
   s = copyLastWeek(s, "2026-11-02");
-  assert.deepEqual(s.bias["2026-11-02"].XAUUSD, { macro: "Bullish", weekly: "Bearish", weeklyNote: "into the low" });
+  assert.deepEqual(s.bias["2026-11-02"].XAUUSD, { weekly: "Bearish", weeklyNote: "into the low" }, "the weekly is copied");
+  assert.equal(biasFor(s, "XAUUSD", "2026-11-02").macro, "Bullish", "the monthly carries on by itself");
   assert.equal(s.bias["2026-11-02"].EURUSD.weekly, "Neutral", "this week's own pick stays");
+  // changed mid-week last week: the weekly as it stood at the end of it
+  let m = withBias({}, "2026-10-26", "DXY", { weekly: "Bullish" });
+  m = copyLastWeek(withBias(m, "2026-10-29", "DXY", { weekly: "Bearish" }), "2026-11-02");
+  assert.equal(m.bias["2026-11-02"].DXY.weekly, "Bearish");
+});
+
+// ── #51: four markets, changes from a day, the daily per market and day, required on prop ──
+import { BIAS_MARKETS, biasLeanOf, leanSides, needsDailyBias, tradeBias } from "../../src/lib/bias.js";
+import { reviewGaps } from "../../src/lib/review.js";
+
+const P = (id, sym, dir, extra = {}) => ({ id, platform: "FundedNext", cur: "$", market: sym, stockName: sym, direction: dir, status: "Closed", date: "2026-11-11", ...extra });
+const K = (id, sym, dir, extra = {}) => ({ id, platform: "Kite", market: sym, stockName: sym, direction: dir, status: "Closed", date: "2026-11-11", ...extra });
+
+test("four markets; a trade reads its bias through them", () => {
+  assert.deepEqual(BIAS_MARKETS.map(([m]) => m), ["DXY", "XAUUSD", "USOIL", "NIFTY"]);
+  assert.deepEqual(biasLeanOf(P("a", "EURUSD", "Long")), { market: "DXY", sign: -1 }, "EURUSD bought: a bet on DXY down");
+  assert.deepEqual(biasLeanOf(P("a", "USDJPY", "Long")), { market: "DXY", sign: 1 });
+  assert.deepEqual(biasLeanOf(P("a", "XAGUSD", "Short")), { market: "XAUUSD", sign: -1 }, "silver with gold");
+  assert.deepEqual(biasLeanOf(K("a", "SILVERM26DECFUT", "Long")), { market: "XAUUSD", sign: 1 }, "MCX silver with gold");
+  assert.deepEqual(biasLeanOf(K("a", "CRUDEOIL26NOVFUT", "Short")), { market: "USOIL", sign: -1 });
+  assert.deepEqual(biasLeanOf(K("a", "RELIANCE26NOVFUT", "Long", { segment: "FO" })), { market: "NIFTY", sign: 1 }, "an F&O stock follows the Nifty 50");
+  assert.deepEqual(biasLeanOf(K("a", "RELIANCE26NOV1300PE", "Long", { segment: "FO" })), { market: "NIFTY", sign: -1 }, "a put bought: down");
+  assert.equal(biasLeanOf(K("a", "RELIANCE", "Long", { segment: "EQ" })), null, "shares themselves: no");
+  assert.equal(biasLeanOf(K("a", "BANKNIFTY26NOVFUT", "Long")), null, "Bank Nifty: no bias");
+  assert.equal(biasLeanOf(K("a", "COPPER26NOVFUT", "Long")), null, "copper: no bias");
+  assert.equal(biasLeanOf(P("a", "EURJPY", "Long")), null, "a cross: no bias");
+  assert.equal(leanSides("Bearish", -1), true); assert.equal(leanSides("Bullish", -1), false); assert.equal(leanSides("Neutral", 1), null);
+});
+
+test("a change mid-week counts from its day; back-dating reaches the trades since", () => {
+  let s = withBias({}, "2026-11-09", "DXY", { macro: "Bullish", weekly: "Bullish" });   // Sunday's review, for Mon 9 Nov
+  s = withBias(s, "2026-11-11", "DXY", { weekly: "Bearish" });                          // Bearish from Wednesday
+  assert.equal(biasFor(s, "DXY", "2026-11-10").weekly, "Bullish", "Tuesday keeps Bullish");
+  assert.equal(biasFor(s, "DXY", "2026-11-11").weekly, "Bearish", "from Wednesday: Bearish");
+  assert.equal(biasFor(s, "DXY", "2026-11-13").weeklyFrom, "2026-11-11");
+  assert.equal(biasFor(s, "DXY", "2026-11-16").weekly, null, "a weekly ends with its week");
+  assert.equal(biasFor(s, "DXY", "2026-11-16").macro, "Bullish", "the monthly carries on");
+  // forgot until Friday: back-dated to Wednesday, a trade from Wednesday reads it
+  let f = withBias({}, "2026-11-09", "DXY", { weekly: "Bullish" });
+  const wed = P("w", "EURUSD", "Long", { date: "2026-11-11" });
+  assert.equal(tradeBias(f, wed).weekly, "Bullish");
+  f = withBias(f, "2026-11-11", "DXY", { weekly: "Bearish" });
+  assert.equal(tradeBias(f, wed).weekly, "Bearish"); assert.equal(leanSides(tradeBias(f, wed).weekly, tradeBias(f, wed).sign), true, "EURUSD bought sides with DXY down");
+});
+
+test("the daily: one per market and day, shared by that day's trades; required on prop only", () => {
+  setOwnUsdAccounts([]);
+  const settings = withBias({ dailyBiasFrom: "2026-11-01" }, "2026-11-11", "DXY", { daily: "Bearish" });
+  const a = P("a", "EURUSD", "Long", { grade: "A", setupTag: "NSS", liquidity: "Yes" }), b = P("b", "USDJPY", "Short", { grade: "A", setupTag: "NSS", liquidity: "Yes" });
+  assert.equal(tradeBias(settings, a).daily, "Bearish"); assert.equal(tradeBias(settings, b).daily, "Bearish", "the other dollar trade that day shares it");
+  assert.equal(needsDailyBias(a, settings), false);
+  const g = P("g", "XAUUSD", "Long", { grade: "A", setupTag: "NSS", liquidity: "Yes" });
+  assert.equal(needsDailyBias(g, settings), true, "gold that day has no daily yet");
+  assert.equal(needsDailyBias({ ...g, date: "2026-10-20" }, settings), false, "trades from before it arrived don't reopen");
+  assert.equal(needsDailyBias(K("k", "GOLDM26DECFUT", "Long"), settings), false, "Kite: optional");
+  assert.equal(needsDailyBias(P("x", "US30", "Long"), settings), false, "no bias market: nothing to ask");
+  setOwnUsdAccounts(["ExnessUSD"]);
+  assert.equal(needsDailyBias(P("e", "XAUUSD", "Long", { platform: "ExnessUSD" }), settings), false, "Exness: optional");
+  setOwnUsdAccounts([]);
+});
+
+test("the review's still-needed list asks for the daily bias, via the app's settings", async () => {
+  const { setBiasSettings } = await import("../../src/lib/bias.js");
+  const g = P("g2", "XAUUSD", "Long", { grade: "A", setupTag: "NSS", liquidity: "Yes" });
+  setBiasSettings({ dailyBiasFrom: "2026-11-01" });
+  assert.deepEqual(reviewGaps(g), ["daily bias"]);
+  setBiasSettings(withBias({ dailyBiasFrom: "2026-11-01" }, "2026-11-11", "XAUUSD", { daily: "Neutral" }));
+  assert.deepEqual(reviewGaps(g), [], "neutral is an answer");
+  setBiasSettings(null);
+});
+
+test("a week saved per instrument before #51 still reads, in the market's terms", () => {
+  const s = withBias({}, "2026-10-26", "EURUSD", { macro: "Bullish", weekly: "Bearish" });
+  const t = P("o", "EURUSD", "Short", { date: "2026-10-28" });
+  const b = tradeBias(s, t);
+  assert.equal(b.market, "DXY"); assert.equal(b.macro, "Bearish", "EURUSD up is DXY down"); assert.equal(b.weekly, "Bullish");
+});
+
+test("the old per-instrument bias fills only the levels the market doesn't have yet", () => {
+  let s = withBias({}, "2026-10-26", "EURUSD", { macro: "Bullish" });
+  s = withBias(s, "2026-11-09", "DXY", { weekly: "Bearish" });
+  const b = tradeBias(s, P("o2", "EURUSD", "Long", { date: "2026-11-11" }));
+  assert.equal(b.weekly, "Bearish", "the market's weekly"); assert.equal(b.macro, "Bearish", "the old EURUSD monthly (up) still stands, as DXY down");
+  s = withBias(s, "2026-11-09", "DXY", { macro: "Bullish" });
+  assert.equal(tradeBias(s, P("o3", "EURUSD", "Long", { date: "2026-11-11" })).macro, "Bullish", "once the market has its own, that wins");
+});
+
+test("NSE currency futures aren't F&O stocks: no bias", () => {
+  for (const [s, seg] of [["USDINR26NOVFUT", "CDS"], ["EURINR26NOVFUT", "FO"], ["GBPINR26NOV85CE", undefined]])
+    assert.equal(biasLeanOf({ platform: "Kite", market: s, stockName: s, direction: "Long", segment: seg }), null, s);
+  assert.equal(biasLeanOf({ platform: "Kite", market: "RELIANCE26NOVFUT", stockName: "RELIANCE26NOVFUT", direction: "Long", segment: "FO" })?.market, "NIFTY");
 });

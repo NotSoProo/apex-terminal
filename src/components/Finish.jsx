@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { AFTER_EXIT, EARLY_FLAGS, flagAnswer, flagWhy, GAP_LABEL, GRADES } from "../lib/review.js";
+import { BIAS_MARKET_NAMES, BIAS_OPTS, BIASES, biasArrow, leanSides, tradeBias, withBias } from "../lib/bias.js";
 import { CHECKS, SETUP_TAGS } from "../lib/constants.js";
+import { fmtDay } from "../lib/dates.js";
 import { exitAsStop, fmtR, flagLabel, flagText, presetsOf, stopForRisk } from "../lib/trades.js";
 import { Icon, Btn, Badge, Chip, Input, Group, Toggle } from "../ui/kit.jsx";
 import { useDraft } from "../ui/hooks.js";
@@ -14,7 +16,7 @@ const Need = ({ on, children }) => <>{children}{on && <><span className="review-
 // What closes a trade's review, together at the top of the open trade (JR2): grade, setup, a clear draw on liquidity
 // and every flag answered, with the stop asked for alongside (it's what you risked, but never holds a review open).
 // Once the last answer is in, Next is right there, and pinned to the bottom of a phone's screen (JR4).
-export function FinishBlock({ t, gaps, pending, allFlags, update, updateAndReflag, stopDraft, setStop, settings, riskPct, yourRisk, share, cap = 0, onNext, compact = false, docked = false }) {
+export function FinishBlock({ t, gaps, pending, allFlags, update, updateAndReflag, stopDraft, setStop, settings, setSettings, riskPct, yourRisk, share, cap = 0, onNext, compact = false, docked = false }) {
   // a stop set in one tap goes the way a typed one does (a planned trade logs it); "No" answered before any stop is
   // set shows as answered, and points at the buttons
   const [saidNo, setSaidNo] = useState(false);
@@ -54,6 +56,7 @@ export function FinishBlock({ t, gaps, pending, allFlags, update, updateAndRefla
             <Toggle label={liquidity.label} value={t.liquidity} options={liquidity.options} onChange={v => update(t.id, { liquidity: v })} />
           </div>
         )}
+        {setSettings && <DailyBias t={t} settings={settings} setSettings={setSettings} need={gaps.includes("daily bias")} />}
       </div>
       {allFlags.length > 0 && (
         <div className="stack" style={{ gap: 10, marginTop: 14 }} data-finish-flags>
@@ -130,3 +133,42 @@ function FlagQuestion({ t, f, update }) {
   );
 }
 
+
+const biasColor = (v) => v === "Bullish" ? C.green : v === "Bearish" ? C.red : C.textM;
+const word = (v) => BIASES.find(([b]) => b === v)?.[1] || v;
+/**
+ * The day's bias on the trade's market (#51), beside the monthly and weekly as they stood that day: M ↓ W ↓ D [..].
+ * One per market and day, so the other trades on it that day share it. Needed to finish a prop trade's review.
+ * When the daily goes against the weekly, it asks whether the weekly has changed: one tap moves it from this day.
+ */
+function DailyBias({ t, settings, setSettings, need }) {
+  const b = tradeBias(settings, t);
+  if (!b) return null;
+  const name = BIAS_MARKET_NAMES[b.market] || b.market;
+  const set = (patch) => setSettings(s => withBias(s, t.date, b.market, patch));
+  const against = leanSides(b.daily, b.sign) === false;
+  const ask = b.daily && b.weekly && b.daily !== "Neutral" && b.weekly !== "Neutral" && b.daily !== b.weekly && !b.keepWeekly;
+  return (
+    <div className="finish-bias" data-finish-bias={b.market}>
+      <div className="check-row">
+        <span className="check-q" style={{ flexWrap: "wrap" }}>
+          <Need on={need}>Daily bias · {name}</Need>
+          <span className="bias-mw tnum" aria-label={`Monthly ${b.macro || "not set"}, weekly ${b.weekly || "not set"}`}>
+            <span style={{ color: biasColor(b.macro) }}>M {biasArrow(b.macro)}</span> <span style={{ color: biasColor(b.weekly) }}>W {biasArrow(b.weekly)}</span> D
+          </span>
+        </span>
+        <Toggle label={`${name} daily bias`} value={b.daily} options={BIAS_OPTS} onChange={v => set({ daily: v })} />
+      </div>
+      {against && <p className="nsf-hint" style={{ margin: "0 0 6px", color: C.amber }} data-against-daily>This trade went against your daily bias on {name}.</p>}
+      {ask && (
+        <div className="bias-ask" role="group" aria-label="Has your weekly bias changed?" data-bias-ask>
+          <span>Your weekly {name} is {word(b.weekly)}. Has it changed?</span>
+          <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+            <Btn size="sm" variant="ghost" onClick={() => set({ weekly: b.daily })}>Yes: {word(b.daily)} from {fmtDay(t.date)}</Btn>
+            <Btn size="sm" variant="ghost" onClick={() => set({ keepWeekly: true })}>No, just today</Btn>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
