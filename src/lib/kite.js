@@ -82,6 +82,8 @@ export const trimStandIns = (fills) => {
 // closed again: an exit typed for a position real fills had already closed). So the carried-in gaps are worked out
 // only with the stand-ins still needed, and which ones are needed depends on those gaps. Both are settled together,
 // from real fills alone first, until they agree (two rounds in practice).
+// An answer belongs to one typed exit: its key (contract, day, quantity) and its price, so a re-typed one is asked again
+const answerKey = (s) => `${s.key}@${s.price}`;
 export const reconcileKite = (fills, carries, { answers = null, report = null } = {}) => {
   const stand = fills.filter(isStandInExit);
   if (!stand.length) return trimStandIns(withCarries(fills, carries));
@@ -103,7 +105,7 @@ export const reconcileKite = (fills, carries, { answers = null, report = null } 
     if (short <= 1e-7) return s;
     // Your answer settles it: "old" — Kite still held part of the position the typed exit closed; "new" — a position
     // opened on a day the sync missed (the typed exit stands, the gap is added)
-    const said = answers?.[s.key];
+    const said = answers?.[answerKey(s)];
     if (said === "new") return s;
     if (said === "old") { const rest = s.qty - Math.min(s.qty, short); return rest > 1e-7 ? { ...s, qty: rest } : null; }
     // Only real fills that close the earlier position are proof: a closing fill first undoes what was opened inside the
@@ -118,7 +120,7 @@ export const reconcileKite = (fills, carries, { answers = null, report = null } 
     const cut = closing > 1e-7 ? Math.min(s.qty, short, closing + inside) : 0;
     const left = s.qty - cut;
     // Still more held than the typed exit leaves, and nothing to tell the two stories apart: ask
-    if (left > 1e-7 && short - cut > 1e-7) asks.set(s.key, { key: s.key, sym: s.sym, exchange: s.exchange, side: s.side, typedDate: s.date, typedQty: s.qty, carryDate: c.date, kiteQty: Math.abs(sgn(c)) });
+    if (left > 1e-7 && short - cut > 1e-7) asks.set(s.key, { key: answerKey(s), sym: s.sym, exchange: s.exchange, side: s.side, typedDate: s.date, typedQty: s.qty, carryDate: c.date, kiteQty: Math.abs(sgn(c)) });
     if (!cut) return s;
     return left > 1e-7 ? { ...s, qty: left } : null;
   }).filter(Boolean);

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { fmtDay } from "../lib/dates.js";
 import { parseKiteCsv } from "../lib/kite.js";
 import { checkMonth, kiteMonths, monthBounds, monthNeeds } from "../lib/monthClose.js";
-import { spanOfFills } from "../lib/coverage.js";
+import { segOf, spanOfFills } from "../lib/coverage.js";
 import { labelOf } from "../lib/instruments.js";
 import { Btn, Card, Icon } from "../ui/kit.jsx";
 import { C } from "../ui/theme.js";
@@ -18,11 +18,14 @@ export function MonthClose({ due, trades = null, fills, ignored, settings, onImp
   const [month, setMonth] = useState(() => due?.month || months.find(m => !m.ok)?.month || months[0]?.month || null);
   const [book, setBook] = useState(null); // this month's tradebook fills, as uploaded this session
   const [err, setErr] = useState(null);
+  const [partial, setPartial] = useState([]); // segments whose file doesn't reach the month's first and last day: asked
   const needs = month ? monthNeeds({ month, fills, ignored, trades }) : null;
   const res = useMemo(() => (book && month ? checkMonth({ month, book, fills, ignored, settings, trades }) : null), [book, month, fills, ignored, settings, trades]);
-  const verified = !!(month && settings?.kiteMonths?.[month]?.ok);
-  // A clean result is saved as the month's status (once)
-  useEffect(() => { if (res?.ok && !verified) onMonthChecked?.(month, res); }, [res, verified, month, onMonthChecked]);
+  const st = month ? settings?.kiteMonths?.[month] : null;
+  const verified = !!(st?.ok || st?.fills);
+  // A clean result is saved as the month's status (once; "fills" when Kite has no record of the next open to check
+  // positions against, upgraded to ok when a later check can)
+  useEffect(() => { if (res?.fillsOk && (!verified || (res.ok && !st?.ok))) onMonthChecked?.(month, res); }, [res, verified, st, month, onMonthChecked]);
   if (!months.length || !month) return null;
 
   const read = async (list) => {
@@ -39,11 +42,22 @@ export function MonthClose({ due, trades = null, fills, ignored, settings, onImp
       }
       const got = [...all.values()];
       if (!got.length) { setErr("No trades could be read from these files."); return; }
-      // The month's tradebook covers the whole month for each segment it brings (and any days around it the file spans)
-      const [from, to] = monthBounds(month);
-      const spans = {};
-      for (const [seg, [a, b]] of Object.entries(spanOfFills(got))) spans[seg] = b < from || a > to ? [a, b] : [a < from ? a : from, b > to ? b : to];
-      const n = onImportBook(got, spans);
+      // Each file covers its own first to last trade day, per segment, and no more (a range across files, or widened to
+      // the month, would claim days no file reached). A file that doesn't reach the month's ends is asked about.
+      const [from, to] = monthBounds(month), ranges = [];
+      for (let i = 0; i < files.length; i++) for (const [seg, [a, z]] of Object.entries(spanOfFills(parseKiteCsv(texts[i]).fills))) ranges.push([seg, a, z]);
+      const n = onImportBook(got, ranges);
+      const skip = new Set(ignored), asks = [];
+      for (const seg of [...new Set(ranges.map(r => r[0]))]) {
+        const mine = ranges.filter(r => r[0] === seg);
+        if (mine.some(([, a, z]) => a <= from && z >= to)) continue;
+        const reached = (d) => mine.some(([, a, z]) => d >= a && d <= z);
+        // The journal's own trades outside the file's days: the file can't be the whole month
+        const outside = [...new Set(fills.filter(f => f.source === "kite" && !f.via?.match?.(/settlement|logged/) && !/^(settle|logged):/.test(f.key || "") && !skip.has(f.key)
+          && f.date >= from && f.date <= to && segOf(f) === seg && !reached(f.date)).map(f => f.date))].sort();
+        asks.push({ seg, ranges: mine.map(([, a, z]) => [a, z]), outside });
+      }
+      setPartial(asks);
       setBook(got);
       notify?.(n ? `${n} new fill${n !== 1 ? "s" : ""} from the tradebook` : "Tradebook read: every fill already here");
     } catch (e) { setErr("Couldn't read these files: " + e.message); }
@@ -52,12 +66,12 @@ export function MonthClose({ due, trades = null, fills, ignored, settings, onImp
   const segs = needs?.segments || [];
   return (
     <Card id="month-close" title={`Close ${LONG(month)}`} sub="Prove the month matches Kite: upload its tradebook and every fill, deletion and month-end position is checked here."
-      aside={verified ? <span data-month-status="ok" style={{ color: C.green, fontSize: 13, fontWeight: 600 }}>✓ Verified</span> : null}>
+      aside={verified ? <span data-month-status={st?.ok ? "ok" : "fills"} style={{ color: C.green, fontSize: 13, fontWeight: 600 }}>{st?.ok ? "✓ Verified" : "✓ Fills verified"}</span> : null}>
       <div className="stack" style={{ gap: 12 }} data-month-close={month}>
         {months.length > 1 && (
           <div className="row" role="group" aria-label="Month" style={{ gap: 6, flexWrap: "wrap" }}>
             {months.slice(0, 6).map(m => (
-              <button key={m.month} type="button" className="mc-chip" aria-pressed={m.month === month} data-month={m.month} onClick={() => { setMonth(m.month); setBook(null); setErr(null); }}>
+              <button key={m.month} type="button" className="mc-chip" aria-pressed={m.month === month} data-month={m.month} onClick={() => { setMonth(m.month); setBook(null); setErr(null); setPartial([]); }}>
                 {SHORT(m.month)}{m.ok ? " ✓" : ""}
               </button>
             ))}
@@ -73,10 +87,26 @@ export function MonthClose({ due, trades = null, fills, ignored, settings, onImp
           <Icon name="upload" size={18} /> <span style={{ fontWeight: 600 }}>Choose {LONG(month).split(" ")[0]}'s tradebook{segs.length > 1 ? "s" : ""}</span>
         </label>
         {err && <p role="alert" style={{ margin: 0, color: C.red }}>{err}</p>}
+        {partial.map(p => {
+          const [from, to] = monthBounds(month), span = p.ranges.map(([a, z]) => `${fmtDay(a)} – ${fmtDay(z)}`).join(", ");
+          return (
+            <div key={p.seg} className="stack" style={{ gap: 6 }} data-month-partial={p.seg}>
+              {p.outside.length
+                ? <span>The <b>{p.seg}</b> file reaches {span}, but you traded {p.seg} on {p.outside.slice(0, 3).map(d => fmtDay(d)).join(", ")}{p.outside.length > 3 ? "…" : ""} too. Download {fmtDay(from)} – {fmtDay(to)} and drop it here.</span>
+                : <>
+                  <span>The <b>{p.seg}</b> file's trades run {span}. Did you download all of {LONG(month).split(" ")[0]} ({fmtDay(from)} – {fmtDay(to)})?</span>
+                  <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                    <Btn size="sm" variant="accent" onClick={() => { onImportBook([], [[p.seg, from, to]]); setPartial(ps => ps.filter(x => x.seg !== p.seg)); }}>Yes, all of {LONG(month).split(" ")[0]}</Btn>
+                    <Btn size="sm" variant="ghost" onClick={() => setPartial(ps => ps.filter(x => x.seg !== p.seg))}>No, I'll download it</Btn>
+                  </div>
+                </>}
+            </div>
+          );
+        })}
         {res && (
           <div className="stack" style={{ gap: 8 }} data-month-result={res.ok ? "ok" : "issues"} role="status">
-            {res.ok
-              ? <p style={{ margin: 0, color: C.green, fontWeight: 600 }}>✓ {LONG(month).split(" ")[0]} matches Kite{res.typed ? ` · ${res.typed} typed exit${res.typed !== 1 ? "s" : ""} replaced by the real ones` : ""}</p>
+            {res.fillsOk
+              ? <p style={{ margin: 0, color: C.green, fontWeight: 600 }}>✓ {LONG(month).split(" ")[0]}{res.ok ? " matches Kite" : "'s fills match Kite"}{res.typed ? ` · ${res.typed} typed exit${res.typed !== 1 ? "s" : ""} replaced by the real ones` : ""}</p>
               : <p style={{ margin: 0, fontWeight: 600 }}>{res.issues} thing{res.issues !== 1 ? "s" : ""} to fix</p>}
             {res.missingSegs.map(s => <p key={s} style={{ margin: 0 }} data-month-issue="segment">Still needed: the <b>{s}</b> tradebook for {SHORT(month)}.</p>)}
             {res.deleted.length > 0 && (
@@ -97,7 +127,7 @@ export function MonthClose({ due, trades = null, fills, ignored, settings, onImp
                 <b>{labelOf({ stockName: p.sym, market: p.sym })}</b>: {qty(Math.abs(p.here))} {p.here < 0 ? "short" : p.here > 0 ? "long" : ""} here at the month's end, Kite {qty(Math.abs(p.kite))} {p.kite < 0 ? "short" : p.kite > 0 ? "long" : ""} at the open on {fmtDay(res.next)}.
               </p>
             ))}
-            {res.unchecked && <p className="nsf-hint" style={{ margin: 0 }}>No Kite record of {fmtDay(res.unchecked)}'s open, so the month-end positions weren't checked.</p>}
+            {res.unchecked && <p className="nsf-hint" style={{ margin: 0 }}>No Kite record of {fmtDay(res.unchecked)}'s open (no sync that day), so what you held at the month's end couldn't be checked.</p>}
           </div>
         )}
       </div>

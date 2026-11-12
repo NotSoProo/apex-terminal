@@ -50,12 +50,13 @@ export function Import({ world, settings, onImportMt5, onImportPaste, currentAcc
     try {
       const texts = await Promise.all(files.map(f => typeof f.text === "function" ? f.text()
         : new Promise((res, rej) => { const r = new FileReader(); r.onload = (ev) => res(String(ev.target.result || "")); r.onerror = rej; r.readAsText(f); })));
-      const byKey = new Map(), skipped = [];
+      const byKey = new Map(), skipped = [], ranges = []; // ranges: the days each file covers, per segment
       for (let i = 0; i < files.length; i++) {
         const r = parseKiteCsv(texts[i]);
         const name = files.length > 1 ? `"${files[i].name}" ` : "This ";
         if (r.missing.length) { setPending(null); setStatus({ tone: "err", text: `${name}doesn't look like a Kite tradebook: no ${r.missing.join(", ")} column. Download it again from Console → Reports → Tradebook.` }); return; }
         r.fills.forEach(f => { if (!byKey.has(f.key)) byKey.set(f.key, f); });
+        for (const [seg, [a, z]] of Object.entries(spanOfFills(r.fills))) ranges.push([seg, a, z]);
         skipped.push(...r.skipped);
       }
       const parsed = [...byKey.values()];
@@ -66,8 +67,8 @@ export function Import({ world, settings, onImportMt5, onImportPaste, currentAcc
       const freshKeys = new Set(fresh.map(f => f.key));
       const preview = buildKitePositions([...kiteFills, ...fresh].filter(f => !ignored.includes(f.key))).filter(p => p.fillKeys.some(k => freshKeys.has(k)));
       // The days the file covers, per segment (its first to last trade): there, the tradebook is the final word
-      const spans = spanOfFills(parsed);
-      const covers = Object.entries(spans).map(([seg, [a, b]]) => `${seg} ${fmtDay(a)} – ${fmtDay(b)}`).join(" · ");
+      const spans = ranges;
+      const covers = ranges.map(([seg, a, z]) => `${seg} ${fmtDay(a)} – ${fmtDay(z)}`).join(" · ");
       setPending(fresh.length ? { fills: parsed, newCount: fresh.length, preview, fileName: files.map(f => f.name).join(", "), spans, covers } : null);
       if (!fresh.length && onImportBook) onImportBook(parsed, spans); // nothing new, but its days are settled now
       setStatus(fresh.length

@@ -87,7 +87,7 @@ test("closing a month: matches Kite, or says exactly what doesn't", () => {
   assert.deepEqual(off.positions.map(p => [p.sym, p.here, p.kite]), [[OPT, 455, 200]]);
   const none = checkMonth({ month: M, book, fills: book, settings: cov });
   assert.equal(none.unchecked, "2026-11-02", "no Kite record that day: positions unchecked, not failed");
-  assert.equal(none.ok, true);
+  assert.deepEqual([none.ok, none.fillsOk], [false, true], "the fills match; the month isn't verified beyond what Kite recorded");
 });
 
 test("the month waiting to be closed, and the months' statuses", () => {
@@ -105,4 +105,31 @@ test("equity bought for delivery or on MTF is an investment: no Equity tradebook
   const trades = rebuildKite([], fills, [], {});
   assert.deepEqual(monthToClose({ fills, trades, settings: {}, now: "2026-11-12" }).segments, ["Commodity"]);
   assert.deepEqual(monthToClose({ fills, settings: {}, now: "2026-11-12" }).segments, ["Commodity", "Equity"], "without the trades, every fill counts");
+});
+
+test("a tradebook covers only the days it reaches: real fills beyond it aren't offered for removal", () => {
+  const M = "2026-10";
+  const book = [F("a", "buy", 1000, 5800, "2026-10-05"), F("b", "sell", 1000, 5900, "2026-10-07")];
+  const later = [F("c", "buy", 500, 5800, "2026-10-20"), F("d", "sell", 500, 5850, "2026-10-21")];
+  const cov = { kiteCoverage: { Commodity: [["2026-10-05", "2026-10-07"]] } }; // a file for part of the month
+  const r = checkMonth({ month: M, book, fills: [...book, ...later], settings: cov });
+  assert.deepEqual(r.missingSegs, ["Commodity"], "the month isn't covered");
+  assert.equal(r.extra.length, 0, "20–21 Oct: not reached, so not extra");
+  assert.equal(r.fillsOk, false);
+});
+
+test("the days covered, kept from both devices", async () => {
+  const { mergeData } = await import("../../src/lib/merge.js");
+  const base = { trades: [], fills: [], ignored: [], settings: {}, reviews: {} };
+  const local = { ...base, settings: { kiteCoverage: { "F&O": [["2026-11-01", "2026-11-07"]] } } };
+  const remote = { ...base, settings: { kiteCoverage: { "F&O": [["2026-11-10", "2026-11-12"]] } } };
+  const out = mergeData(base, local, remote);
+  assert.deepEqual(out.settings.kiteCoverage["F&O"], [["2026-11-01", "2026-11-07"], ["2026-11-10", "2026-11-12"]]);
+});
+
+test("an exit typed again at another price is asked about again", () => {
+  const fills = [F("b0", "buy", 1000, 5800, "2026-11-02"), typed("sell", 1000, 5900, "2026-11-03"), C("buy", 500, 5805, "2026-11-05")];
+  const key = kiteConflicts(fills, [], {})[0].key;
+  const retyped = [fills[0], { ...fills[1], price: 5950 }, fills[2]];
+  assert.equal(kiteConflicts(retyped, [], { kiteAnswers: { [key]: "new" } }).length, 1);
 });

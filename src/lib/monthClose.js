@@ -3,7 +3,7 @@
 // that Kite doesn't have, and what you held at the month's end is what Kite says you held at the next open. The upload
 // is the only manual step (Console needs your login); the checking is all here. Status in settings.kiteMonths[YYYY-MM].
 import { addDays, isTradingDay, shiftMonth, today } from "./dates.js";
-import { coversSpan, segOf, SEGMENTS } from "./coverage.js";
+import { coversSpan, isCovered, segOf, SEGMENTS } from "./coverage.js";
 import { isStandInExit, kiteFlow } from "./kite.js";
 
 export const monthBounds = (ym) => [`${ym}-01`, addDays(`${shiftMonth(ym, 1)}-01`, -1)];
@@ -16,7 +16,8 @@ const sgn = (f) => (f.side === "buy" ? 1 : -1) * (+f.qty || 0);
 /** The month waiting to be closed: last month, when it had Kite trades and isn't verified yet. */
 export const monthToClose = ({ fills = [], ignored = [], settings, trades = null, now = today() }) => {
   const month = shiftMonth(now.slice(0, 7), -1);
-  if (settings?.kiteMonths?.[month]?.ok) return null;
+  const st = settings?.kiteMonths?.[month];
+  if (st?.ok || st?.fills) return null; // done (fills: as far as Kite's records allow)
   return monthNeeds({ month, fills, ignored, trades });
 };
 // Equity bought for delivery or on MTF is an investment, not a trade: an equity fill counts only when it belongs to one
@@ -37,7 +38,7 @@ export const monthNeeds = ({ month, fills = [], ignored = [], trades = null }) =
 export const kiteMonths = ({ fills = [], settings, now = today() }) => {
   const cur = now.slice(0, 7);
   const months = [...new Set(fills.filter(real).map(f => (f.date || "").slice(0, 7)).filter(m => m && m < cur))].sort().reverse();
-  return months.map(m => ({ month: m, ok: !!settings?.kiteMonths?.[m]?.ok, at: settings?.kiteMonths?.[m]?.at || null }));
+  return months.map(m => ({ month: m, ok: !!(settings?.kiteMonths?.[m]?.ok || settings?.kiteMonths?.[m]?.fills), at: settings?.kiteMonths?.[m]?.at || null }));
 };
 
 /**
@@ -52,7 +53,6 @@ export const checkMonth = ({ month, book = [], fills = [], ignored = [], setting
   const journal = fills.filter(f => real(f) && inMonth(f) && counts(f));
   const needed = ordered([...new Set([...journal.filter(f => !skip.has(f.key)).map(segOf), ...kiteBook.map(segOf)])]);
   const missingSegs = needed.filter(s => !coversSpan(cov, s, from, to));
-  const covered = new Set(needed.filter(s => !missingSegs.includes(s)));
 
   // Real fills you deleted that Kite's tradebook has: offered back
   const deleted = kiteBook.filter(f => skip.has(f.key));
@@ -61,7 +61,8 @@ export const checkMonth = ({ month, book = [], fills = [], ignored = [], setting
   const sig = (f) => `${f.sym}|${f.date}|${f.side}|${+f.qty}|${Math.round(+f.price * 100)}`;
   const keys = new Set(kiteBook.map(f => f.key)), left = new Map();
   for (const f of kiteBook) left.set(sig(f), (left.get(sig(f)) || 0) + 1);
-  const mine = journal.filter(f => !skip.has(f.key) && covered.has(segOf(f)));
+  // Only on days a tradebook covers: a fill on a day no file reached isn't extra, just unchecked
+  const mine = journal.filter(f => !skip.has(f.key) && isCovered(cov, segOf(f), f.date));
   for (const f of mine) if (keys.has(f.key)) left.set(sig(f), (left.get(sig(f)) || 0) - 1);
   const extra = mine.filter(f => {
     if (keys.has(f.key)) return false;
@@ -86,9 +87,11 @@ export const checkMonth = ({ month, book = [], fills = [], ignored = [], setting
   const unchecked = !record.length && held.size ? next : null;
   const positions = unchecked ? [] : syms.map(s => ({ sym: s, here: held.get(s) || 0, kite: kite.get(s) || 0 })).filter(p => Math.abs(p.here - p.kite) > 1e-7);
 
-  const typed = fills.filter(f => isStandInExit(f) && !f.atExpiry && inMonth(f) && covered.has(segOf(f))).length;
+  const typed = fills.filter(f => isStandInExit(f) && !f.atExpiry && inMonth(f) && isCovered(cov, segOf(f), f.date)).length;
   const first = kiteBook.map(f => f.date).sort()[0] || null, last = kiteBook.map(f => f.date).sort().pop() || null;
-  const ok = !missingSegs.length && !deleted.length && !extra.length && !positions.length;
-  return { month, from, to, next, needed, missingSegs, deleted, extra, positions, unchecked, typed, first, last, ok,
+  // Verified only when everything was checked; with no Kite record of the next open, the fills alone (fillsOk)
+  const fillsOk = !missingSegs.length && !deleted.length && !extra.length && !positions.length;
+  const ok = fillsOk && !unchecked;
+  return { month, from, to, next, needed, missingSegs, deleted, extra, positions, unchecked, typed, first, last, ok, fillsOk,
     issues: missingSegs.length + (deleted.length ? 1 : 0) + (extra.length ? 1 : 0) + positions.length };
 };

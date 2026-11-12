@@ -704,7 +704,8 @@ export default function App({ big }) {
   const importTradebook = (book, spans) => {
     const d = latest.current?.data || { trades, fills, ignored, settings };
     let cov = d.settings?.kiteCoverage;
-    for (const [seg, r] of Object.entries(spans || {})) if (r?.[0] && r?.[1] && r[0] <= r[1]) cov = addCoverage(cov, seg, r[0], r[1]);
+    // spans: [[segment, from, to]…], one per file (a range across several files would claim the days between them)
+    for (const [seg, a, z] of spans || []) if (seg && a && z && a <= z) cov = addCoverage(cov, seg, a, z);
     const s1 = { ...d.settings, kiteCoverage: cov };
     const map = new Map(d.fills.map(f => [f.key, f]));
     let added = 0;
@@ -727,7 +728,9 @@ export default function App({ big }) {
     const s1 = { ...d.settings, kiteAnswers: { ...(d.settings?.kiteAnswers || {}), [key]: answer } };
     setSettings(s1); setTrades(rebuildKite(d.trades, d.fills, d.ignored, s1));
   };
-  const markMonth = (month, res) => setSettings(s => ({ ...s, kiteMonths: { ...(s.kiteMonths || {}), [month]: { ok: !!res.ok, at: Date.now(), issues: res.issues || 0 } } }));
+  // A month's status: ok (fills and month-end positions match Kite), or fills (the fills match; no Kite record of the
+  // next open to check positions against)
+  const markMonth = (month, res) => setSettings(s => ({ ...s, kiteMonths: { ...(s.kiteMonths || {}), [month]: { ok: !!res.ok, fills: !!res.fillsOk, at: Date.now(), issues: res.issues || 0 } } }));
   const restoreDeletedKite = () => { const keep = ignored.filter(isPropKey); setIgnored(keep); setTrades(rebuildKite(trades, fills, keep, settings)); notify("Deleted Kite trades restored"); };
   // Both clears download a backup first: grades and notes on the cleared trades can't be re-imported
   const clearKite = () => { exportData("before-clear"); setFills(fills.filter(f => f.source !== "kite")); setIgnored(ignored.filter(isPropKey)); setTrades(trades.filter(t => t.source !== "kite_import")); };
@@ -1295,7 +1298,7 @@ export default function App({ big }) {
           )}
           {reviewing && !(page === "trades" && journalReviewing) && <ReviewBar here={reviewItem} other={otherReview} world={world} onReview={(w) => onNeed({ kind: "review", world: w, since: reviewSince })} onSkip={skipReview} onTurnOff={turnOffReview} />}
           {page === "trades" && <AccountBar account={view.id} setAccount={setAccount} settings={settings} world={world} />}
-          {page === "dashboard" && <Dashboard key={dashAt} startPeriod={dashStart} kiteLive={view.id === "All" || view.id === "Kite" ? kiteLive : null} onKiteSync={cloud.enabled ? kiteSync : null} kiteBusy={kiteBusy} trades={viewTrades} allTrades={tview} settings={settings} setSettings={setSettings} disp={disp} view={view} capital={viewCapital} allCapital={capital} setAccount={setAccount} needs={offBar(needs)} reviewBar={barShown} plans={plans} onCloseManual={closeManualTrade} onEditManual={editTrade} onSettle={settleKitePosition} missed={missed} kiteQuestions={kiteQuestions} onAnswerKite={answerKite} kiteCheck={world !== "prop" && (view.id === "All" || view.id === "Kite") ? { due: monthDue, through: Object.keys(settings.kiteMonths || {}).filter(m => settings.kiteMonths[m]?.ok).sort().pop() || null } : null} onSetStop={setStop} onSetDelta={setDelta} exposureLive={world === "prop" ? null : kiteLive} twins={twins.filter(p => !p.sure)} onFoldLogged={(p) => foldLogged([p])} onDeleteTrade={deleteTrade} mtfBuys={mtfBuys} onNeed={onNeed} go={go} onAdd={() => setQuickAdd({ prefill: null })} openAccounts={openAccounts} propStates={propStates} propActions={propActions} />}
+          {page === "dashboard" && <Dashboard key={dashAt} startPeriod={dashStart} kiteLive={view.id === "All" || view.id === "Kite" ? kiteLive : null} onKiteSync={cloud.enabled ? kiteSync : null} kiteBusy={kiteBusy} trades={viewTrades} allTrades={tview} settings={settings} setSettings={setSettings} disp={disp} view={view} capital={viewCapital} allCapital={capital} setAccount={setAccount} needs={offBar(needs)} reviewBar={barShown} plans={plans} onCloseManual={closeManualTrade} onEditManual={editTrade} onSettle={settleKitePosition} missed={missed} kiteQuestions={kiteQuestions} onAnswerKite={answerKite} kiteCheck={world !== "prop" && (view.id === "All" || view.id === "Kite") ? { due: monthDue, through: Object.keys(settings.kiteMonths || {}).filter(m => settings.kiteMonths[m]?.ok || settings.kiteMonths[m]?.fills).sort().pop() || null, kiteMonths: settings.kiteMonths || {} } : null} onSetStop={setStop} onSetDelta={setDelta} exposureLive={world === "prop" ? null : kiteLive} twins={twins.filter(p => !p.sure)} onFoldLogged={(p) => foldLogged([p])} onDeleteTrade={deleteTrade} mtfBuys={mtfBuys} onNeed={onNeed} go={go} onAdd={() => setQuickAdd({ prefill: null })} openAccounts={openAccounts} propStates={propStates} propActions={propActions} />}
           {page === "trades" && <Journal key={journalPreset?.at || "j"} preset={journalPreset} trades={tview} view={view} capital={capital} setTrades={setTrades} reflag={reflag} settings={settings} setSettings={setSettings} disp={disp} udisp={udisp} plans={plans} onDelete={deleteTrade} onEdit={editTrade} onAdd={() => setQuickAdd({ prefill: null })} onWeekly={openWeekly} go={go}
             onReviewMode={(ids, o) => openReview(world, ids, o)} onReviewFilter={setJournalReviewing} />}
           {page === "import" && <Import world={world} settings={settings} onImportMt5={importMt5} onImportPaste={importPaste} currentAccount={views?.prop} disp={propDisp} capOf={usdCapOf} kite={{ live: kiteLive, busy: kiteBusy, sync: kiteSync, cloudOn: cloud.enabled }} openSettings={(section) => openSettingsAt(section)} trades={trades} fills={fills} ignored={ignored} onImportFills={applyKiteFills} onImportBook={importTradebook} onKiteIgnored={setKiteIgnored} onMonthChecked={markMonth} monthDue={monthDue} notify={notify} missed={missed} />}

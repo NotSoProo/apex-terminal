@@ -81,6 +81,11 @@ with sync_playwright() as p:
                           row(SILVER, d(LM, 20), "MCX", "COM", "sell", 25, 187000, "s1", exp), row(SILVER, d(LM, 21), "MCX", "COM", "buy", 25, 186000, "s2", exp)])
     fo = csv("fo.csv", [row(OPT, END.isoformat(), "NFO", "FO", "buy", 455, 835, "o1", "2027-12-30")])
     card.locator("[data-month-files]").set_input_files([com, fo]); pg.wait_for_timeout(900)
+    # neither file's trades reach the month's first and last day: each is asked, never assumed
+    check(card.locator("[data-month-partial]").count() == 2 and "Still needed" in card.inner_text(), "files that don't reach the month's ends are asked about")
+    for _ in range(2):
+        card.locator("[data-month-partial]").first.get_by_role("button", name=re.compile("^Yes, all of")).click(); pg.wait_for_timeout(300)
+    check("Still needed" not in card.inner_text(), "confirmed: the month is covered")
     res = card.locator("[data-month-result]")
     check(res.get_attribute("data-month-result") == "issues", "two things to fix")
     check(card.locator("[data-month-issue='deleted']").count() == 1 and "2 real fills you deleted" in card.inner_text(), "the deleted real fills, found")
