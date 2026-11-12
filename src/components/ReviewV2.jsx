@@ -111,7 +111,7 @@ export function ReviewV2({ t, update, settings, setSettings, stopDraft, yourRisk
         <div className="rv2-group">
           <span className="rv2-cap" id={`${notesId}-x`}>Exit</span>
           <div className="rv2-chips c3" role="group" aria-labelledby={`${notesId}-x`} data-rv2-exit>
-            {EXITS_V2.map(([x, short]) => <button key={x} type="button" title={x} aria-label={x} aria-pressed={t.exitType === x} onClick={() => pick("exitType", x)}><span className="rv2-short">{short}</span><span className="rv2-long">{x}</span></button>)}
+            {EXITS_V2.map(([x, short, long]) => <button key={x} type="button" title={x} aria-label={x} aria-pressed={t.exitType === x} onClick={() => pick("exitType", x)}><span className="rv2-short">{short}</span><span className="rv2-long">{long}</span></button>)}
           </div>
         </div>
         <div className="rv2-pair">

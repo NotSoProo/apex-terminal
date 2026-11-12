@@ -27,7 +27,8 @@ export const CHECKS_V2 = [
 ];
 export const MOODS_V2 = [["Calm", "Traded my plan"], ["Hesitant", "Fear: late or missed"], ["FOMO", "In early, on impulse"], ["Tilt", "Overtrading"]];
 /** The exit reasons (the same values the trade has always saved), with the short label the phone shows */
-export const EXITS_V2 = [["Target", "Target"], ["Stop", "Stop"], ["Trailed", "Trailed"], ["Stopped at BE", "BE stop"], ["Closed early (fear)", "Early: fear"], ["Closed early (plan changed)", "Early: plan"]];
+export const EXITS_V2 = [["Target", "Target", "Target"], ["Stop", "Stop", "Stop"], ["Trailed", "Trailed", "Trailed"], ["Stopped at BE", "BE stop", "Breakeven stop"],
+  ["Closed early (fear)", "Early: fear", "Closed early: fear"], ["Closed early (plan changed)", "Early: plan", "Closed early: plan"]];
 
 const SIDE = { Bullish: 1, Bearish: -1 };
 /**
