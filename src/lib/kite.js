@@ -78,7 +78,7 @@ export const reconcileKite = (fills, carries) => {
   const sgn = (f) => (f.side === "buy" ? 1 : -1) * (+f.qty || 0);
   const at = (f) => f.ts || f.date;
   // Kite's next carried-in record outranks a typed exit, but only where real fills between the typed day and the record
-  // close part of the position (net, on the typed exit's side): then Kite still holding more than the journal means the
+  // close part of the earlier position: then Kite still holding more than the journal means the
   // typed exit claimed more than was closed (a full close typed, half of it real), and it gives way by at most that much. With no real fills there, the record may be a new position opened
   // on a missed day: the typed exit stands and the gap is added (no guessing from prices).
   const byCarry = (kept) => kept.map(s => {
@@ -87,10 +87,16 @@ export const reconcileKite = (fills, carries) => {
     const held = [...real, ...kept].filter(f => f.sym === s.sym && at(f) < c.date).reduce((n, f) => n + sgn(f), 0);
     const short = s.side === "sell" ? sgn(c) - held : held - sgn(c); // what Kite still held beyond what the journal thinks
     if (short <= 1e-7) return s;
-    // Only real fills that close (net, on the typed exit's side) count; a scalp in and out that day proves nothing
-    const closing = real.filter(f => f.sym === s.sym && f.date >= s.date && f.date < c.date).reduce((n, f) => n + (s.side === "sell" ? -sgn(f) : sgn(f)), 0);
-    if (closing <= 1e-7) return s;
-    const left = s.qty - Math.min(s.qty, short, closing);
+    // Only real fills that close the earlier position are proof: a closing fill first undoes what was opened inside the
+    // window (a scalp in and out proves nothing), and an add inside the window doesn't hide a real close
+    let inside = 0, closing = 0;
+    for (const f of real.filter(f => f.sym === s.sym && f.date >= s.date && f.date < c.date).sort((x, y) => at(x).localeCompare(at(y)))) {
+      const q = +f.qty || 0;
+      if (f.side === s.side) { const undo = Math.min(inside, q); inside -= undo; closing += q - undo; } else inside += q;
+    }
+    if (closing <= 1e-7) return s; // no real close in the window: Kite's extra may be a position opened on a missed day
+    // What real fills explain of Kite's holding: the real closes the typed exit duplicated, and real adds still open
+    const left = s.qty - Math.min(s.qty, short, closing + inside);
     return left > 1e-7 ? { ...s, qty: left } : null;
   }).filter(Boolean);
   let gaps = gapsOf(real), kept = null;

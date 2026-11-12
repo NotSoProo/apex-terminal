@@ -120,3 +120,13 @@ test("a scalp in and out on the typed day doesn't count as the real close", () =
   assert.equal(closed.reduce((n, t) => n + t.pnl, 0), 101000, "the typed full close (+1,00,000) and the scalp (+1,000)");
   assert.deepEqual(open.map(t => [t.qty, !!t.carriedIn]), [["500", true]], "the new 500 comes in from Kite's record");
 });
+
+test("an add inside the window doesn't hide the real partial close", () => {
+  const C = (side, qty, price, date) => carryFills([{ sym: SYM, side, qty, price, exchange: "MCX", product: "NRML" }], date)[0];
+  const typed = { ...fill("x", "sell", 1000, 5900, "2026-11-03", "15:30"), key: `settle:MCX:${SYM}:2026-11-03:1000`, via: "settlement" };
+  const ts = rebuildKite([], [fill("b0", "buy", 1000, 5800, "2026-11-02", "10:00"), fill("s1", "sell", 500, 5850, "2026-11-03", "11:00"),
+    fill("b1", "buy", 300, 5870, "2026-11-04", "11:00"), typed, C("buy", 800, 5813, "2026-11-05")], [], {});
+  assert.equal(ts.filter(t => t.status === "Closed").reduce((n, t) => n + +t.qty, 0), 500, "the real half close only (at the position's average entry)");
+  assert.equal(ts.filter(t => t.status === "Open").reduce((n, t) => n + +t.qty, 0), 800, "800 open, as Kite holds");
+  assert.equal(ts.some(t => t.carriedIn), false, "nothing invented");
+});
