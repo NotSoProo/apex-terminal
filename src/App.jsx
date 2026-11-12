@@ -26,7 +26,7 @@ import { foldTwin, loggedTwins } from "./lib/twins.js";
 import { reviewOn, reviewSinceOf, toReview } from "./lib/review.js";
 import { mergeData } from "./lib/merge.js";
 import { buildTrades, goneKeys, ignoreKey, isPropKey, mergeMt5, pasteIgnoreKey, payoutsFrom } from "./lib/mt5.js";
-import { accountState, commissionPerLot, firmDaysKey, startToInclude, usdMove } from "./lib/prop.js";
+import { accountState, commissionPerLot, firmDaysKey, srvToday, srvToMs, startToInclude, usdMove } from "./lib/prop.js";
 import { amt, pct } from "./lib/money.js";
 import { autoLinkPlans, cancelPlan, editPlan, isPlan, linkPlan, newPlan, reopenPlan, unlinkPlan, withStop } from "./lib/plans.js";
 import { store, saveBig, saveSyncBase, storageMode, SYNC_BASE_KEY, viewingMember } from "./lib/storage.js";
@@ -1017,10 +1017,15 @@ export default function App({ big }) {
     const res = mergeMt5(cur.trades, built, { account: id, ignored: cur.ignored });
     const own = isOwnUsd(accountById(cur.settings, id)); // Exness: your own money, Personal; no prop payouts
     const payouts = own ? {} : payoutsFrom(report, id, cur.settings, tz);
+    // what's open at the report's time (nothing open is $0): today's, and newer than what you typed, or it's left alone
+    const at = report.floating != null && report.generated ? srvToMs(report.generated, tz) : null;
+    const was = cur.settings.floating?.[id];
+    const floating = !own && at && srvToday(tz, at) === srvToday(tz) && !(was?.at >= at) ? { v: report.floating, at, src: "report" } : null;
     setSettings(prev => ({
       ...prev,
       accounts: { ...(prev.accounts || {}), [id]: { ...(prev.accounts?.[id] || {}), ...patch } },
       ...(Object.keys(payouts).length ? { ledger: { ...(prev.ledger || {}), ...payouts } } : {}),
+      ...(floating ? { floating: { ...(prev.floating || {}), [id]: floating } } : {}),
     }));
     if (res.trades !== cur.trades) reflag(res.trades);
     setViews(v => ({ ...(v && typeof v === "object" ? v : {}), [own ? "personal" : "prop"]: id }));
@@ -1055,12 +1060,14 @@ export default function App({ big }) {
     if (next) setAccount(nid);
     notify(next ? `${a.name} passed · ${next.name} added` : `${a.name} marked passed`);
   };
+  // What's open on a prop account now, typed in its cockpit (MT5's Profit); null clears it
+  const setFloating = (id, v) => setSettings(prev => ({ ...prev, floating: { ...(prev.floating || {}), [id]: v == null ? null : { v, at: Date.now(), src: "typed" } } }));
   const failAccount = (a) => {
     setSettings(prev => ({ ...prev, accounts: { ...(prev.accounts || {}), [a.id]: { ...(prev.accounts?.[a.id] || {}), status: "failed", archived: true } } }));
     if (account === a.id) setAccount(PROP);
     notify(`${a.name} marked failed and archived — its trades stay`);
   };
-  const propActions = { pass: passAccount, fail: failAccount, open: openAccounts, view: setAccount };
+  const propActions = { pass: passAccount, fail: failAccount, open: openAccounts, view: setAccount, floating: setFloating };
   const dateLabel = fmtToday();
   const editingPlan = planEditing ? trades.find(x => x.id === planEditing && isPlan(x)) || null : null;
   const savePlanEdit = (patch) => {

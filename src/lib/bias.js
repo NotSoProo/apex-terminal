@@ -18,7 +18,7 @@
 import { addDays, cmp, weekStart } from "./dates.js";
 import { contractOf, INSTRUMENT_NAMES, instrumentKey, keyOfName } from "./instruments.js";
 import { leanOf, optionOf } from "./thesis.js";
-import { isOwnUsdTrade, isUsd } from "./trades.js";
+import { isClosed, isOwnUsdTrade, isUsd, rOf } from "./trades.js";
 
 export const BIASES = [["Bullish", "Bull"], ["Bearish", "Bear"], ["Neutral", "Neutral"]];
 /** The bias picker's options: [value, colour, label] */
@@ -195,4 +195,40 @@ export const needsDailyBias = (t, settings = biasSettings) => {
   if (!from || !t?.date || t.date < from || !isUsd(t) || isOwnUsdTrade(t)) return false;
   const lean = biasLeanOf(t);
   return !!lean && !biasFor(settings, lean.market, t.date)?.daily;
+};
+
+// ── Bias edge: does trading with your bias pay? ──
+/** Below this many trades a group says "too few to tell yet" */
+export const BIAS_EDGE_MIN = 20;
+const sum = (rs) => rs.length ? { n: rs.length, avgR: rs.reduce((a, b) => a + b, 0) / rs.length, win: rs.filter(r => r > 0).length / rs.length } : { n: 0, avgR: null, win: null };
+/** Closed trades with a bias market and an R, by how they sat with the bias that day:
+ *  all — the monthly, weekly and daily all with the trade; mixed — the daily with it, the monthly or weekly not;
+ *  against — the daily against it. A neutral or missing daily isn't in the three (counted in `noDaily`).
+ *  Also by market (with or against the daily) and by your LTF bias (with or against the trade). */
+export const biasEdge = (settings, trades) => {
+  const g = { all: [], mixed: [], against: [] }, byMarket = {}, ltf = { with: [], against: [] };
+  let noDaily = 0;
+  for (const t of trades || []) {
+    if (!isClosed(t)) continue;
+    const r = rOf(t);
+    if (r == null) continue;
+    // the LTF is the trade's own (its instrument, not the market): Bullish on a long, or a call
+    if (OK.has(t.ltfBias) && t.ltfBias !== "Neutral") {
+      const put = optionOf(t) && !optionOf(t).call;
+      const up = (t.direction !== "Short") !== !!put;
+      ltf[(t.ltfBias === "Bullish") === up ? "with" : "against"].push(r);
+    }
+    const b = tradeBias(settings, t);
+    if (!b) continue;
+    const d = leanSides(b.daily, b.sign);
+    if (d == null) { noDaily++; continue; }
+    const k = d === false ? "against" : leanSides(b.macro, b.sign) === true && leanSides(b.weekly, b.sign) === true ? "all" : "mixed";
+    g[k].push(r);
+    (byMarket[b.market] ||= { with: [], against: [] })[d ? "with" : "against"].push(r);
+  }
+  return {
+    all: sum(g.all), mixed: sum(g.mixed), against: sum(g.against), noDaily,
+    markets: BIAS_MARKETS.filter(([k]) => byMarket[k]).map(([k, name]) => ({ market: k, name, with: sum(byMarket[k].with), against: sum(byMarket[k].against) })),
+    ltf: { with: sum(ltf.with), against: sum(ltf.against) },
+  };
 };

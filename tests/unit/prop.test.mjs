@@ -419,3 +419,35 @@ test("FundedNext's trade details copied on a phone: labels then values, the same
   assert.equal(parsePaste("Open Time\nClose Time\nsomething else", { utcOf: IST }).positions.length, 0);
   assert.equal(parsePaste(text.replace("2026.09.02 10:00:00", "2026.13.02 10:00:00"), { utcOf: IST }).positions.length, 3, "a date that can't be: that trade left out");
 });
+
+// ── What's open now (floating P&L) in the daily room ──
+import { accountState as stateOf, floatingOf, srvToMs, srvToday as firmToday } from "../../src/lib/prop.js";
+
+test("the report's open positions: their Profit and Swap, at the report's time", async () => {
+  const html = new TextDecoder("utf-16").decode(readFileSync(new URL("mt5_report.html", FX)));
+  const row = (cells) => `<tr align="right">${cells.map(c => `<td>${c}</td>`).join("")}</tr>`;
+  const open = `<tr align="center"><th colspan="13"><div><b>Open Positions</b></div></th></tr>`
+    + row(["Time", "Position", "Symbol", "Type", "Volume", "Price", "S / L", "T / P", "Market Price", "Swap", "Profit", "Comment"])
+    + row(["2026.09.16 09:10:00", "9001", "XAUUSD", "buy", "1", "2 600.00", "2 590.00", "", "2 596.10", "-1.20", "-390.00", ""])
+    + row(["2026.09.16 09:30:00", "9002", "EURUSD", "sell", "1", "1.10000", "", "", "1.09990", "0", "10.00", ""]);
+  const r = parseReport(readHtml(html.replace(/<\/table>(?![\s\S]*<\/table>)/, open + "</table>")));
+  assert.equal(r.openCount, 2);
+  assert.equal(r.floating, -381.2);
+  assert.equal(r.floating != null && r.generated, "2026-09-16 10:00");
+});
+
+test("an open loss comes off today's room until the firm's day ends; an open profit adds nothing", () => {
+  const acct = { id: "FP", kind: "prop", firm: "FundingPips", program: "fp-2step", phase: "p1", size: 100000, start: "2026-11-01", tz: "ny", risk: 1 };
+  const now = srvToMs("2026-11-12 10:00:00", "ny");
+  const T = (id, net) => ({ id, platform: "FP", cur: "$", status: "Closed", date: "2026-11-12", exitDate: "2026-11-12", srvOpen: "2026-11-12 08:00:00", srvClose: "2026-11-12 09:00:00", pnl: net, commission: 0, swap: 0 });
+  const at = (s) => srvToMs(s, "ny");
+  const st = (floating) => stateOf(acct, [T("a", -1000)], [], { floating: floating ? { FP: floating } : {} }, now);
+  assert.equal(st(null).roomNow, 4000, "$5,000 limit less the $1,000 closed loss");
+  const s1 = st({ v: -1500, at: at("2026-11-12 09:55:00") });
+  assert.equal(s1.roomNow, 2500); assert.equal(s1.roomToday, 4000, "the closed-only figure stays");
+  assert.equal(s1.lossesToday, 2, "two more $1,000 losses fit in $2,500");
+  assert.equal(st({ v: 800, at: at("2026-11-12 09:55:00") }).roomNow, 4000, "an open profit isn't room until it's closed");
+  assert.equal(st({ v: -1500, at: at("2026-11-11 23:50:00") }).roomNow, 4000, "yesterday's (server day) is gone at the reset");
+  assert.equal(floatingOf({ floating: { FP: { v: -1, at: now + 3600e3 } } }, acct, now), null, "not from the future");
+  assert.equal(firmToday("ny", at("2026-11-12 00:00:30")), "2026-11-12", "server midnight starts the firm's day");
+});
