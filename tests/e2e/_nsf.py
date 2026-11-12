@@ -86,7 +86,7 @@ def reset(pg):
     """Fresh app state: clear localStorage and the IndexedDB data store. Waits for the app to finish booting
     first, otherwise its first save could land after the reset."""
     ready(pg)
-    pg.evaluate("() => { localStorage.clear(); try { indexedDB.deleteDatabase('nsf'); } catch (e) {} }")
+    pg.evaluate("() => { localStorage.clear(); localStorage.setItem('nsf_split', 'false'); try { indexedDB.deleteDatabase('nsf'); } catch (e) {} }")
 
 def sheet(row, key, title):
     """Open one of a trade's review sheets (#53: mistakes, what failed, execution, mood, exit) and return the dialog"""

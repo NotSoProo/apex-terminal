@@ -11,7 +11,7 @@ import { isV2, pickGrade, SETUPS_V2 } from "../lib/reviewV2.js";
 import { allFlagsOf, chartOf, curOf, fmtR, isUsd, netOf, platformOf, riskPctOf, rOf, shareOf } from "../lib/trades.js";
 import { useDraft } from "../ui/hooks.js";
 import { Badge, Btn, Icon, IconBtn, Meter } from "../ui/kit.jsx";
-import { C, tone } from "../ui/theme.js";
+import { C, cx, tone } from "../ui/theme.js";
 import { FinishBlock } from "./Finish.jsx";
 import { KeyCombo } from "./Keys.jsx";
 
@@ -21,8 +21,8 @@ import { KeyCombo } from "./Keys.jsx";
 const KEYS = [["1–4", "Grade A+ · A · B · C"], ["s", "Next setup"], ["y / n", "Clear draw on liquidity"], ["→ or Enter", "Next trade"], ["←", "Back"], ["Esc", "Close"]];
 const ADVANCE_MS = 900;
 
-export function ReviewMode({ ids, trades, settings, setSettings, capital, dispOf, update, updateAndReflag, onClose, onWeekly }) {
-  const [i, setI] = useState(0);
+export function ReviewMode({ ids, start = null, trades, settings, setSettings, capital, dispOf, update, updateAndReflag, onClose, onWeekly }) {
+  const [i, setI] = useState(() => Math.max(0, start ? ids.indexOf(start) : 0));
   const [stay, setStay] = useState(null); // the trade you asked to stay on: no moving on by itself
   const byId = new Map(trades.map(t => [t.id, t]));
   const list = ids.map(id => byId.get(id)).filter(Boolean);
@@ -133,7 +133,7 @@ function ReviewCard({ t, settings, setSettings, capital, disp, update, updateAnd
   const gaps = reviewGaps(t), pending = pendingFlags(t), chart = chartOf(t.chart), code = codeOf(t);
   const isLong = (t.direction || "Long") === "Long";
   return (
-    <article className="review-card" data-review-card={t.id}>
+    <article className={cx("review-card", isV2(t, settings) && "is-v2")} data-review-card={t.id}>
       <div className="between" style={{ gap: 12, alignItems: "flex-start" }}>
         <div style={{ minWidth: 0 }}>
           <h2 ref={headRef} tabIndex={-1} className="review-card-title">{labelOf(t)} <Badge color={isLong ? C.green : C.red}>{t.direction}</Badge></h2>
@@ -145,7 +145,7 @@ function ReviewCard({ t, settings, setSettings, capital, disp, update, updateAnd
           {disp.mode !== "hidden" && (yourRisk != null || r != null) && <div className="tnum faint" style={{ fontSize: 13 }}>{yourRisk != null ? `risked ${fmtR(yourRisk, false)}` : ""}{yourRisk != null && r != null ? " → " : ""}{r != null ? <span style={{ color: tone(r) }}>{fmtR(r)}</span> : ""}</div>}
         </div>
       </div>
-      {chart && (
+      {chart && !isV2(t, settings) && (
         <a href={chart.href} target="_blank" rel="noopener noreferrer" className="chart-link review-chart">
           {chart.img ? <img src={chart.img} alt={`Chart for ${labelOf(t)}`} loading="lazy" referrerPolicy="no-referrer" /> : <span className="row" style={{ gap: 6 }}><Icon name="link" size={15} />Open chart</span>}
         </a>
