@@ -38,6 +38,7 @@ with sync_playwright() as p:
     errs = []
     def device(name, **kw):
         ctx = b.new_context(viewport={"width": 1366, "height": 860}, accept_downloads=True, **kw)
+        ctx.add_init_script("try { if (localStorage.getItem('nsf_split') === null) localStorage.setItem('nsf_split', 'false'); } catch (e) {}")
         ctx.route("**/api/data*", cloud.handler(lambda: offline.get(name, False)))
         pg = ctx.new_page(); pg.on("pageerror", lambda e: errs.append(str(e)))
         return pg
@@ -249,7 +250,7 @@ with sync_playwright() as p:
     pu = ctx_u.new_page(); pu.goto(BASE)
     old_cloud = json.loads(json.dumps(cloud.state))
     stale = [dict(t, grade="B") if i == 0 else t for i, t in enumerate(old_cloud["data"]["trades"])] + [{**own, "id": "deleted-elsewhere"}]
-    pu.evaluate("""([trades, version]) => { localStorage.clear(); localStorage.setItem('nsf_trades', JSON.stringify(trades));
+    pu.evaluate("""([trades, version]) => { localStorage.clear(); localStorage.setItem('nsf_split', 'false'); localStorage.setItem('nsf_trades', JSON.stringify(trades));
       localStorage.setItem('nsf_cloud', JSON.stringify({ enabled: true, passcode: '%s', version: 'v-before-upgrade', syncedAt: 1 })); }""" % PASS,
       [stale, "v-before-upgrade"])
     pu.evaluate(fast_sync_js())

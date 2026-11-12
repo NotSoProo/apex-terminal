@@ -17,13 +17,14 @@ import { px, amt } from "../lib/money.js";
 import { accountNetOf, chartOf, isUsd, platformOf, curOf, chargesOf, chargesInr, grossOf, netOf, shareOf, usdCostsOf, riskPctOf, rOf, fmtR, nameOf, closedDate, isClosed, isOpen, scalingFlagsOf, activeFlagsOf, allFlagsOf, flagLabel, flagText } from "../lib/trades.js";
 
 import { Icon, Btn, IconBtn, Chip, Badge, Card, Stat, Alert, Empty, Input, Select, Textarea, Toggle } from "../ui/kit.jsx";
-import { useDraft, useIsMobile, usePersisted } from "../ui/hooks.js";
+import { useDraft, useIsMobile, useIsWide, usePersisted } from "../ui/hooks.js";
 import { C, GRADE_COLORS, cx, tone } from "../ui/theme.js";
 import { codeOf, instrumentName, labelOf } from "../lib/instruments.js";
 
 const PAGE_SIZE = 60;
 
 const NONE = [];
+const NOOP = () => {};
 // Scroll a trade's header to just under the sticky top bar (8px of air), instantly or smoothly
 const lineUp = (id, behavior = "auto") => {
   const row = document.querySelector(`[data-trade-id="${id}"]`);
@@ -52,6 +53,10 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
   const [overRiskOnly, setOverRiskOnly] = useState(false);
   const [since, setSince] = useState(preset?.since || "");
   const [expanded, setExpanded] = useState(null);
+  // Laptop (1100px and wider): the list beside the trade you're on, unless you've turned it off (then trades open in
+  // place, as on a phone)
+  const wide = useIsWide(), isMobileNow = useIsMobile();
+  const [splitOn, setSplitOn] = usePersisted("nsf_split", true);
   const [limit, setLimit] = useState(PAGE_SIZE);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -113,6 +118,12 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
   // the daily bias a prop trade needs (#51) is with the settings: a change there changes what needs review
   const list = listOf(closedTrades, q, filterSetup, filterResult, filterFlag, reviewOnly, keep, overRiskOnly, overDefault, noStopOnly, since, from, to, settings?.bias);
   const listTotal = totalFor(list, disp, usdDisp);
+  // Split view: the trade picked (or the first on the list) open on the right; a click on the left picks another
+  const splitView = wide && splitOn && !selecting && list.length > 0;
+  const current = splitView ? list.find(t => t.id === expanded) || list[0] : null;
+  // the trade shown is the trade you're on: picked as it shows, so Needs review keeps it while you finish it and the keys
+  // act on it (set while drawing, as React allows for a component's own state)
+  if (splitView && current && expanded !== current.id) setExpanded(current.id);
   const dayList = daysOf(list);
   const needsReviewCount = reviewCountOf(closedTrades, since, settings?.bias);
   // The chip counts every trade; the review bar counts from the day the daily review began: the chip says both (DB1)
@@ -140,6 +151,16 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || e.target?.isContentEditable || document.querySelector("[role=dialog], .qa")) return;
       if (e.key === "/") { e.preventDefault(); setSearchOpen(true); requestAnimationFrame(() => searchRef.current?.focus()); return; }
       const idOf = (el) => el?.closest?.("[data-trade-row]")?.getAttribute("data-trade-id") || null;
+      // split view: ↑ ↓ move to the trade above or below
+      if (splitView && (e.key === "ArrowDown" || e.key === "ArrowUp") && !e.target?.closest?.("[role=group], [role=radiogroup]")) {
+        const i = list.findIndex(x => x.id === current?.id), n = list[e.key === "ArrowDown" ? i + 1 : i - 1];
+        if (!n) return;
+        e.preventDefault();
+        if (list.indexOf(n) >= limit) setLimit(list.indexOf(n) + 1);
+        setExpanded(n.id);
+        requestAnimationFrame(() => document.querySelector(`.journal-split-list [data-trade-id="${n.id}"]`)?.scrollIntoView({ block: "nearest" }));
+        return;
+      }
       const cur = idOf(document.activeElement) || expanded;
       if (e.key === "j" || e.key === "k") {
         const toggles = [...document.querySelectorAll("[data-trade-row] .trade-toggle")];
@@ -177,6 +198,18 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
   // list, else from the top), showing more of the list if it's beyond what's shown
   const openIdx = expanded ? list.findIndex(t => t.id === expanded) : -1;
   const nextId = openIdx < 0 ? null : (list.slice(openIdx + 1).find(needsReview) || list.slice(0, openIdx).find(needsReview))?.id || null;
+  // Split view: Done on the trade on the right picks the next one waiting (else the next down the list)
+  const nextAfter = (id) => {
+    const i = list.findIndex(t => t.id === id);
+    const n = list.slice(i + 1).find(needsReview) || list.slice(0, Math.max(0, i)).find(needsReview) || list[i + 1];
+    if (!n) return null;
+    return () => {
+      const k = list.indexOf(n);
+      if (k >= limit) setLimit(k + 1);
+      setExpanded(n.id);
+      requestAnimationFrame(() => document.querySelector(`.journal-split-list [data-trade-id="${n.id}"]`)?.scrollIntoView({ block: "nearest" }));
+    };
+  };
   const openNext = () => {
     const i = list.findIndex(t => t.id === nextId);
     if (i < 0) return;
@@ -197,6 +230,9 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
       window.addEventListener("scrollend", () => { if (again) { clearTimeout(again); again = null; go(); off(); } }, { once: true });
     });
   };
+  const pickRow = (id) => setExpanded(id);
+  // A trade full screen (phone): swipe through the list as it's shown, from that trade
+  const fullScreen = onReviewMode ? (id) => onReviewMode(list.map(t => t.id), { start: id, asListed: true }) : null;
   // Group the visible slice by close date
   const shown = list.slice(0, limit);
   const groups = [];
@@ -236,6 +272,7 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
         <IconBtn icon="search" label="Search trades" aria-expanded={searchOpen || !!q} onClick={() => { setSearchOpen(true); requestAnimationFrame(() => searchRef.current?.focus()); }} className={cx("sm", (searchOpen || q) && "on")} />
         {filtersOn && <Btn size="sm" variant="quiet" icon="x" onClick={clearFilters}>Clear</Btn>}
         <span className="journal-count faint tnum" aria-live="polite">{list.length} trade{list.length !== 1 ? "s" : ""} · {listTotal}</span>
+        {wide && <IconBtn icon="layers" label={splitOn ? "Split view on: turn off" : "Split view: the list beside the trade"} aria-pressed={splitOn} onClick={() => setSplitOn(!splitOn)} className={cx("sm", splitOn && "on")} data-split-toggle />}
       </div>
       {(searchOpen || q) && (
         <div className="search" data-search>
@@ -281,7 +318,8 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
       {list.length === 0 ? (
         <Card><Empty icon="search" title="No trades match" action={<Btn onClick={clearFilters}>Clear filters</Btn>}>Try a different symbol or loosen the filters.</Empty></Card>
       ) : (
-        <div>
+        <div className={cx(splitView && "journal-split")} data-split={splitView ? "on" : undefined}>
+          <div className={cx(splitView && "journal-split-list")}>
           {groups.map(g => (
             <div key={g.date}>
               <h2 className="day-head">
@@ -289,7 +327,7 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
                 <span style={{ fontWeight: 600 }}>{total(dayList[g.date])}</span>
               </h2>
               {g.items.map(t => (
-                <TradeRow key={t.id} t={t} setSettings={setSettings} open={expanded === t.id} onToggle={toggle} riskPct={riskPct.get(t.id) ?? null} made={made.get(t.id) ?? null} cap={capMap.get(t.id) || 0} selecting={selecting} picked={picked.has(t.id)} onPick={pick} onSplit={split}
+                <TradeRow key={t.id} t={t} setSettings={setSettings} open={!splitView && expanded === t.id} onToggle={splitView ? pickRow : toggle} splitRow={splitView} current={splitView && current?.id === t.id} onFull={isMobileNow ? fullScreen : null} riskPct={riskPct.get(t.id) ?? null} made={made.get(t.id) ?? null} cap={capMap.get(t.id) || 0} selecting={selecting} picked={picked.has(t.id)} onPick={pick} onSplit={split}
                   plan={t.planId ? plansById.get(t.planId) || null : null} candidates={expanded === t.id && !t.planId ? waiting.filter(p => planFits(p, t)) : NONE}
                   update={update} updateAndReflag={updateAndReflag} settings={settings} limits={limitsOf(t)} disp={dispOf(t)} onDelete={remove} onEdit={onEdit} onWeekly={onWeekly} plans={plans}
                   onNext={expanded === t.id && nextId ? openNext : null} />
@@ -297,6 +335,15 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
             </div>
           ))}
           {list.length > limit && <div style={{ textAlign: "center", marginTop: 16 }}><Btn onClick={() => setLimit(limit + PAGE_SIZE)}>Show {Math.min(PAGE_SIZE, list.length - limit)} more</Btn></div>}
+          </div>
+          {splitView && current && (
+            <aside className="journal-split-pane" aria-label={`${labelOf(current)}, open`} data-split-pane={current.id}>
+              <TradeRow key={`pane-${current.id}`} t={current} setSettings={setSettings} open onToggle={NOOP} inPane riskPct={riskPct.get(current.id) ?? null} made={made.get(current.id) ?? null} cap={capMap.get(current.id) || 0} selecting={false} picked={false} onPick={pick} onSplit={split}
+                plan={current.planId ? plansById.get(current.planId) || null : null} candidates={!current.planId ? waiting.filter(p => planFits(p, current)) : NONE}
+                update={update} updateAndReflag={updateAndReflag} settings={settings} limits={limitsOf(current)} disp={dispOf(current)} onDelete={remove} onEdit={onEdit} onWeekly={onWeekly} plans={plans}
+                onNext={nextAfter(current.id)} />
+            </aside>
+          )}
         </div>
       )}
     </div>
@@ -369,7 +416,7 @@ function totalOf(list, disp, usdDisp) {
 }
 
 const NO_LIMITS = { def: 1, max: 2.5 };
-const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, made = null, cap = 0, plan, candidates, update, updateAndReflag, settings, setSettings, limits = NO_LIMITS, disp, onDelete, onEdit, onWeekly, onNext = null, plans, selecting, picked, onPick, onSplit }) {
+const TradeRow = memo(function TradeRow({ t, open, onToggle, splitRow = false, current = false, inPane = false, onFull = null, riskPct, made = null, cap = 0, plan, candidates, update, updateAndReflag, settings, setSettings, limits = NO_LIMITS, disp, onDelete, onEdit, onWeekly, onNext = null, plans, selecting, picked, onPick, onSplit }) {
   const bodyId = useId();
   const net = netOf(t);
   const cur = curOf(t);
@@ -421,9 +468,9 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, made = nul
   };
 
   return (
-    <article className={cx("trade", open && "open")} data-trade-row data-trade-id={t.id} aria-label={`${name}, ${t.direction || "P&L only"}, ${money(net, { signed: true })}`}>
+    <article className={cx("trade", open && "open", current && "is-current", inPane && "in-pane")} data-trade-row data-trade-id={t.id} aria-label={`${name}, ${t.direction || "P&L only"}, ${money(net, { signed: true })}`}>
       <div className="trade-head">
-        <button type="button" className="trade-toggle" {...(selecting ? { "aria-pressed": !!picked, onClick: () => onPick(t.id) } : { "aria-expanded": open, "aria-controls": bodyId, onClick: () => onToggle(t.id) })}>
+        <button type="button" className="trade-toggle" {...(selecting ? { "aria-pressed": !!picked, onClick: () => onPick(t.id) } : splitRow ? { "aria-current": current ? "true" : undefined, onClick: () => onToggle(t.id) } : inPane ? { disabled: true } : { "aria-expanded": open, "aria-controls": bodyId, onClick: () => onToggle(t.id) })}>
           {selecting && <span className={cx("pick-box", picked && "on")} aria-hidden="true">{picked && <Icon name="check" size={14} />}</span>}
           <div style={{ flex: 1, minWidth: 0 }}>
             <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
@@ -452,7 +499,7 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, made = nul
               </div>
             )}
           </div>
-          {!selecting && <Icon name="chevD" size={18} style={{ flexShrink: 0 }} />}
+          {!selecting && !inPane && <Icon name={current ? "chevR" : "chevD"} size={18} style={{ flexShrink: 0 }} />}
         </button>
         {!grade && !v2 && !open && !selecting && (
           <div className="grade-group" role="group" aria-label={`Quick grade ${name}`}>
@@ -464,6 +511,7 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, made = nul
 
       {open && !selecting && (
         <div id={bodyId} className="trade-body">
+          {onFull && <button type="button" className="full-btn" onClick={() => onFull(t.id)} data-full-screen><Icon name="expand" size={14} />Full screen · swipe through</button>}
           {/* Finish: the four answers that close the review, first; everything else under More (JR2) */}
           <FinishBlock t={t} gaps={gaps} pending={pending.length} allFlags={allFlags} update={update} updateAndReflag={updateAndReflag} stopDraft={stopDraft} setStop={(v) => updateAndReflag(t.id, logged("stopLoss", v))}
             settings={settings} setSettings={setSettings} riskPct={riskPct} yourRisk={yourRisk} share={share} cap={cap} onNext={onNext} docked={isMobile} />

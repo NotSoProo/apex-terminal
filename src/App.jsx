@@ -981,12 +981,14 @@ export default function App({ big }) {
   // Review mode: the trades still to review in a world, in the order they closed, fixed when it opens
   const [reviewMode, setReviewMode] = useState(null);
   const [journalReviewing, setJournalReviewing] = useState(false); // the journal shows Needs review: it is the review
-  const openReview = (w, ids = null) => {
+  // { start, asListed }: from one trade, in the journal's own order (a trade opened full screen, then swiped through)
+  const openReview = (w, ids = null, { start = null, asListed = false } = {}) => {
     const pick = ids ? new Set(ids) : null;
-    const list = (pick ? tview.filter(t => pick.has(t.id)) : toReview(tview.filter(t => !isPlan(t) && worldOfTrade(t) === w), reviewSince))
-      .sort((a, b) => cmp(closedDate(a), closedDate(b)) || cmp(closedAt(a), closedAt(b))).map(t => t.id);
+    const list = asListed && ids ? ids.filter(id => tview.some(t => t.id === id))
+      : (pick ? tview.filter(t => pick.has(t.id)) : toReview(tview.filter(t => !isPlan(t) && worldOfTrade(t) === w), reviewSince))
+        .sort((a, b) => cmp(closedDate(a), closedDate(b)) || cmp(closedAt(a), closedAt(b))).map(t => t.id);
     if (!list.length) return false;
-    setReviewMode({ ids: list, world: w });
+    setReviewMode({ ids: list, world: w, start });
     return true;
   };
   const updateTrade = (id, fields) => setTrades(prev => prev.map(t => t.id === id ? { ...t, ...fields } : t));
@@ -1256,7 +1258,7 @@ export default function App({ big }) {
           {page === "trades" && <AccountBar account={view.id} setAccount={setAccount} settings={settings} world={world} />}
           {page === "dashboard" && <Dashboard key={dashAt} startPeriod={dashStart} kiteLive={view.id === "All" || view.id === "Kite" ? kiteLive : null} onKiteSync={cloud.enabled ? kiteSync : null} kiteBusy={kiteBusy} trades={viewTrades} allTrades={tview} settings={settings} setSettings={setSettings} disp={disp} view={view} capital={viewCapital} allCapital={capital} setAccount={setAccount} needs={offBar(needs)} reviewBar={barShown} plans={plans} onCloseManual={closeManualTrade} onEditManual={editTrade} onSettle={settleKitePosition} onSetStop={setStop} onSetDelta={setDelta} exposureLive={world === "prop" ? null : kiteLive} twins={twins.filter(p => !p.sure)} onFoldLogged={(p) => foldLogged([p])} onDeleteTrade={deleteTrade} mtfBuys={mtfBuys} onNeed={onNeed} go={go} onAdd={() => setQuickAdd({ prefill: null })} openAccounts={openAccounts} propStates={propStates} propActions={propActions} />}
           {page === "trades" && <Journal key={journalPreset?.at || "j"} preset={journalPreset} trades={tview} view={view} capital={capital} setTrades={setTrades} reflag={reflag} settings={settings} setSettings={setSettings} disp={disp} udisp={udisp} plans={plans} onDelete={deleteTrade} onEdit={editTrade} onAdd={() => setQuickAdd({ prefill: null })} onWeekly={openWeekly} go={go}
-            onReviewMode={(ids) => openReview(world, ids)} onReviewFilter={setJournalReviewing} />}
+            onReviewMode={(ids, o) => openReview(world, ids, o)} onReviewFilter={setJournalReviewing} />}
           {page === "import" && <Import world={world} settings={settings} onImportMt5={importMt5} onImportPaste={importPaste} currentAccount={views?.prop} disp={propDisp} capOf={usdCapOf} kite={{ live: kiteLive, busy: kiteBusy, sync: kiteSync, cloudOn: cloud.enabled }} openSettings={(section) => openSettingsAt(section)} trades={trades} fills={fills} ignored={ignored} onImportFills={applyKiteFills} notify={notify} />}
           {page === "review" && <ReviewPage world={world} trades={tview.filter(t => !isPlan(t) && worldOfTrade(t) === world)} settings={settings} reviews={reviews} reviewing={reviewing} reviewSince={reviewSince} dispOf={tradeDisp}
             onStart={(ids) => openReview(world, ids)} onWeekly={() => setModal("weekly")} onMonthly={() => setModal("monthly")} onOpenTrades={() => go("trades")} openSettings={() => setModal("settings")} />}
@@ -1285,7 +1287,7 @@ export default function App({ big }) {
         closeQuickAdd();
         notify(quickAdd.editing ? `${t.stockName} updated` : t.status === "Open" ? `${t.stockName} saved as open` : `${t.stockName} saved`);
       }} />}
-      {reviewMode && <ReviewMode ids={reviewMode.ids} trades={tview} settings={settings} setSettings={setSettings} capital={capital} dispOf={tradeDisp} update={updateTrade} updateAndReflag={updateTradeAndReflag}
+      {reviewMode && <ReviewMode ids={reviewMode.ids} start={reviewMode.start} trades={tview} settings={settings} setSettings={setSettings} capital={capital} dispOf={tradeDisp} update={updateTrade} updateAndReflag={updateTradeAndReflag}
         onClose={() => setReviewMode(null)} onWeekly={reviewMode.world === "prop" ? null : () => { setReviewMode(null); setModal("weekly"); }} />}
       {modal === "keys" && <KeysModal onClose={() => setModal(null)} />}
       {modal === "settings" && <SettingsModal at={settingsAt} member={cloudInfo?.role === "member"} capShown={capShown} setCapShown={setCapShown} cloudCtl={cloudCtl} settings={settings} capitalNow={capital.now()} oneR={world === "personal" && risk.cur !== "$" ? { amount: risk.oneR, name: risk.name } : null} weekCapital={capital.on(weekStart())} onSave={(patch) => {

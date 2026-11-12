@@ -6,6 +6,10 @@ import { store } from "../lib/storage.js";
 const MQ = "(max-width: 899px)";
 const subscribeMQ = (cb) => { const m = window.matchMedia(MQ); m.addEventListener("change", cb); return () => m.removeEventListener("change", cb); };
 export const useIsMobile = () => useSyncExternalStore(subscribeMQ, () => window.matchMedia(MQ).matches, () => false);
+// Wide enough for the journal's split view (the list beside the open trade)
+const WIDE = "(min-width: 1100px)";
+const subscribeWide = (cb) => { const m = window.matchMedia(WIDE); m.addEventListener("change", cb); return () => m.removeEventListener("change", cb); };
+export const useIsWide = () => useSyncExternalStore(subscribeWide, () => window.matchMedia(WIDE).matches, () => false);
 export const usePersisted = (key, initial) => {
   const [v, setV] = useState(() => store.get(key, initial));
   useEffect(() => { store.set(key, v); }, [key, v]);
