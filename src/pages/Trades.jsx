@@ -121,6 +121,9 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
   // Split view: the trade picked (or the first on the list) open on the right; a click on the left picks another
   const splitView = wide && splitOn && !selecting && list.length > 0;
   const current = splitView ? list.find(t => t.id === expanded) || list[0] : null;
+  // the trade shown is the trade you're on: picked as it shows, so Needs review keeps it while you finish it and the keys
+  // act on it (set while drawing, as React allows for a component's own state)
+  if (splitView && current && expanded !== current.id) setExpanded(current.id);
   const dayList = daysOf(list);
   const needsReviewCount = reviewCountOf(closedTrades, since, settings?.bias);
   // The chip counts every trade; the review bar counts from the day the daily review began: the chip says both (DB1)
