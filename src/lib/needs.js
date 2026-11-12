@@ -1,5 +1,5 @@
 // "Needs you": the few things worth doing next, each one tap away. The dashboard card and the 🔔 list the same items.
-import { addDays, fmtDay, istDayOfMonth, istYmd, shiftMonth, today, weekStart } from "./dates.js";
+import { addDays, fmtDay, isTradingDay, istDayOfMonth, istYmd, shiftMonth, today, weekStart } from "./dates.js";
 import { closedDate, isClosed } from "./trades.js";
 import { toReview } from "./review.js";
 
@@ -40,6 +40,10 @@ export const kiteMissed = ({ trades = [], fills = [], kiteLive, now = today() })
   const lastSeen = (t) => [...(t.entryLegs || []), ...(t.exitLegs || [])].map(l => l.date)
     .concat((carryDays.get(t.stockName) || []).filter(d => d >= t.date && d <= now)).filter(Boolean).sort().pop() || t.date;
   const items = [];
+  // A fill newer than the snapshot (a tradebook or sync after it) means the snapshot is the stale side: ask nothing on it
+  const snapAt = kiteLive?.syncedAt ? new Date(+kiteLive.syncedAt + 19800000).toISOString().slice(0, 19) : "";
+  const newer = new Set(fills.filter(f => (f.source === "kite" || f.source === "kite_carry") && !isStand(f) && (f.ts || "") > snapAt).map(f => f.sym));
+  const nextDay = (d) => { let n = addDays(d, 1); for (let i = 0; i < 15 && !isTradingDay(n); i++) n = addDays(n, 1); return n; };
   if (kiteSyncedToday(kiteLive)) {
     const live = new Map();
     for (const p of kiteLive.positions || []) if (p.product !== "CNC") live.set(p.sym, (live.get(p.sym) || 0) + (+p.qty || 0));
@@ -50,12 +54,13 @@ export const kiteMissed = ({ trades = [], fills = [], kiteLive, now = today() })
       bySym.get(t.stockName).push(t);
     }
     for (const [sym, list] of bySym) {
+      if (newer.has(sym)) continue;
       const here = list.reduce((s, t) => s + (t.direction === "Short" ? -1 : 1) * (+t.openQty || +t.qty || 0), 0), there = live.get(sym) || 0;
       if (Math.abs(here) < 1e-7) continue;
       const gone = Math.abs(there) < 1e-7 || Math.sign(there) !== Math.sign(here);
       if (!gone && Math.abs(there) >= Math.abs(here) - 1e-7) continue;
       for (const t of list) {
-        const seen = lastSeen(t), next = addDays(seen, 1);
+        const seen = lastSeen(t), next = nextDay(seen); // the next trading day, never a weekend or a holiday
         items.push({ kind: gone ? "gone" : "less", t, from: seen, exitDate: next > now ? now : next, ...(gone ? {} : { kiteQty: Math.abs(there), qty: Math.abs(here) }) });
         if (!gone) break; // one line for the symbol
       }
@@ -65,7 +70,7 @@ export const kiteMissed = ({ trades = [], fills = [], kiteLive, now = today() })
     for (const [sym, there] of live) {
       const p = (kiteLive.positions || []).find(x => x.sym === sym) || {};
       const ex = String(p.exchange || "").toUpperCase();
-      if (Math.abs(there) < 1e-7 || p.product === "MTF" || ((ex === "NSE" || ex === "BSE") && p.product !== "MIS")) continue;
+      if (Math.abs(there) < 1e-7 || newer.has(sym) || p.product === "MTF" || ((ex === "NSE" || ex === "BSE") && p.product !== "MIS")) continue;
       const here = (bySym.get(sym) || []).reduce((s, t) => s + (t.direction === "Short" ? -1 : 1) * (+t.openQty || +t.qty || 0), 0);
       if (Math.sign(here) === Math.sign(there) && Math.abs(here) >= Math.abs(there) - 1e-7) continue;
       const known = kite.filter(t => t.stockName === sym);

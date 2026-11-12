@@ -75,14 +75,33 @@ export const reconcileKite = (fills, carries) => {
   const real = fills.filter(f => !isStandInExit(f));
   const gapsOf = (base) => withCarries(base, carries).filter(f => f.carried && f.source === CARRY);
   const sig = (list) => list.map(f => `${f.key}:${f.qty}`).sort().join("|");
-  let gaps = gapsOf(real);
+  const sgn = (f) => (f.side === "buy" ? 1 : -1) * (+f.qty || 0);
+  const at = (f) => f.ts || f.date;
+  // Kite's next carried-in record outranks a typed exit. If it shows the same position (at its entry price) still held
+  // after the typed day, the exit claimed more than was closed (a full close typed, half of it real), so it gives way by
+  // that much. A record at another price is a new position opened on a missed day: that's the gap's to add.
+  const byCarry = (kept) => kept.map(s => {
+    const c = carries.filter(x => x.sym === s.sym && x.date > s.date).sort((a, b) => a.date.localeCompare(b.date))[0];
+    if (!c) return s;
+    const held = [...real, ...kept].filter(f => f.sym === s.sym && at(f) < c.date).reduce((n, f) => n + sgn(f), 0);
+    const short = s.side === "sell" ? sgn(c) - held : held - sgn(c); // what Kite still held beyond what the journal thinks
+    if (short <= 1e-7) return s;
+    const side = s.side === "sell" ? "Long" : "Short";
+    const open = buildKitePositions(real.filter(f => f.sym === s.sym && at(f) <= at(s))).filter(p => p.status === "Open" && p.direction === side);
+    const q = open.reduce((n, p) => n + (+p.openQty || +p.qty || 0), 0);
+    const avg = q ? open.reduce((n, p) => n + (+p.entry || 0) * (+p.openQty || +p.qty || 0), 0) / q : 0;
+    if (!(avg > 0) || Math.abs(+c.price - avg) > avg * 0.002) return s;
+    const left = s.qty - Math.min(s.qty, short);
+    return left > 1e-7 ? { ...s, qty: left } : null;
+  }).filter(Boolean);
+  let gaps = gapsOf(real), kept = null;
   for (let i = 0; i < 6; i++) {
-    const kept = trimStandIns([...real, ...gaps, ...stand]).filter(isStandInExit);
+    kept = byCarry(trimStandIns([...real, ...gaps, ...stand]).filter(isStandInExit));
     const next = gapsOf([...real, ...kept]);
     if (sig(next) === sig(gaps)) break;
     gaps = next;
   }
-  return trimStandIns([...real, ...gaps, ...stand]);
+  return trimStandIns([...real, ...gaps, ...kept]);
 };
 
 // ── Investments aren't trades ──

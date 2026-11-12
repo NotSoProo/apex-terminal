@@ -93,3 +93,12 @@ test("an exit typed for a position real fills already closed doesn't invent an e
     C("buy", 500, 5900, "2026-10-14")], [], {});
   assert.deepEqual(missed.map(t => [t.date, t.status, t.qty, !!t.carriedIn]), [["2026-10-12", "Closed", "1000", false], ["2026-10-14", "Open", "500", true]]);
 });
+
+test("a full close typed where only half was real gives way to Kite still carrying the rest", () => {
+  const C = (side, qty, price, date) => carryFills([{ sym: SYM, side, qty, price, exchange: "MCX", product: "NRML" }], date)[0];
+  const typed = { ...fill("x", "sell", 1000, 5900, "2026-11-03", "10:00"), key: `settle:MCX:${SYM}:2026-11-03:1000`, via: "settlement" };
+  const ts = rebuildKite([], [fill("b0", "buy", 1000, 5800, "2026-11-02", "10:00"), typed, fill("s1", "sell", 500, 5850, "2026-11-03", "10:00"),
+    C("buy", 500, 5800, "2026-11-05")], [], {});
+  assert.deepEqual(ts.map(t => [t.status, t.qty, !!t.carriedIn]), [["Closed", "500", false], ["Open", "500", false]], "one real half close, the rest still open: no typed round trip");
+  assert.equal(ts[0].pnl, 25000);
+});

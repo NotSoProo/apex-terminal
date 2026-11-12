@@ -95,3 +95,20 @@ test("Needs you: one ask to upload, and an expired contract still asks for its s
   const close = items.find(i => i.kind === "close");
   assert.equal(close.text, "1 position needs an exit", "the expired one only: the missed one is the upload's");
 });
+
+test("a fill newer than today's snapshot (a later upload) makes the snapshot the stale side: nothing asked", () => {
+  const nowIst = new Date(Date.now() + 19800000).toISOString().slice(0, 19);
+  const later = { ...F(CRUDE, "sell", 1000, 8000, D, "late"), time: nowIst.slice(11, 16), ts: nowIst };
+  const fills = [F(CRUDE, "buy", 1000, 7983, ago(3), "b1"), later];
+  const snap = live([pos(CRUDE, 1000)], Date.now() - 3600e3); // synced an hour ago, still holding it
+  assert.equal(kiteMissed({ trades: build(fills), fills, kiteLive: snap }), null);
+});
+
+test("a typed exit is dated the next trading day, never a weekend", () => {
+  // last seen on a Friday: Saturday and Sunday are skipped
+  let fri = ago(7); while (new Date(fri + "T00:00:00Z").getUTCDay() !== 5) fri = addDays(fri, 1);
+  const fills = [F(CRUDE, "buy", 500, 7983, addDays(fri, -1), "b1"), carry(CRUDE, "buy", 500, 7983, fri)];
+  const m = kiteMissed({ trades: build(fills), fills, kiteLive: live([]) });
+  assert.equal(new Date(m.items[0].exitDate + "T00:00:00Z").getUTCDay() === 0 || new Date(m.items[0].exitDate + "T00:00:00Z").getUTCDay() === 6, false);
+  assert.ok(m.items[0].exitDate > fri);
+});
