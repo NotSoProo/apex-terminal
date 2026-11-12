@@ -41,7 +41,8 @@ export const kiteMissed = ({ trades = [], fills = [], kiteLive, now = today() })
     .concat((carryDays.get(t.stockName) || []).filter(d => d >= t.date && d <= now)).filter(Boolean).sort().pop() || t.date;
   const items = [];
   // A fill newer than the snapshot (a tradebook or sync after it) means the snapshot is the stale side: ask nothing on it
-  const snapAt = kiteLive?.syncedAt ? new Date(+kiteLive.syncedAt + 19800000).toISOString().slice(0, 19) : "";
+  const at = kiteLive?.syncedAt, ms = typeof at === "number" ? at : Date.parse(at); // older snapshots keep it as text
+  const snapAt = Number.isFinite(ms) ? new Date(ms + 19800000).toISOString().slice(0, 19) : "9999";
   const newer = new Set(fills.filter(f => (f.source === "kite" || f.source === "kite_carry") && !isStand(f) && (f.ts || "") > snapAt).map(f => f.sym));
   const nextDay = (d) => { let n = addDays(d, 1); for (let i = 0; i < 15 && !isTradingDay(n); i++) n = addDays(n, 1); return n; };
   if (kiteSyncedToday(kiteLive)) {

@@ -112,3 +112,10 @@ test("a typed exit is dated the next trading day, never a weekend", () => {
   assert.equal(new Date(m.items[0].exitDate + "T00:00:00Z").getUTCDay() === 0 || new Date(m.items[0].exitDate + "T00:00:00Z").getUTCDay() === 6, false);
   assert.ok(m.items[0].exitDate > fri);
 });
+
+test("an older saved snapshot keeps its time as text: read, not a crash", () => {
+  const fills = [F(CRUDE, "buy", 1000, 7983, ago(3), "b1")];
+  const m = kiteMissed({ trades: build(fills), fills, kiteLive: { syncedAt: new Date().toISOString(), positions: [] } });
+  assert.equal(m.items[0].kind, "gone");
+  assert.doesNotThrow(() => kiteMissed({ trades: build(fills), fills, kiteLive: { syncedAt: "not a time", positions: [] } }));
+});
