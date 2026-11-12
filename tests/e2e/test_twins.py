@@ -55,7 +55,8 @@ with sync_playwright() as p:
 
     # Logged some other way: one tap deletes Kite's copy, and it stays deleted
     seed(pg, [])
-    pg.locator("#open-positions").get_by_role("button", name="Close").click(); pg.wait_for_timeout(300)
+    check(pg.locator("#open-positions [data-upload-tradebook]").count() == 1, "it asks for the tradebook first")
+    pg.locator("#open-positions [data-type-exit]").click(); pg.wait_for_timeout(300)
     pg.get_by_role("button", name="Delete this copy").click(); pg.wait_for_timeout(600)
     check(len(data(pg, "trades")) == 0 and CARRY["key"] in data(pg, "ignored"), "Kite's copy deleted, and kept out of the next sync")
     b.close()

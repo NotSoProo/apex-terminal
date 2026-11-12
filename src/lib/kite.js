@@ -13,7 +13,7 @@ export const underlyingOf = (sym) => {
   return s;
 };
 
-export const ENGINE_VERSION = 4; // bump when the Kite position builder changes, to rebuild stored positions once
+export const ENGINE_VERSION = 5; // bump when the Kite position builder changes, to rebuild stored positions once
 
 export const rebuildKite = (trades, fills, ignored, settings) => {
   const skip = new Set(ignored);
@@ -29,7 +29,7 @@ export const rebuildKite = (trades, fills, ignored, settings) => {
   const live = goneSyms.size ? carries.filter(f => !skip.has(f.key) || goneSyms.has(f.sym)) : carries.filter(f => !skip.has(f.key));
   const byKey = new Map(stream.map(f => [f.key, f]));
   const gone = (p) => goneSyms.has(p.stockName) && (p.fillKeys.every(k => skip.has(k)) || p.fillKeys.some(k => skip.has(k) && /^carry:/.test(k)));
-  const built = buildKitePositions(trimStandIns(withCarries(stream, live))).filter(p => !isInvestment(p, byKey) && !gone(p));
+  const built = buildKitePositions(reconcileKite(stream, live)).filter(p => !isInvestment(p, byKey) && !gone(p));
   return reflagAll(mergeKitePositions(base, built), settings);
 };
 
@@ -60,6 +60,53 @@ export const trimStandIns = (fills) => {
     if (used > 1e-7) keep.set(s.key, used);
   }
   return fills.flatMap(f => !isStandInExit(f) ? [f] : !keep.has(f.key) ? [] : Math.abs(keep.get(f.key) - f.qty) < 1e-7 ? [f] : [{ ...f, qty: keep.get(f.key) }]);
+};
+
+// ── Carried-in records and exits added by hand, together ──
+// Kite's carried-in record is the truth about what you held at a day's open; an exit added by hand is a stand-in that
+// steps aside once real fills close the position. The two meet: a stand-in counted in "what you held" would make a
+// carried-in record look short of it and invent an entry nobody took (a 500 position read as 1,500, then asked to be
+// closed again: an exit typed for a position real fills had already closed). So the carried-in gaps are worked out
+// only with the stand-ins still needed, and which ones are needed depends on those gaps. Both are settled together,
+// from real fills alone first, until they agree (two rounds in practice).
+export const reconcileKite = (fills, carries) => {
+  const stand = fills.filter(isStandInExit);
+  if (!stand.length) return trimStandIns(withCarries(fills, carries));
+  const real = fills.filter(f => !isStandInExit(f));
+  const gapsOf = (base) => withCarries(base, carries).filter(f => f.carried && f.source === CARRY);
+  const sig = (list) => list.map(f => `${f.key}:${f.qty}`).sort().join("|");
+  const sgn = (f) => (f.side === "buy" ? 1 : -1) * (+f.qty || 0);
+  const at = (f) => f.ts || f.date;
+  // Kite's next carried-in record outranks a typed exit, but only where real fills between the typed day and the record
+  // close part of the earlier position: then Kite still holding more than the journal means the
+  // typed exit claimed more than was closed (a full close typed, half of it real), and it gives way by at most that much. With no real fills there, the record may be a new position opened
+  // on a missed day: the typed exit stands and the gap is added (no guessing from prices).
+  const byCarry = (kept) => kept.map(s => {
+    const c = carries.filter(x => x.sym === s.sym && x.date > s.date).sort((a, b) => a.date.localeCompare(b.date))[0];
+    if (!c) return s;
+    const held = [...real, ...kept].filter(f => f.sym === s.sym && at(f) < c.date).reduce((n, f) => n + sgn(f), 0);
+    const short = s.side === "sell" ? sgn(c) - held : held - sgn(c); // what Kite still held beyond what the journal thinks
+    if (short <= 1e-7) return s;
+    // Only real fills that close the earlier position are proof: a closing fill first undoes what was opened inside the
+    // window (a scalp in and out proves nothing), and an add inside the window doesn't hide a real close
+    let inside = 0, closing = 0;
+    for (const f of real.filter(f => f.sym === s.sym && f.date >= s.date && f.date < c.date).sort((x, y) => at(x).localeCompare(at(y)))) {
+      const q = +f.qty || 0;
+      if (f.side === s.side) { const undo = Math.min(inside, q); inside -= undo; closing += q - undo; } else inside += q;
+    }
+    if (closing <= 1e-7) return s; // no real close in the window: Kite's extra may be a position opened on a missed day
+    // What real fills explain of Kite's holding: the real closes the typed exit duplicated, and real adds still open
+    const left = s.qty - Math.min(s.qty, short, closing + inside);
+    return left > 1e-7 ? { ...s, qty: left } : null;
+  }).filter(Boolean);
+  let gaps = gapsOf(real), kept = null;
+  for (let i = 0; i < 6; i++) {
+    kept = byCarry(trimStandIns([...real, ...gaps, ...stand]).filter(isStandInExit));
+    const next = gapsOf([...real, ...kept]);
+    if (sig(next) === sig(gaps)) break;
+    gaps = next;
+  }
+  return trimStandIns([...real, ...gaps, ...kept]);
 };
 
 // ── Investments aren't trades ──

@@ -19,7 +19,7 @@ import { carryFills, ENGINE_VERSION, hasKiteFills, rebuildKite, normalizeKiteDat
 import { pledgedMarginOf } from "./lib/investments.js";
 import { mtfHoldings, withMtfLog } from "./lib/mtf.js";
 import { combineGroups } from "./lib/groups.js";
-import { needsYouItems } from "./lib/needs.js";
+import { kiteMissed, needsYouItems } from "./lib/needs.js";
 import { setBiasSettings } from "./lib/bias.js";
 import { exposureOpts, fundedTogether, ideasOver, stopLocked } from "./lib/thesis.js";
 import { foldTwin, loggedTwins } from "./lib/twins.js";
@@ -941,8 +941,11 @@ export default function App({ big }) {
     const funded = fundedTogether(worldAccounts(settings, "prop"));
     return ideasOver({ trades: list, ideaTrades: list.filter(t => funded.ids.has(platformOf(t))), settings, opts: exposureOpts(settings, capital, null, { propTotal: funded.size }), propStates });
   }, [tview, world, settings, capital, kiteLive, propStates, ideasDay]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Trades the Kite sync missed (needs.js kiteMissed): asked for as a tradebook upload, on the Dashboard, the bell and Import
+  const missedDay = today(); // a new day: yesterday's snapshot no longer speaks for today
+  const missed = useMemo(() => propOnly ? null : kiteMissed({ trades, fills, kiteLive }), [trades, fills, kiteLive, propOnly, missedDay]); // eslint-disable-line react-hooks/exhaustive-deps
   const needs = useMemo(() => needsYouItems({ trades: tview.filter(t => !isPlan(t) && worldOfTrade(t) === world), kiteLive: world === "prop" ? null : kiteLive, reviews: world === "prop" ? null : reviews,
-    propStates: world === "prop" ? propStates : [], ledger: world === "prop" ? ledgerOf(settings) : [], reviewSince: reviewing ? reviewSince : null, ideas }), [tview, world, kiteLive, reviews, propStates, settings, reviewing, reviewSince, ideas]);
+    propStates: world === "prop" ? propStates : [], ledger: world === "prop" ? ledgerOf(settings) : [], reviewSince: reviewing ? reviewSince : null, ideas, missed: world === "prop" ? null : missed }), [tview, world, kiteLive, reviews, propStates, settings, reviewing, reviewSince, ideas, missed]);
   const otherWorld = world === "prop" ? "personal" : "prop";
   const otherReview = useMemo(() => reviewing ? toReview(tview.filter(t => !isPlan(t) && worldOfTrade(t) === otherWorld), reviewSince).length : 0, [tview, otherWorld, reviewing, reviewSince, settings.bias, settings.dailyBiasFrom]); // eslint-disable-line react-hooks/exhaustive-deps
   const reviewItem = needs.find(x => x.kind === "review") || null;
@@ -1010,6 +1013,7 @@ export default function App({ big }) {
     else if (item.kind === "ledger") openAccounts("ledger");
     else if (item.kind === "view") setAccount(item.account);
     else if (item.kind === "close") document.getElementById("open-positions")?.scrollIntoView({ behavior: "smooth", block: "center" });
+    else if (item.kind === "kite-missed") go("import");
     // the Exposure card: the account a daily-limit alert is about, else every account in the world (on prop, the funded
     // ones together)
     else if (item.kind === "exposure") {
@@ -1256,10 +1260,10 @@ export default function App({ big }) {
           )}
           {reviewing && !(page === "trades" && journalReviewing) && <ReviewBar here={reviewItem} other={otherReview} world={world} onReview={(w) => onNeed({ kind: "review", world: w, since: reviewSince })} onSkip={skipReview} onTurnOff={turnOffReview} />}
           {page === "trades" && <AccountBar account={view.id} setAccount={setAccount} settings={settings} world={world} />}
-          {page === "dashboard" && <Dashboard key={dashAt} startPeriod={dashStart} kiteLive={view.id === "All" || view.id === "Kite" ? kiteLive : null} onKiteSync={cloud.enabled ? kiteSync : null} kiteBusy={kiteBusy} trades={viewTrades} allTrades={tview} settings={settings} setSettings={setSettings} disp={disp} view={view} capital={viewCapital} allCapital={capital} setAccount={setAccount} needs={offBar(needs)} reviewBar={barShown} plans={plans} onCloseManual={closeManualTrade} onEditManual={editTrade} onSettle={settleKitePosition} onSetStop={setStop} onSetDelta={setDelta} exposureLive={world === "prop" ? null : kiteLive} twins={twins.filter(p => !p.sure)} onFoldLogged={(p) => foldLogged([p])} onDeleteTrade={deleteTrade} mtfBuys={mtfBuys} onNeed={onNeed} go={go} onAdd={() => setQuickAdd({ prefill: null })} openAccounts={openAccounts} propStates={propStates} propActions={propActions} />}
+          {page === "dashboard" && <Dashboard key={dashAt} startPeriod={dashStart} kiteLive={view.id === "All" || view.id === "Kite" ? kiteLive : null} onKiteSync={cloud.enabled ? kiteSync : null} kiteBusy={kiteBusy} trades={viewTrades} allTrades={tview} settings={settings} setSettings={setSettings} disp={disp} view={view} capital={viewCapital} allCapital={capital} setAccount={setAccount} needs={offBar(needs)} reviewBar={barShown} plans={plans} onCloseManual={closeManualTrade} onEditManual={editTrade} onSettle={settleKitePosition} missed={missed} onSetStop={setStop} onSetDelta={setDelta} exposureLive={world === "prop" ? null : kiteLive} twins={twins.filter(p => !p.sure)} onFoldLogged={(p) => foldLogged([p])} onDeleteTrade={deleteTrade} mtfBuys={mtfBuys} onNeed={onNeed} go={go} onAdd={() => setQuickAdd({ prefill: null })} openAccounts={openAccounts} propStates={propStates} propActions={propActions} />}
           {page === "trades" && <Journal key={journalPreset?.at || "j"} preset={journalPreset} trades={tview} view={view} capital={capital} setTrades={setTrades} reflag={reflag} settings={settings} setSettings={setSettings} disp={disp} udisp={udisp} plans={plans} onDelete={deleteTrade} onEdit={editTrade} onAdd={() => setQuickAdd({ prefill: null })} onWeekly={openWeekly} go={go}
             onReviewMode={(ids, o) => openReview(world, ids, o)} onReviewFilter={setJournalReviewing} />}
-          {page === "import" && <Import world={world} settings={settings} onImportMt5={importMt5} onImportPaste={importPaste} currentAccount={views?.prop} disp={propDisp} capOf={usdCapOf} kite={{ live: kiteLive, busy: kiteBusy, sync: kiteSync, cloudOn: cloud.enabled }} openSettings={(section) => openSettingsAt(section)} trades={trades} fills={fills} ignored={ignored} onImportFills={applyKiteFills} notify={notify} />}
+          {page === "import" && <Import world={world} settings={settings} onImportMt5={importMt5} onImportPaste={importPaste} currentAccount={views?.prop} disp={propDisp} capOf={usdCapOf} kite={{ live: kiteLive, busy: kiteBusy, sync: kiteSync, cloudOn: cloud.enabled }} openSettings={(section) => openSettingsAt(section)} trades={trades} fills={fills} ignored={ignored} onImportFills={applyKiteFills} notify={notify} missed={missed} />}
           {page === "review" && <ReviewPage world={world} trades={tview.filter(t => !isPlan(t) && worldOfTrade(t) === world)} settings={settings} reviews={reviews} reviewing={reviewing} reviewSince={reviewSince} dispOf={tradeDisp}
             onStart={(ids) => openReview(world, ids)} onWeekly={() => setModal("weekly")} onMonthly={() => setModal("monthly")} onOpenTrades={() => go("trades")} openSettings={() => setModal("settings")} />}
           {page === "calculator" && world === "prop" && <PropCalc settings={settings} propStates={propStates} trades={tview} disp={propDisp} isMobile={isMobile} onLogTrade={(pf) => setQuickAdd({ prefill: pf })} onLockPlan={plans.lock} openAccounts={openAccounts} go={go} viewIds={view.world === "prop" ? view.accounts.map(a => a.id) : []} />}
@@ -1296,7 +1300,7 @@ export default function App({ big }) {
         // a new daily limit: the overtrading flags follow it now, not at the next load
         if ("maxTradesDay" in patch || "propMaxTradesDay" in patch) setTrades(prev => reflagAll(prev, { ...settingsRef.current, ...patch }));
         notify("Settings saved");
-      }} hideMode={hideMode} setHideMode={setHideMode} onClose={() => { setModal(null); setSettingsAt(null); }} onExport={exportData} backup={backup} notify={notify} openAccounts={openAccounts}
+      }} hideMode={hideMode} setHideMode={setHideMode} onClose={() => { setModal(null); setSettingsAt(null); }} onExport={() => exportData()} backup={backup} notify={notify} openAccounts={openAccounts}
         data={{ trades, fills, ignored, onImport: () => { setModal(null); setSettingsAt(null); go("import"); }, onReflag: () => { reflag(trades); notify("Behaviour flags re-analysed"); }, onRestore: restoreDeletedKite, onClearKite: clearKite, onClearAll: clearAll }} />}
       {modal === "accounts" && <AccountsModal focus={accFocus} world={world} settings={settings} trades={tview} capital={capital} kiteLive={kiteLive} mtfBuys={mtfBuys} propActions={propActions} onChange={(fn) => setSettings(prev => fn(prev))} onClose={() => { setModal(null); setAccFocus(null); }} notify={notify} />}
       {editingPlan && <PlanEditor key={editingPlan.id} plan={editingPlan} account={accountById(settings, editingPlan.platform)} onSave={savePlanEdit} onClose={() => setPlanEditing(null)} />}

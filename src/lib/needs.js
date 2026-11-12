@@ -1,5 +1,5 @@
 // "Needs you": the few things worth doing next, each one tap away. The dashboard card and the 🔔 list the same items.
-import { addDays, fmtDay, istDayOfMonth, istYmd, shiftMonth, today, weekStart } from "./dates.js";
+import { addDays, fmtDay, isTradingDay, istDayOfMonth, istYmd, shiftMonth, today, weekStart } from "./dates.js";
 import { closedDate, isClosed } from "./trades.js";
 import { toReview } from "./review.js";
 
@@ -13,6 +13,82 @@ export const staleOf = (t, kiteLive) => {
   if (t.expiry && t.expiry < today()) return { kind: "expired", label: `Expired ${fmtDay(t.expiry)}`, date: t.expiry };
   if (kiteSyncedToday(kiteLive) && !(kiteLive.positions || []).some(p => p.sym === t.stockName)) return { kind: "gone", label: "Closed in Kite", date: today() };
   return null;
+};
+
+// ── Trades Kite's sync missed ──
+// Kite's sync only has the day's trades, so a day it never ran (or ran before you traded) can hide trades, and no app can
+// fetch past ones: only the tradebook CSV has them, at their real price and day. So when Kite's own numbers disagree
+// with the journal, the app asks for it, from the last day it knew the position to today. The tells:
+//   gone  — the journal holds a position today's Kite sync doesn't have (closed on a day the sync missed)
+//   less  — Kite holds less of it than the journal (part of it closed on a missed day)
+//   entry — a position the journal only knows because Kite said it was carried in, though the sync was already running
+//           before that day (opened on a missed day, so its entry is Kite's average and its day a guess)
+// A contract past expiry isn't asked about (settled at expiry: there's no trade in the tradebook; its price is typed).
+// Nothing is asked without today's sync, and a carried-in position older than ENTRY_DAYS is history, not a nag.
+const ENTRY_DAYS = 30;
+const SEGMENT_NAMES = { MCX: "Commodity", NFO: "F&O", BFO: "F&O", CDS: "Currency", BCD: "Currency", NSE: "Equity", BSE: "Equity" };
+const isStand = (f) => f.via === "settlement" || f.via === "logged" || /^(settle|logged):/.test(f.key || "");
+export const kiteMissed = ({ trades = [], fills = [], kiteLive, now = today() }) => {
+  const kite = trades.filter(t => t.source === "kite_import" && t.fillKeys);
+  if (!kite.length) return null;
+  const carryDays = new Map(); // symbol → the days Kite said it was carried in
+  const heard = new Set();     // days the journal heard from Kite: a synced fill or a carried-in record
+  for (const f of fills) {
+    if (f.source === "kite_carry") { if (!carryDays.has(f.sym)) carryDays.set(f.sym, []); carryDays.get(f.sym).push(f.date); heard.add(f.date); }
+    else if (f.source === "kite" && !isStand(f) && f.date) heard.add(f.date);
+  }
+  const lastSeen = (t) => [...(t.entryLegs || []), ...(t.exitLegs || [])].map(l => l.date)
+    .concat((carryDays.get(t.stockName) || []).filter(d => d >= t.date && d <= now)).filter(Boolean).sort().pop() || t.date;
+  const items = [];
+  // A fill newer than the snapshot (a tradebook or sync after it) means the snapshot is the stale side: ask nothing on it
+  const at = kiteLive?.syncedAt, ms = typeof at === "number" ? at : Date.parse(at); // older snapshots keep it as text
+  const snapAt = Number.isFinite(ms) ? new Date(ms + 19800000).toISOString().slice(0, 19) : "9999";
+  const newer = new Set(fills.filter(f => (f.source === "kite" || f.source === "kite_carry") && !isStand(f) && (f.ts || "") > snapAt).map(f => f.sym));
+  const nextDay = (d) => { let n = addDays(d, 1); for (let i = 0; i < 15 && !isTradingDay(n); i++) n = addDays(n, 1); return n; };
+  if (kiteSyncedToday(kiteLive)) {
+    const live = new Map();
+    for (const p of kiteLive.positions || []) if (p.product !== "CNC") live.set(p.sym, (live.get(p.sym) || 0) + (+p.qty || 0));
+    const bySym = new Map();
+    for (const t of kite) {
+      if (t.status !== "Open" || (t.expiry && t.expiry < now)) continue;
+      if (!bySym.has(t.stockName)) bySym.set(t.stockName, []);
+      bySym.get(t.stockName).push(t);
+    }
+    for (const [sym, list] of bySym) {
+      if (newer.has(sym)) continue;
+      const here = list.reduce((s, t) => s + (t.direction === "Short" ? -1 : 1) * (+t.openQty || +t.qty || 0), 0), there = live.get(sym) || 0;
+      if (Math.abs(here) < 1e-7) continue;
+      const gone = Math.abs(there) < 1e-7 || Math.sign(there) !== Math.sign(here);
+      if (!gone && Math.abs(there) >= Math.abs(here) - 1e-7) continue;
+      for (const t of list) {
+        const seen = lastSeen(t), next = nextDay(seen); // the next trading day, never a weekend or a holiday
+        items.push({ kind: gone ? "gone" : "less", t, from: seen, exitDate: next > now ? now : next, ...(gone ? {} : { kiteQty: Math.abs(there), qty: Math.abs(here) }) });
+        if (!gone) break; // one line for the symbol
+      }
+    }
+    // Kite holds a position (or more of it) the journal doesn't: a missed exit let a new trade close an old one (a sell
+    // that opened a short closed a long sold days ago), or a missed entry. Delivery and MTF buys are investments.
+    for (const [sym, there] of live) {
+      const p = (kiteLive.positions || []).find(x => x.sym === sym) || {};
+      const ex = String(p.exchange || "").toUpperCase();
+      if (Math.abs(there) < 1e-7 || newer.has(sym) || p.product === "MTF" || ((ex === "NSE" || ex === "BSE") && p.product !== "MIS")) continue;
+      const here = (bySym.get(sym) || []).reduce((s, t) => s + (t.direction === "Short" ? -1 : 1) * (+t.openQty || +t.qty || 0), 0);
+      if (Math.sign(here) === Math.sign(there) && Math.abs(here) >= Math.abs(there) - 1e-7) continue;
+      const known = kite.filter(t => t.stockName === sym);
+      const from = (carryDays.get(sym) || []).filter(d => d <= now).sort().pop() || known.map(t => t.date).sort().pop() || now;
+      items.push({ kind: "extra", t: { id: `live:${sym}`, stockName: sym, market: sym, exchange: ex, direction: there < 0 ? "Short" : "Long" }, from, kiteQty: Math.abs(there), qty: Math.sign(here) === Math.sign(there) ? Math.abs(here) : 0 });
+    }
+  }
+  const sinceEntry = addDays(now, -ENTRY_DAYS);
+  const heardDays = [...heard].sort();
+  for (const t of kite) {
+    if (!t.carriedIn || t.date < sinceEntry || items.some(i => i.t === t)) continue;
+    const before = heardDays.filter(d => d < t.date).pop(); // the sync was running before: the day it opened was missed
+    if (before) items.push({ kind: "entry", t, from: before, to: t.date });
+  }
+  if (!items.length) return null;
+  const segs = [...new Set(items.map(i => SEGMENT_NAMES[String(i.t.exchange || "").toUpperCase()] || (i.t.isOption || /FUT$/i.test(i.t.stockName) ? "F&O" : "Equity")))];
+  return { from: items.map(i => i.from).sort()[0], to: now, items, segments: segs };
 };
 
 // Stops are nudged for this week and last: an imported history without stops is a backlog, not something for today
@@ -35,7 +111,7 @@ export const reviewDaysText = (days) => {
  * The to-do list for one world. `reviewSince` is where the daily review counts from (null: the reminder is off).
  * Each item: { kind, text, action, level? ("red" | "amber" | "green"), ...what its action needs }
  */
-export const needsYouItems = ({ trades, kiteLive, reviews, propStates = [], ledger = [], reviewSince = null, ideas = [] }) => {
+export const needsYouItems = ({ trades, kiteLive, reviews, propStates = [], ledger = [], reviewSince = null, ideas = [], missed = null }) => {
   const closed = trades.filter(isClosed);
   const since = reviewWindowStart();
   const recent = closed.filter(t => closedDate(t) >= since);
@@ -54,7 +130,11 @@ export const needsYouItems = ({ trades, kiteLive, reviews, propStates = [], ledg
   for (const x of ideas) items.push({ kind: "exposure", key: x.key, text: x.text, action: "View", level: x.level, ...(x.account ? { account: x.account } : {}) });
   const waiting = ledger.filter(e => e.type === "payout" && !e.amount && e.usd > 0);
   for (const e of waiting.slice(0, 3)) items.push({ kind: "ledger", text: `Payout of $${e.usd.toLocaleString("en-US")} on ${fmtDay(e.date)}: add the ₹ received`, action: "Add" });
-  const stale = trades.filter(t => staleOf(t, kiteLive)).length;
+  // Trades the Kite sync missed: the tradebook brings them in at their real price and day (kiteMissed)
+  if (missed) items.push({ kind: "kite-missed", text: `Kite missed trades since ${fmtDay(missed.from)}: upload the tradebook`, action: "Upload", level: "amber" });
+  // Past expiry: settled at expiry, with no trade in the tradebook, so the settlement price is typed
+  const missedIds = new Set((missed?.items || []).map(i => i.t.id));
+  const stale = trades.filter(t => !missedIds.has(t.id) && staleOf(t, kiteLive)).length;
   if (stale) items.push({ kind: "close", text: `${stale} position${stale !== 1 ? "s" : ""} need${stale === 1 ? "s" : ""} an exit`, action: "Fix", level: "amber" });
   if (reviewSince != null) {
     const due = toReview(closed, reviewSince);
