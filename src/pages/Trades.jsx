@@ -10,6 +10,7 @@ import { periodRange } from "../lib/periods.js";
 import { flagAnswer, GRADES, isPremium, needsReview, pendingFlags, reviewGaps, reviewOn, reviewSinceOf } from "../lib/review.js";
 import { isPlan, logEdit, openPlans as openPlansOf, planFits } from "../lib/plans.js";
 import { OLD_NOTES, SETUP_TAGS } from "../lib/constants.js";
+import { gradeOf, isV2, pickGrade, SETUPS_V2 } from "../lib/reviewV2.js";
 import { BIAS_MARKET_NAMES, BIAS_OPTS, biasArrow, instrumentOf, leanSides, sidesWith, tradeBias, withBias } from "../lib/bias.js";
 import { cmp, today, fmtDay, daysBetween, weekStart as weekOf } from "../lib/dates.js";
 import { px, amt } from "../lib/money.js";
@@ -155,8 +156,8 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
       const t = cur ? list.find(x => x.id === cur) : null;
       if (!t) return;
       const g = { 1: 0, 2: 1, 3: 2, 4: 3 }[e.key];
-      if (g != null) { e.preventDefault(); update(t.id, { grade: GRADES[g] }); return; }
-      if (e.key === "s") { e.preventDefault(); const k = SETUP_TAGS.indexOf(t.setupTag); update(t.id, { setupTag: SETUP_TAGS[(k + 1) % SETUP_TAGS.length] }); }
+      if (g != null) { e.preventDefault(); update(t.id, isV2(t) ? pickGrade(t, GRADES[g]) : { grade: GRADES[g] }); return; }
+      if (e.key === "s") { e.preventDefault(); const tags = isV2(t) ? SETUPS_V2.map(([x]) => x) : SETUP_TAGS, k = tags.indexOf(t.setupTag); update(t.id, { setupTag: tags[(k + 1) % tags.length] }); }
     };
   });
   useEffect(() => { const on = (e) => keysRef.current?.(e); document.addEventListener("keydown", on); return () => document.removeEventListener("keydown", on); }, []);
@@ -249,7 +250,7 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
           <PeriodTabs label="Dates" value={period} onChange={(p) => { setPeriod(p); setLimit(PAGE_SIZE); }} />
           {period === "custom" && <RangeBar range={range} setRange={setRange} />}
           <div className="filters">
-            <Select aria-label="Filter by setup" className="compact" value={filterSetup} onChange={e => setFilterSetup(e.target.value)} options={[{ value: "All", label: "All setups" }, ...SETUP_TAGS, { value: "None", label: "No setup" }]} />
+            <Select aria-label="Filter by setup" className="compact" value={filterSetup} onChange={e => setFilterSetup(e.target.value)} options={[{ value: "All", label: "All setups" }, ...SETUPS_V2.map(([x]) => x), ...SETUP_TAGS.filter(x => !SETUPS_V2.some(([y]) => y === x)), { value: "None", label: "No setup" }]} />
             <Select aria-label="Filter by result" className="compact" value={filterResult} onChange={e => setFilterResult(e.target.value)} options={[{ value: "All", label: "All results" }, { value: "Win", label: "Wins" }, { value: "Loss", label: "Losses" }]} />
             {allFlags.length > 0 && <Select aria-label="Filter by flag" className="compact" value={filterFlag} onChange={e => setFilterFlag(e.target.value)} options={[{ value: "All", label: "All flags" }, ...allFlags]} />}
           </div>
@@ -393,6 +394,7 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, made = nul
   const held = t.exitDate && t.date ? daysBetween(t.date, t.exitDate) : null;
   const name = labelOf(t), code = codeOf(t); // Silver Mini · Nov fut, with SILVERM26NOVFUT underneath (JR1)
   const isLong = (t.direction || "Long") === "Long";
+  const v2 = isV2(t, settings), grade = gradeOf(t, settings);
   const logged = (f, v) => t.planId ? { [f]: v, edits: logEdit(t.edits, f, v) } : { [f]: v };
   const stopDraft = useDraft(t.stopLoss, v => updateAndReflag(t.id, logged("stopLoss", v)));
   const targetDraft = useDraft(t.target, v => updateAndReflag(t.id, logged("target", v)));
@@ -427,12 +429,12 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, made = nul
             <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
               <span className="row-title" style={{ marginRight: 2 }}>{name}</span>
               {t.direction ? <Badge color={isLong ? C.green : C.red}>{t.direction}</Badge> : <Badge color={C.textM}>P&amp;L only</Badge>}
-              {t.grade && <Badge color={GRADE_COLORS[t.grade]}>Grade {t.grade}</Badge>}
+              {grade && <Badge color={GRADE_COLORS[grade]}>Grade {grade}</Badge>}
               {t.setupTag && <Badge color={C.textM}>{t.setupTag}</Badge>}
               {parts && <Badge color={C.blue} title="Orders combined into one trade">{parts.length} orders</Badge>}
               {confirmed.length > 0 && <Badge color={C.red} title={confirmed.map(f => flagText(t, f)).join(", ")}>{confirmed.length === 1 ? flagLabel(confirmed[0]) : `${confirmed.length} flags`}</Badge>}
               {pending.length > 0 && <Badge color={C.amber} title={`To answer: ${pending.map(f => flagText(t, f)).join(", ")}`}>{pending.length === 1 ? `${flagLabel(pending[0])}?` : `${pending.length} flags?`}</Badge>}
-              {overDef && <Badge color={overMax ? C.red : C.amber}>{riskPct.toFixed(1)}% risk{premium && !overMax ? ` · ${t.grade}` : ""}</Badge>}
+              {overDef && <Badge color={overMax ? C.red : C.amber}>{riskPct.toFixed(1)}% risk{premium && !overMax ? ` · ${grade}` : ""}</Badge>}
               {scaled && <Badge color={C.blue}>Scaled</Badge>}
               {plan && <Badge color={C.accent} title="Linked to a plan">Planned</Badge>}
               {chart && <Badge color={C.textM} title="Has a chart">Chart</Badge>}
@@ -452,7 +454,7 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, made = nul
           </div>
           {!selecting && <Icon name="chevD" size={18} style={{ flexShrink: 0 }} />}
         </button>
-        {!t.grade && !open && !selecting && (
+        {!grade && !v2 && !open && !selecting && (
           <div className="grade-group" role="group" aria-label={`Quick grade ${name}`}>
             <span className="grade-hint">Grade</span>
             {GRADES.map(g => <button key={g} type="button" className="grade-btn" style={{ "--c": GRADE_COLORS[g] }} aria-pressed={false} aria-label={`Grade ${g}`} onClick={() => update(t.id, { grade: g })}>{g}</button>)}
@@ -467,12 +469,12 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, made = nul
             settings={settings} setSettings={setSettings} riskPct={riskPct} yourRisk={yourRisk} share={share} cap={cap} onNext={onNext} docked={isMobile} />
           <button type="button" className="more-toggle" aria-expanded={more} aria-controls={moreId} onClick={() => setMore(m => !m)} data-more>
             <Icon name="chevD" size={16} style={{ transform: more ? "rotate(180deg)" : undefined }} />
-            {more ? "Less" : "More"}<span className="faint">{more ? "" : " · mistakes, bias, execution, mood, exit, risk, notes"}</span>
+            {more ? "Less" : "More"}<span className="faint">{more ? "" : v2 ? " · bias, risk, chart, details" : " · mistakes, bias, execution, mood, exit, risk, notes"}</span>
           </button>
           {more && <div id={moreId}>
           <div className="review-grid">
             {/* Mistakes, what failed, execution, mood, exit: only what's picked; a tap opens its sheet (#53) */}
-            <ReviewSheets t={t} net={net} name={`${name} · ${t.direction || "P&L only"}`} update={update} updateAndReflag={updateAndReflag} />
+            {!v2 && <ReviewSheets t={t} net={net} name={`${name} · ${t.direction || "P&L only"}`} update={update} updateAndReflag={updateAndReflag} />}
             {t.direction && <div className="stack" style={{ gap: 18, minWidth: 0 }}><BiasBlock t={t} settings={settings} setSettings={setSettings} update={update} onWeekly={onWeekly} /></div>}
           </div>
 
@@ -487,7 +489,7 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, riskPct, made = nul
             {overDef && (
               <Alert color={overMax ? C.red : C.amber}>
                 <b>{share < 1 ? "The position " : ""}{overMax ? `${share < 1 ? "risked" : "Risked"} ${riskPct.toFixed(1)}% — over your ${maxRisk}% max${limits.adds ? ` with ${limits.adds} add${limits.adds > 1 ? "s" : ""}` : ""}.` : `${share < 1 ? "risked" : "Risked"} ${riskPct.toFixed(1)}% — over your ${defRisk}% ${limits.adds ? `(risk per trade + ${limits.adds} add${limits.adds > 1 ? "s" : ""})` : "risk per trade"}.`}</b>{" "}
-                {premium ? `Graded ${t.grade}, so it counts as a premium setup.` : "Was this an A+ setup worth the extra size? If yes, grade it A+. If not, it's a discipline leak."}
+                {premium ? `Graded ${grade}, so it counts as a premium setup.` : "Was this an A+ setup worth the extra size? If yes, grade it A+. If not, it's a discipline leak."}
               </Alert>
             )}
           </div>

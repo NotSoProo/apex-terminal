@@ -7,6 +7,7 @@ import { amt, px } from "../lib/money.js";
 import { logEdit } from "../lib/plans.js";
 import { GRADES, pendingFlags, reviewGaps } from "../lib/review.js";
 import { SETUP_TAGS } from "../lib/constants.js";
+import { isV2, pickGrade, SETUPS_V2 } from "../lib/reviewV2.js";
 import { allFlagsOf, chartOf, curOf, fmtR, isUsd, netOf, platformOf, riskPctOf, rOf, shareOf } from "../lib/trades.js";
 import { useDraft } from "../ui/hooks.js";
 import { Badge, Btn, Icon, IconBtn, Meter } from "../ui/kit.jsx";
@@ -72,8 +73,8 @@ export function ReviewMode({ ids, trades, settings, setSettings, capital, dispOf
       if (e.key === "ArrowLeft") { e.preventDefault(); back(); return; }
       if (!t) return;
       const g = { 1: 0, 2: 1, 3: 2, 4: 3 }[e.key];
-      if (g != null) { e.preventDefault(); update(t.id, { grade: GRADES[g] }); return; }
-      if (e.key === "s") { e.preventDefault(); const k = SETUP_TAGS.indexOf(t.setupTag); update(t.id, { setupTag: SETUP_TAGS[(k + 1) % SETUP_TAGS.length] }); return; }
+      if (g != null) { e.preventDefault(); update(t.id, isV2(t) ? pickGrade(t, GRADES[g]) : { grade: GRADES[g] }); return; }
+      if (e.key === "s") { e.preventDefault(); const tags = isV2(t) ? SETUPS_V2.map(([x]) => x) : SETUP_TAGS, k = tags.indexOf(t.setupTag); update(t.id, { setupTag: tags[(k + 1) % tags.length] }); return; }
       if (e.key === "y" || e.key === "n") { e.preventDefault(); update(t.id, { liquidity: e.key === "y" ? "Yes" : "No" }); }
     };
   });
