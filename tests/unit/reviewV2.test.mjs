@@ -80,3 +80,10 @@ test("costliest miss: what the trades that missed a row made, in R", () => {
   assert.equal(+m[1].r.toFixed(3), -0.025);
   setRUnit(null);
 });
+
+test("off the bias markets, a put's daily reads the other way", () => {
+  const put = { id: "bn", platform: "Kite", market: "BANKNIFTY26NOV52000PE", stockName: "BANKNIFTY26NOV52000PE", segment: "FO", direction: "Long", status: "Closed",
+    entry: "300", stopLoss: "250", exitPrice: "360", qty: "30", pnl: 1800, date: "2026-11-17", exitDate: "2026-11-17", dailyBias: "Bearish", checks: ALL };
+  assert.equal(systemGrade(put, S).grade, "A+", "a bought put with a bearish daily is with it");
+  assert.equal(systemGrade({ ...put, direction: "Short" }, S).grade, "B", "a sold put with a bearish daily is against it");
+});

@@ -9,6 +9,7 @@
 // Reviewed: the setup, the six, the stop, how you entered and the exit. Details and the key lesson are optional.
 // Trades before the day it started keep the review they had (review.js).
 import { leanSides, settingsNow, tradeBias } from "./bias.js";
+import { optionOf } from "./thesis.js";
 import { closedDate, isClosed, rOf } from "./trades.js";
 
 export const REVIEW_V2_FROM = "2026-11-16";
@@ -39,7 +40,8 @@ const SIDE = { Bullish: 1, Bearish: -1 };
 export const dailyV2 = (t, settings = settingsNow()) => {
   const b = tradeBias(settings, t);
   if (b) return { bias: b.daily, market: b.market, aligned: b.daily ? leanSides(b.daily, b.sign) === true : null };
-  const own = t.dailyBias || null, side = t.direction === "Short" ? -1 : 1;
+  // a put is a bet down on its underlying: a bearish daily is with a bought put
+  const own = t.dailyBias || null, put = optionOf(t) && !optionOf(t).call, side = (t.direction !== "Short") !== !!put ? 1 : -1;
   return { bias: own, market: null, aligned: own ? SIDE[own] === side : null };
 };
 /** The monthly and weekly: with the trade unless one is set against it (not set, or no bias market: nothing against) */
