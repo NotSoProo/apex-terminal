@@ -867,7 +867,7 @@ kbd { font-family: var(--font-mono); font-size: 11px; padding: 1px 6px; border-r
 
 /* ── The review from 16 Nov 2026 (ReviewV2): quiet surfaces, soft mint / coral / sand, one screen on a phone ── */
 .rv2 { --mint: #6fd3a5; --coral: #ef8a80; --sand: #d9b48a; --honey: #e5bd6a; --soft: #141417; --well: #0f0f12;
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 10px 20px; align-items: start; }
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 10px 20px; align-items: start; }
 .rv2-col { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .rv2-card { background: var(--soft); border-radius: 18px; box-shadow: inset 0 1px 0 #ffffff08; }
 .rv2-faint { color: var(--text-3); font-weight: 450; }
