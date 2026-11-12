@@ -121,8 +121,8 @@ export const usdMove = (sym, dir, entry, exit, qty, mult) => {
   const info = symbolInfo(sym);
   if (info?.kind === "fx" && info.sym.startsWith("USD")) return d * info.contract / exit;
   if (info?.kind === "fx" && !info.sym.endsWith("USD")) return null; // EURJPY, EURGBP: needs a rate we don't have — type the P&L
-  const pv = pointValue(sym, exit);
-  return d * (pv || mult);
+  // metals, oil, indices: the trade's own $ per point first (firms' contract sizes differ), the table's if it has none
+  return d * (+mult || pointValue(sym, exit) || 0);
 };
 /** Commission per lot, round trip, in $. FundingPips charges $5 on forex and metals and nothing on oil and indices. */
 export const commissionPerLot = (acct, sym) => {

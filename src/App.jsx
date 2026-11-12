@@ -738,7 +738,8 @@ export default function App({ big }) {
     const mult = multOf(t), qty = +t.qty || 0, usd = isUsd(t);
     const move = (t.direction === "Long" ? +exitPx - +t.entry : +t.entry - +exitPx) * qty * mult;
     const pnl = usd ? usdMove(t.stockName || t.market, t.direction, +t.entry, +exitPx, qty, mult) ?? move : move;
-    const costs = usd && !(+t.commission) ? { commission: -(Math.round(commissionPerLot(accountById(settings, platformOf(t)), t.stockName || t.market) * qty * 100) / 100) } : {};
+    const acct = accountById(settings, platformOf(t));
+    const costs = usd && acct?.kind === "prop" && !(+t.commission) ? { commission: -(Math.round(commissionPerLot(acct, t.stockName || t.market) * qty * 100) / 100) } : {};
     reflag(trades.map(x => x.id === t.id ? { ...x, exitPrice: String(exitPx), exitDate: exitDt, status: "Closed", pnl: Math.round(pnl * 100) / 100, ...costs } : x));
     notify(`${labelOf(t)} closed`);
   };

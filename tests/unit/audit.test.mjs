@@ -39,3 +39,16 @@ test("a dollar-based pair earns its quote currency, converted at the exit", () =
   near(usdMove("XAUUSD", "Long", 2400, 2410, 0.5, 100), 500);
   assert.equal(usdMove("EURJPY", "Long", 160, 161, 1, 1), null, "a cross needs a rate we don't have");
 });
+
+test("a metal, oil or index trade closes on its own $ per point (firms' contract sizes differ)", () => {
+  near(usdMove("USOIL", "Long", 70, 71, 1, 100), 100);
+  near(usdMove("US30", "Long", 40000, 40100, 1, 10), 1000);
+  near(usdMove("XAUUSD", "Long", 2400, 2405, 1, 10), 50);
+});
+
+test("an open cross without its $ per point has unknown risk, not a fraction of a dollar", () => {
+  const t = { platform: "FundingPips", cur: "$", market: "EURGBP", stockName: "EURGBP", direction: "Long", status: "Open", entry: "0.87", stopLoss: "0.868", qty: "1" };
+  assert.equal(riskOf(t), null);
+  near(riskOf({ ...t, multiplier: 128000 }), 256);
+  assert.ok(riskOf({ ...t, market: "EURUSD", stockName: "EURUSD", multiplier: 100000 }) > 0);
+});

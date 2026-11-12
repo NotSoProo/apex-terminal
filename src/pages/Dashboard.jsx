@@ -766,7 +766,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
               // Capital at the high: what was in the account(s) then, plus the P&L made up to it (a period's curve starts
               // from the capital at its start)
               // (deposits and withdrawals up to the high included). Prop: the account size.
-              const atPeak = usdView && view.world === "prop" ? disp.cap : capital.contributed(drawdown.peakDate || rFrom || "0000") + (eqWhole ? 0 : capital.pnlBefore(rFrom));
+              const atPeak = usdView && view.world === "prop" ? disp.cap : capital.contributed(drawdown.peakDate || (eqWhole ? (chrono[0] ? closedDate(chrono[0]) : "0000") : rFrom)) + (eqWhole ? 0 : capital.pnlBefore(rFrom));
               const base = atPeak > 0 ? atPeak + drawdown.peak : 0;
               const span = `${drawdown.peakDate ? fmtDay(drawdown.peakDate, { day: "numeric", month: "short", year: "2-digit" }) : "the start"} → ${fmtDay(drawdown.troughDate, { day: "numeric", month: "short", year: "2-digit" })}`;
               return (

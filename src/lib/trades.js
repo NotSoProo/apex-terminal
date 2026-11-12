@@ -112,10 +112,14 @@ export const netInr = (t) => netOf(t) * fxOf(t);
 export const personalCapital = (s) => +s.totalCapital || +s.inrCapital || 0; // starting capital, before the ledger
 // Money at risk at the stop, in the trade's own currency. A stop on the wrong side of the entry (above a long's,
 // below a short's) risks nothing, so there's no risk to show.
+// A forex cross (EURGBP, GBPJPY): its $ per point needs a rate the app doesn't have, so it's typed or taken from the P&L
+const FX = "EUR|GBP|AUD|NZD|CAD|CHF|JPY";
+const isCrossSym = (s) => new RegExp(`^(${FX})(${FX})`).test(String(s || "").toUpperCase());
 export const riskOf = (t) => {
   const entry = +t.entry, sl = +t.stopLoss, qty = +t.qty;
   const mult = multOf(t);
   if (!entry || !sl || !qty) return null;
+  if (isUsd(t) && isCrossSym(t.stockName || t.market) && !(+t.multiplier > 1)) return null; // its $ per point isn't known: unknown, not $0.002
   if ((t.direction === "Long" && sl >= entry) || (t.direction === "Short" && sl <= entry)) return null;
   return Math.abs(entry - sl) * qty * mult;
 };
