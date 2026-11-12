@@ -11,12 +11,11 @@ import { ledgerOf, propMoney } from "../lib/capital.js";
 import { investmentsOf } from "../lib/investments.js";
 import { InvestmentsCard } from "../components/Investments.jsx";
 import { CHARGE_PARTS, segOf } from "../lib/charges.js";
-import { CONTRACT_MULTIPLIERS } from "../lib/constants.js";
 import { cmp, pad2, today, addDays, weekStart, monthStart, shiftMonth, fmtDay, fmtClock } from "../lib/dates.js";
 import { fmt, fmtAbs, px, amt, axisAmt, pct } from "../lib/money.js";
 import { periodRange, periodName } from "../lib/periods.js";
 import { maxDrawdown, thinSeries } from "../lib/series.js";
-import { isUsd, platformOf, chargesOf, cleanStreakOf, closedAt, costsOf, grossOf, netOf, rOf, riskedROf, closedDate, isClosed, isOpen, activeFlagsOf, flagLabel } from "../lib/trades.js";
+import { isUsd, multOf, shareOf, platformOf, chargesOf, cleanStreakOf, closedAt, costsOf, grossOf, netOf, rOf, riskedROf, closedDate, isClosed, isOpen, activeFlagsOf, flagLabel } from "../lib/trades.js";
 import { isPlan, istStamp } from "../lib/plans.js";
 import { kiteSyncedToday, staleOf } from "../lib/needs.js";
 import { earlyExitStats, GRADES } from "../lib/review.js";
@@ -498,7 +497,8 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
   const moodAgg = {};
   filtered.forEach(t => {
     const entry = +t.entry, sl = +t.stopLoss, exit_ = +t.exitPrice, qty = +t.qty;
-    const mult = +t.multiplier || CONTRACT_MULTIPLIERS[t.market] || 1;
+    // at your share of the account (Offline: half), like the P&L it's set against
+    const mult = multOf(t) * shareOf(t);
     const isLong = t.direction === "Long";
     const flags = activeFlagsOf(t);
     if (flags.some(f => f.startsWith("Closed early")) && entry && exit_ && t.target) {
@@ -507,9 +507,9 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
       if (potential > captured && captured > 0) { leftOnTable += (potential - captured) * qty * mult; earlyCount++; }
     }
     if (flags.includes("SL not followed") && entry && sl && exit_) {
-      const plannedLoss = Math.abs(entry - sl) * qty * mult;
-      const actualLoss = Math.max(0, -net(t));
-      if (actualLoss > plannedLoss) { stopLeak += actualLoss - plannedLoss; stopCount++; }
+      // the price beyond the stop, at your share: the charges a stopped trade pays anyway aren't leak
+      const beyond = isLong ? sl - exit_ : exit_ - sl;
+      if (beyond > 0) { stopLeak += beyond * qty * mult; stopCount++; }
     }
     const isTilt = t.reentryVerdict === "tilt" || (flags.some(f => f.startsWith("Tilt re-entry")) && t.reentryVerdict !== "genuine");
     if (isTilt && net(t) < 0) { tiltLoss += -net(t); tiltCount++; }
@@ -765,7 +765,8 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
             {drawdown.amount > 0 && (() => {
               // Capital at the high: what was in the account(s) then, plus the P&L made up to it (a period's curve starts
               // from the capital at its start)
-              const atPeak = usdView ? disp.cap : eqWhole ? capital.contributed(drawdown.peakDate || "0000") : capital.on(rFrom);
+              // (deposits and withdrawals up to the high included). Prop: the account size.
+              const atPeak = usdView && view.world === "prop" ? disp.cap : capital.contributed(drawdown.peakDate || (eqWhole ? (chrono[0] ? closedDate(chrono[0]) : "0000") : rFrom)) + (eqWhole ? 0 : capital.pnlBefore(rFrom));
               const base = atPeak > 0 ? atPeak + drawdown.peak : 0;
               const span = `${drawdown.peakDate ? fmtDay(drawdown.peakDate, { day: "numeric", month: "short", year: "2-digit" }) : "the start"} → ${fmtDay(drawdown.troughDate, { day: "numeric", month: "short", year: "2-digit" })}`;
               return (

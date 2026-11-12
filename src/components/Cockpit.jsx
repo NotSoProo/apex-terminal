@@ -68,7 +68,7 @@ export function Cockpit({ acct, st, disp, actions }) {
     <Card title={acct.name} sub={head} toneColor={tone2} aside={<Badge color={status.color}>{status.label}</Badge>} className="cockpit">
       <div className="stack" style={{ gap: 10, marginBottom: 6 }}>
         {st.maxBreach && <Alert color={C.red} role="alert"><b>Closed trades alone took this account below its max-loss line</b> ({m(st.maxFloor)}) on {day(st.maxBreach.day)}. If {acct.firm || "the firm"} hasn't failed it, check the rules below match your account.</Alert>}
-        {!st.maxBreach && st.dailyBreach && <Alert color={C.red} role="alert"><b>Closed trades broke the daily limit on {day(st.dailyBreach.day)}</b> ({m(st.dailyBreach.pnl, { signed: true })} against {m(st.dailyBreach.amt)}). If the account is still live, check the rules below match it.</Alert>}
+        {!st.maxBreach && st.dailyBreach && <Alert color={C.red} role="alert"><b>Closed trades broke the daily limit on {day(st.dailyBreach.day)}</b> (down {m(-st.dailyBreach.low)} at its lowest, against {m(st.dailyBreach.amt)}). If the account is still live, check the rules below match it.</Alert>}
         {!st.breached && st.myRoom != null && st.myRoom <= 0 && <Alert color={C.amber}><b>Your daily stop is hit</b> ({m(st.todayPnl, { signed: true })} today). Done for today; the firm's limit is {m(st.roomToday)} away.</Alert>}
         {!st.breached && !(st.myRoom != null && st.myRoom <= 0) && st.roomToday != null && st.roomToday < st.riskAmt && <Alert color={C.red}><b>One more loss at your size breaks the firm's daily limit.</b> {m(st.roomToday)} left today.</Alert>}
         {st.ready && <Alert color={C.green} icon="check"><b>Target reached{r.minDays ? ` and ${r.minDays} trading days done` : ""}.</b> {next ? `Mark it passed to start ${PHASE_LABEL[next.phase]}.` : "Mark it passed."}</Alert>}
@@ -133,7 +133,7 @@ export function Cockpit({ acct, st, disp, actions }) {
       {(st.closest || st.worstDay) && (
         <p className="nsf-hint" style={{ paddingTop: 10, borderTop: `1px solid ${C.border}` }}>
           {st.closest && st.closest.room >= 0 && <>Closest call: <b className="tnum" style={{ color: st.closest.room < st.riskAmt * 2 ? C.red : C.text }}>{m(st.closest.room)}</b> above the max-loss line on {day(st.closest.day)}. </>}
-          {st.worstDay && <>Worst day: <span className="tnum" style={{ color: C.red }}>{m(st.worstDay.pnl, { signed: true })}</span> on {day(st.worstDay.day)} ({Math.round(st.worstDay.used * 100)}% of that day's limit).</>}
+          {st.worstDay && <>Worst day: down to <span className="tnum" style={{ color: C.red }}>{m(st.worstDay.pnl, { signed: true })}</span> on {day(st.worstDay.day)} ({Math.round(st.worstDay.used * 100)}% of that day's limit).</>}
         </p>
       )}
       {(st.weekendHolds.length > 0 || st.quick > 0 || st.busiest >= 150) && (

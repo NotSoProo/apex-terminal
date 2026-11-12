@@ -114,6 +114,16 @@ export const pointValue = (sym, price) => {
   if (s.startsWith("USD")) return +price > 0 ? info.contract / +price : null;
   return null;
 };
+// $ value of a trade's price move: quote-in-dollar pairs and metals move contract × lots per point; dollar-based pairs
+// (USDCAD, USDJPY) earn the quote currency, converted at the exit price as MT5 does
+export const usdMove = (sym, dir, entry, exit, qty, mult) => {
+  const d = (dir === "Long" ? exit - entry : entry - exit) * qty;
+  const info = symbolInfo(sym);
+  if (info?.kind === "fx" && info.sym.startsWith("USD")) return d * info.contract / exit;
+  if (info?.kind === "fx" && !info.sym.endsWith("USD")) return null; // EURJPY, EURGBP: needs a rate we don't have — type the P&L
+  // metals, oil, indices: the trade's own $ per point first (firms' contract sizes differ), the table's if it has none
+  return d * (+mult || pointValue(sym, exit) || 0);
+};
 /** Commission per lot, round trip, in $. FundingPips charges $5 on forex and metals and nothing on oil and indices. */
 export const commissionPerLot = (acct, sym) => {
   const kind = symbolInfo(sym)?.kind;
@@ -261,15 +271,15 @@ export const accountState = (acct, trades, ledger, settings, now = Date.now()) =
   const events = [...mine.map(x => ({ day: x.day, key: x.key, v: x.net, trade: true })), ...outs.map(o => ({ day: o.day, key: o.day + " 99", out: o }))]
     .sort((a, b) => cmp(a.key, b.key));
   let bal = size, peak = size, closest = null, paidOut = 0;
-  const days = new Map(); // day → { start, pnl, n, amt }
+  const days = new Map(); // day → { start, pnl, low (the day's worst point so far, from its closed trades), n, amt }
   const floorAt = (pk) => r.trailing ? Math.min(size, pk - r.max / 100 * size) : size * (1 - r.max / 100);
   for (const e of events) {
     let d = days.get(e.day);
-    if (!d) days.set(e.day, d = { day: e.day, start: bal, pnl: 0, n: 0 });
+    if (!d) days.set(e.day, d = { day: e.day, start: bal, pnl: 0, low: 0, n: 0 });
     // a payout without its $: all the profit there was then, less any cushion the firm keeps in the account
     if (e.out) { e.v = -(e.out.usd ?? Math.max(0, bal - size - (r.cushion || 0) / 100 * size)); paidOut -= e.v; }
     bal += e.v;
-    if (e.trade) { d.pnl += e.v; d.n++; }
+    if (e.trade) { d.pnl += e.v; d.n++; d.low = Math.min(d.low, d.pnl); }
     if (e.trade) {
       const room = bal - floorAt(peak);
       if (!closest || room < closest.room) closest = { day: e.day, room };
@@ -292,10 +302,11 @@ export const accountState = (acct, trades, ledger, settings, now = Date.now()) =
   const riskPct = riskPctOf(acct, settings), riskAmt = riskPct / 100 * size;
   const count = (room) => room == null ? null : Math.max(0, Math.floor((room + 1e-6) / riskAmt));
 
-  // Past days: the worst one against its limit, and any limit broken by closed trades alone
+  // Past days: the worst one against its limit, and any limit broken by closed trades alone. A day is judged at its
+  // lowest point, not its close: down 5.6% and back to −3.6% by the evening broke a 5% limit when it touched −5.6%.
   let worstDay = null;
-  for (const d of dayList) if (d.pnl < 0 && d.amt) { const used = -d.pnl / d.amt; if (!worstDay || used > worstDay.used) worstDay = { day: d.day, pnl: d.pnl, used }; }
-  const dailyBreach = dayList.find(d => d.amt && d.pnl < -d.amt - 0.005) || null;
+  for (const d of dayList) if (d.low < 0 && d.amt) { const used = -d.low / d.amt; if (!worstDay || used > worstDay.used) worstDay = { day: d.day, pnl: d.low, used }; }
+  const dailyBreach = dayList.find(d => d.amt && d.low < -d.amt - 0.005) || null;
   const maxBreach = closest && closest.room < -0.005 ? closest : null;
 
   // Target and trading days
