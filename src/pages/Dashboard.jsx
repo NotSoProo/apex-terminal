@@ -199,7 +199,7 @@ function LoggedTwin({ pair, onFold, onDelete }) {
 
 // An exit price can be 0 (an option that expired worthless), never blank or negative
 const pxOk = (v) => String(v).trim() !== "" && Number.isFinite(+v) && +v >= 0;
-function OpenPositions({ trades, settings, disp, onCloseManual, onEditManual, onSettle, onSetStop, kiteLive, onKiteSync, kiteBusy, early, twins = [], onFoldLogged, onDeleteTrade }) {
+function OpenPositions({ trades, settings, disp, onCloseManual, onEditManual, onSettle, onSetStop, kiteLive, onKiteSync, kiteBusy, early, twins = [], onFoldLogged, onDeleteTrade, missed = null, onUpload }) {
   const open = trades.filter(isOpen);
   const [closing, setClosing] = useState(null);
   const [stopping, setStopping] = useState(null); // the position you're adding a stop to
@@ -213,13 +213,17 @@ function OpenPositions({ trades, settings, disp, onCloseManual, onEditManual, on
   const count = open.length + extra.length;
   if (count === 0) return null;
   const syncedLabel = kiteLive?.syncedAt ? `Kite ${fmtClock(kiteLive.syncedAt)}` : null;
-  const stale = open.filter(t => staleOf(t, kiteLive));
+  // A position Kite's sync says is closed (or smaller) asks for the tradebook, the only place its real exit is (needs.js)
+  const miss = new Map((missed?.items || []).filter(i => i.kind !== "entry").map(i => [i.t.id, i]));
+  const stale = open.filter(t => miss.has(t.id) || staleOf(t, kiteLive));
   // The ones that need you (expired or already closed in Kite) first; a long list shows its first few
-  const ordered = stale.length ? [...stale, ...open.filter(t => !staleOf(t, kiteLive))] : open;
+  const ordered = stale.length ? [...stale, ...open.filter(t => !stale.includes(t))] : open;
+  const missedLive = new Set((missed?.items || []).filter(i => i.kind === "extra").map(i => i.t.stockName));
+  const missedHere = stale.some(t => miss.has(t.id)) || extra.some(p => missedLive.has(p.sym));
   const LIMIT = 8;
   const shown = showAll ? ordered : ordered.slice(0, LIMIT);
   return (
-    <Card title={`Open positions · ${count}`} sub={stale.length ? `${stale.length} can't still be open — close ${stale.length === 1 ? "it" : "them"} to count the P&L.` : "Floating P&L isn't counted in your stats until the trade closes."}
+    <Card title={`Open positions · ${count}`} sub={missedHere ? `Kite missed trades since ${fmtDay(missed.from)}. Upload the tradebook to put them on their real days.` : stale.length ? `${stale.length} can't still be open — close ${stale.length === 1 ? "it" : "them"} to count the P&L.` : "Floating P&L isn't counted in your stats until the trade closes."}
       toneColor={stale.length ? C.amber : undefined}
       aside={onKiteSync && <Btn size="sm" variant="ghost" icon="refresh" onClick={onKiteSync} disabled={kiteBusy}>{kiteBusy ? "Syncing…" : "Sync Kite"}</Btn>}>
       <div id="open-positions">
@@ -227,30 +231,38 @@ function OpenPositions({ trades, settings, disp, onCloseManual, onEditManual, on
           const qtyOpen = t.openQty || +t.qty || 0;
           const lp = platformOf(t) === "Kite" ? liveBySym.get(t.stockName) : null;
           const fl = lp ? lp.pnl : t.floatingPnl != null ? +t.floatingPnl : null;
-          const st = staleOf(t, kiteLive);
-          const tw = st ? twins.find(p => p.kite.id === t.id) : null; // the same trade, logged by hand (lib/twins.js)
-          const canClose = (t.source === "manual" || !!st) && !tw;
+          const st = staleOf(t, kiteLive), m = miss.get(t.id);
+          const tw = st || m ? twins.find(p => p.kite.id === t.id) : null; // the same trade, logged by hand (lib/twins.js)
+          // A missed close is fixed by the tradebook; typing the exit is the fallback, and only for one closed in full
+          const canClose = (t.source === "manual" || !!st) && !tw && !m;
+          const badge = m ? (m.kind === "less" ? "Part closed in Kite" : "Closed in Kite") : st?.label;
           return (
             <div key={t.id} className="list-row" style={{ flexWrap: "wrap" }}>
               <div style={{ minWidth: 0, flex: "1 1 180px" }}>
-                <div className="row" style={{ gap: 6, flexWrap: "wrap" }}><span className="row-title">{labelOf(t)}</span><Badge color={t.direction === "Long" ? C.green : C.red}>{t.direction}</Badge>{st && <Badge color={C.amber}>{st.label}</Badge>}</div>
+                <div className="row" style={{ gap: 6, flexWrap: "wrap" }}><span className="row-title">{labelOf(t)}</span><Badge color={t.direction === "Long" ? C.green : C.red}>{t.direction}</Badge>{badge && <Badge color={C.amber}>{badge}</Badge>}</div>
                 <div className="row-meta tnum">{codeOf(t) ? `${codeOf(t)} · ` : ""}{accountName(settings, platformOf(t))} · {qtyOpen} @ {px(t.entry, isUsd(t))} · {t.carriedIn ? `held before ${fmtDay(t.date)}` : `since ${fmtDay(t.date)}`}{+t.stopLoss > 0 ? ` · SL ${px(t.stopLoss, isUsd(t))}` : ""}{+t.target > 0 ? ` · target ${px(t.target, isUsd(t))}` : ""}</div>
               </div>
               <div className="row" style={{ gap: 10, marginLeft: "auto" }}>
                 <div style={{ textAlign: "right" }}>
                   <div className="tnum" style={{ fontSize: 14, fontWeight: 650, color: fl == null ? C.textD : tone(fl) }}>{fl == null ? "—" : amt(fl, disp, { signed: true, cur: lp ? "₹" : isUsd(t) ? "$" : "₹" })}</div>
-                  <div className="row-meta">{lp ? `LTP ${px(lp.last)} · ${syncedLabel}` : st ? "exit missing" : t.source === "manual" ? "manual" : "from import"}</div>
+                  <div className="row-meta">{lp && !m ? `LTP ${px(lp.last)} · ${syncedLabel}` : m?.kind === "less" ? `Kite holds ${(+m.kiteQty).toLocaleString("en-IN")} of ${(+m.qty).toLocaleString("en-IN")}` : st || m ? "exit missing" : t.source === "manual" ? "manual" : "from import"}</div>
                 </div>
                 {onSetStop && !st && !(+t.stopLoss > 0) && closing !== t.id && stopping !== t.id && <Btn size="sm" variant="ghost" data-add-stop-btn onClick={() => { setStopping(t.id); setClosing(null); }}>Add stop</Btn>}
                 {t.source === "manual" && onEditManual && closing !== t.id && <IconBtn icon="edit" label={`Edit ${labelOf(t)}`} className="sm" onClick={() => onEditManual(t)} />}
                 {canClose && closing !== t.id && <Btn size="sm" variant={st ? "accent" : "ghost"} onClick={() => { setClosing(t.id); setStopping(null); setExitPx(""); setExitDt(st?.date || today()); }}>Close</Btn>}
+                {m && onUpload && <Btn size="sm" variant="accent" icon="upload" data-upload-tradebook onClick={onUpload}>Upload tradebook</Btn>}
               </div>
+              {m?.kind === "gone" && !tw && closing !== t.id && (
+                <p className="nsf-hint" style={{ flexBasis: "100%", margin: "2px 0 0", textAlign: "right" }}>
+                  <button type="button" className="link-btn" data-type-exit onClick={() => { setClosing(t.id); setStopping(null); setExitPx(""); setExitDt(m.exitDate); }}>No CSV? Type the exit</button>
+                </p>
+              )}
               {tw && <LoggedTwin pair={tw} onFold={onFoldLogged} onDelete={onDeleteTrade} />}
               {stopping === t.id && <AddStop t={t} autoFocus onSave={(id, v) => { onSetStop(id, v); setStopping(null); }} onCancel={() => setStopping(null)} />}
               {closing === t.id && (
                 <form className="stack" style={{ flexBasis: "100%", gap: 8, marginTop: 4 }}
                   onSubmit={(e) => { e.preventDefault(); if (!pxOk(exitPx)) return; if (st) onSettle(t, exitPx, exitDt, st.kind); else onCloseManual(t, exitPx, exitDt); setClosing(null); }}>
-                  {st && <p className="nsf-hint">{st.kind === "expired" ? "Enter the final settlement price from your contract note or Console P&L. " : "If you closed it with a normal trade, uploading the tradebook CSV up to today fixes it exactly. Otherwise enter your exit here. "}This adds the missing exit.
+                  {st && <p className="nsf-hint">{st.kind === "expired" ? "Enter the final settlement price from your contract note or Console P&L. " : m ? `Kite last showed this on ${fmtDay(m.from)}. The tradebook has its real exit; typed here, the price and day are your best guess. ` : "If you closed it with a normal trade, uploading the tradebook CSV up to today fixes it exactly. Otherwise enter your exit here. "}This adds the missing exit.
                     {st.kind === "gone" && onDeleteTrade && <> Already logged it by hand? <button type="button" className="link-btn" onClick={() => { setClosing(null); onDeleteTrade(t); }}>Delete this copy</button></>}</p>}
                   <div className="row" style={{ flexWrap: "wrap", alignItems: "flex-end", gap: 8 }}>
                     <Input label={st?.kind === "expired" ? "Settlement price" : "Exit price"} type="number" value={exitPx} onChange={e => setExitPx(e.target.value)} placeholder="0.00" wrapStyle={{ flex: "1 1 120px" }} autoFocus />
@@ -269,14 +281,17 @@ function OpenPositions({ trades, settings, disp, onCloseManual, onEditManual, on
           <div style={{ textAlign: "center", paddingTop: 10 }}><Btn size="sm" variant="ghost" onClick={() => setShowAll(true)}>Show all {ordered.length}</Btn></div>
         )}
         {extra.map(p => (
-          <div key={"k-" + p.sym} className="list-row" data-kite-extra>
+          <div key={"k-" + p.sym} className="list-row" data-kite-extra={p.sym}>
             <div style={{ minWidth: 0 }}>
               <div className="row" style={{ gap: 8 }}><span className="row-title">{p.sym}</span><Badge color={p.qty > 0 ? C.green : C.red}>{p.qty > 0 ? "Long" : "Short"}</Badge></div>
               <div className="row-meta tnum">Kite · {Math.abs(p.qty)} @ {px(p.avg)} · {p.product} · not in your trade history yet</div>
             </div>
-            <div style={{ textAlign: "right" }}>
-              <div className="tnum" style={{ fontSize: 14, fontWeight: 650, color: tone(p.pnl) }}>{amt(p.pnl, disp, { signed: true })}</div>
-              <div className="row-meta">LTP {px(p.last)} · {syncedLabel}</div>
+            <div className="row" style={{ gap: 10, marginLeft: "auto" }}>
+              <div style={{ textAlign: "right" }}>
+                <div className="tnum" style={{ fontSize: 14, fontWeight: 650, color: tone(p.pnl) }}>{amt(p.pnl, disp, { signed: true })}</div>
+                <div className="row-meta">LTP {px(p.last)} · {syncedLabel}</div>
+              </div>
+              {missedLive.has(p.sym) && onUpload && <Btn size="sm" variant="accent" icon="upload" data-upload-tradebook onClick={onUpload}>Upload tradebook</Btn>}
             </div>
           </div>
         ))}
@@ -369,7 +384,7 @@ function MoneyCard({ pm, view, totalNet, pName, disp, openAccounts }) {
   );
 }
 
-export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, settings, setSettings, disp, view, capital, allCapital = capital, setAccount, needs = [], plans, onCloseManual, onEditManual, onSettle, onNeed, go, onAdd, openAccounts, propStates = [], propActions, twins, onFoldLogged, onDeleteTrade, onSetStop, onSetDelta, exposureLive = null, mtfBuys = [], reviewBar = false, startPeriod = null }) {
+export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, settings, setSettings, disp, view, capital, allCapital = capital, setAccount, needs = [], plans, onCloseManual, onEditManual, onSettle, missed = null, onNeed, go, onAdd, openAccounts, propStates = [], propActions, twins, onFoldLogged, onDeleteTrade, onSetStop, onSetDelta, exposureLive = null, mtfBuys = [], reviewBar = false, startPeriod = null }) {
   // startPeriod: opened on a period for this visit only (the phone strip's Today), leaving the remembered one alone
   const [savedPeriod, setSavedPeriod] = usePersisted("nsf_period", "month");
   const [period, setPeriodNow] = useState(() => startPeriod || savedPeriod);
@@ -696,7 +711,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
           <div className={cx("overview-grid", !left && "no-open", !left && side.length % 2 === 1 && "odd")}>
             {left && (
               <div className="stack" style={{ gap: 16, minWidth: 0 }}>
-                {hasOpen && <OpenPositions trades={trades} settings={settings} disp={d} onCloseManual={onCloseManual} onEditManual={onEditManual} onSettle={onSettle} onSetStop={onSetStop} kiteLive={kiteLive} onKiteSync={onKiteSync} kiteBusy={kiteBusy} early={earlyExitStats(closedTrades)} twins={twins} onFoldLogged={onFoldLogged} onDeleteTrade={onDeleteTrade} />}
+                {hasOpen && <OpenPositions trades={trades} settings={settings} disp={d} onCloseManual={onCloseManual} onEditManual={onEditManual} onSettle={onSettle} onSetStop={onSetStop} kiteLive={kiteLive} onKiteSync={onKiteSync} kiteBusy={kiteBusy} early={earlyExitStats(closedTrades)} twins={twins} onFoldLogged={onFoldLogged} onDeleteTrade={onDeleteTrade} missed={missed} onUpload={go ? () => go("import") : undefined} />}
                 {hasOpen && <ExposureCard trades={trades} allTrades={allTrades} view={view} settings={settings} capital={allCapital} kiteLive={exposureLive} disp={d} propStates={propWorld ? propStates : []} onSetStop={onSetStop} onSetDelta={onSetDelta} />}
                 <PlansCard plans={openPlans} notTaken={notTaken} settings={settings} hidden={disp.mode === "hidden"} onEdit={plans.edit} onEnter={plans.enter} onCancel={plans.cancel} onReopen={plans.reopen} onRemove={plans.remove} />
               </div>

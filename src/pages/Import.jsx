@@ -5,8 +5,32 @@ import { px, fmt } from "../lib/money.js";
 import { Icon, Btn, Badge, Card, Alert } from "../ui/kit.jsx";
 import { C, cx, tone } from "../ui/theme.js";
 import { Mt5Import } from "../components/Mt5Import.jsx";
+import { labelOf } from "../lib/instruments.js";
 
-export function Import({ world, settings, onImportMt5, onImportPaste, currentAccount, disp, capOf, kite, openSettings, trades, fills, ignored, onImportFills, notify }) {
+// What the Kite sync missed (needs.js kiteMissed), and exactly which tradebook brings it in
+const missLine = (i) => {
+  const name = labelOf(i.t), n = (q) => (+q || 0).toLocaleString("en-IN");
+  if (i.kind === "gone") return `${name} isn't open in Kite any more.`;
+  if (i.kind === "less") return `Kite holds ${n(i.kiteQty)} of ${name}, not ${n(i.qty)}.`;
+  if (i.kind === "extra") return `Kite holds ${name} ${i.t.direction.toLowerCase()} ${n(i.kiteQty)} that isn't here.`;
+  return `${name} was ${i.t.direction === "Short" ? "sold" : "bought"} on a day the sync missed.`;
+};
+function MissedAsk({ missed }) {
+  const range = missed.from === missed.to ? fmtDay(missed.from) : `${fmtDay(missed.from)} to ${fmtDay(missed.to)}`;
+  const many = missed.segments.length > 1;
+  return (
+    <div style={{ marginBottom: 16 }}>
+      <Alert>
+        <span data-missed-ask>
+          <b>Kite missed trades since {fmtDay(missed.from)}.</b> {missed.items.slice(0, 4).map(missLine).join(" ")}{missed.items.length > 4 ? ` And ${missed.items.length - 4} more.` : ""}
+          <br />Download Console → Reports → Tradebook · <b data-missed-what>{missed.segments.join(" and ")} · {range}</b>{many ? ", one file each," : ""} and drop {many ? "them" : "it"} below. Trades already here are skipped and your reviews stay.
+        </span>
+      </Alert>
+    </div>
+  );
+}
+
+export function Import({ world, settings, onImportMt5, onImportPaste, currentAccount, disp, capOf, kite, openSettings, trades, fills, ignored, onImportFills, notify, missed = null }) {
   const [status, setStatus] = useState(null); // { tone: "ok"|"warn"|"err", text }
   const [pending, setPending] = useState(null); // { fills, newCount, preview, fileName }
   const [drag, setDrag] = useState(false);
@@ -15,27 +39,35 @@ export function Import({ world, settings, onImportMt5, onImportPaste, currentAcc
   const legacyCount = trades.filter(t => t.source === "kite_import" && !t.fillKeys).length;
   const latest = kiteFills.map(f => f.date).sort().pop();
 
-  const readFile = (file) => {
-    if (!file) return;
-    if (!/\.(csv|txt)$/i.test(file.name)) { setStatus({ tone: "err", text: `"${file.name}" isn't a CSV. Download the tradebook as CSV from Zerodha Console.` }); return; }
-    const reader = new FileReader();
-    reader.onload = (ev) => {
-      try {
-        const { fills: parsed, skipped, missing } = parseKiteCsv(String(ev.target.result || ""));
-        if (missing.length) { setPending(null); setStatus({ tone: "err", text: `This doesn't look like a Kite tradebook: no ${missing.join(", ")} column. Download it again from Console → Reports → Tradebook.` }); return; }
-        const skipNote = skipped.length ? ` ${skipped.length} row${skipped.length !== 1 ? "s" : ""} skipped as unreadable (row ${skipped.slice(0, 3).map(x => `${x.row}: ${x.reason}`).join("; row ")}${skipped.length > 3 ? "…" : ""}).` : "";
-        if (!parsed.length) { setPending(null); setStatus({ tone: "err", text: `No trades could be read from this file.${skipNote}` }); return; }
-        const have = new Set(fills.map(f => f.key));
-        const fresh = parsed.filter(f => !have.has(f.key));
-        const freshKeys = new Set(fresh.map(f => f.key));
-        const preview = buildKitePositions([...kiteFills, ...fresh].filter(f => !ignored.includes(f.key))).filter(p => p.fillKeys.some(k => freshKeys.has(k)));
-        setPending(fresh.length ? { fills: parsed, newCount: fresh.length, preview, fileName: file.name } : null);
-        setStatus(fresh.length
-          ? { tone: "warn", text: `Found ${fresh.length} new fill${fresh.length !== 1 ? "s" : ""}${parsed.length > fresh.length ? ` (${parsed.length - fresh.length} already in the app)` : ""}. Check the preview, then import.${skipNote}` }
-          : { tone: skipped.length ? "warn" : "ok", text: `All ${parsed.length} fills in this file are already in the app. Nothing new.${skipNote}` });
-      } catch (err) { setStatus({ tone: "err", text: "Couldn't read this file: " + err.message }); }
-    };
-    reader.readAsText(file);
+  // One file or several at once (Console downloads each segment on its own: Commodity, F&O…)
+  const readFiles = async (list) => {
+    const files = [...(list || [])];
+    if (!files.length) return;
+    const bad = files.find(f => !/\.(csv|txt)$/i.test(f.name));
+    if (bad) { setStatus({ tone: "err", text: `"${bad.name}" isn't a CSV. Download the tradebook as CSV from Zerodha Console.` }); return; }
+    try {
+      const texts = await Promise.all(files.map(f => typeof f.text === "function" ? f.text()
+        : new Promise((res, rej) => { const r = new FileReader(); r.onload = (ev) => res(String(ev.target.result || "")); r.onerror = rej; r.readAsText(f); })));
+      const byKey = new Map(), skipped = [];
+      for (let i = 0; i < files.length; i++) {
+        const r = parseKiteCsv(texts[i]);
+        const name = files.length > 1 ? `"${files[i].name}" ` : "This ";
+        if (r.missing.length) { setPending(null); setStatus({ tone: "err", text: `${name}doesn't look like a Kite tradebook: no ${r.missing.join(", ")} column. Download it again from Console → Reports → Tradebook.` }); return; }
+        r.fills.forEach(f => { if (!byKey.has(f.key)) byKey.set(f.key, f); });
+        skipped.push(...r.skipped);
+      }
+      const parsed = [...byKey.values()];
+      const skipNote = skipped.length ? ` ${skipped.length} row${skipped.length !== 1 ? "s" : ""} skipped as unreadable (row ${skipped.slice(0, 3).map(x => `${x.row}: ${x.reason}`).join("; row ")}${skipped.length > 3 ? "…" : ""}).` : "";
+      if (!parsed.length) { setPending(null); setStatus({ tone: "err", text: `No trades could be read from ${files.length > 1 ? "these files" : "this file"}.${skipNote}` }); return; }
+      const have = new Set(fills.map(f => f.key));
+      const fresh = parsed.filter(f => !have.has(f.key));
+      const freshKeys = new Set(fresh.map(f => f.key));
+      const preview = buildKitePositions([...kiteFills, ...fresh].filter(f => !ignored.includes(f.key))).filter(p => p.fillKeys.some(k => freshKeys.has(k)));
+      setPending(fresh.length ? { fills: parsed, newCount: fresh.length, preview, fileName: files.map(f => f.name).join(", ") } : null);
+      setStatus(fresh.length
+        ? { tone: "warn", text: `Found ${fresh.length} new fill${fresh.length !== 1 ? "s" : ""}${parsed.length > fresh.length ? ` (${parsed.length - fresh.length} already in the app)` : ""}. Check the preview, then import.${skipNote}` }
+        : { tone: skipped.length ? "warn" : "ok", text: `All ${parsed.length} fills in ${files.length > 1 ? "these files" : "this file"} are already in the app. Nothing new.${skipNote}` });
+    } catch (err) { setStatus({ tone: "err", text: "Couldn't read this file: " + err.message }); }
   };
   const doImport = () => {
     if (!pending) return;
@@ -64,6 +96,7 @@ export function Import({ world, settings, onImportMt5, onImportPaste, currentAcc
       </Card>
 
       <Card title="Kite tradebook" sub="Upload as often as you like — fills already in the app are skipped, so overlapping date ranges are fine.">
+        {missed && <MissedAsk missed={missed} />}
         <ol style={{ margin: "0 0 16px", paddingLeft: 20, color: C.textM, fontSize: 14, lineHeight: 1.8 }}>
           <li>Open Zerodha Console → Reports → Tradebook</li>
           <li>Pick a date range and download the CSV</li>
@@ -71,11 +104,11 @@ export function Import({ world, settings, onImportMt5, onImportPaste, currentAcc
         </ol>
         <label className={cx("drop", drag && "drag")}
           onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)}
-          onDrop={(e) => { e.preventDefault(); setDrag(false); readFile(e.dataTransfer.files?.[0]); }}>
+          onDrop={(e) => { e.preventDefault(); setDrag(false); readFiles(e.dataTransfer.files); }}>
           <span style={{ width: 44, height: 44, borderRadius: 12, display: "grid", placeItems: "center", background: C.surface3, color: C.accent }}><Icon name="upload" size={20} /></span>
-          <span style={{ fontSize: 15, fontWeight: 600 }}>Choose tradebook CSV</span>
-          <span className="nsf-hint">or drag it here · tradebook-XXXX.csv</span>
-          <input type="file" accept=".csv,.txt,text/csv" className="sr-only" onChange={(e) => { readFile(e.target.files?.[0]); e.target.value = ""; }} />
+          <span style={{ fontSize: 15, fontWeight: 600 }}>Choose tradebook CSVs</span>
+          <span className="nsf-hint">or drag them here · one file or one per segment</span>
+          <input type="file" multiple accept=".csv,.txt,text/csv" className="sr-only" onChange={(e) => { readFiles(e.target.files); e.target.value = ""; }} />
         </label>
         {(kiteFills.length > 0 || legacyCount > 0) && (
           <p className="nsf-hint" style={{ marginTop: 12 }}>
