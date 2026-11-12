@@ -57,6 +57,8 @@ export function RiskStrip({ risk, capital, shown, setShown, hideMode, today, roo
   const hidden = hideMode === "hidden", cur = risk.cur || "₹";
   const inR = !shown || hideMode !== "numbers";
   const sd = { mode: hidden ? "hidden" : inR ? "R" : "numbers", cur, cap: rCap || risk.oneR * 100 };
+  // At risk follows the ₹ / R switch alone: ₹ when ₹ is picked, R when R is picked or amounts are hidden
+  const riskSd = { mode: hideMode === "numbers" ? "numbers" : "R", cur, cap: sd.cap };
   const roomCol = room == null ? C.textD : room <= 0 ? C.red : risk.oneR > 0 && room < risk.oneR * 1.5 ? C.amber : C.text;
   const dayText = `Today ${today.count ? amt(today.net, sd, { signed: true }) : "no closed trades"}${room != null ? `, ${room <= 0 ? "daily limit hit" : `${amt(room, sd)} room before your daily limit`}` : ""}`;
   return (
@@ -66,7 +68,7 @@ export function RiskStrip({ risk, capital, shown, setShown, hideMode, today, roo
         {room != null && <span data-strip-room><span className="faint">Room </span><b className="tnum" style={{ color: roomCol }}>{room <= 0 ? "limit hit" : amt(room, sd)}</b></span>}
       </button>
       {/* At risk: every open trade at its stop, your share; breakeven stops out (the per-trade risk is in settings and the sidebar) */}
-      <span data-strip-risk title={atRisk?.noStop ? `${atRisk.noStop} open without a stop, not counted` : undefined}><span className="faint">At risk </span><b className="tnum" style={{ color: atRisk?.amount > 0 ? C.text : C.textD }}>{hidden ? "•••" : !atRisk || !atRisk.n ? "—" : amt(atRisk.amount, sd)}</b>{atRisk?.noStop > 0 && !hidden && <span className="strip-nostop"> +{atRisk.noStop} no stop</span>}</span>
+      <span data-strip-risk title={atRisk?.noStop ? `${atRisk.noStop} open without a stop, not counted` : undefined}><span className="faint">At risk </span><b className="tnum" style={{ color: atRisk?.amount > 0 ? C.text : C.textD }}>{!atRisk || !atRisk.n ? "—" : amt(atRisk.amount, riskSd)}</b>{atRisk?.noStop > 0 && <span className="strip-nostop"> +{atRisk.noStop} no stop</span>}</span>
       <CapitalToggle capital={capital} shown={shown} setShown={setShown} hidden={hidden} compact cur={cur} />
     </div>
   );

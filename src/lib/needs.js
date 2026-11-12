@@ -26,6 +26,7 @@ export const staleOf = (t, kiteLive) => {
 // A contract past expiry isn't asked about (settled at expiry: there's no trade in the tradebook; its price is typed).
 // Nothing is asked without today's sync, and a carried-in position older than ENTRY_DAYS is history, not a nag.
 const ENTRY_DAYS = 30;
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const SEGMENT_NAMES = { MCX: "Commodity", NFO: "F&O", BFO: "F&O", CDS: "Currency", BCD: "Currency", NSE: "Equity", BSE: "Equity" };
 const isStand = (f) => f.via === "settlement" || f.via === "logged" || /^(settle|logged):/.test(f.key || "");
 export const kiteMissed = ({ trades = [], fills = [], kiteLive, now = today() }) => {
@@ -111,7 +112,7 @@ export const reviewDaysText = (days) => {
  * The to-do list for one world. `reviewSince` is where the daily review counts from (null: the reminder is off).
  * Each item: { kind, text, action, level? ("red" | "amber" | "green"), ...what its action needs }
  */
-export const needsYouItems = ({ trades, kiteLive, reviews, propStates = [], ledger = [], reviewSince = null, ideas = [], missed = null }) => {
+export const needsYouItems = ({ trades, kiteLive, reviews, propStates = [], ledger = [], reviewSince = null, ideas = [], missed = null, questions = [], monthDue = null }) => {
   const closed = trades.filter(isClosed);
   const since = reviewWindowStart();
   const recent = closed.filter(t => closedDate(t) >= since);
@@ -132,6 +133,10 @@ export const needsYouItems = ({ trades, kiteLive, reviews, propStates = [], ledg
   for (const e of waiting.slice(0, 3)) items.push({ kind: "ledger", text: `Payout of $${e.usd.toLocaleString("en-US")} on ${fmtDay(e.date)}: add the ₹ received`, action: "Add" });
   // Trades the Kite sync missed: the tradebook brings them in at their real price and day (kiteMissed)
   if (missed) items.push({ kind: "kite-missed", text: `Kite missed trades since ${fmtDay(missed.from)}: upload the tradebook`, action: "Upload", level: "amber" });
+  // Where Kite's later record fits two stories, one question each (kite.js reconcileKite)
+  if (questions?.length) items.push({ kind: "kite-question", text: `${questions.length} question${questions.length !== 1 ? "s" : ""} about Kite trades`, action: "Answer", level: "amber" });
+  // Last month, waiting to be closed against Kite's tradebook (monthClose.js)
+  if (monthDue) items.push({ kind: "month-close", text: `Close ${MONTHS[+monthDue.month.slice(5, 7) - 1]}: upload its tradebook`, action: "Upload", level: "amber" });
   // Past expiry: settled at expiry, with no trade in the tradebook, so the settlement price is typed
   const missedIds = new Set((missed?.items || []).map(i => i.t.id));
   const stale = trades.filter(t => !missedIds.has(t.id) && staleOf(t, kiteLive)).length;

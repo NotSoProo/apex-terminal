@@ -80,7 +80,7 @@ with sync_playwright() as p:
     # 3. Far more than localStorage could ever hold (~6 MB of fills): nothing is lost
     path, n = big_csv(3800)
     pg.locator("nav").get_by_role("button", name="Import").click()
-    pg.set_input_files("input[type=file][accept*=csv]", path)
+    pg.set_input_files("input[type=file][accept*=csv]:not([data-month-files])", path)
     pg.get_by_role("button", name="Import all").wait_for(timeout=60000); pg.get_by_role("button", name="Import all").click()
     pg.wait_for_timeout(2500)
     size = pg.evaluate("JSON.stringify(window.__nsf.data().fills).length + JSON.stringify(window.__nsf.data().trades).length")
@@ -211,7 +211,7 @@ with sync_playwright() as p:
     ctx_k = b.new_context(viewport={"width": 1400, "height": 900})
     pk = ctx_k.new_page(); pk.goto(BASE); reset(pk); pk.reload(); ready(pk)
     pk.locator("nav").get_by_role("button", name="Import").click()
-    pk.set_input_files("input[type=file][accept*=csv]", os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "fixtures", "fo_tradebook.csv"))
+    pk.set_input_files("input[type=file][accept*=csv]:not([data-month-files])", os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "fixtures", "fo_tradebook.csv"))
     pk.get_by_role("button", name="Import all").wait_for(timeout=30000); pk.get_by_role("button", name="Import all").click(); pk.wait_for_timeout(1500)
     pk.evaluate("window.__nsf.flush()"); pk.wait_for_timeout(300)
     kt = [t for t in nsf(pk, "trades") if t.get("source") == "kite_import" and t.get("status") == "Closed"][0]

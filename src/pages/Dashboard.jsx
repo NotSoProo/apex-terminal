@@ -199,6 +199,37 @@ function LoggedTwin({ pair, onFold, onDelete }) {
 
 // An exit price can be 0 (an option that expired worthless), never blank or negative
 const pxOk = (v) => String(v).trim() !== "" && Number.isFinite(+v) && +v >= 0;
+// Proven against Kite's tradebook, month by month (monthClose.js): the month waiting, or how far it's proven
+function KiteCheck({ check, onNeed }) {
+  if (check?.due) return <button type="button" className="link-btn" data-kite-check="due" style={{ color: C.amber }} onClick={() => onNeed?.({ kind: "month-close" })}>{monthName(check.due.month)} not checked with Kite</button>;
+  if (check?.through) return <span data-kite-check="ok" style={{ color: C.green }}>✓ Matches Kite through {monthName(check.through)}</span>;
+  return null;
+}
+const monthName = (ym) => new Date(`${ym}-15T00:00:00Z`).toLocaleString("en-IN", { month: "short", timeZone: "UTC" });
+// Where Kite's later record fits two stories and no tradebook settles it, one question each (kite.js reconcileKite)
+function KiteQuestions({ questions, onAnswer, onUpload }) {
+  return (
+    <Card title={questions.length === 1 ? "A question about a Kite trade" : `${questions.length} questions about Kite trades`} id="kite-questions"
+      sub="Kite's record and an exit you typed disagree. Your answer settles it; the tradebook for those days settles it exactly.">
+      <div className="stack" style={{ gap: 12 }} data-kite-questions>
+        {questions.map(q => {
+          const name = labelOf({ stockName: q.sym, market: q.sym });
+          return (
+            <div key={q.key} className="kq" data-kite-question={q.key}>
+              <p style={{ margin: 0 }}>Kite still held <b className="tnum">{(+q.kiteQty).toLocaleString("en-IN")}</b> of <b>{name}</b> on {fmtDay(q.carryDate)}, after you typed {(+q.typedQty).toLocaleString("en-IN")} closed on {fmtDay(q.typedDate)}. Was it…</p>
+              <div className="row" style={{ gap: 8, flexWrap: "wrap", marginTop: 8 }}>
+                <Btn size="sm" variant="ghost" onClick={() => onAnswer?.(q.key, "old")}>The rest of my old position</Btn>
+                <Btn size="sm" variant="ghost" onClick={() => onAnswer?.(q.key, "new")}>A new one I opened</Btn>
+                {onUpload && <button type="button" className="link-btn" onClick={onUpload}>Upload tradebook</button>}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </Card>
+  );
+}
+
 function OpenPositions({ trades, settings, disp, onCloseManual, onEditManual, onSettle, onSetStop, kiteLive, onKiteSync, kiteBusy, early, twins = [], onFoldLogged, onDeleteTrade, missed = null, onUpload }) {
   const open = trades.filter(isOpen);
   const [closing, setClosing] = useState(null);
@@ -384,7 +415,7 @@ function MoneyCard({ pm, view, totalNet, pName, disp, openAccounts }) {
   );
 }
 
-export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, settings, setSettings, disp, view, capital, allCapital = capital, setAccount, needs = [], plans, onCloseManual, onEditManual, onSettle, missed = null, onNeed, go, onAdd, openAccounts, propStates = [], propActions, twins, onFoldLogged, onDeleteTrade, onSetStop, onSetDelta, exposureLive = null, mtfBuys = [], reviewBar = false, startPeriod = null }) {
+export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, settings, setSettings, disp, view, capital, allCapital = capital, setAccount, needs = [], plans, onCloseManual, onEditManual, onSettle, missed = null, kiteQuestions = [], onAnswerKite, kiteCheck = null, onNeed, go, onAdd, openAccounts, propStates = [], propActions, twins, onFoldLogged, onDeleteTrade, onSetStop, onSetDelta, exposureLive = null, mtfBuys = [], reviewBar = false, startPeriod = null }) {
   // startPeriod: opened on a period for this visit only (the phone strip's Today), leaving the remembered one alone
   const [savedPeriod, setSavedPeriod] = usePersisted("nsf_period", "month");
   const [period, setPeriodNow] = useState(() => startPeriod || savedPeriod);
@@ -649,6 +680,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
         <section className="nsf-card empty-period" data-empty-period aria-label={`No closed trades ${pName}`}>
           <span><b>{closedTrades.length ? `No closed trades ${pName}` : "No closed trades yet"}</b>{lastDay && <span className="faint"> · last on {fmtDay(lastDay, { day: "numeric", month: "short", year: lastDay.slice(0, 4) !== today().slice(0, 4) ? "numeric" : undefined })}</span>}</span>
           {period !== "all" && closedTrades.length > 0 && <Btn size="sm" variant="ghost" onClick={() => setPeriod("all")}>Show all time</Btn>}
+          <KiteCheck check={kiteCheck} onNeed={onNeed} />
         </section>
       ) : <>
       {/* Hero: the one number that matters, with its curve */}
@@ -664,6 +696,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
               <span>{usdView ? "Commission & swap" : <>Charges &amp; taxes</>} <span className="tnum">{money(-totalCharges)}</span></span>
               {retPct != null && disp.mode !== "hidden" && !disp.capHidden && <span className="tnum" style={{ color: tone(retPct) }}>{retPct >= 0 ? "+" : "−"}{Math.abs(retPct).toFixed(2)}% of {usdView && view.world === "prop" ? "account size" : "capital"}</span>}
             </> : <span>No closed trades {pName}</span>}
+            <KiteCheck check={kiteCheck} onNeed={onNeed} />
           </div>
         </div>
         <div className="hero-chart" aria-hidden="true">
@@ -699,7 +732,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
         const showMoney = !!pm && (view.kind === "personal" ? pm.payouts > 0 || pm.fees > 0 : pm.any);
         // What you act on (open positions, plans) on the left; where you stand (needs you, ceiling, money) on the right,
         // so neither column runs far past the other (VD3)
-        const left = hasOpen || openPlans.length > 0 || notTaken.length > 0;
+        const left = hasOpen || openPlans.length > 0 || notTaken.length > 0 || kiteQuestions.length > 0;
         const side = [
           <NeedsYou key="needs" items={needs} onAction={onNeed} besideBar={reviewBar} />,
           hasCeiling && <WeeklyCeiling key="ceiling" trades={allTrades} settings={settings} disp={disp} kiteLive={kiteLive} capital={allCapital} />,
@@ -711,6 +744,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
           <div className={cx("overview-grid", !left && "no-open", !left && side.length % 2 === 1 && "odd")}>
             {left && (
               <div className="stack" style={{ gap: 16, minWidth: 0 }}>
+                {kiteQuestions.length > 0 && <KiteQuestions questions={kiteQuestions} onAnswer={onAnswerKite} onUpload={go ? () => go("import") : undefined} />}
                 {hasOpen && <OpenPositions trades={trades} settings={settings} disp={d} onCloseManual={onCloseManual} onEditManual={onEditManual} onSettle={onSettle} onSetStop={onSetStop} kiteLive={kiteLive} onKiteSync={onKiteSync} kiteBusy={kiteBusy} early={earlyExitStats(closedTrades)} twins={twins} onFoldLogged={onFoldLogged} onDeleteTrade={onDeleteTrade} missed={missed} onUpload={go ? () => go("import") : undefined} />}
                 {hasOpen && <ExposureCard trades={trades} allTrades={allTrades} view={view} settings={settings} capital={allCapital} kiteLive={exposureLive} disp={d} propStates={propWorld ? propStates : []} onSetStop={onSetStop} onSetDelta={onSetDelta} />}
                 <PlansCard plans={openPlans} notTaken={notTaken} settings={settings} hidden={disp.mode === "hidden"} onEdit={plans.edit} onEnter={plans.enter} onCancel={plans.cancel} onReopen={plans.reopen} onRemove={plans.remove} />

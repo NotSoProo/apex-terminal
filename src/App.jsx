@@ -15,7 +15,9 @@ import { riskOn } from "./lib/risk.js";
 import { DISPLAY_MODES, DISPLAY_NAMES, DEFAULT_SETTINGS } from "./lib/constants.js";
 import { cmp, isDay, today, weekStart, monthStart, shiftMonth, fmtClock, fmtToday, istDayOfMonth, istWeekday } from "./lib/dates.js";
 import { reflagAll } from "./lib/flags.js";
-import { carryFills, ENGINE_VERSION, hasKiteFills, rebuildKite, normalizeKiteData } from "./lib/kite.js";
+import { carryFills, ENGINE_VERSION, hasKiteFills, kiteConflicts, rebuildKite, normalizeKiteData } from "./lib/kite.js";
+import { addCoverage } from "./lib/coverage.js";
+import { monthToClose } from "./lib/monthClose.js";
 import { pledgedMarginOf } from "./lib/investments.js";
 import { mtfHoldings, withMtfLog } from "./lib/mtf.js";
 import { combineGroups } from "./lib/groups.js";
@@ -698,6 +700,34 @@ export default function App({ big }) {
     syncFns.current.notify(`${labelOf(t)}${t.parts ? ` (${t.parts.length} orders)` : ""} deleted`, { label: "Undo", fn: () => { setTrades(prevTrades); setIgnored(prevIgnored); } });
   }, []);
   // Kite's restore and clear only touch Kite: deleted prop trades (mt5:, paste:, gone: keys) stay deleted
+  // The tradebook as the final word (coverage.js): its fills, and the days it covers per segment, in one step
+  const importTradebook = (book, spans) => {
+    const d = latest.current?.data || { trades, fills, ignored, settings };
+    let cov = d.settings?.kiteCoverage;
+    for (const [seg, r] of Object.entries(spans || {})) if (r?.[0] && r?.[1] && r[0] <= r[1]) cov = addCoverage(cov, seg, r[0], r[1]);
+    const s1 = { ...d.settings, kiteCoverage: cov };
+    const map = new Map(d.fills.map(f => [f.key, f]));
+    let added = 0;
+    for (const f of book || []) if (!map.has(f.key)) { map.set(f.key, f); added++; }
+    const all = added ? [...map.values()] : d.fills;
+    setSettings(s1);
+    if (added) setFills(all);
+    setTrades(rebuildKite(d.trades, all, d.ignored, s1));
+    return added;
+  };
+  // A month's check: restore real fills you deleted, remove ones Kite's tradebook doesn't have (both undoable)
+  const setKiteIgnored = (add = [], remove = []) => {
+    const d = latest.current?.data || { trades, fills, ignored, settings };
+    const rm = new Set(remove), next = [...new Set([...d.ignored.filter(k => !rm.has(k)), ...add])];
+    setIgnored(next); setTrades(rebuildKite(d.trades, d.fills, next, d.settings));
+  };
+  // Your answer where Kite's later record fits two stories (kite.js reconcileKite): "old" or "new"
+  const answerKite = (key, answer) => {
+    const d = latest.current?.data || { trades, fills, ignored, settings };
+    const s1 = { ...d.settings, kiteAnswers: { ...(d.settings?.kiteAnswers || {}), [key]: answer } };
+    setSettings(s1); setTrades(rebuildKite(d.trades, d.fills, d.ignored, s1));
+  };
+  const markMonth = (month, res) => setSettings(s => ({ ...s, kiteMonths: { ...(s.kiteMonths || {}), [month]: { ok: !!res.ok, at: Date.now(), issues: res.issues || 0 } } }));
   const restoreDeletedKite = () => { const keep = ignored.filter(isPropKey); setIgnored(keep); setTrades(rebuildKite(trades, fills, keep, settings)); notify("Deleted Kite trades restored"); };
   // Both clears download a backup first: grades and notes on the cleared trades can't be re-imported
   const clearKite = () => { exportData("before-clear"); setFills(fills.filter(f => f.source !== "kite")); setIgnored(ignored.filter(isPropKey)); setTrades(trades.filter(t => t.source !== "kite_import")); };
@@ -944,8 +974,11 @@ export default function App({ big }) {
   // Trades the Kite sync missed (needs.js kiteMissed): asked for as a tradebook upload, on the Dashboard, the bell and Import
   const missedDay = today(); // a new day: yesterday's snapshot no longer speaks for today
   const missed = useMemo(() => propOnly ? null : kiteMissed({ trades, fills, kiteLive }), [trades, fills, kiteLive, propOnly, missedDay]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Typed exits Kite's later record disagrees with (one question each), and the month waiting to be closed
+  const kiteQuestions = useMemo(() => propOnly ? [] : kiteConflicts(fills, ignored, settings), [fills, ignored, settings, propOnly]);
+  const monthDue = useMemo(() => propOnly ? null : monthToClose({ fills, ignored, settings, trades }), [fills, ignored, settings, trades, propOnly, missedDay]); // eslint-disable-line react-hooks/exhaustive-deps
   const needs = useMemo(() => needsYouItems({ trades: tview.filter(t => !isPlan(t) && worldOfTrade(t) === world), kiteLive: world === "prop" ? null : kiteLive, reviews: world === "prop" ? null : reviews,
-    propStates: world === "prop" ? propStates : [], ledger: world === "prop" ? ledgerOf(settings) : [], reviewSince: reviewing ? reviewSince : null, ideas, missed: world === "prop" ? null : missed }), [tview, world, kiteLive, reviews, propStates, settings, reviewing, reviewSince, ideas, missed]);
+    propStates: world === "prop" ? propStates : [], ledger: world === "prop" ? ledgerOf(settings) : [], reviewSince: reviewing ? reviewSince : null, ideas, missed: world === "prop" ? null : missed, questions: world === "prop" ? [] : kiteQuestions, monthDue: world === "prop" ? null : monthDue }), [tview, world, kiteLive, reviews, propStates, settings, reviewing, reviewSince, ideas, missed, kiteQuestions, monthDue]);
   const otherWorld = world === "prop" ? "personal" : "prop";
   const otherReview = useMemo(() => reviewing ? toReview(tview.filter(t => !isPlan(t) && worldOfTrade(t) === otherWorld), reviewSince).length : 0, [tview, otherWorld, reviewing, reviewSince, settings.bias, settings.dailyBiasFrom]); // eslint-disable-line react-hooks/exhaustive-deps
   const reviewItem = needs.find(x => x.kind === "review") || null;
@@ -1014,6 +1047,8 @@ export default function App({ big }) {
     else if (item.kind === "view") setAccount(item.account);
     else if (item.kind === "close") document.getElementById("open-positions")?.scrollIntoView({ behavior: "smooth", block: "center" });
     else if (item.kind === "kite-missed") go("import");
+    else if (item.kind === "month-close") { go("import"); setTimeout(() => document.getElementById("month-close")?.scrollIntoView({ behavior: "smooth", block: "start" }), 120); }
+    else if (item.kind === "kite-question") { go("dashboard"); setTimeout(() => document.getElementById("kite-questions")?.scrollIntoView({ behavior: "smooth", block: "center" }), 120); }
     // the Exposure card: the account a daily-limit alert is about, else every account in the world (on prop, the funded
     // ones together)
     else if (item.kind === "exposure") {
@@ -1260,10 +1295,10 @@ export default function App({ big }) {
           )}
           {reviewing && !(page === "trades" && journalReviewing) && <ReviewBar here={reviewItem} other={otherReview} world={world} onReview={(w) => onNeed({ kind: "review", world: w, since: reviewSince })} onSkip={skipReview} onTurnOff={turnOffReview} />}
           {page === "trades" && <AccountBar account={view.id} setAccount={setAccount} settings={settings} world={world} />}
-          {page === "dashboard" && <Dashboard key={dashAt} startPeriod={dashStart} kiteLive={view.id === "All" || view.id === "Kite" ? kiteLive : null} onKiteSync={cloud.enabled ? kiteSync : null} kiteBusy={kiteBusy} trades={viewTrades} allTrades={tview} settings={settings} setSettings={setSettings} disp={disp} view={view} capital={viewCapital} allCapital={capital} setAccount={setAccount} needs={offBar(needs)} reviewBar={barShown} plans={plans} onCloseManual={closeManualTrade} onEditManual={editTrade} onSettle={settleKitePosition} missed={missed} onSetStop={setStop} onSetDelta={setDelta} exposureLive={world === "prop" ? null : kiteLive} twins={twins.filter(p => !p.sure)} onFoldLogged={(p) => foldLogged([p])} onDeleteTrade={deleteTrade} mtfBuys={mtfBuys} onNeed={onNeed} go={go} onAdd={() => setQuickAdd({ prefill: null })} openAccounts={openAccounts} propStates={propStates} propActions={propActions} />}
+          {page === "dashboard" && <Dashboard key={dashAt} startPeriod={dashStart} kiteLive={view.id === "All" || view.id === "Kite" ? kiteLive : null} onKiteSync={cloud.enabled ? kiteSync : null} kiteBusy={kiteBusy} trades={viewTrades} allTrades={tview} settings={settings} setSettings={setSettings} disp={disp} view={view} capital={viewCapital} allCapital={capital} setAccount={setAccount} needs={offBar(needs)} reviewBar={barShown} plans={plans} onCloseManual={closeManualTrade} onEditManual={editTrade} onSettle={settleKitePosition} missed={missed} kiteQuestions={kiteQuestions} onAnswerKite={answerKite} kiteCheck={world !== "prop" && (view.id === "All" || view.id === "Kite") ? { due: monthDue, through: Object.keys(settings.kiteMonths || {}).filter(m => settings.kiteMonths[m]?.ok).sort().pop() || null } : null} onSetStop={setStop} onSetDelta={setDelta} exposureLive={world === "prop" ? null : kiteLive} twins={twins.filter(p => !p.sure)} onFoldLogged={(p) => foldLogged([p])} onDeleteTrade={deleteTrade} mtfBuys={mtfBuys} onNeed={onNeed} go={go} onAdd={() => setQuickAdd({ prefill: null })} openAccounts={openAccounts} propStates={propStates} propActions={propActions} />}
           {page === "trades" && <Journal key={journalPreset?.at || "j"} preset={journalPreset} trades={tview} view={view} capital={capital} setTrades={setTrades} reflag={reflag} settings={settings} setSettings={setSettings} disp={disp} udisp={udisp} plans={plans} onDelete={deleteTrade} onEdit={editTrade} onAdd={() => setQuickAdd({ prefill: null })} onWeekly={openWeekly} go={go}
             onReviewMode={(ids, o) => openReview(world, ids, o)} onReviewFilter={setJournalReviewing} />}
-          {page === "import" && <Import world={world} settings={settings} onImportMt5={importMt5} onImportPaste={importPaste} currentAccount={views?.prop} disp={propDisp} capOf={usdCapOf} kite={{ live: kiteLive, busy: kiteBusy, sync: kiteSync, cloudOn: cloud.enabled }} openSettings={(section) => openSettingsAt(section)} trades={trades} fills={fills} ignored={ignored} onImportFills={applyKiteFills} notify={notify} missed={missed} />}
+          {page === "import" && <Import world={world} settings={settings} onImportMt5={importMt5} onImportPaste={importPaste} currentAccount={views?.prop} disp={propDisp} capOf={usdCapOf} kite={{ live: kiteLive, busy: kiteBusy, sync: kiteSync, cloudOn: cloud.enabled }} openSettings={(section) => openSettingsAt(section)} trades={trades} fills={fills} ignored={ignored} onImportFills={applyKiteFills} onImportBook={importTradebook} onKiteIgnored={setKiteIgnored} onMonthChecked={markMonth} monthDue={monthDue} notify={notify} missed={missed} />}
           {page === "review" && <ReviewPage world={world} trades={tview.filter(t => !isPlan(t) && worldOfTrade(t) === world)} settings={settings} reviews={reviews} reviewing={reviewing} reviewSince={reviewSince} dispOf={tradeDisp}
             onStart={(ids) => openReview(world, ids)} onWeekly={() => setModal("weekly")} onMonthly={() => setModal("monthly")} onOpenTrades={() => go("trades")} openSettings={() => setModal("settings")} />}
           {page === "calculator" && world === "prop" && <PropCalc settings={settings} propStates={propStates} trades={tview} disp={propDisp} isMobile={isMobile} onLogTrade={(pf) => setQuickAdd({ prefill: pf })} onLockPlan={plans.lock} openAccounts={openAccounts} go={go} viewIds={view.world === "prop" ? view.accounts.map(a => a.id) : []} />}

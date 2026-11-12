@@ -1,4 +1,5 @@
 import { cmp, pad2 } from "./dates.js";
+import { isCovered, segOf } from "./coverage.js";
 import { reflagAll } from "./flags.js";
 import { fillReview } from "./trades.js";
 
@@ -15,23 +16,35 @@ export const underlyingOf = (sym) => {
 
 export const ENGINE_VERSION = 5; // bump when the Kite position builder changes, to rebuild stored positions once
 
-export const rebuildKite = (trades, fills, ignored, settings) => {
-  const skip = new Set(ignored);
+export const rebuildKite = (trades, fills, ignored, settings, report = null) => {
   const base = trades.filter(t => !(t.source === "kite_import" && !t.fillKeys)); // old-importer trades are replaced
-  const real = fills.filter(f => f.source === "kite" && !skip.has(f.key));
+  const { flow, byKey, gone } = streamOf(fills, ignored, settings, report);
+  const built = buildKitePositions(flow).filter(p => !isInvestment(p, byKey) && !gone(p));
+  return reflagAll(mergeKitePositions(base, built), settings);
+};
+const streamOf = (fills, ignored, settings, report = null) => {
+  const skip = new Set(ignored);
+  // A day a tradebook covers is settled by its real fills: an exit typed there gives way (an expiry settlement stays:
+  // no tradebook has it). coverage.js
+  const cov = settings?.kiteCoverage;
+  const replaced = (f) => isStandInExit(f) && !f.atExpiry && isCovered(cov, segOf(f), f.date);
+  const real = fills.filter(f => f.source === "kite" && !skip.has(f.key) && !replaced(f));
   // A carried position you deleted stays deleted. In its contract the deleted fills are built too, so the deleted
   // record still accounts for what you held (the next day's carried record isn't a new position) and the deleted exit
   // still closes it (later trades in the contract stand on their own); then every position made only of deleted fills,
   // or holding the deleted carried record, stays out
   const carries = fills.filter(f => f.source === CARRY && f.product !== "CNC");
   const goneSyms = new Set(carries.filter(f => skip.has(f.key)).map(f => f.sym));
-  const stream = goneSyms.size ? fills.filter(f => f.source === "kite" && (!skip.has(f.key) || goneSyms.has(f.sym))) : real;
+  const stream = goneSyms.size ? fills.filter(f => f.source === "kite" && !replaced(f) && (!skip.has(f.key) || goneSyms.has(f.sym))) : real;
   const live = goneSyms.size ? carries.filter(f => !skip.has(f.key) || goneSyms.has(f.sym)) : carries.filter(f => !skip.has(f.key));
   const byKey = new Map(stream.map(f => [f.key, f]));
   const gone = (p) => goneSyms.has(p.stockName) && (p.fillKeys.every(k => skip.has(k)) || p.fillKeys.some(k => skip.has(k) && /^carry:/.test(k)));
-  const built = buildKitePositions(reconcileKite(stream, live)).filter(p => !isInvestment(p, byKey) && !gone(p));
-  return reflagAll(mergeKitePositions(base, built), settings);
+  return { flow: reconcileKite(stream, live, { answers: settings?.kiteAnswers, report }), byKey, gone };
 };
+/** The Kite fills as the journal settles them (real, carried-in gaps, typed exits still needed): month checks read it */
+export const kiteFlow = (fills, ignored, settings) => streamOf(fills, ignored, settings).flow;
+/** Typed exits Kite's later record disagrees with, where no tradebook settles it: asked as one question each */
+export const kiteConflicts = (fills, ignored, settings) => { const r = []; streamOf(fills, ignored, settings, r); return r; };
 
 // ── Exits added by hand ──
 // An exit Kite never sent, added to a Kite position by hand: an expiry settlement or a close outside the synced days
@@ -69,9 +82,10 @@ export const trimStandIns = (fills) => {
 // closed again: an exit typed for a position real fills had already closed). So the carried-in gaps are worked out
 // only with the stand-ins still needed, and which ones are needed depends on those gaps. Both are settled together,
 // from real fills alone first, until they agree (two rounds in practice).
-export const reconcileKite = (fills, carries) => {
+export const reconcileKite = (fills, carries, { answers = null, report = null } = {}) => {
   const stand = fills.filter(isStandInExit);
   if (!stand.length) return trimStandIns(withCarries(fills, carries));
+  let asks = new Map(); // the typed exits whose later record still disagrees after all that (reported once, from the last round)
   const real = fills.filter(f => !isStandInExit(f));
   const gapsOf = (base) => withCarries(base, carries).filter(f => f.carried && f.source === CARRY);
   const sig = (list) => list.map(f => `${f.key}:${f.qty}`).sort().join("|");
@@ -87,6 +101,11 @@ export const reconcileKite = (fills, carries) => {
     const held = [...real, ...kept].filter(f => f.sym === s.sym && at(f) < c.date).reduce((n, f) => n + sgn(f), 0);
     const short = s.side === "sell" ? sgn(c) - held : held - sgn(c); // what Kite still held beyond what the journal thinks
     if (short <= 1e-7) return s;
+    // Your answer settles it: "old" — Kite still held part of the position the typed exit closed; "new" — a position
+    // opened on a day the sync missed (the typed exit stands, the gap is added)
+    const said = answers?.[s.key];
+    if (said === "new") return s;
+    if (said === "old") { const rest = s.qty - Math.min(s.qty, short); return rest > 1e-7 ? { ...s, qty: rest } : null; }
     // Only real fills that close the earlier position are proof: a closing fill first undoes what was opened inside the
     // window (a scalp in and out proves nothing), and an add inside the window doesn't hide a real close
     let inside = 0, closing = 0;
@@ -94,18 +113,24 @@ export const reconcileKite = (fills, carries) => {
       const q = +f.qty || 0;
       if (f.side === s.side) { const undo = Math.min(inside, q); inside -= undo; closing += q - undo; } else inside += q;
     }
-    if (closing <= 1e-7) return s; // no real close in the window: Kite's extra may be a position opened on a missed day
     // What real fills explain of Kite's holding: the real closes the typed exit duplicated, and real adds still open
-    const left = s.qty - Math.min(s.qty, short, closing + inside);
+    // (with no real close in the window, nothing: Kite's extra may be a position opened on a missed day)
+    const cut = closing > 1e-7 ? Math.min(s.qty, short, closing + inside) : 0;
+    const left = s.qty - cut;
+    // Still more held than the typed exit leaves, and nothing to tell the two stories apart: ask
+    if (left > 1e-7 && short - cut > 1e-7) asks.set(s.key, { key: s.key, sym: s.sym, exchange: s.exchange, side: s.side, typedDate: s.date, typedQty: s.qty, carryDate: c.date, kiteQty: Math.abs(sgn(c)) });
+    if (!cut) return s;
     return left > 1e-7 ? { ...s, qty: left } : null;
   }).filter(Boolean);
   let gaps = gapsOf(real), kept = null;
   for (let i = 0; i < 6; i++) {
+    asks = new Map();
     kept = byCarry(trimStandIns([...real, ...gaps, ...stand]).filter(isStandInExit));
     const next = gapsOf([...real, ...kept]);
     if (sig(next) === sig(gaps)) break;
     gaps = next;
   }
+  if (report) report.push(...asks.values());
   return trimStandIns([...real, ...gaps, ...kept]);
 };
 

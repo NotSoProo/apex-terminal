@@ -25,7 +25,7 @@ with sync_playwright() as p:
     pg.evaluate(f"localStorage.setItem('nsf_kite_live', JSON.stringify({{syncedAt: Date.now(), positions: [], missing: []}}))")
     pg.reload(); pg.wait_for_timeout(400)
     pg.locator("nav").get_by_role("button", name="Import").click()
-    pg.set_input_files("input[type=file][accept*=csv]", csv_path); pg.wait_for_timeout(300)
+    pg.set_input_files("input[type=file][accept*=csv]:not([data-month-files])", csv_path); pg.wait_for_timeout(300)
     pg.get_by_role("button", name="Import all").click(); pg.wait_for_timeout(400)
     tr = pg.evaluate("window.__nsf.data().trades")
     dlf = [t for t in tr if t["stockName"] == "DLF26SEPFUT"]
@@ -65,7 +65,7 @@ with sync_playwright() as p:
     check(pg.locator("#open-positions .list-row").filter(has_text="CRUDEOIL").count() == 0, "and it leaves the open positions")
     # re-upload the same CSV: settlement survives, nothing duplicates
     pg.locator("nav").get_by_role("button", name="Import").click()
-    pg.set_input_files("input[type=file][accept*=csv]", csv_path); pg.wait_for_timeout(300)
+    pg.set_input_files("input[type=file][accept*=csv]:not([data-month-files])", csv_path); pg.wait_for_timeout(300)
     check(pg.get_by_text("already in the app").count() > 0, "re-upload adds nothing")
     tr2 = pg.evaluate("window.__nsf.data().trades")
     check(len(tr2) == len(tr), "trade count unchanged after re-upload")
