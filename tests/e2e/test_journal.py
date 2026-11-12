@@ -227,8 +227,9 @@ with sync_playwright() as p:
     check("no target recorded" in ct, "it says when a missing target was counted as 2R")
     axe(pg, "discipline with early exits")
     pg.get_by_role("button", name="Breakdown", exact=True).click(); pg.wait_for_timeout(300)
-    says = pg.locator("[data-review-says]").inner_text().replace("\n", " ")
-    check("Yes, a clear draw" in says and "Grade A+" in says and "Grade A " in says + " ", f"the review's answers are broken down ({says[:120]})")
+    gc = pg.locator("[data-grade-card]")
+    check(gc.locator("[data-grade-row='A+']").count() == 1 and gc.locator("[data-grade-row='A']").count() == 1 and pg.locator("[data-review-says]").count() == 0,
+          f"by grade, in place of the old card ({gc.inner_text()[:120] if gc.count() else ''!r})")
     pg.get_by_role("button", name="Overview", exact=True).click(); pg.wait_for_timeout(200)
 
     # ── Skip: the trades leave the review, counted as skipped; the prop ones still wait ──

@@ -6,6 +6,7 @@ import { overDefault, riskLimits, tradeCapital } from "../lib/capital.js";
 import { amt, fmt, pct } from "../lib/money.js";
 import { curOf, fmtR, isOwnUsdTrade, isUsd, netInr, netOf, riskPctOf, rOf, closedDate, isClosed, activeFlagsOf, flagLabel } from "../lib/trades.js";
 import { isPremium, pendingFlags, reviewGaps } from "../lib/review.js";
+import { gradeOf } from "../lib/reviewV2.js";
 import { mistakesOf } from "../lib/reviewFields.js";
 
 import { Icon, Btn, CloseButton, Segmented, Stat, Alert, Empty, Textarea, Modal, Toggle, Select } from "../ui/kit.jsx";
@@ -178,7 +179,7 @@ export function WeeklyReviewModal({ trades, settings, setSettings, disp, capital
   const progress = [
     ["Fully reviewed", closed.filter(t => !gapsOf.get(t.id).length).length],
     ["Stops set (unlocks R)", closed.filter(t => +t.stopLoss > 0).length],
-    ["Graded", closed.filter(t => t.grade).length],
+    ["Graded", closed.filter(t => gradeOf(t)).length],
     ["Setup tagged", closed.filter(t => t.setupTag).length],
     ["Flags answered", closed.filter(t => !pendingFlags(t).length).length],
     ["Mood tagged", closed.filter(t => t.mood).length],

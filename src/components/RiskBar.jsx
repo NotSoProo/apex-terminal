@@ -53,7 +53,7 @@ export function RiskSummary({ risk, capital, allTime, shown, setShown, hideMode 
  * your own money together, so their R is of the same base the header and R mode use (rCap); risk per trade is the
  * sidebar's, as a %.
  */
-export function RiskStrip({ risk, capital, shown, setShown, hideMode, today, room, rCap, onOpenDay }) {
+export function RiskStrip({ risk, capital, shown, setShown, hideMode, today, room, rCap, onOpenDay, atRisk = null }) {
   const hidden = hideMode === "hidden", cur = risk.cur || "₹";
   const inR = !shown || hideMode !== "numbers";
   const sd = { mode: hidden ? "hidden" : inR ? "R" : "numbers", cur, cap: rCap || risk.oneR * 100 };
@@ -65,7 +65,8 @@ export function RiskStrip({ risk, capital, shown, setShown, hideMode, today, roo
         <span><span className="faint">Today </span><b className="tnum" style={{ color: today.count ? tone(today.net) : C.textD }}>{today.count ? amt(today.net, sd, { signed: true }) : "—"}</b></span>
         {room != null && <span data-strip-room><span className="faint">Room </span><b className="tnum" style={{ color: roomCol }}>{room <= 0 ? "limit hit" : amt(room, sd)}</b></span>}
       </button>
-      <span data-strip-risk><span className="faint">Risk </span><b className="tnum" style={{ color: risk.drawdown ? C.amber : C.text }}>{hidden ? "•••" : inR ? `${+risk.pct.toFixed(2)}%` : fmt(risk.amount, cur)}</b></span>
+      {/* At risk: every open trade at its stop, your share; breakeven stops out (the per-trade risk is in settings and the sidebar) */}
+      <span data-strip-risk title={atRisk?.noStop ? `${atRisk.noStop} open without a stop, not counted` : undefined}><span className="faint">At risk </span><b className="tnum" style={{ color: atRisk?.amount > 0 ? C.text : C.textD }}>{hidden ? "•••" : !atRisk || !atRisk.n ? "—" : amt(atRisk.amount, sd)}</b>{atRisk?.noStop > 0 && !hidden && <span className="strip-nostop"> +{atRisk.noStop} no stop</span>}</span>
       <CapitalToggle capital={capital} shown={shown} setShown={setShown} hidden={hidden} compact cur={cur} />
     </div>
   );

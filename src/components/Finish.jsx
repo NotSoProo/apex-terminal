@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { isV2 } from "../lib/reviewV2.js";
+import { ReviewV2 } from "./ReviewV2.jsx";
 import { AFTER_EXIT, EARLY_FLAGS, flagAnswer, flagWhy, GAP_LABEL, GRADES } from "../lib/review.js";
 import { BIAS_MARKET_NAMES, BIAS_OPTS, BIASES, biasArrow, leanSides, tradeBias, withBias } from "../lib/bias.js";
 import { CHECKS, SETUP_TAGS } from "../lib/constants.js";
@@ -20,6 +22,8 @@ export function FinishBlock({ t, gaps, pending, allFlags, update, updateAndRefla
   // a stop set in one tap goes the way a typed one does (a planned trade logs it); "No" answered before any stop is
   // set shows as answered, and points at the buttons
   const [saidNo, setSaidNo] = useState(false);
+  // from 16 Nov 2026: the new review (reviewV2.js)
+  if (isV2(t, settings)) return <ReviewV2 t={t} update={update} settings={settings} setSettings={setSettings} stopDraft={stopDraft} yourRisk={yourRisk} onNext={onNext} docked={docked} />;
   const putStop = setStop || ((v) => updateAndReflag(t.id, { stopLoss: v }));
   const left = gaps.map(g => g === "flags" ? `${pending} flag${pending !== 1 ? "s" : ""} to answer` : GAP_LABEL[g]).join(" · ");
   const liquidity = CHECKS.find(q => q.key === "liquidity");

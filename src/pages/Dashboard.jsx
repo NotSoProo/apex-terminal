@@ -4,6 +4,7 @@ import { AccountBar } from "../components/AccountBar.jsx";
 import { AddStop } from "../components/AddStop.jsx";
 import { ExposureCard } from "../components/Exposure.jsx";
 import { BiasEdgeCard } from "../components/BiasEdge.jsx";
+import { GradeCard } from "../components/GradeCard.jsx";
 import { dailyIfStopsHit } from "../lib/thesis.js";
 import { PeriodTabs, RangeBar } from "../components/Period.jsx";
 import { Cockpit, CockpitMini, RunsCard } from "../components/Cockpit.jsx";
@@ -20,7 +21,8 @@ import { maxDrawdown, thinSeries } from "../lib/series.js";
 import { isUsd, multOf, shareOf, platformOf, chargesOf, cleanStreakOf, closedAt, costsOf, grossOf, netOf, rOf, riskedROf, closedDate, isClosed, isOpen, activeFlagsOf, flagLabel } from "../lib/trades.js";
 import { isPlan, istStamp } from "../lib/plans.js";
 import { kiteSyncedToday, staleOf } from "../lib/needs.js";
-import { earlyExitStats, GRADES } from "../lib/review.js";
+import { earlyExitStats } from "../lib/review.js";
+import { gradeOf } from "../lib/reviewV2.js";
 import { mistakesOf } from "../lib/reviewFields.js";
 
 import { useIsMobile, usePersisted } from "../ui/hooks.js";
@@ -324,33 +326,6 @@ function EarlyExitsCard({ st, money, pName, onOpenTrades }) {
             <p className="nsf-hint" style={{ marginTop: 8 }}>{st.cuts} loser{st.cuts !== 1 ? "s" : ""} cut before the stop · {st.winners} winner{st.winners !== 1 ? "s" : ""} closed short. What works: place the stop and target as orders when you enter (a GTT OCO on Kite, SL and TP on MT5), then close the chart.</p>
           </>
         )}
-      </div>
-    </Card>
-  );
-}
-
-// What your review answers say about your results: a clear draw on liquidity or not, and each grade
-function ReviewSaysCard({ trades, net, money, pName }) {
-  const group = (keyOf, keys) => keys.map(k => {
-    const list = trades.filter(t => keyOf(t) === k), rs = list.map(rOf).filter(r => r != null);
-    return { k, n: list.length, w: list.filter(t => net(t) > 0).length, pnl: list.reduce((s, t) => s + net(t), 0), avgR: rs.length ? rs.reduce((a, b) => a + b, 0) / rs.length : null };
-  }).filter(g => g.n);
-  const liq = group(t => t.liquidity, ["Yes", "No"]), grades = group(t => t.grade, GRADES);
-  const row = (label, g) => (
-    <div key={label} className="list-row">
-      <div style={{ minWidth: 0 }}><div className="row-title">{label}</div><div className="row-meta tnum">{g.n} trade{g.n !== 1 ? "s" : ""} · {Math.round(g.w / g.n * 100)}% win{g.avgR != null ? ` · ${g.avgR >= 0 ? "+" : "−"}${Math.abs(g.avgR).toFixed(2)}R avg` : ""} · {money(g.pnl / g.n, { signed: true })}/trade</div></div>
-      <span className="tnum" style={{ fontWeight: 650, color: tone(g.pnl) }}>{money(g.pnl, { signed: true })}</span>
-    </div>
-  );
-  const yes = liq.find(g => g.k === "Yes"), no = liq.find(g => g.k === "No");
-  return (
-    <Card title="What your review says" sub={`Clear draw on liquidity, and each grade · ${pName}`}>
-      <div data-review-says>
-        <div className="nsf-stat-label" style={{ marginBottom: 2 }}>Clear draw on liquidity?</div>
-        {liq.length ? liq.map(g => row(g.k === "Yes" ? "Yes, a clear draw" : "No clear draw", g)) : <p className="nsf-hint" style={{ margin: "4px 0 0" }}>Answer it in each trade's review to see whether it matters for you.</p>}
-        {yes && no && yes.n >= 3 && no.n >= 3 && <p className="nsf-hint" style={{ marginTop: 8 }}>{no.pnl / no.n < yes.pnl / yes.n ? `Without a clear draw you make ${money(no.pnl / no.n, { signed: true })} a trade, against ${money(yes.pnl / yes.n, { signed: true })} with one.${no.pnl < 0 ? " Those are the trades to skip." : ""}` : "So far the trades without a clear draw did as well. Keep answering."}</p>}
-        <div className="nsf-stat-label" style={{ margin: "16px 0 2px" }}>By grade</div>
-        {grades.length ? grades.map(g => row(`Grade ${g.k}`, g)) : <p className="nsf-hint" style={{ margin: "4px 0 0" }}>Grade your trades to compare A+ with the rest.</p>}
       </div>
     </Card>
   );
@@ -952,7 +927,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
             </div>
           </Card>
 
-          <ReviewSaysCard trades={filtered} net={net} money={money} pName={pName} />
+          <GradeCard trades={filtered} settings={settings} net={net} money={money} pName={pName} />
           <BiasEdgeCard settings={settings} trades={filtered} pName={pName} />
 
           <Card title="Breakdown" sub={pName.charAt(0).toUpperCase() + pName.slice(1)}>
@@ -981,7 +956,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
                       <div className="nsf-stat-label" style={{ marginBottom: 4 }}>{label}</div>
                       {list.length ? list.map(t => (
                         <div key={t.id} className="list-row">
-                          <div style={{ minWidth: 0 }}><div className="row-title">{labelOf(t)}</div><div className="row-meta">{fmtDay(closedDate(t))}{t.grade ? ` · Grade ${t.grade}` : ""}</div></div>
+                          <div style={{ minWidth: 0 }}><div className="row-title">{labelOf(t)}</div><div className="row-meta">{fmtDay(closedDate(t))}{gradeOf(t) ? ` · Grade ${gradeOf(t)}` : ""}</div></div>
                           <span className="tnum" style={{ fontWeight: 650, color: tone(net(t)) }}>{money(net(t), { signed: true })}</span>
                         </div>
                       )) : <p className="nsf-hint" style={{ margin: "4px 0 0" }}>{none}</p>}

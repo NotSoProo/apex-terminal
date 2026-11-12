@@ -21,7 +21,7 @@ import { mtfHoldings, withMtfLog } from "./lib/mtf.js";
 import { combineGroups } from "./lib/groups.js";
 import { needsYouItems } from "./lib/needs.js";
 import { setBiasSettings } from "./lib/bias.js";
-import { exposureOpts, fundedTogether, ideasOver } from "./lib/thesis.js";
+import { exposureOpts, fundedTogether, ideasOver, stopLocked } from "./lib/thesis.js";
 import { foldTwin, loggedTwins } from "./lib/twins.js";
 import { reviewOn, reviewSinceOf, toReview } from "./lib/review.js";
 import { mergeData } from "./lib/merge.js";
@@ -32,7 +32,7 @@ import { autoLinkPlans, cancelPlan, editPlan, isPlan, linkPlan, newPlan, reopenP
 import { store, saveBig, saveSyncBase, storageMode, SYNC_BASE_KEY, viewingMember } from "./lib/storage.js";
 import { lastMember, leaveMembers, memberName, openMember } from "./lib/members.js";
 import { MemberBar } from "./components/Members.jsx";
-import { isUsd, multOf, netOf, closedDate, isClosed, isOpen, activeFlagsOf, platformOf, cleanStreakOf, closedAt, readableTrades, resultRunOf, setAccountFees, setAccountShares, setOwnUsdAccounts, setRUnit, tradeDatesOk } from "./lib/trades.js";
+import { isUsd, multOf, netOf, yourRiskOf, closedDate, isClosed, isOpen, activeFlagsOf, platformOf, cleanStreakOf, closedAt, readableTrades, resultRunOf, setAccountFees, setAccountShares, setOwnUsdAccounts, setRUnit, tradeDatesOk } from "./lib/trades.js";
 import { Calculator } from "./pages/Calculator.jsx";
 import { PropCalc } from "./pages/PropCalc.jsx";
 import { Dashboard } from "./pages/Dashboard.jsx";
@@ -887,6 +887,18 @@ export default function App({ big }) {
     };
   }, [trades, personalTrades, viewTrades, settings, capital, pledgedToday]);
   // Exness ($, your own) on its own: today in its own money
+  // At risk now (the phone's strip): what every open trade in view would lose at its stop, your share, a stop at
+  // breakeven or better counted out; open ones without a stop said beside it, not guessed
+  const atRisk = useMemo(() => {
+    let amount = 0, noStop = 0, n = 0;
+    for (const t of viewTrades) {
+      if (!isOpen(t) || stopLocked(t)) continue;
+      n++;
+      const r = yourRiskOf(t);
+      if (r == null) noStop++; else amount += r;
+    }
+    return { amount, noStop, n };
+  }, [viewTrades]);
   const ownToday = useMemo(() => { const td = viewTrades.filter(x => isClosed(x) && x.exitDate === today()); return { net: td.reduce((a, x) => a + netOf(x), 0), count: td.length }; }, [viewTrades]);
   // Personal: what one trade may risk today, per account — its own risk % (Accounts & capital, lib/risk.js) of its
   // capital at the start of the day, the base the journal judges each trade on (Kite: plus the margin your pledged
@@ -1176,7 +1188,7 @@ export default function App({ big }) {
               <IconBtn icon="sliders" label="Settings" onClick={() => setModal("settings")} />
             </div>
           ) : null}
-          {isMobile && world === "personal" && <RiskStrip risk={risk} capital={risk.capital} shown={capShown} setShown={setCapShown} hideMode={hideMode}
+          {isMobile && world === "personal" && <RiskStrip risk={risk} capital={risk.capital} shown={capShown} setShown={setCapShown} hideMode={hideMode} atRisk={atRisk}
             today={ownUsdView ? ownToday : { net: shell.todayNet, count: shell.todayCount }} room={ownUsdView ? null : shell.roomToday} rCap={ownUsdView ? null : pdisp.cap} onOpenDay={openDay} />}
           {isMobile ? null : (
             <div className="row" style={{ gap: 28 }}>

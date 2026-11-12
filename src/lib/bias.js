@@ -188,6 +188,7 @@ export const leanSides = (bias, sign) => !OK.has(bias) || bias === "Neutral" ? n
 // reviewed before doesn't reopen). The app hands the settings in, as it does the fees (trades.js).
 let biasSettings = null;
 export const setBiasSettings = (s) => { biasSettings = s; };
+export const settingsNow = () => biasSettings;
 export const DAILY_BIAS_FROM_KEY = "dailyBiasFrom";
 /** Does this trade still need its daily bias? Prop only; Kite, Offline and Exness may leave it. */
 export const needsDailyBias = (t, settings = biasSettings) => {

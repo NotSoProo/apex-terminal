@@ -7,12 +7,13 @@
 // shows what you risked, and lets the app see an exit before it) but a trade without one can still be finished.
 import { activeFlagsOf, allFlagsOf, closedDate, flagLabel, isClosed, remember, rMultipleOf, rUnitOf, yourRiskOf } from "./trades.js";
 import { needsDailyBias } from "./bias.js";
+import { gapsV2, gradeOf, isV2 } from "./reviewV2.js";
 
 export const GRADES = ["A+", "A", "B", "C"];
 // Extra size is for A+ setups. Before A+ existed, A was the top grade and meant exactly that, so trades closed before
 // then keep counting A as premium; from then on only A+ does.
 export const A_PLUS_FROM = "2026-10-19";
-export const isPremium = (t) => t.grade === "A+" || (t.grade === "A" && closedDate(t) < A_PLUS_FROM);
+export const isPremium = (t) => { const g = gradeOf(t); return g === "A+" || (g === "A" && closedDate(t) < A_PLUS_FROM); };
 
 // Each flag, asked as a question: what the app saw
 export const FLAG_WHY = {
@@ -60,9 +61,10 @@ const tradeGaps = (t) => remember(t, "rg", () => {
 });
 // The daily bias lives with the market and the day (settings), not the trade, so it's asked after the trade's own
 // answers (#51: prop trades on a market; Kite, Offline and Exness may leave it)
-export const reviewGaps = (t) => { const g = tradeGaps(t); return needsDailyBias(t) ? [...g, "daily bias"] : g; };
+// From 16 Nov 2026 a trade is reviewed the new way (reviewV2.js): its own list of what's missing
+export const reviewGaps = (t) => { if (isV2(t)) return gapsV2(t); const g = tradeGaps(t); return needsDailyBias(t) ? [...g, "daily bias"] : g; };
 export const isReviewed = (t) => !!t.reviewSkipped || reviewGaps(t).length === 0;
-export const GAP_LABEL = { grade: "grade", setup: "setup", liquidity: "draw on liquidity", "daily bias": "daily bias", stop: "your stop", flags: "flags to answer", "after exit": "after you got out" };
+export const GAP_LABEL = { grade: "grade", setup: "setup", liquidity: "draw on liquidity", "daily bias": "daily bias", stop: "your stop", flags: "flags to answer", "after exit": "after you got out", checklist: "checklist", entered: "how you entered", exit: "exit reason" };
 
 /** A closed trade with a review still open (trades logged as a P&L only have nothing to review) */
 export const needsReview = (t) => isClosed(t) && !!t.direction && !isReviewed(t);
