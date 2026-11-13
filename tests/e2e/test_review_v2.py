@@ -41,7 +41,7 @@ with sync_playwright() as p:
     row.locator(".trade-toggle").click(); pg.wait_for_timeout(400)
     rv = row.locator("[data-review-v2]")
     check(rv.count() == 1, "a trade from the new review's start: the new review")
-    check(rv.get_attribute("data-review") == "todo" and "0 of 6 checked" in txt(rv.locator("[data-rv2-grade]")), f"blank to start ({txt(rv.locator('[data-rv2-grade]'))!r})")
+    check(rv.get_attribute("data-review") == "todo" and "0 of 7 checked" in txt(rv.locator("[data-rv2-grade]")), f"blank to start ({txt(rv.locator('[data-rv2-grade]'))!r})")
     check(rv.locator("[data-rv2-checklist] [aria-pressed='true']").count() == 0, "nothing ticked for you")
     old = pg.locator("[data-trade-id='old']"); old.locator(".trade-toggle").click(); pg.wait_for_timeout(300)
     check(old.locator("[data-review-v2]").count() == 0 and old.locator("[data-finish-grade]").count() == 1, "a trade from before keeps the old review")
@@ -53,19 +53,19 @@ with sync_playwright() as p:
     check("DXY" in txt(daily) and "M ↑ W ↑" in txt(daily), f"the market, with its monthly and weekly ({txt(daily)!r})")
     daily.get_by_role("button", name="Bull").click(); pg.wait_for_timeout(250)
     check(((nsf(pg, "settings").get("bias") or {}).get(DAY) or {}).get("DXY", {}).get("daily") == "Bullish", "the daily saved for DXY that day")
-    for k in ["context", "entry", "closing", "keytime", "news"]:
+    for k in ["range", "smt", "keytime", "ob", "closing", "news"]:
         rv.locator(f"[data-rv2-row='{k}']").get_by_role("button", name="Aligned", exact=True).click(); pg.wait_for_timeout(80)
     pg.wait_for_timeout(250)
     g = rv.locator("[data-rv2-grade]")
     check(g.get_attribute("data-rv2-grade") == "A+" and "Everything aligned" in txt(g), f"all six and the monthly and weekly: A+ ({txt(g)!r})")
     check(row.get_by_text("Grade A+", exact=True).count() == 1, "the trade says it")
     rv.locator("[data-rv2-row='keytime']").get_by_role("button", name="Not aligned").click(); pg.wait_for_timeout(250)
-    check(g.get_attribute("data-rv2-grade") == "B" and "Missed: key time" in txt(g), f"one off: B ({txt(g)!r})")
+    check(g.get_attribute("data-rv2-grade") == "B" and "Missed: key timing" in txt(g), f"one off: B ({txt(g)!r})")
     check(T(pg)["eu"].get("checks", {}).get("keytime") is False, "saved on the trade")
     rv.locator("[data-rv2-row='closing']").get_by_role("button", name="Not aligned").click(); pg.wait_for_timeout(250)
     check(g.get_attribute("data-rv2-grade") == "C", "two off: C")
     rv.locator("[data-rv2-row='closing']").get_by_role("button", name="Not aligned").click(); pg.wait_for_timeout(250)
-    check(g.get_attribute("data-rv2-grade") == "" and "5 of 6" in txt(g), "a tap again clears it: no grade until all six")
+    check(g.get_attribute("data-rv2-grade") == "" and "6 of 7" in txt(g), "a tap again clears it: no grade until all seven")
     rv.locator("[data-rv2-row='closing']").get_by_role("button", name="Aligned", exact=True).click(); pg.wait_for_timeout(200)
     # yours over the checklist's
     g.get_by_role("group", name="Your grade").get_by_role("button", name="A", exact=True).click(); pg.wait_for_timeout(250)
@@ -92,7 +92,7 @@ with sync_playwright() as p:
     check("DXY" not in txt(d2) and "M " not in txt(d2), "off the bias markets: no market, no monthly or weekly")
     d2.get_by_role("button", name="Bear").click(); pg.wait_for_timeout(250)
     check(T(pg)["eg"].get("dailyBias") == "Bearish" and eg.locator("[data-rv2-row='daily'] .rv2-no[aria-pressed='true']").count() == 1, "the trade's own daily")
-    for k in ["context", "entry", "closing", "keytime", "news"]:
+    for k in ["range", "smt", "keytime", "ob", "closing", "news"]:
         eg.locator(f"[data-rv2-row='{k}']").get_by_role("button", name="Aligned", exact=True).click(); pg.wait_for_timeout(60)
     pg.wait_for_timeout(250)
     check(eg.locator("[data-rv2-grade]").get_attribute("data-rv2-grade") == "B", "a bearish daily on a long: one off, B")
@@ -106,7 +106,7 @@ with sync_playwright() as p:
     check(card.count() == 1 and lead.startswith("0 of 2 trades A+ or A") and "The B and C ones" in lead, f"by grade ({lead!r})")
     check(pg.locator("[data-review-says]").count() == 0, "the old card is gone")
     miss = txt(card.locator("[data-costliest]"))
-    check("Daily bias: missed once, −0.13R" in miss and "Key time: missed once, +0.2R" in miss, f"costliest miss in R ({miss!r})")
+    check("Daily bias: missed once, −0.13R" in miss and "Key timing: missed once, +0.2R" in miss, f"costliest miss in R ({miss!r})")
     axe(pg, "by grade")
 
     # ── phone: the review fits; At risk on the strip ──
