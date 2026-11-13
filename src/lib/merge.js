@@ -176,7 +176,12 @@ export const mergeData = (base, local, remote, { keepLocal = false } = {}) => {
     ? mergeFields(obj(b.settings), obj(local.settings), obj(remote.settings))
     : combineSettings(obj(remote.settings), obj(local.settings));
   // The days tradebooks cover only ever grow: both sides' ranges, combined per segment (a field merge would keep one list)
-  const settings = local.settings?.kiteCoverage || remote.settings?.kiteCoverage ? { ...settings0, kiteCoverage: unionCoverage(local.settings?.kiteCoverage, remote.settings?.kiteCoverage) } : settings0;
+  // …unless one side cleared it since they last agreed (Clear Kite trades): then it stays cleared
+  const has = (x) => !!x?.settings?.kiteCoverage;
+  const cleared = b && has(b) && (!has(local) || !has(remote));
+  let settings = settings0;
+  if (cleared) { settings = { ...settings0 }; delete settings.kiteCoverage; }
+  else if (has(local) || has(remote)) settings = { ...settings0, kiteCoverage: unionCoverage(local.settings?.kiteCoverage, remote.settings?.kiteCoverage) };
   const lk = local.kiteLive, rk = remote.kiteLive;
   const merged = mergeRecords(b ? arr(b.trades) : null, arr(local.trades), arr(remote.trades), t => t.id, tradeUnchanged, keepLocal);
   const sets = mergeSets(b ? arr(b.ignored) : null, arr(local.ignored), arr(remote.ignored), keepLocal);

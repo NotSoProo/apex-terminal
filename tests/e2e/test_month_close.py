@@ -97,6 +97,9 @@ with sync_playwright() as p:
     pg.wait_for_timeout(300)
     st = data(pg, "settings").get("kiteMonths", {}).get(LMK, {})
     check(st.get("ok") is True, f"{LMN} saved as verified")
+    # an unfinished re-check (one file of two, not yet confirmed) doesn't take the month back
+    card.locator("[data-month-files]").set_input_files([com]); pg.wait_for_timeout(700)
+    check(data(pg, "settings").get("kiteMonths", {}).get(LMK, {}).get("ok") is True, "re-dropping one file leaves the month verified")
     c2 = [t for t in data(pg, "trades") if t["stockName"] == CRUDE2]
     check(len(c2) == 1 and c2[0]["exitPrice"] == "5850" and c2[0]["exitDate"] == d(LM, 12), "the real exit, not the typed guess")
     ig = data(pg, "ignored")

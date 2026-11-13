@@ -56,9 +56,9 @@ const tradeFill = (trades) => {
 /** The segments a month traded in (from the journal's Kite fills), with its dates */
 export const monthNeeds = ({ month, fills = [], ignored = [], trades = null }) => {
   const [from, to] = monthBounds(month), skip = new Set(ignored), counts = tradeFill(trades);
-  // The journal's trades, and what Kite itself recorded holding that month (a segment the sync missed entirely shows here)
-  const carried = fills.filter(f => f.source === "kite_carry" && f.date >= from && f.date <= addDays(to, 7) && TRADED.has(segOf(f)));
-  const segs = ordered([...new Set([...fills.filter(f => real(f) && !skip.has(f.key) && f.date >= from && f.date <= to && counts(f)), ...carried].map(segOf))]);
+  // The segments with trades that month (a position only held through it has nothing in that month's tradebook; Kite's
+  // record of it is checked against what you held, in checkMonth)
+  const segs = ordered([...new Set(fills.filter(f => real(f) && !skip.has(f.key) && f.date >= from && f.date <= to && counts(f)).map(segOf))]);
   return segs.length ? { month, from, to, segments: segs } : null;
 };
 
@@ -84,8 +84,7 @@ export const checkMonth = ({ month, book = [], fills = [], ignored = [], setting
   const kiteBook = book.filter(f => inMonth(f) && (segOf(f) !== "Equity" || f.product === "MIS" || counts({ ...f, key: f.key })));
   const journal = fills.filter(f => real(f) && inMonth(f) && counts(f));
   const next = nextTradingDay(to);
-  const carriedSegs = fills.filter(f => f.source === "kite_carry" && f.date >= from && f.date <= next && TRADED.has(segOf(f))).map(segOf);
-  const needed = ordered([...new Set([...journal.filter(f => !skip.has(f.key)).map(segOf), ...kiteBook.map(segOf), ...carriedSegs])]);
+  const needed = ordered([...new Set([...journal.filter(f => !skip.has(f.key)).map(segOf), ...kiteBook.map(segOf)])]);
   const missingSegs = needed.filter(s => !coversSpan(cov, s, from, to));
 
   // Real fills you deleted that Kite's tradebook has: offered back

@@ -152,9 +152,8 @@ test("review: a contract that expired in the month is settled, and Kite's own se
   const cov = { kiteCoverage: { Commodity: [["2026-10-01", "2026-10-31"]], "F&O": [["2026-10-01", "2026-10-31"]] } };
   const r = checkMonth({ month: "2026-10", book: [fills[0]], fills, settings: cov });
   assert.equal(r.positions.some(p => p.sym === S), false, "settled at expiry: not held at the month's end");
-  // the sync missed every F&O day, but Kite's record shows an F&O position: F&O is asked for, and the position is checked
+  // the sync missed every F&O day, but Kite's record shows an F&O position: the month-end check catches it
   const r2 = checkMonth({ month: "2026-10", book: [fills[0]], fills, settings: { kiteCoverage: { Commodity: [["2026-10-01", "2026-10-31"]] } } });
-  assert.equal(r2.needed.includes("F&O"), true);
   assert.equal(r2.ok, false);
   assert.deepEqual(r2.positions.map(p => [p.sym, p.here, p.kite]), [[OPT, 0, 455]]);
 });
@@ -170,4 +169,20 @@ test("review: a verified month stops being verified when its fills change, and '
   const gap = { kiteMonths: { "2026-10": settings.kiteMonths["2026-10"] } };
   const more = [F("x", "buy", 1, 1, "2026-08-05"), ...fills];
   assert.deepEqual(verifiedThrough({ fills: more, settings: { kiteMonths: { "2026-08": { ok: true, print: monthPrint(more, [], "2026-08") }, ...gap.kiteMonths } }, now: "2026-11-12" }), { month: "2026-08", status: "ok" }, "September unchecked: the run stops there");
+});
+
+test("review: a position only held through a month doesn't block it; an unfinished re-check doesn't take a month back; Clear Kite stays cleared", async () => {
+  const { monthNeeds: mn } = await import("../../src/lib/monthClose.js");
+  const { mergeData } = await import("../../src/lib/merge.js");
+  // silver bought in September, held through October with no October trades in it; F&O traded in October
+  const fills = [F("s1", "buy", 5, 180000, "2026-09-22", { sym: "SILVERM27FEBFUT" }), C("buy", 5, 180000, "2026-10-15", "SILVERM27FEBFUT"),
+    F("o1", "buy", 50, 100, "2026-10-08", { sym: OPT, exchange: "NFO", segment: "FO", key: "kite:NFO:o1" }), F("o2", "sell", 50, 110, "2026-10-09", { sym: OPT, exchange: "NFO", segment: "FO", key: "kite:NFO:o2" }),
+    C("buy", 5, 180000, "2026-11-02", "SILVERM27FEBFUT")];
+  assert.deepEqual(mn({ month: "2026-10", fills }).segments, ["F&O"], "no Commodity tradebook asked: silver had no October trades");
+  const r = checkMonth({ month: "2026-10", book: fills.slice(2, 4), fills, settings: {}, bookRanges: [["F&O", "2026-10-01", "2026-10-31"]] });
+  assert.equal(r.ok, true, JSON.stringify(r.positions));
+  // Clear Kite on one device: the other device's coverage doesn't come back through the merge
+  const base = { trades: [], fills: [], ignored: [], reviews: {}, settings: { kiteCoverage: { "F&O": [["2026-10-01", "2026-10-31"]] } } };
+  const out = mergeData(base, { ...base, settings: {} }, base);
+  assert.equal(out.settings.kiteCoverage, undefined);
 });

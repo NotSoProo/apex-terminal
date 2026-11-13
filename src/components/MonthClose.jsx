@@ -28,7 +28,9 @@ export function MonthClose({ due, trades = null, fills, ignored, settings, onImp
   // positions against, upgraded to ok when a later check can), and taken back when a check finds something
   useEffect(() => {
     if (!res) return;
-    if (res.fillsOk ? (!verified || (res.ok && status !== "ok")) : verified) onMonthChecked?.(month, res);
+    // Taken back only for something found (deleted, extra, a position): a file still missing is an unfinished check
+    const found = res.deleted.length || res.extra.length || res.positions.length;
+    if (res.fillsOk ? (!verified || (res.ok && status !== "ok")) : verified && found) onMonthChecked?.(month, res);
   }, [res, verified, status, month, onMonthChecked]);
   if (!months.length || !month) return null;
 
