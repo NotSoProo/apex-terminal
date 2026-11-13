@@ -133,3 +133,41 @@ test("an exit typed again at another price is asked about again", () => {
   const retyped = [fills[0], { ...fills[1], price: 5950 }, fills[2]];
   assert.equal(kiteConflicts(retyped, [], { kiteAnswers: { [key]: "new" } }).length, 1);
 });
+
+test("review: each close is judged by its own files; earlier coverage isn't proof", async () => {
+  const { checkMonth: cm } = await import("../../src/lib/monthClose.js");
+  const mcx = [F("m1", "buy", 100, 7000, "2026-10-05"), F("m2", "sell", 100, 7100, "2026-10-06")];
+  const fno = [F("f1", "buy", 50, 100, "2026-10-08", { sym: OPT, exchange: "NFO", segment: "FO", key: "kite:NFO:f1" }), F("f2", "sell", 50, 120, "2026-10-09", { sym: OPT, exchange: "NFO", segment: "FO", key: "kite:NFO:f2" })];
+  // Commodity was covered by an earlier upload; this close dropped only the F&O file
+  const settings = { kiteCoverage: { Commodity: [["2026-10-01", "2026-10-31"]], "F&O": [["2026-10-08", "2026-10-09"]] } };
+  const r = cm({ month: "2026-10", book: fno, fills: [...mcx, ...fno], settings, bookRanges: [["F&O", "2026-10-08", "2026-10-09"]] });
+  assert.equal(r.extra.length, 0, "the MCX fills aren't 'missing from Kite's tradebook': no MCX file was dropped here");
+  assert.deepEqual(r.missingSegs.sort(), ["Commodity", "F&O"], "both still needed for this close");
+});
+
+test("review: a contract that expired in the month is settled, and Kite's own segments are asked for", () => {
+  const S = "CRUDEOIL26OCTFUT";
+  const fills = [F("e1", "buy", 100, 7000, "2026-10-05", { sym: S }), { ...typed("sell", 100, 7050, "2026-10-19", { sym: S }), expiry: "2026-10-19", atExpiry: true },
+    C("buy", 455, 835, "2026-11-02", OPT, "NFO")];
+  const cov = { kiteCoverage: { Commodity: [["2026-10-01", "2026-10-31"]], "F&O": [["2026-10-01", "2026-10-31"]] } };
+  const r = checkMonth({ month: "2026-10", book: [fills[0]], fills, settings: cov });
+  assert.equal(r.positions.some(p => p.sym === S), false, "settled at expiry: not held at the month's end");
+  // the sync missed every F&O day, but Kite's record shows an F&O position: F&O is asked for, and the position is checked
+  const r2 = checkMonth({ month: "2026-10", book: [fills[0]], fills, settings: { kiteCoverage: { Commodity: [["2026-10-01", "2026-10-31"]] } } });
+  assert.equal(r2.needed.includes("F&O"), true);
+  assert.equal(r2.ok, false);
+  assert.deepEqual(r2.positions.map(p => [p.sym, p.here, p.kite]), [[OPT, 0, 455]]);
+});
+
+test("review: a verified month stops being verified when its fills change, and 'through' is an unbroken run", async () => {
+  const { monthPrint, monthStatus, verifiedThrough } = await import("../../src/lib/monthClose.js");
+  const fills = [F("a", "buy", 1, 1, "2026-09-05"), F("b", "sell", 1, 1, "2026-09-07"), F("c", "buy", 1, 1, "2026-10-05"), F("d", "sell", 1, 1, "2026-10-07")];
+  const settings = { kiteMonths: { "2026-09": { ok: true, print: monthPrint(fills, [], "2026-09") }, "2026-10": { ok: true, print: monthPrint(fills, [], "2026-10") } } };
+  assert.equal(monthStatus(settings, "2026-10", fills, []), "ok");
+  assert.deepEqual(verifiedThrough({ fills, settings, now: "2026-11-12" }), { month: "2026-10", status: "ok" });
+  assert.equal(monthStatus(settings, "2026-10", fills, [fills[3].key]), null, "a fill deleted after: not verified any more");
+  assert.deepEqual(verifiedThrough({ fills, ignored: [fills[3].key], settings, now: "2026-11-12" }), { month: "2026-09", status: "ok" });
+  const gap = { kiteMonths: { "2026-10": settings.kiteMonths["2026-10"] } };
+  const more = [F("x", "buy", 1, 1, "2026-08-05"), ...fills];
+  assert.deepEqual(verifiedThrough({ fills: more, settings: { kiteMonths: { "2026-08": { ok: true, print: monthPrint(more, [], "2026-08") }, ...gap.kiteMonths } }, now: "2026-11-12" }), { month: "2026-08", status: "ok" }, "September unchecked: the run stops there");
+});

@@ -224,7 +224,7 @@ const fillKey = (src, exchange, tradeId) => `${src}:${(exchange || '').toUpperCa
 const MONTHS = { JAN: 1, FEB: 2, MAR: 3, APR: 4, MAY: 5, JUN: 6, JUL: 7, AUG: 8, SEP: 9, OCT: 10, NOV: 11, DEC: 12 };
 // Monthly F&O / MCX symbols carry their expiry month (CRUDEOIL26NOVFUT, NIFTY26OCT25000CE). Without an exact date we
 // treat the contract as expired only after the last day of that month — never too early.
-const expiryFromSymbol = (sym) => {
+export const expiryFromSymbol = (sym) => {
   const m = /(\d{2})(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)(?:FUT|\d+(?:\.\d+)?(?:CE|PE))$/i.exec(sym || '');
   if (!m) return '';
   const y = 2000 + +m[1], mo = MONTHS[m[2].toUpperCase()];

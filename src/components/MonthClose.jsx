@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { fmtDay } from "../lib/dates.js";
 import { parseKiteCsv } from "../lib/kite.js";
-import { checkMonth, kiteMonths, monthBounds, monthNeeds } from "../lib/monthClose.js";
+import { checkMonth, kiteMonths, monthBounds, monthNeeds, monthStatus } from "../lib/monthClose.js";
 import { segOf, spanOfFills } from "../lib/coverage.js";
 import { labelOf } from "../lib/instruments.js";
 import { Btn, Card, Icon } from "../ui/kit.jsx";
@@ -14,18 +14,22 @@ const SHORT = (ym) => new Date(`${ym}-15T00:00:00Z`).toLocaleString("en-IN", { m
 const qty = (q) => (+q || 0).toLocaleString("en-IN");
 
 export function MonthClose({ due, trades = null, fills, ignored, settings, onImportBook, onKiteIgnored, onMonthChecked, notify }) {
-  const months = useMemo(() => kiteMonths({ fills, settings }).slice(0, 12), [fills, settings]);
+  const months = useMemo(() => kiteMonths({ fills, ignored, settings }).slice(0, 12), [fills, ignored, settings]);
   const [month, setMonth] = useState(() => due?.month || months.find(m => !m.ok)?.month || months[0]?.month || null);
-  const [book, setBook] = useState(null); // this month's tradebook fills, as uploaded this session
+  const [book, setBook] = useState(null); // this month's tradebook fills, every file dropped this session
+  const [ranges, setRanges] = useState([]); // the days those files cover ([segment, from, to]), and months you confirmed
   const [err, setErr] = useState(null);
   const [partial, setPartial] = useState([]); // segments whose file doesn't reach the month's first and last day: asked
   const needs = month ? monthNeeds({ month, fills, ignored, trades }) : null;
-  const res = useMemo(() => (book && month ? checkMonth({ month, book, fills, ignored, settings, trades }) : null), [book, month, fills, ignored, settings, trades]);
-  const st = month ? settings?.kiteMonths?.[month] : null;
-  const verified = !!(st?.ok || st?.fills);
-  // A clean result is saved as the month's status (once; "fills" when Kite has no record of the next open to check
-  // positions against, upgraded to ok when a later check can)
-  useEffect(() => { if (res?.fillsOk && (!verified || (res.ok && !st?.ok))) onMonthChecked?.(month, res); }, [res, verified, st, month, onMonthChecked]);
+  const res = useMemo(() => (book && month ? checkMonth({ month, book, fills, ignored, settings, trades, bookRanges: ranges }) : null), [book, ranges, month, fills, ignored, settings, trades]);
+  const status = month ? monthStatus(settings, month, fills, ignored) : null;
+  const verified = !!status;
+  // The result is the month's status: saved when clean ("fills" when Kite has no record of the next open to check
+  // positions against, upgraded to ok when a later check can), and taken back when a check finds something
+  useEffect(() => {
+    if (!res) return;
+    if (res.fillsOk ? (!verified || (res.ok && status !== "ok")) : verified) onMonthChecked?.(month, res);
+  }, [res, verified, status, month, onMonthChecked]);
   if (!months.length || !month) return null;
 
   const read = async (list) => {
@@ -44,21 +48,26 @@ export function MonthClose({ due, trades = null, fills, ignored, settings, onImp
       if (!got.length) { setErr("No trades could be read from these files."); return; }
       // Each file covers its own first to last trade day, per segment, and no more (a range across files, or widened to
       // the month, would claim days no file reached). A file that doesn't reach the month's ends is asked about.
-      const [from, to] = monthBounds(month), ranges = [];
-      for (let i = 0; i < files.length; i++) for (const [seg, [a, z]] of Object.entries(spanOfFills(parseKiteCsv(texts[i]).fills))) ranges.push([seg, a, z]);
-      const n = onImportBook(got, ranges);
+      const [from, to] = monthBounds(month), fresh = [];
+      for (let i = 0; i < files.length; i++) for (const [seg, [a, z]] of Object.entries(spanOfFills(parseKiteCsv(texts[i]).fills))) fresh.push([seg, a, z]);
+      const n = onImportBook(got, fresh);
+      const all2 = [...ranges, ...fresh];
       const skip = new Set(ignored), asks = [];
-      for (const seg of [...new Set(ranges.map(r => r[0]))]) {
-        const mine = ranges.filter(r => r[0] === seg);
+      for (const seg of [...new Set(fresh.map(r => r[0]))]) {
+        const mine = all2.filter(r => r[0] === seg);
         if (mine.some(([, a, z]) => a <= from && z >= to)) continue;
+        // A file with no trades in this month at all: the wrong month, not a partial one
+        const wrong = !mine.some(([, a, z]) => z >= from && a <= to);
         const reached = (d) => mine.some(([, a, z]) => d >= a && d <= z);
         // The journal's own trades outside the file's days: the file can't be the whole month
         const outside = [...new Set(fills.filter(f => f.source === "kite" && !f.via?.match?.(/settlement|logged/) && !/^(settle|logged):/.test(f.key || "") && !skip.has(f.key)
           && f.date >= from && f.date <= to && segOf(f) === seg && !reached(f.date)).map(f => f.date))].sort();
-        asks.push({ seg, ranges: mine.map(([, a, z]) => [a, z]), outside });
+        asks.push({ seg, ranges: mine.map(([, a, z]) => [a, z]), outside, wrong });
       }
-      setPartial(asks);
-      setBook(got);
+      setPartial(ps => [...ps.filter(p => !asks.some(x => x.seg === p.seg)), ...asks]);
+      setRanges(all2);
+      // Every file dropped for this month counts together (one per segment is the usual way)
+      setBook(prev => { const m = new Map((prev || []).map(f => [f.key, f])); got.forEach(f => m.set(f.key, f)); return [...m.values()]; });
       notify?.(n ? `${n} new fill${n !== 1 ? "s" : ""} from the tradebook` : "Tradebook read: every fill already here");
     } catch (e) { setErr("Couldn't read these files: " + e.message); }
   };
@@ -66,12 +75,12 @@ export function MonthClose({ due, trades = null, fills, ignored, settings, onImp
   const segs = needs?.segments || [];
   return (
     <Card id="month-close" title={`Close ${LONG(month)}`} sub="Prove the month matches Kite: upload its tradebook and every fill, deletion and month-end position is checked here."
-      aside={verified ? <span data-month-status={st?.ok ? "ok" : "fills"} style={{ color: C.green, fontSize: 13, fontWeight: 600 }}>{st?.ok ? "✓ Verified" : "✓ Fills verified"}</span> : null}>
+      aside={verified ? <span data-month-status={status} style={{ color: C.green, fontSize: 13, fontWeight: 600 }}>{status === "ok" ? "✓ Verified" : "✓ Fills verified"}</span> : null}>
       <div className="stack" style={{ gap: 12 }} data-month-close={month}>
         {months.length > 1 && (
           <div className="row" role="group" aria-label="Month" style={{ gap: 6, flexWrap: "wrap" }}>
             {months.slice(0, 6).map(m => (
-              <button key={m.month} type="button" className="mc-chip" aria-pressed={m.month === month} data-month={m.month} onClick={() => { setMonth(m.month); setBook(null); setErr(null); setPartial([]); }}>
+              <button key={m.month} type="button" className="mc-chip" aria-pressed={m.month === month} data-month={m.month} onClick={() => { setMonth(m.month); setBook(null); setRanges([]); setErr(null); setPartial([]); }}>
                 {SHORT(m.month)}{m.ok ? " ✓" : ""}
               </button>
             ))}
@@ -91,12 +100,14 @@ export function MonthClose({ due, trades = null, fills, ignored, settings, onImp
           const [from, to] = monthBounds(month), span = p.ranges.map(([a, z]) => `${fmtDay(a)} – ${fmtDay(z)}`).join(", ");
           return (
             <div key={p.seg} className="stack" style={{ gap: 6 }} data-month-partial={p.seg}>
-              {p.outside.length
+              {p.wrong
+                ? <span>The <b>{p.seg}</b> file has no {LONG(month).split(" ")[0]} trades ({span}). Download {fmtDay(from)} – {fmtDay(to)} and drop it here.</span>
+                : p.outside.length
                 ? <span>The <b>{p.seg}</b> file reaches {span}, but you traded {p.seg} on {p.outside.slice(0, 3).map(d => fmtDay(d)).join(", ")}{p.outside.length > 3 ? "…" : ""} too. Download {fmtDay(from)} – {fmtDay(to)} and drop it here.</span>
                 : <>
                   <span>The <b>{p.seg}</b> file's trades run {span}. Did you download all of {LONG(month).split(" ")[0]} ({fmtDay(from)} – {fmtDay(to)})?</span>
                   <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-                    <Btn size="sm" variant="accent" onClick={() => { onImportBook([], [[p.seg, from, to]]); setPartial(ps => ps.filter(x => x.seg !== p.seg)); }}>Yes, all of {LONG(month).split(" ")[0]}</Btn>
+                    <Btn size="sm" variant="accent" onClick={() => { onImportBook([], [[p.seg, from, to]]); setRanges(rs => [...rs, [p.seg, from, to]]); setPartial(ps => ps.filter(x => x.seg !== p.seg)); }}>Yes, all of {LONG(month).split(" ")[0]}</Btn>
                     <Btn size="sm" variant="ghost" onClick={() => setPartial(ps => ps.filter(x => x.seg !== p.seg))}>No, I'll download it</Btn>
                   </div>
                 </>}

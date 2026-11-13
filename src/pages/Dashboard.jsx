@@ -202,7 +202,7 @@ const pxOk = (v) => String(v).trim() !== "" && Number.isFinite(+v) && +v >= 0;
 // Proven against Kite's tradebook, month by month (monthClose.js): the month waiting, or how far it's proven
 function KiteCheck({ check, onNeed }) {
   if (check?.due) return <button type="button" className="link-btn" data-kite-check="due" style={{ color: C.amber }} onClick={() => onNeed?.({ kind: "month-close" })}>{monthName(check.due.month)} not checked with Kite</button>;
-  if (check?.through) return <span data-kite-check="ok" style={{ color: C.green }}>✓ {check.kiteMonths?.[check.through]?.ok ? "Matches Kite" : "Fills match Kite"} through {monthName(check.through)}</span>;
+  if (check?.through) return <span data-kite-check="ok" style={{ color: C.green }}>✓ {check.through.status === "ok" ? "Matches Kite" : "Fills match Kite"} through {monthName(check.through.month)}</span>;
   return null;
 }
 const monthName = (ym) => new Date(`${ym}-15T00:00:00Z`).toLocaleString("en-IN", { month: "short", timeZone: "UTC" });

@@ -56,16 +56,18 @@ export function RiskStrip({ risk, capital, shown, setShown, hideMode, today, roo
   const hidden = hideMode === "hidden", cur = risk.cur || "₹";
   // The whole line follows the ₹ / R switch alone: ₹ when ₹ is picked, R when R is picked or amounts are hidden
   const sd = { mode: hideMode === "numbers" ? "numbers" : "R", cur, cap: rCap || risk.oneR * 100 };
+  // No capital to make R of: in Hide mode nothing is shown rather than rupees
+  const show = (n, o) => hidden && !(sd.cap > 0) ? "•••" : amt(n, sd, o);
   const roomCol = room == null ? C.textD : room <= 0 ? C.red : risk.oneR > 0 && room < risk.oneR * 1.5 ? C.amber : C.text;
-  const dayText = `Today ${today.count ? amt(today.net, sd, { signed: true }) : "no closed trades"}${room != null ? `, ${room <= 0 ? "daily limit hit" : `${amt(room, sd)} room before your daily limit`}` : ""}`;
+  const dayText = `Today ${today.count ? show(today.net, { signed: true }) : "no closed trades"}${room != null ? `, ${room <= 0 ? "daily limit hit" : `${show(room)} room before your daily limit`}` : ""}`;
   return (
     <div className="risk-strip" data-risk="strip">
       <button type="button" className="strip-day" onClick={onOpenDay} aria-label={`${dayText}. Open today.`} data-strip-day>
-        <span><span className="faint">Today </span><b className="tnum" style={{ color: today.count ? tone(today.net) : C.textD }}>{today.count ? amt(today.net, sd, { signed: true }) : "—"}</b></span>
-        {room != null && <span data-strip-room><span className="faint">Room </span><b className="tnum" style={{ color: roomCol }}>{room <= 0 ? "limit hit" : amt(room, sd)}</b></span>}
+        <span><span className="faint">Today </span><b className="tnum" style={{ color: today.count ? tone(today.net) : C.textD }}>{today.count ? show(today.net, { signed: true }) : "—"}</b></span>
+        {room != null && <span data-strip-room><span className="faint">Room </span><b className="tnum" style={{ color: roomCol }}>{room <= 0 ? "limit hit" : show(room)}</b></span>}
       </button>
       {/* At risk: every open trade at its stop, your share; breakeven stops out (the per-trade risk is in settings and the sidebar) */}
-      <span data-strip-risk title={atRisk?.noStop ? `${atRisk.noStop} open without a stop, not counted` : undefined}><span className="faint">At risk </span><b className="tnum" style={{ color: atRisk?.amount > 0 ? C.text : C.textD }}>{!atRisk || !atRisk.n ? "—" : amt(atRisk.amount, sd)}</b>{atRisk?.noStop > 0 && <span className="strip-nostop"> +{atRisk.noStop} no stop</span>}</span>
+      <span data-strip-risk title={atRisk?.noStop ? `${atRisk.noStop} open without a stop, not counted` : undefined}><span className="faint">At risk </span><b className="tnum" style={{ color: atRisk?.amount > 0 ? C.text : C.textD }}>{!atRisk || !atRisk.n ? "—" : show(atRisk.amount)}</b>{atRisk?.noStop > 0 && <span className="strip-nostop"> +{atRisk.noStop} no stop</span>}</span>
       <CapitalToggle capital={capital} shown={shown} setShown={setShown} hidden={hidden} compact cur={cur} />
     </div>
   );
