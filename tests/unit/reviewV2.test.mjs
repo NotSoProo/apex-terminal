@@ -8,7 +8,7 @@ import { setRUnit } from "../../src/lib/trades.js";
 
 const T = (o = {}) => ({ id: "t", platform: "FundingPips", cur: "$", market: "EURUSD", stockName: "EURUSD", direction: "Short", status: "Closed",
   entry: "1.1", stopLoss: "1.102", exitPrice: "1.098", qty: "1", multiplier: 100000, pnl: 200, date: "2026-11-17", exitDate: "2026-11-17", ...o });
-const ALL = { context: true, entry: true, closing: true, keytime: true, news: true };
+const ALL = { range: true, smt: true, keytime: true, ob: true, closing: true, news: true };
 // EURUSD sold is DXY up
 let S = withBias({}, "2026-11-16", "DXY", { macro: "Bullish", weekly: "Bullish" });
 S = withBias(S, "2026-11-17", "DXY", { daily: "Bullish" });
@@ -27,7 +27,7 @@ test("the grade: A+ all aligned, A only monthly or weekly off, B one of the six 
   assert.equal(systemGrade(T({ checks: ALL }), weeklyOff).grade, "A", "weekly against: A, never lower on its own");
   assert.equal(systemGrade(T({ checks: { ...ALL, keytime: false } }), S).grade, "B");
   const g = systemGrade(T({ checks: { ...ALL, keytime: false, closing: false } }), S);
-  assert.equal(g.grade, "C"); assert.deepEqual(g.missed.map(m => m.key), ["closing", "keytime"]);
+  assert.equal(g.grade, "C"); assert.deepEqual(g.missed.map(m => m.key), ["keytime", "closing"]);
   const dailyAgainst = withBias(S, "2026-11-17", "DXY", { daily: "Bearish" });
   assert.equal(systemGrade(T({ checks: ALL }), dailyAgainst).grade, "B", "the daily against the trade is one miss");
   const neutral = withBias(S, "2026-11-17", "DXY", { daily: "Neutral" });

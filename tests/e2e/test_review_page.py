@@ -12,7 +12,7 @@ ACCT = {"FP": {"name": "FP 100K", "kind": "prop", "firm": "FundingPips", "progra
 P = lambda i, n, **k: {"id": i, "source": "manual", "platform": "FP", "cur": "$", "direction": "Short", "status": "Closed", "market": "EURUSD", "stockName": "EURUSD",
                        "entry": "1.10000", "stopLoss": "1.10200", "exitPrice": "1.09800", "qty": "1", "multiplier": 100000, "commission": 0, "swap": 0, "pnl": 200,
                        "date": d(-n), "exitDate": d(-n), "entryTime": "11:00", "exitTime": "12:00", **k}
-DONE = {"setupTag": "NSS 4H", "checks": {"context": True, "entry": True, "closing": True, "keytime": True, "news": True}, "mood": "Calm", "exitType": "Target", "dailyBias": None}
+DONE = {"setupTag": "NSS 4H", "checks": {"range": True, "smt": True, "keytime": True, "ob": True, "closing": True, "news": True}, "mood": "Calm", "exitType": "Target", "dailyBias": None}
 TRADES = [P("t1", 1), P("t2", 2, market="GBPUSD", stockName="GBPUSD"), P("t3", 3, market="AUDUSD", stockName="AUDUSD", **DONE), P("t4", 4, market="NZDUSD", stockName="NZDUSD")]
 SETTINGS = {"totalCapital": 1000000, "reviewSince": "2000-01-01", "reviewV2From": d(-10), "dailyBiasFrom": d(-10), "accounts": ACCT,
             "bias": {d(-n): {"DXY": {"daily": "Bullish"}} for n in range(1, 5)}}
@@ -45,7 +45,7 @@ with sync_playwright() as p:
     # finish t2 with the mouse; Done moves to the next one waiting (t4: t3 is already reviewed)
     rv = pane.locator("[data-review-v2]")
     rv.locator("[data-rv2-setup]").get_by_role("button", name="NSS 1H").click()
-    for k in ["context", "entry", "closing", "keytime", "news"]:
+    for k in ["range", "smt", "keytime", "ob", "closing", "news"]:
         rv.locator(f"[data-rv2-row='{k}']").get_by_role("button", name="Aligned", exact=True).click(); pg.wait_for_timeout(60)
     rv.locator("[data-rv2-mood]").get_by_role("button", name="Calm").click()
     rv.locator("[data-rv2-exit]").get_by_role("button", name="Trailed").click(); pg.wait_for_timeout(300)
@@ -59,7 +59,7 @@ with sync_playwright() as p:
     check(next((t for t in nsf(pg, "trades") if t["id"] == first), {}).get("gradeMine") is True, "the keys act on the trade shown, before any click")
     rv = pane.locator("[data-review-v2]")
     rv.locator("[data-rv2-setup]").get_by_role("button", name="Gene").click()
-    for k in ["context", "entry", "closing", "keytime", "news"]:
+    for k in ["range", "smt", "keytime", "ob", "closing", "news"]:
         rv.locator(f"[data-rv2-row='{k}']").get_by_role("button", name="Aligned", exact=True).click(); pg.wait_for_timeout(60)
     rv.locator("[data-rv2-mood]").get_by_role("button", name="Calm").click()
     rv.locator("[data-rv2-exit]").get_by_role("button", name="Stop", exact=True).click(); pg.wait_for_timeout(400)

@@ -2,11 +2,11 @@
 //
 // Setup: NSS 4H (monthly, weekly, daily → 4H context → 15m entry), NSS 1H (… → 1H → 5m), Gene (his trades), NSS Feel
 // (discretionary). The checklist, each aligned or not: the daily bias (the day's bias on the trade's market, the one
-// the weekly review's markets share; a trade off those markets keeps its own), market context, entry confirmation,
-// closing hour logic, key time, no news-day trading. It starts blank: every row is a decision.
-// The grade: A+ all six aligned and the monthly and weekly with the trade too; A the six aligned, the monthly or
-// weekly not; B one of the six not; C two or more. Yours if you pick one (gradeMine), the checklist's otherwise.
-// Reviewed: the setup, the six, the stop, how you entered and the exit. Details and the key lesson are optional.
+// the weekly review's markets share; a trade off those markets keeps its own), dealing range, SMT, key timing, valid order block,
+// closing hour logic, no news-day trading. It starts blank: every row is a decision.
+// The grade: A+ all seven aligned and the monthly and weekly with the trade too; A the seven aligned, the monthly or
+// weekly not; B one of the seven not; C two or more. Yours if you pick one (gradeMine), the checklist's otherwise.
+// Reviewed: the setup, the seven, the stop, how you entered and the exit. Details and the key lesson are optional.
 // Trades before the day it started keep the review they had (review.js).
 import { leanSides, settingsNow, tradeBias } from "./bias.js";
 import { optionOf } from "./thesis.js";
@@ -19,12 +19,14 @@ export const isV2 = (t, settings = settingsNow()) => !!t?.direction && closedDat
 
 export const SETUPS_V2 = [["NSS 4H", "M · W · D → 4H → 15m"], ["NSS 1H", "M · W · D → 1H → 5m"], ["Gene", "Gene's trades"], ["NSS Feel", "Discretionary"]];
 /** The checklist after the daily bias, in order: [key, label, short label for the "missed" line] */
+// In the order the trade unfolds: [key, label, short (for "Missed: …" and the costliest miss), the full line]
 export const CHECKS_V2 = [
-  ["context", "Market context", "market context"],
-  ["entry", "Entry confirmation", "entry confirmation"],
-  ["closing", "Closing hour logic", "closing hour"],
-  ["keytime", "Key time", "key time"],
-  ["news", "No news-day trading", "news"],
+  ["range", "Dealing range", "dealing range", "Relevant dealing range"],
+  ["smt", "SMT", "SMT", "SMT divergence assessed"],
+  ["keytime", "Key timing", "key timing", "Key level interaction / purge at key time"],
+  ["ob", "Order block", "order block", "Valid order block"],
+  ["closing", "Closing hour", "closing hour", "Closing hour logic"],
+  ["news", "No news-day trading", "news", "No news-day trading"],
 ];
 export const MOODS_V2 = [["Calm", "Traded my plan"], ["Hesitant", "Fear: late or missed"], ["FOMO", "In early, on impulse"], ["Tilt", "Overtrading"]];
 /** The exit reasons (the same values the trade has always saved), with the short label the phone shows */
@@ -51,12 +53,12 @@ export const mwV2 = (t, settings = settingsNow()) => {
   return { macro: b.macro, weekly: b.weekly, aligned: leanSides(b.macro, b.sign) !== false && leanSides(b.weekly, b.sign) !== false };
 };
 
-/** The six rows, as answered: [{ key, label, value: true | false | null }] */
+/** The seven rows, as answered: [{ key, label, value: true | false | null }] */
 export const checklistV2 = (t, settings = settingsNow()) => [
   { key: "daily", label: "Daily bias", short: "daily bias", value: dailyV2(t, settings).aligned },
-  ...CHECKS_V2.map(([key, label, short]) => ({ key, label, short, value: typeof t.checks?.[key] === "boolean" ? t.checks[key] : null })),
+  ...CHECKS_V2.map(([key, label, short, full]) => ({ key, label, short, full, value: typeof t.checks?.[key] === "boolean" ? t.checks[key] : null })),
 ];
-/** The checklist's grade (null until all six are answered) and what was missed */
+/** The checklist's grade (null until all seven are answered) and what was missed */
 export const systemGrade = (t, settings = settingsNow()) => {
   const rows = checklistV2(t, settings);
   const missed = rows.filter(r => r.value === false);
