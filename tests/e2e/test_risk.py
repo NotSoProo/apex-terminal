@@ -128,7 +128,7 @@ with sync_playwright() as p:
     m.locator("header").get_by_role("button", name="Personal", exact=True).click(); m.wait_for_timeout(300)
     strip = m.locator('[data-risk="strip"]')
     st = strip.inner_text()
-    check(strip.count() == 1 and re.search(r"At risk\s*—", st) and re.search(r"Room\s*3\.00R", st) and "₹30.0K" not in st, f"phone strip, capital hidden: room in R, nothing open at risk ({st!r})")
+    check(strip.count() == 1 and re.search(r"At risk\s*—", st) and re.search(r"Room\s*₹", st), f"phone strip on ₹, capital hidden: room in ₹ (the switch decides), nothing open at risk ({st!r})")
     check("₹12.00L" not in st, "phone: capital hidden")
     strip.get_by_role("button", name="Show capital").click(); m.wait_for_timeout(150)
     st = strip.inner_text()
