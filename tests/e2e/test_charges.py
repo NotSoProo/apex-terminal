@@ -30,7 +30,7 @@ with sync_playwright() as p:
     pg.evaluate("localStorage.setItem('nsf_settings', JSON.stringify({totalCapital: 5000000}))")
     pg.reload(); pg.wait_for_timeout(400)
     pg.locator("nav").get_by_role("button", name="Import").click()
-    pg.set_input_files("input[type=file][accept*=csv]", CSV); pg.wait_for_timeout(500)
+    pg.set_input_files("input[type=file][accept*=csv]:not([data-month-files])", CSV); pg.wait_for_timeout(500)
     pg.get_by_role("button", name="Import all").click(); pg.wait_for_timeout(800)
     tr = pg.evaluate("window.__nsf.data().trades")
     check(len(tr) == len(trips) and all(t["status"] == "Closed" for t in tr), f"{len(tr)} positions, all closed (expected {len(trips)})")

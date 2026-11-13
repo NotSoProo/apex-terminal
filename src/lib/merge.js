@@ -1,3 +1,4 @@
+import { addCoverage } from "./coverage.js";
 // Combining two copies of your data that both changed since they last matched — the way git combines branches.
 //
 // base   = the copy this device and the cloud last agreed on (null when unknown: nothing then counts as deleted)
@@ -26,6 +27,11 @@ const blank = (v) => v === undefined || v === null || v === "" || (Array.isArray
 
 // One record, field by field. Nested objects (a trade's checklist, settings.propSizes) merge the same way.
 // Without a base, gaps on one side are filled from the other and `first` wins real disagreements.
+const unionCoverage = (a, z) => {
+  let out = {};
+  for (const c of [a, z]) for (const [seg, list] of Object.entries(c && typeof c === "object" ? c : {})) for (const r of Array.isArray(list) ? list : []) out = addCoverage(out, seg, r[0], r[1]);
+  return out;
+};
 export const mergeFields = (b, first, second) => {
   const out = {};
   for (const k of new Set([...Object.keys(first), ...Object.keys(second)])) {
@@ -166,9 +172,16 @@ export const combineSettings = (cloud, device) => {
 // when an older version may have uploaded a near-empty journal); edits still merge against the base.
 export const mergeData = (base, local, remote, { keepLocal = false } = {}) => {
   const b = base && typeof base === "object" ? base : null;
-  const settings = b
+  const settings0 = b
     ? mergeFields(obj(b.settings), obj(local.settings), obj(remote.settings))
     : combineSettings(obj(remote.settings), obj(local.settings));
+  // The days tradebooks cover only ever grow: both sides' ranges, combined per segment (a field merge would keep one list)
+  // …unless one side cleared it since they last agreed (Clear Kite trades): then it stays cleared
+  const has = (x) => !!x?.settings?.kiteCoverage;
+  const cleared = b && !keepLocal && has(b) && (!has(local) || !has(remote)); // keepLocal: this device's copy stands
+  let settings = settings0;
+  if (cleared) { settings = { ...settings0 }; delete settings.kiteCoverage; }
+  else if (has(local) || has(remote)) settings = { ...settings0, kiteCoverage: unionCoverage(local.settings?.kiteCoverage, remote.settings?.kiteCoverage) };
   const lk = local.kiteLive, rk = remote.kiteLive;
   const merged = mergeRecords(b ? arr(b.trades) : null, arr(local.trades), arr(remote.trades), t => t.id, tradeUnchanged, keepLocal);
   const sets = mergeSets(b ? arr(b.ignored) : null, arr(local.ignored), arr(remote.ignored), keepLocal);

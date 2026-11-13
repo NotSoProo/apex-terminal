@@ -29,7 +29,7 @@ with sync_playwright() as p:
 
         # ── Import Kite CSV ──
         navto(pg, "Import")
-        pg.set_input_files("input[type=file][accept*=csv]", CSV); pg.wait_for_timeout(300)
+        pg.set_input_files("input[type=file][accept*=csv]:not([data-month-files])", CSV); pg.wait_for_timeout(300)
         check(pg.get_by_text("new fill").count() > 0, f"[{tag}] CSV parsed, preview shown")
         pg.get_by_role("button", name="Import all").click(); pg.wait_for_timeout(300)
         trades = pg.evaluate("window.__nsf.data().trades")
@@ -39,7 +39,7 @@ with sync_playwright() as p:
         check(pnls == EXPECTED, f"[{tag}] every position's P&L matches the tradebook {EXPECTED}")
         if not mobile: axe(pg, "import")
         # re-import is a no-op
-        pg.set_input_files("input[type=file][accept*=csv]", CSV); pg.wait_for_timeout(300)
+        pg.set_input_files("input[type=file][accept*=csv]:not([data-month-files])", CSV); pg.wait_for_timeout(300)
         check(pg.get_by_text("already in the app").count() > 0, f"[{tag}] re-upload dedupes")
 
         # ── Trades: grade, stop, delete + reimport stays deleted, undo ──
@@ -57,7 +57,7 @@ with sync_playwright() as p:
         name = rows.first.locator(".row-title").inner_text()
         rows.first.get_by_role("button", name="Delete").click(); pg.wait_for_timeout(200)
         check(rows.count() == n0 - 1, f"[{tag}] delete removes row")
-        navto(pg, "Import"); pg.set_input_files("input[type=file][accept*=csv]", CSV); pg.wait_for_timeout(300)
+        navto(pg, "Import"); pg.set_input_files("input[type=file][accept*=csv]:not([data-month-files])", CSV); pg.wait_for_timeout(300)
         navto(pg, "Trades")
         check(pg.locator("[data-trade-row]").count() == n0 - 1, f"[{tag}] deleted Kite trade stays deleted after re-upload")
         # restoring lives with the rest of your data, in Settings (LG6); Import points there

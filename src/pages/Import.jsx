@@ -6,6 +6,8 @@ import { Icon, Btn, Badge, Card, Alert } from "../ui/kit.jsx";
 import { C, cx, tone } from "../ui/theme.js";
 import { Mt5Import } from "../components/Mt5Import.jsx";
 import { labelOf } from "../lib/instruments.js";
+import { spanOfFills } from "../lib/coverage.js";
+import { MonthClose } from "../components/MonthClose.jsx";
 
 // What the Kite sync missed (needs.js kiteMissed), and exactly which tradebook brings it in
 const missLine = (i) => {
@@ -30,7 +32,7 @@ function MissedAsk({ missed }) {
   );
 }
 
-export function Import({ world, settings, onImportMt5, onImportPaste, currentAccount, disp, capOf, kite, openSettings, trades, fills, ignored, onImportFills, notify, missed = null }) {
+export function Import({ world, settings, onImportMt5, onImportPaste, currentAccount, disp, capOf, kite, openSettings, trades, fills, ignored, onImportFills, onImportBook = null, onKiteIgnored, onMonthChecked, monthDue = null, notify, missed = null }) {
   const [status, setStatus] = useState(null); // { tone: "ok"|"warn"|"err", text }
   const [pending, setPending] = useState(null); // { fills, newCount, preview, fileName }
   const [drag, setDrag] = useState(false);
@@ -48,12 +50,13 @@ export function Import({ world, settings, onImportMt5, onImportPaste, currentAcc
     try {
       const texts = await Promise.all(files.map(f => typeof f.text === "function" ? f.text()
         : new Promise((res, rej) => { const r = new FileReader(); r.onload = (ev) => res(String(ev.target.result || "")); r.onerror = rej; r.readAsText(f); })));
-      const byKey = new Map(), skipped = [];
+      const byKey = new Map(), skipped = [], ranges = []; // ranges: the days each file covers, per segment
       for (let i = 0; i < files.length; i++) {
         const r = parseKiteCsv(texts[i]);
         const name = files.length > 1 ? `"${files[i].name}" ` : "This ";
         if (r.missing.length) { setPending(null); setStatus({ tone: "err", text: `${name}doesn't look like a Kite tradebook: no ${r.missing.join(", ")} column. Download it again from Console → Reports → Tradebook.` }); return; }
         r.fills.forEach(f => { if (!byKey.has(f.key)) byKey.set(f.key, f); });
+        for (const [seg, [a, z]] of Object.entries(spanOfFills(r.fills))) ranges.push([seg, a, z]);
         skipped.push(...r.skipped);
       }
       const parsed = [...byKey.values()];
@@ -63,15 +66,19 @@ export function Import({ world, settings, onImportMt5, onImportPaste, currentAcc
       const fresh = parsed.filter(f => !have.has(f.key));
       const freshKeys = new Set(fresh.map(f => f.key));
       const preview = buildKitePositions([...kiteFills, ...fresh].filter(f => !ignored.includes(f.key))).filter(p => p.fillKeys.some(k => freshKeys.has(k)));
-      setPending(fresh.length ? { fills: parsed, newCount: fresh.length, preview, fileName: files.map(f => f.name).join(", ") } : null);
+      // The days the file covers, per segment (its first to last trade): there, the tradebook is the final word
+      const spans = ranges;
+      const covers = ranges.map(([seg, a, z]) => `${seg} ${fmtDay(a)} – ${fmtDay(z)}`).join(" · ");
+      setPending(fresh.length ? { fills: parsed, newCount: fresh.length, preview, fileName: files.map(f => f.name).join(", "), spans, covers } : null);
+      if (!fresh.length && onImportBook) onImportBook(parsed, spans); // nothing new, but its days are settled now
       setStatus(fresh.length
         ? { tone: "warn", text: `Found ${fresh.length} new fill${fresh.length !== 1 ? "s" : ""}${parsed.length > fresh.length ? ` (${parsed.length - fresh.length} already in the app)` : ""}. Check the preview, then import.${skipNote}` }
-        : { tone: skipped.length ? "warn" : "ok", text: `All ${parsed.length} fills in ${files.length > 1 ? "these files" : "this file"} are already in the app. Nothing new.${skipNote}` });
+        : { tone: skipped.length ? "warn" : "ok", text: `All ${parsed.length} fills in ${files.length > 1 ? "these files" : "this file"} are already in the app. Covered now: ${covers}.${skipNote}` });
     } catch (err) { setStatus({ tone: "err", text: "Couldn't read this file: " + err.message }); }
   };
   const doImport = () => {
     if (!pending) return;
-    const n = onImportFills(pending.fills);
+    const n = onImportBook ? onImportBook(pending.fills, pending.spans) : onImportFills(pending.fills);
     setStatus({ tone: "ok", text: `Imported ${n} new fill${n !== 1 ? "s" : ""}. Positions rebuilt and behaviour flags re-checked.` });
     setPending(null);
     notify(`${pending.preview.length} position${pending.preview.length !== 1 ? "s" : ""} imported`);
@@ -82,6 +89,7 @@ export function Import({ world, settings, onImportMt5, onImportPaste, currentAcc
     <div className="stack" style={{ gap: 16 }}>
       {world === "prop" && <Mt5Import settings={settings} trades={trades} ignored={ignored} onImport={onImportMt5} onImportPaste={onImportPaste} currentAccount={currentAccount} notify={notify} disp={disp} capOf={capOf} />}
       {world !== "prop" && <>
+      {onImportBook && <MonthClose due={monthDue} trades={trades} fills={fills} ignored={ignored} settings={settings} onImportBook={onImportBook} onKiteIgnored={onKiteIgnored} onMonthChecked={onMonthChecked} notify={notify} />}
       <Card title="Kite daily sync" sub="Pulls today's trades and your open positions straight from Zerodha."
         aside={kite.live?.syncedAt ? <Badge color={C.green}>{fmtDay(new Date(kite.live.syncedAt).toISOString().slice(0, 10))} · {fmtClock(kite.live.syncedAt)}</Badge> : <Badge>Not synced yet</Badge>}>
         {!kite.cloudOn ? (
@@ -120,7 +128,7 @@ export function Import({ world, settings, onImportMt5, onImportPaste, currentAcc
       </Card>
 
       {pending && (
-        <Card title={`${pending.preview.length} position${pending.preview.length !== 1 ? "s" : ""} new or updated`} sub={pending.fileName}
+        <Card title={`${pending.preview.length} position${pending.preview.length !== 1 ? "s" : ""} new or updated`} sub={`${pending.fileName} · covers ${pending.covers}`}
           aside={<Btn variant="primary" icon="check" onClick={doImport}>Import all</Btn>}>
           <div style={{ maxHeight: 360, overflowY: "auto", margin: "0 -4px", padding: "0 4px" }}>
             {pending.preview.map((p, i) => (

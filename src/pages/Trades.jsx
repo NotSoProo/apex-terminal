@@ -436,6 +436,8 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, splitRow = false, c
   const overMax = riskPct != null && riskPct > maxRisk;
   const overDef = overDefault(riskPct, limits);
   const scaled = (t.entryLegs || []).length > 1 || (t.exitLegs || []).length > 1;
+  // An exit typed by hand (not an expiry settlement): a guess until a tradebook covers that day (coverage.js)
+  const typedExit = t.source === "kite_import" && (t.fillKeys || []).some(k => /^(settle|logged):/.test(k)) && !(t.expiry && t.exitDate && t.exitDate >= t.expiry);
   // traded against the day's bias on its market (#51): said on the trade, not a flag
   const tb = tradeBias(settings, t), againstDaily = tb && leanSides(tb.daily, tb.sign) === false ? BIAS_MARKET_NAMES[tb.market] : null;
   const held = t.exitDate && t.date ? daysBetween(t.date, t.exitDate) : null;
@@ -483,6 +485,7 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, splitRow = false, c
               {pending.length > 0 && <Badge color={C.amber} title={`To answer: ${pending.map(f => flagText(t, f)).join(", ")}`}>{pending.length === 1 ? `${flagLabel(pending[0])}?` : `${pending.length} flags?`}</Badge>}
               {overDef && <Badge color={overMax ? C.red : C.amber}>{riskPct.toFixed(1)}% risk{premium && !overMax ? ` · ${grade}` : ""}</Badge>}
               {scaled && <Badge color={C.blue}>Scaled</Badge>}
+              {typedExit && <Badge color={C.textM} title="Typed by hand: replaced by the real exit once a tradebook covers that day" data-typed-exit>Typed exit</Badge>}
               {plan && <Badge color={C.accent} title="Linked to a plan">Planned</Badge>}
               {chart && <Badge color={C.textM} title="Has a chart">Chart</Badge>}
               {againstDaily && <Badge color={C.amber} title={`Against your daily bias on ${againstDaily}`}>Against daily</Badge>}
