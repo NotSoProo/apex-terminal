@@ -178,7 +178,7 @@ export const mergeData = (base, local, remote, { keepLocal = false } = {}) => {
   // The days tradebooks cover only ever grow: both sides' ranges, combined per segment (a field merge would keep one list)
   // …unless one side cleared it since they last agreed (Clear Kite trades): then it stays cleared
   const has = (x) => !!x?.settings?.kiteCoverage;
-  const cleared = b && has(b) && (!has(local) || !has(remote));
+  const cleared = b && !keepLocal && has(b) && (!has(local) || !has(remote)); // keepLocal: this device's copy stands
   let settings = settings0;
   if (cleared) { settings = { ...settings0 }; delete settings.kiteCoverage; }
   else if (has(local) || has(remote)) settings = { ...settings0, kiteCoverage: unionCoverage(local.settings?.kiteCoverage, remote.settings?.kiteCoverage) };
