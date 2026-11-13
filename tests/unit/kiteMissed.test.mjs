@@ -19,7 +19,7 @@ const GOLD = "GOLDM27DECFUT", CRUDE = "CRUDEOIL27DECFUT";
 test("a sell that opened a short closed a long sold on a missed day: Kite holds a short the journal doesn't", () => {
   // bought 5 lots 30 days ago, synced while held, sold on a day the sync missed; today's new short synced
   const fills = [F(GOLD, "buy", 50, 147315, ago(30), "b1"), carry(GOLD, "buy", 50, 147315, ago(20)), carry(GOLD, "buy", 50, 147315, ago(10)),
-    F(GOLD, "sell", 50, 140849, D, "s1")];
+    { ...F(GOLD, "sell", 50, 140849, D, "s1"), time: "00:01", ts: `${D}T00:01:00` }];
   const trades = build(fills);
   assert.equal(trades[0].status, "Closed", "today's sell closed the old long: the wrong exit the ask is for");
   const m = kiteMissed({ trades, fills, kiteLive: live([pos(GOLD, -50)]) });

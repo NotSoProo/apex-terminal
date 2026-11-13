@@ -8,7 +8,7 @@ import { Icon } from "../ui/kit.jsx";
 import { cx } from "../ui/theme.js";
 
 // The review from 16 Nov 2026 (reviewV2.js), as one quiet screen: the grade (a ring that fills as you answer), the
-// setup, the six-row checklist, how you entered, the exit, the stop, notes behind a tap, and Done. On a phone it fits
+// setup, the seven-row checklist, how you entered, the exit, the stop, notes behind a tap, and Done. On a phone it fits
 // one screen; wider, it sits in two columns. Picks tap off again; the checklist starts blank.
 const GRADES = ["A+", "A", "B", "C"];
 const TITLE = { "A+": "Everything aligned", A: "Monthly or weekly off", B: "One thing off", C: "Two or more off" };
@@ -89,11 +89,11 @@ export function ReviewV2({ t, update, settings, setSettings, stopDraft, yourRisk
               <button type="button" className="link-btn" onClick={() => setBias({ keepWeekly: true })}>Just today</button>
             </div>
           )}
-          {CHECKS_V2.map(([k, label]) => {
+          {CHECKS_V2.map(([k, label, , full]) => {
             const v = rows.find(r => r.key === k).value;
             return (
               <div key={k} className={cx("rv2-row", v === false && "is-off")} data-rv2-row={k}>
-                <span className="rv2-label">{label}</span>
+                <span className="rv2-label" title={full}>{label}</span>
                 <YesNo label={label} value={v} onChange={(nv) => setChecks(k, nv)} />
               </div>
             );

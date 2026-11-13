@@ -930,7 +930,10 @@ kbd { font-family: var(--font-mono); font-size: 11px; padding: 1px 6px; border-r
 .rv2-done.on { background: var(--sand); color: #1a1208; }
 .rv2-left { margin: 0; font-size: 12px; color: var(--text-3); padding-left: 4px; }
 .rv2 button:focus-visible, .rv2 input:focus-visible, .rv2 textarea:focus-visible { outline: 2px solid var(--sand); outline-offset: 2px; }
-@media (min-width: 900px) { .rv2-short { display: none; } .rv2-long { display: inline; } .rv2-chips.c3 button { font-size: 12.5px; } }
+@media (min-width: 900px) { .rv2-chips.c3 button { font-size: 12.5px; } }
+/* The long exit labels only where the column has room for them (not in the laptop's split pane) */
+.rv2-col { container-type: inline-size; }
+@container (min-width: 470px) { .rv2-short { display: none; } .rv2-long { display: inline; } }
 
 /* By grade (Dashboard › Breakdown) */
 .gc { --mint: #6fd3a5; --coral: #ef8a80; --honey: #e5bd6a; display: flex; flex-direction: column; gap: 14px; }
@@ -975,4 +978,12 @@ kbd { font-family: var(--font-mono); font-size: 11px; padding: 1px 6px; border-r
 @media (max-width: 899px) {
   .review-mode .rv2-left { display: none; }
   .review-mode .review-card.is-v2 > .between { margin-bottom: 8px; }
+}
+/* Seven rows on one phone screen: a touch tighter there */
+@media (max-width: 600px) {
+  .rv2-col { gap: 8px; }
+  .rv2-row { min-height: 38px; }
+  .rv2-tog { padding: 2px; }
+  .rv2-grade { padding-top: 8px; padding-bottom: 8px; }
+  .rv2-seg button { height: 36px; }
 }
