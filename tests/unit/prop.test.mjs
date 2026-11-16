@@ -473,3 +473,15 @@ test("a report's time: server time, or the PC's (India) when that reads as the f
   assert.equal(reportMs("2026-11-12 11:20:00", "ny", now), Date.UTC(2026, 10, 12, 5, 50), "11:20 can't be server time yet: it's India's");
   assert.equal(reportMs("2026-11-12 23:00:00", "ny", now), null, "the future either way");
 });
+
+test("FundedNext trade details: a copy that lost the space between the date and the time still reads", async () => {
+  const { parsePaste: pp } = await import("../../src/lib/paste.js");
+  const text = ["Trading Cycle History", "XAGUSD", "Sell", "+$6588.75", "+9.98%", "Swap", "0.00 USD", "Commission", "-1.06 USD", "Net PnL", "+$6589.81",
+    "Trade summary", "", "Lots", "0.25", "Open Price", "52.80300", "Close Price", "47.53200", "Open Time", "2026.11.1114:15:54", "Close Time", "2026-11-16 06:19:04",
+    "Trade details", "", "Trade ID", "292257101", "Trade Duration", "112:03:10"].join("\n");
+  const r = pp(text, {});
+  assert.equal(r.positions.length, 1);
+  const p = r.positions[0];
+  assert.deepEqual([p.side, p.vol, p.openT, p.closeT, p.profit, p.comm, p.ticket], ["sell", 0.25, "2026-11-11 14:15:54", "2026-11-16 06:19:04", 6588.75, -1.06, "292257101"]);
+  assert.equal(r.netOff, 1, "the page's Net PnL adds the commission back again");
+});

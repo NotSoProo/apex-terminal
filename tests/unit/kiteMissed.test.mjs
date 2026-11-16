@@ -2,7 +2,7 @@
 // Made-up fills only. No browser.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addDays, today } from "../../src/lib/dates.js";
+import { addDays, isTradingDay, today } from "../../src/lib/dates.js";
 import { carryFills, rebuildKite } from "../../src/lib/kite.js";
 import { kiteMissed, needsYouItems } from "../../src/lib/needs.js";
 
@@ -47,7 +47,8 @@ test("closed on a missed day: gone, from the last day Kite showed it, a typed ex
   assert.equal(m.items[0].exitDate, D, "the day after it was last seen, never past today");
   const older = kiteMissed({ trades, fills: fills.slice(0, 1), kiteLive: live([]) });
   assert.equal(older.items[0].from, ago(2), "no carried-in record: the day it was bought");
-  assert.equal(older.items[0].exitDate, ago(1));
+  let next = ago(1); while (!isTradingDay(next) && next < D) next = addDays(next, 1); // the next trading day, never past today
+  assert.equal(older.items[0].exitDate, next);
 });
 
 test("part of it closed on a missed day: Kite holds less", () => {
