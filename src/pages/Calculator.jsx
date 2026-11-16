@@ -9,7 +9,8 @@ import { MARKETS_INR, MARKETS_USD, USD_MULTIPLIERS, CONTRACT_MULTIPLIERS, WHOLE_
 import { today } from "../lib/dates.js";
 import { px, amt } from "../lib/money.js";
 import { store } from "../lib/storage.js";
-import { platformOf, netOf, isClosed, isOpen, calcMetrics, noStopOf } from "../lib/trades.js";
+import { platformOf, netOf, isClosed, isOpen, calcMetrics, noStopOf, stopNowOf } from "../lib/trades.js";
+import { stopLocked } from "../lib/thesis.js";
 import { usePersisted } from "../ui/hooks.js";
 import { Btn, Chip, Segmented, Card, Stat, Alert, Empty, Input, Select, Group } from "../ui/kit.jsx";
 import { C, tone } from "../ui/theme.js";
@@ -110,11 +111,12 @@ export function Calculator({ settings, setSettings, trades, disp, capital, pledg
 
   // ── Open risk + today (this account) ──
   const openTrades = trades.filter(t => isOpen(t) && platformOf(t) === platform);
-  const openRisk = openTrades.reduce((a, t) => a + calcMetrics(t).riskAmt, 0);
+  // at the stop where it stands now (trailed, or at breakeven: nothing) — what's actually still at risk
+  const openRisk = openTrades.reduce((a, t) => a + (stopLocked(t) ? 0 : calcMetrics({ ...t, stopLoss: stopNowOf(t) }).riskAmt), 0);
   const openRiskPct = capAcct > 0 ? openRisk / capAcct * 100 : 0;
   const newTotalRiskPct = openRiskPct + (ready ? actualRiskPct : 0);
   // A position without a stop is unknown risk, not zero: said so in amber, with its stop a tap away (LG1)
-  const noStop = noStopOf(openTrades);
+  const noStop = noStopOf(openTrades).filter(t => !(+stopNowOf(t) > 0)); // a stop moved to or past the entry is a stop
   const allUnknown = noStop.length > 0 && noStop.length === openTrades.length;
   const [addingStops, setAddingStops] = useState(false);
   const todayNet = trades.filter(t => isClosed(t) && platformOf(t) === platform && t.exitDate === today()).reduce((a, t) => a + netOf(t), 0);

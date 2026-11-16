@@ -34,7 +34,7 @@ import { autoLinkPlans, cancelPlan, editPlan, isPlan, linkPlan, newPlan, reopenP
 import { store, saveBig, saveSyncBase, storageMode, SYNC_BASE_KEY, viewingMember } from "./lib/storage.js";
 import { lastMember, leaveMembers, memberName, openMember } from "./lib/members.js";
 import { MemberBar } from "./components/Members.jsx";
-import { isUsd, multOf, netOf, yourRiskOf, closedDate, isClosed, isOpen, activeFlagsOf, platformOf, cleanStreakOf, closedAt, readableTrades, resultRunOf, setAccountFees, setAccountShares, setOwnUsdAccounts, setRUnit, tradeDatesOk } from "./lib/trades.js";
+import { isUsd, multOf, netOf, yourRiskNowOf, closedDate, isClosed, isOpen, activeFlagsOf, platformOf, cleanStreakOf, closedAt, readableTrades, resultRunOf, setAccountFees, setAccountShares, setOwnUsdAccounts, setRUnit, tradeDatesOk } from "./lib/trades.js";
 import { Calculator } from "./pages/Calculator.jsx";
 import { PropCalc } from "./pages/PropCalc.jsx";
 import { Dashboard } from "./pages/Dashboard.jsx";
@@ -790,7 +790,20 @@ export default function App({ big }) {
     notify(`${labelOf(t)} closed`);
   };
   // A stop for an open position that had none (the calculator and Open positions): its risk is known from then on (LG1)
-  const setStop = (id, v) => { reflag(prev => prev.map(x => x.id === id ? withStop(x, v) : x)); notify("Stop saved"); };
+  // A stop: the first (stopLoss, what R is measured from) and/or where it stands now (stopNow, trailed or at
+  // breakeven). v is the first stop's value, or a patch { stopLoss?, stopNow? }. Undo puts both back.
+  const setStop = (id, v) => {
+    const patch = v && typeof v === "object" ? v : { stopLoss: v };
+    const prev = (latest.current?.data?.trades || trades).find(x => x.id === id);
+    if (!prev) return;
+    const before = { stopLoss: prev.stopLoss ?? "", stopNow: prev.stopNow ?? "" };
+    // (only a first stop that changes is logged, so Breakeven then Undo isn't a plan edit)
+    const apply = (x, p) => { let y = "stopLoss" in p && String(p.stopLoss ?? "") !== String(x.stopLoss ?? "") ? withStop(x, p.stopLoss) : x; if ("stopNow" in p) y = { ...y, stopNow: p.stopNow }; return y; };
+    reflag(list => list.map(x => x.id === id ? apply(x, patch) : x));
+    const e = +prev.entry, sNow = +(patch.stopNow ?? 0);
+    const msg = "stopNow" in patch && sNow > 0 ? (sNow === e ? "Stop at breakeven" : "Stop moved") : "stopLoss" in patch && "stopNow" in patch ? "Stop corrected" : "Stop saved";
+    notify(msg, { label: "Undo", fn: () => reflag(list => list.map(x => x.id === id ? apply(x, before) : x)) });
+  };
   // An open option's delta (#54): its size in Exposure by idea is strike × delta
   const setDelta = (id, v) => { setTrades(prev => prev.map(x => x.id === id ? { ...x, delta: v } : x)); notify("Delta saved"); };
   const exportData = (suffix = "") => {
@@ -936,7 +949,7 @@ export default function App({ big }) {
     for (const t of viewTrades) {
       if (!isOpen(t) || stopLocked(t)) continue;
       n++;
-      const r = yourRiskOf(t);
+      const r = yourRiskNowOf(t); // at the stop where it stands now (trailed or not)
       if (r == null) noStop++; else amount += r;
     }
     return { amount, noStop, n };

@@ -260,7 +260,7 @@ with sync_playwright() as p:
     risk.locator("[data-no-stop]").click(); pg.wait_for_timeout(200)
     f = pg.locator("[data-add-stop='tp1']")
     f.get_by_role("spinbutton").fill("72300"); pg.wait_for_timeout(100)
-    check("below the entry" in f.inner_text() and f.get_by_role("button", name="Save stop").is_disabled(), "LG1: a stop on the wrong side is refused")
+    check("Past entry: locks in" in f.inner_text() and f.get_by_role("button", name="Save stop").is_enabled(), "LG1 (#70): a stop past the entry is a trailed one, said so, not refused")
     f.get_by_role("spinbutton").fill("71900"); f.get_by_role("button", name="Save stop").click(); pg.wait_for_timeout(300)
     t1 = next(t for t in nsf(pg, "trades") if t["id"] == "tp1")
     check(t1["stopLoss"] == "71900", "LG1: the stop is saved on the open position")

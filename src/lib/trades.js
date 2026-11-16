@@ -157,6 +157,13 @@ export const exitAsStop = (t) => {
 };
 /** Your money at the stop: the whole position's, at your share of the account */
 export const yourRiskOf = (t) => { const r = riskOf(t); return r == null ? null : r * shareOf(t); };
+// ── The stop where it stands now ──
+// stopLoss is the first stop: R, the review and the grade are measured from it. A stop moved since (trailed, or to
+// breakeven) is stopNow, and what's at risk now — the phone strip, exposure, the prop room — goes by it.
+export const stopNowOf = (t) => (+t?.stopNow > 0 ? t.stopNow : t?.stopLoss);
+/** What the trade would lose at its stop now: null at breakeven or better, or with no stop */
+export const riskNowOf = (t) => riskOf({ ...t, stopLoss: stopNowOf(t) });
+export const yourRiskNowOf = (t) => { const r = riskNowOf(t); return r == null ? null : r * shareOf(t); };
 /** Risk as % of the capital behind the trade. capOf(t) gives that capital in the trade's currency (capital.js). */
 export const riskPctOf = (t, capOf) => { const r = riskOf(t); const cap = capOf ? capOf(t) : 0; return r != null && cap > 0 ? r / cap * 100 : null; };
 // The move against the trade's own stop (reward : risk). Not your R: that's 1% of capital, below.

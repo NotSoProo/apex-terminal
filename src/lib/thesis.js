@@ -25,7 +25,7 @@ import { pledgedOn, tradeCapital } from "./capital.js";
 import { today } from "./dates.js";
 import { contractOf, instrumentKey } from "./instruments.js";
 import { canonSymbol } from "./prop.js";
-import { isOpen, isOwnUsdTrade, isUsd, platformOf, riskOf } from "./trades.js";
+import { isOpen, isOwnUsdTrade, isUsd, platformOf, riskNowOf, stopNowOf } from "./trades.js";
 import { CONTRACT_MULTIPLIERS } from "./constants.js";
 
 export const THESES = {
@@ -106,7 +106,7 @@ export const exposure = (trades, { capOf, liveOf = () => null, poolOf = platform
     let g = groups.get(key);
     if (!g) groups.set(key, g = { key, world, thesis: lean.thesis, cur: world === "₹" ? "₹" : "$", trades: [], risk: 0, noStop: [], noDelta: [], net: 0, gross: 0, caps: new Map(), accts: [] });
     g.trades.push(t);
-    const r = riskOf(t);
+    const r = riskNowOf(t);
     if (r == null) g.noStop.push(t); else g.risk += r;
     const n = notionalOf(t, liveOf(t));
     if (n == null) g.noDelta.push(t); else { g.net += lean.sign * n; g.gross += n; }
@@ -132,7 +132,7 @@ export const exposure = (trades, { capOf, liveOf = () => null, poolOf = platform
 
 /** A stop at the entry or past it (breakeven, or profit locked): nothing left to lose at the stop, so the trade leaves
  *  the exposure (risk, leverage and the daily line). Only a gap past the stop could still cost. */
-export const stopLocked = (t) => { const e = +t.entry, s = +t.stopLoss; return e > 0 && s > 0 && (t.direction === "Short" ? s <= e : s >= e); };
+export const stopLocked = (t) => { const e = +t.entry, s = +stopNowOf(t); return e > 0 && s > 0 && (t.direction === "Short" ? s <= e : s >= e); };
 
 /** Prop accounts together (#54): the live funded accounts among those given (challenges aside), and their combined
  *  size: { accounts, ids, size } */
@@ -183,9 +183,9 @@ export const exposureOpts = (settings, capital, kiteLive = null, { propTotal = n
 export const dailyIfStopsHit = (open, st) => {
   open = open.filter(t => !stopLocked(t)); // breakeven or better: nothing to lose at the stop
   if (!open.length || !(st?.dailyAmt > 0)) return null;
-  const risk = open.reduce((v, t) => v + (riskOf(t) || 0), 0);
+  const risk = open.reduce((v, t) => v + (riskNowOf(t) || 0), 0);
   const used = Math.max(0, risk - (st.todayPnl || 0));
-  return { used, of: st.dailyAmt, share: used / st.dailyAmt, noStop: open.filter(t => riskOf(t) == null).length, pct: st.rules?.daily, size: st.size };
+  return { used, of: st.dailyAmt, share: used / st.dailyAmt, noStop: open.filter(t => riskNowOf(t) == null).length, pct: st.rules?.daily, size: st.size };
 };
 
 const oneDp = (x) => (Math.round(x * 10 + 1e-6) / 10).toFixed(1);
