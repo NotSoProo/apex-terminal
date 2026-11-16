@@ -220,7 +220,7 @@ with sync_playwright() as p:
     check("all time" in eq.inner_text(), "DB2: …with an All time switch")
     check(nsf(pg, "settings") is not None and pg.evaluate("JSON.parse(localStorage.getItem('nsf_eq_all'))") is True, "DB2: the switch is remembered")
     eq.get_by_role("group", name="Equity curve range").get_by_role("button", name="This month").click(); pg.wait_for_timeout(200)
-    check(re.search(r"Adherence\n[\d—]+%?\nall time", side(pg)) is not None, "DB2: the sidebar's adherence names its period")
+    check(re.search(r"Adherence\s*[\d—]+%?\s*all time", side(pg)) is not None, "DB2: the sidebar's adherence names its period")
     streaks = pg.locator(".nsf-card").filter(has_text="Streaks").first.inner_text()
     check(re.search(r"\d+(W|L)\b", streaks) is None and re.search(r"\d+ (wins?|loss(es)?)", streaks), f"DB4: streaks in words ({streaks!r})")
     kpi = pg.locator("[data-result-run]")

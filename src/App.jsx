@@ -1212,7 +1212,7 @@ export default function App({ big }) {
                 {/* One line, and only once there's something to count (ST2, ST5) */}
                 {shell.adherence != null && (
                   <div className="side-stats" data-side-stats>
-                    <span title="Clean trades, all time">Adherence<b style={{ color: shell.adherence >= 80 ? C.green : C.amber }}>{pct(shell.adherence)}</b></span>
+                    <span title="Clean trades, all time">Adherence<b style={{ color: shell.adherence >= 80 ? C.green : C.amber }}>{pct(shell.adherence)}</b> all time</span>
                     <span>Clean streak<b style={{ color: shell.streak >= 5 ? C.green : undefined }}>{shell.streak}</b></span>
                   </div>
                 )}
