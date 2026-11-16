@@ -120,7 +120,8 @@ const fnKey = (sym, side, lots, openP, closeP, day) => `${canonSymbol(sym)}|${si
 const r2 = (n) => Math.round(n * 100) / 100;
 // A trade details time: "Oct 9, 26 ( 16:21:02 )" on a computer, "2026.11.09 18:53:24" or "2026-11-09 21:34:47" on a
 // phone. On the firm's clock as written, or read as this device's (opts.clock "local") and put on the firm's.
-const YMD = /^(\d{4})[.\-/](\d{1,2})[.\-/](\d{1,2})[ T,]+(\d{1,2}):(\d{2})(?::(\d{2}))?$/;
+// (the copy can lose the space between the date and the time: "2026.11.1114:15:54" is the 11th at 14:15:54)
+const YMD = /^(\d{4})[.\-/](\d{1,2})[.\-/](\d{1,2})(?:[ T,]+|(?=\d{2}:))(\d{1,2}):(\d{2})(?::(\d{2}))?$/;
 const fnWhen = (s, { tz, clock, utcOf }) => {
   const t = String(s || "").trim();
   let y, mo, d, h, mi, sec;
