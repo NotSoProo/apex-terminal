@@ -101,6 +101,14 @@ export const detectBehaviourFlags = (newTrades, existingTrades, settings = {}) =
       if (slViolated && net < 0) flags.push("SL not followed");
     }
 
+    // Out at the stop where it stood then: a moved one (trailed, or breakeven) that was hit is the plan, not a cut or an
+    // early close (within a tenth of the first stop's distance, or a hair of the price)
+    const atMovedStop = (() => {
+      const now = +trade.stopNow, x = +trade.exitPrice, e = +trade.entry, first = +trade.stopLoss;
+      if (!(now > 0) || !(x > 0)) return false;
+      const tol = Math.max(first > 0 ? Math.abs(e - first) * 0.1 : 0, Math.abs(e || x) * 0.0005);
+      return Math.abs(x - now) <= tol;
+    })();
     // 5. CLOSED EARLY — winner that exited well short of its OWN planned target.
     //    Uses the trade's real target; only assumes 1:3 if no target recorded. Requires a clear gap.
     if (trade.entry && trade.stopLoss && +trade.stopLoss > 0 && trade.exitPrice && net > 0) {
@@ -112,7 +120,7 @@ export const detectBehaviourFlags = (newTrades, existingTrades, settings = {}) =
         const hasTarget = trade.target && +trade.target > 0;
         const plannedR = hasTarget ? Math.abs(+trade.target - entry_) / stopDist : 3;
         // Only flag if planned target was meaningful (>=2R) and we captured <60% of it
-        if (plannedR >= 2 && achievedR > 0 && achievedR < plannedR * 0.6) {
+        if (plannedR >= 2 && achievedR > 0 && achievedR < plannedR * 0.6 && !atMovedStop) {
           flags.push("Closed early"); // shown with what the trade made in your R (flagText)
         }
       }
@@ -124,7 +132,7 @@ export const detectBehaviourFlags = (newTrades, existingTrades, settings = {}) =
       const isLong = trade.direction !== "Short";
       const entry_ = +trade.entry, sl = +trade.stopLoss, exit_ = +trade.exitPrice;
       const toStop = isLong ? entry_ - sl : sl - entry_, lost = isLong ? entry_ - exit_ : exit_ - entry_;
-      const stopHit = trade.exitVia === "sl" || ["Stop", "Stopped at BE", "Trailed"].includes(trade.exitType);
+      const stopHit = trade.exitVia === "sl" || atMovedStop || ["Stop", "Stopped at BE", "Trailed"].includes(trade.exitType);
       if (toStop > 0 && lost > 0 && lost < toStop * 0.8 && !stopHit) flags.push("Cut before stop"); // shown with the loss in your R
     }
 

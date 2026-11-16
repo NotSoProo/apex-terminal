@@ -35,3 +35,13 @@ test("trailed but still on the loss side: at risk to the stop now; R stays on th
   assert.equal(typeof rOf(closed), "number");
   setRUnit(null);
 });
+
+test("review: an exit at the moved stop is the stop hit, not a cut or an early close", async () => {
+  const { reflagAll } = await import("../../src/lib/flags.js");
+  const base = { platform: "Offline", source: "manual", cur: "₹", direction: "Long", status: "Closed", entry: "100", stopLoss: "90", qty: "10", multiplier: 1,
+    date: "2026-11-16", exitDate: "2026-11-16", entryTime: "10:00", exitTime: "11:00" };
+  const flagsOf = (t) => (reflagAll([t], {})[0].behaviourFlags || []);
+  assert.equal(flagsOf({ id: "a", ...base, exitPrice: "97", pnl: -30 }).includes("Cut before stop"), true, "a cut with no moved stop is still flagged");
+  assert.equal(flagsOf({ id: "b", ...base, stopNow: "97", exitPrice: "97", pnl: -30 }).includes("Cut before stop"), false, "out at the trailed stop: the plan");
+  assert.equal(flagsOf({ id: "c", ...base, target: "130", stopNow: "105", exitPrice: "105", pnl: 50 }).includes("Closed early"), false, "out at a locked stop: not closed early");
+});

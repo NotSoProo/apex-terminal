@@ -5,7 +5,7 @@ import { tradeCapital } from "../lib/capital.js";
 import { labelOf } from "../lib/instruments.js";
 import { amt, px } from "../lib/money.js";
 import { dailyIfStopsHit, deltaOf, exposure, exposureOpts, fundedTogether, leanOf, levText as lev, optionOf, overLimits, pctText as pctTxt, stopLocked, thesisLabel, thesisLimits, thesisSide } from "../lib/thesis.js";
-import { isOpen, isUsd, platformOf, presetsOf, riskOf, stopForRisk } from "../lib/trades.js";
+import { isOpen, isUsd, platformOf, presetsOf, riskNowOf, stopForRisk } from "../lib/trades.js";
 import { Badge, Btn, Card } from "../ui/kit.jsx";
 import { C } from "../ui/theme.js";
 
@@ -60,7 +60,7 @@ export function ExposureCard({ trades, allTrades = trades, view = null, settings
 
   const missing = (t) => {
     const opt = optionOf(t);
-    const needsStop = riskOf(t) == null, needsDelta = opt && deltaOf(t) == null;
+    const needsStop = riskNowOf(t) == null && !stopLocked(t), needsDelta = opt && deltaOf(t) == null; // any stop, first or moved
     if (!needsStop && !needsDelta) return null;
     const cap = capOf(t);
     return (

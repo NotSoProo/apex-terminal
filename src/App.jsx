@@ -797,7 +797,8 @@ export default function App({ big }) {
     const prev = (latest.current?.data?.trades || trades).find(x => x.id === id);
     if (!prev) return;
     const before = { stopLoss: prev.stopLoss ?? "", stopNow: prev.stopNow ?? "" };
-    const apply = (x, p) => { let y = "stopLoss" in p ? withStop(x, p.stopLoss) : x; if ("stopNow" in p) y = { ...y, stopNow: p.stopNow }; return y; };
+    // (only a first stop that changes is logged, so Breakeven then Undo isn't a plan edit)
+    const apply = (x, p) => { let y = "stopLoss" in p && String(p.stopLoss ?? "") !== String(x.stopLoss ?? "") ? withStop(x, p.stopLoss) : x; if ("stopNow" in p) y = { ...y, stopNow: p.stopNow }; return y; };
     reflag(list => list.map(x => x.id === id ? apply(x, patch) : x));
     const e = +prev.entry, sNow = +(patch.stopNow ?? 0);
     const msg = "stopNow" in patch && sNow > 0 ? (sNow === e ? "Stop at breakeven" : "Stop moved") : "stopLoss" in patch && "stopNow" in patch ? "Stop corrected" : "Stop saved";

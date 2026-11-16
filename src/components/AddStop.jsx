@@ -28,7 +28,8 @@ export function AddStop({ t, onSave, onCancel, autoFocus = false, money = null }
   // Adding: on the loss side it's the first stop; at or past the entry it's already a moved one (no first stop to keep)
   const add = () => save(side === "loss" ? { stopLoss: String(v) } : { stopNow: String(v) });
   const move = () => save({ stopNow: first && s === first ? "" : String(v) });
-  const fix = () => save({ stopLoss: String(v), stopNow: "" });
+  // the first stop corrected; a stop moved since stays where it is (one box: it's the first one being fixed)
+  const fix = () => save({ stopLoss: String(v), ...(now && now === first ? { stopNow: "" } : {}) });
   return (
     <form className="row add-stop" data-add-stop={t.id} style={{ gap: 8, alignItems: "flex-end", flexWrap: "wrap", flexBasis: "100%" }}
       onSubmit={(ev) => { ev.preventDefault(); if (!valid) return; if (editing) move(); else add(); }}>

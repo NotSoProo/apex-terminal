@@ -427,6 +427,8 @@ export const mergeMt5 = (trades, built, { account, ignored = [] }) => {
       // (how one part was exited isn't how the joined trade was: exit type stays the first's, or the report's)
       const next = fillReview({ ...old, ...pick(b, IMPORTED), id: old.id, stopLoss: userSl, target: userTp }, olds.slice(1), ["exitType", "stopLoss", "target"]);
       if (!next.exitType && b.autoExit) next.exitType = b.autoExit;
+      // the platform's stop moved since: it's the newer word than a stop moved here before (#70)
+      if (old.stopNow && String(userSl) !== String(old.stopLoss)) next.stopNow = "";
       olds.slice(1).forEach(o => replace.set(o.id, null));
       if (same(next, old) && olds.length === 1) unchanged++; else { replace.set(old.id, next); updated++; }
       olds.forEach(o => used.add(o.id));
@@ -462,6 +464,7 @@ export const mergeMt5 = (trades, built, { account, ignored = [] }) => {
         stopLoss: +t.stopLoss > 0 && !untouched("stopLoss", "sl") ? t.stopLoss : b.stopLoss,
         target: +t.target > 0 && !untouched("target", "tp") ? t.target : b.target, imp: b.imp };
       if (!t.exitType && b.autoExit) next.exitType = b.autoExit;
+      if (t.stopNow && String(next.stopLoss) !== String(t.stopLoss)) next.stopNow = ""; // the report's stop is newer (#70)
       replace.set(t.id, next);
       group.slice(1).forEach(({ t: o }) => { used.add(o.id); replace.set(o.id, null); }); // pasted apart, one trade in the report
       matched++;
