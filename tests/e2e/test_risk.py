@@ -62,10 +62,10 @@ with sync_playwright() as p:
     check("₹12.00L" not in sd and "••••••" in sd and "₹30.0K" not in sd and "2.5%" in sd, "a tap hides it, and the rupee risk with it")
     pg.locator("nav.sidebar").get_by_role("button", name="Show capital").click(); pg.wait_for_timeout(150)
     check("₹12.00L" in side(), "another tap shows the capital")
-    pg.locator("nav.sidebar").get_by_role("button", name="Hide", exact=True).click(); pg.wait_for_timeout(200)
+    pg.get_by_role("group", name="Show amounts as").get_by_role("button", name="Hide", exact=True).click(); pg.wait_for_timeout(200)
     check("₹30.0K" not in side() and "2.5%" in side(), "Hide mode hides the rupees, keeps the %")
     check(pg.locator("nav.sidebar").get_by_role("button", name="Capital hidden (Hide mode)").is_disabled(), "and the capital can't be shown")
-    pg.locator("nav.sidebar").get_by_role("button", name="₹", exact=True).click(); pg.wait_for_timeout(200)
+    pg.get_by_role("group", name="Show amounts as").get_by_role("button", name="₹", exact=True).click(); pg.wait_for_timeout(200)
 
     # ── Journal: a trade with an add is allowed 2.5% + 2.5% (risk is of the capital the day before: ₹12L) ──
     pg.evaluate(f"window.__nsf.flush()"); pg.wait_for_timeout(200)

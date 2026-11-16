@@ -282,7 +282,7 @@ with sync_playwright() as p:
 
     # ── Prop: DB10 $, LG2 the calculator on the account in view, DB6 a quiet period, DB11 the target ──
     pg.locator("nav.sidebar").get_by_role("group", name="World").get_by_role("button", name="Prop").click(); pg.wait_for_timeout(400)
-    sw = pg.locator("nav.sidebar").get_by_role("group", name="Show amounts as").get_by_role("button").all_inner_texts()
+    sw = pg.locator("header.topbar").get_by_role("group", name="Show amounts as").get_by_role("button").all_inner_texts()
     check(sw[0] == "$", f"DB10: Prop's amounts switch reads $ ({sw})")
     pg.get_by_role("button", name="FN Lite 50K").first.click(); pg.wait_for_timeout(400)
     check(pg.locator("[data-empty-period]").count() == 1 and "last on" in pg.locator("[data-empty-period]").inner_text(), "DB6: a quiet month is one line, with the last trade's day")

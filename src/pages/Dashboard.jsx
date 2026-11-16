@@ -278,7 +278,7 @@ function OpenPositions({ trades, settings, disp, onCloseManual, onEditManual, on
           return (
             <div key={t.id} className="list-row" style={{ flexWrap: "wrap" }}>
               <div style={{ minWidth: 0, flex: "1 1 180px" }}>
-                <div className="row" style={{ gap: 6, flexWrap: "wrap" }}><span className="row-title">{labelOf(t)}</span><Badge color={t.direction === "Long" ? C.green : C.red}>{t.direction}</Badge>{badge && <Badge color={C.amber}>{badge}</Badge>}</div>
+                <div className="row" style={{ gap: 6, flexWrap: "wrap" }}><span className="row-title">{labelOf(t)}</span><Badge color={C.textM}>{t.direction}</Badge>{badge && <Badge color={C.amber}>{badge}</Badge>}</div>
                 <div className="row-meta tnum">{codeOf(t) ? `${codeOf(t)} · ` : ""}{accountName(settings, platformOf(t))} · {qtyOpen} @ {px(t.entry, isUsd(t))} · {t.carriedIn ? `held before ${fmtDay(t.date)}` : `since ${fmtDay(t.date)}`}{slText(t)}{+t.target > 0 ? ` · target ${px(t.target, isUsd(t))}` : ""}</div>
               </div>
               <div className="row" style={{ gap: 10, marginLeft: "auto" }}>
@@ -324,7 +324,7 @@ function OpenPositions({ trades, settings, disp, onCloseManual, onEditManual, on
         {extra.map(p => (
           <div key={"k-" + p.sym} className="list-row" data-kite-extra={p.sym}>
             <div style={{ minWidth: 0 }}>
-              <div className="row" style={{ gap: 8 }}><span className="row-title">{p.sym}</span><Badge color={p.qty > 0 ? C.green : C.red}>{p.qty > 0 ? "Long" : "Short"}</Badge></div>
+              <div className="row" style={{ gap: 8 }}><span className="row-title">{p.sym}</span><Badge color={C.textM}>{p.qty > 0 ? "Long" : "Short"}</Badge></div>
               <div className="row-meta tnum">Kite · {Math.abs(p.qty)} @ {px(p.avg)} · {p.product} · not in your trade history yet</div>
             </div>
             <div className="row" style={{ gap: 10, marginLeft: "auto" }}>
@@ -366,7 +366,7 @@ function EarlyExitsCard({ st, money, pName, onOpenTrades }) {
         {!st.n ? <p className="nsf-hint">A trade is flagged here when you close a loser before its stop, or a winner well short of its target. Record your stop on each trade so it can tell.</p> : (
           <>
             <div className="g3-fixed" style={{ gap: 8 }}>
-              <Stat size="sm" label="Went to target" value={String(st.toTarget)} color={st.toTarget ? C.red : undefined} sub="the exit cost you" />
+              <Stat size="sm" label="Went to target" value={String(st.toTarget)} color={st.toTarget ? C.amber : undefined} sub="the exit cost you" />
               <Stat size="sm" label="Went to stop" value={String(st.toStop)} color={st.toStop ? C.green : undefined} sub="the exit saved you" />
               <Stat size="sm" label="Neither" value={String(st.neither)} sub="no difference" />
             </div>
@@ -431,7 +431,8 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
   const [period, setPeriodNow] = useState(() => startPeriod || savedPeriod);
   const setPeriod = (p) => { setPeriodNow(p); setSavedPeriod(p); };
   const [range, setRange] = usePersisted("nsf_range", { from: monthStart(), to: today() });
-  const [tab, setTab] = usePersisted("nsf_dash_tab", "overview");
+  // Opens on Overview each visit: open positions and what needs you live there (DB5)
+  const [tab, setTab] = useState("overview");
   const [eqAll, setEqAll] = usePersisted("nsf_eq_all", false); // the equity curve: the period above, or all time (DB2)
   const [breakdownTab, setBreakdownTab] = useState("instrument");
   const [calMonth, setCalMonth] = useState(today().slice(0, 7));
@@ -463,6 +464,9 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
       </div>
     );
   }
+  // No trades yet (a fresh copy): your capital first, so risk per trade and R are right from the first trade. Asked even
+  // when one is there, since a new copy starts on the default capital, not yours (ST5)
+  const firstRun = !propWorld;
   if (!allTrades.some(t => !isPlan(t)) && !openPlans.length) {
     // Prop, an account set up and no trades yet (a member's first day): its cockpit with the rules, then its trades
     if (propWorld) {
@@ -485,9 +489,10 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
     return (
       <Card>
         <Empty icon="zap" title="Welcome to NSF²" action={<>
-          <Btn variant="primary" icon="upload" onClick={() => go("import")}>Import Kite tradebook</Btn>
+          {firstRun && openAccounts && <Btn variant="primary" icon="layers" onClick={() => openAccounts()} data-first-capital>Set your capital</Btn>}
+          <Btn variant={firstRun && openAccounts ? undefined : "primary"} icon="upload" onClick={() => go("import")}>Import Kite tradebook</Btn>
           <Btn icon="plus" onClick={onAdd}>Add a trade</Btn>
-        </>}>Bring in your trades and this page turns into your weekly mirror: P&L, discipline, fear cost and what each setup really earns.</Empty>
+        </>}>{firstRun && openAccounts ? <>Start with your capital in Accounts &amp; capital, so risk per trade and R are right from the first trade. Then bring in your trades and this page turns into your weekly mirror: P&amp;L, discipline and what each setup really earns.</> : <>Bring in your trades and this page turns into your weekly mirror: P&L, discipline, fear cost and what each setup really earns.</>}</Empty>
       </Card>
     );
   }
@@ -656,12 +661,12 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
   if (periodCurve.length) periodCurve.unshift({ v: 0 });
   const retPct = capBase > 0 && filtered.length ? totalNet / capBase * 100 : null;
   const tiles = [
-    { label: "Win rate", value: winRate, fmtV: v => pct(v), color: winRate == null ? C.textD : winRate >= 55 ? C.green : winRate >= 40 ? C.amber : C.red, sub: filtered.length ? `${wins.length} won · ${losses.length} lost` : "—" }, // L reads as lakh (DB4)
-    { label: "Profit factor", value: profitFactor === Infinity ? null : profitFactor, fmtV: v => profitFactor === Infinity ? "∞" : v == null ? "—" : v.toFixed(2), color: profitFactor == null ? C.textD : profitFactor >= 1.5 ? C.green : profitFactor >= 1 ? C.amber : C.red, sub: "Wins ÷ losses" },
+    { label: "Win rate", value: winRate, fmtV: v => pct(v), color: winRate == null ? C.textD : winRate >= 55 ? C.green : winRate >= 40 ? undefined : C.amber, sub: filtered.length ? `${wins.length} won · ${losses.length} lost` : "—" }, // L reads as lakh (DB4)
+    { label: "Profit factor", value: profitFactor === Infinity ? null : profitFactor, fmtV: v => profitFactor === Infinity ? "∞" : v == null ? "—" : v.toFixed(2), color: profitFactor == null ? C.textD : profitFactor >= 1.5 ? C.green : profitFactor >= 1 ? undefined : C.amber, sub: "Wins ÷ losses" },
     { label: "Trades", value: filtered.length, fmtV: v => String(Math.round(v)), sub: `${cleanTrades.length} clean` },
     { label: "Expectancy", value: expectancy, fmtV: v => v == null ? "—" : money(v, { signed: true }), color: expectancy == null ? C.textD : tone(expectancy), sub: "Net per trade" },
     { label: "Average win", value: avgWin, fmtV: v => v == null ? "—" : money(v), color: avgWin == null ? C.textD : C.green, sub: wins.length ? `${wins.length} trade${wins.length !== 1 ? "s" : ""}` : "—" },
-    { label: "Average loss", value: avgLoss == null ? null : -avgLoss, fmtV: v => v == null ? "—" : money(v), color: avgLoss == null ? C.textD : C.red, sub: losses.length ? `${losses.length} trade${losses.length !== 1 ? "s" : ""}` : "—" },
+    { label: "Average loss", value: avgLoss == null ? null : -avgLoss, fmtV: v => v == null ? "—" : money(v), color: avgLoss == null ? C.textD : undefined, sub: losses.length ? `${losses.length} trade${losses.length !== 1 ? "s" : ""}` : "—" },
   ];
   const single = propWorld && view.kind === "prop" && view.accounts.length === 1 ? propStates.find(x => x.acct.id === view.accounts[0].id) || null : null;
   // A period with nothing closed: one line instead of a page of dashes (DB6), and only the cards that still have something
@@ -677,6 +682,8 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
         <PeriodTabs value={period} onChange={setPeriod} />
       </div>
       {period === "custom" && <RangeBar range={range} setRange={setRange} />}
+      {/* The sections up top, where they're seen without scrolling; the act-now cards stay on Overview (DB5) */}
+      {!quiet && <Segmented label="Dashboard section" className="dash-tabs" options={[["overview", "Overview"], ["discipline", "Discipline"], ["breakdown", "Breakdown"]]} value={tab} onChange={setTab} />}
 
       {single && <Cockpit acct={single.acct} st={single.st} disp={disp} actions={propActions} stops={dailyIfStopsHit((allTrades || trades).filter(t => isOpen(t) && platformOf(t) === single.acct.id), single.st)} />}
       {propWorld && !single && view.kind === "prop" && view.accounts.length === 1 && (() => { const a = view.accounts[0]; return a.archived ? <p className="nsf-hint">{a.name} is {a.status === "failed" ? "a failed" : a.status === "passed" ? "a passed" : "an archived"} account. Its trades and history stay here.</p> : null; })()}
@@ -734,7 +741,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
       </div>
       </>}
 
-      {(() => {
+      {showTab === "overview" && (() => {
         const runs = propWorld && overview;
         // Your Kite holdings on Personal and Kite (kiteLive only comes for those)
         const inv = !propWorld && kiteLive ? investmentsOf(kiteLive, { settings, fills: mtfBuys }) : null;
@@ -764,8 +771,6 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
           </div>
         );
       })()}
-
-      {!quiet && <Segmented label="Dashboard section" options={[["overview", "Overview"], ["discipline", "Discipline"], ["breakdown", "Breakdown"]]} value={tab} onChange={setTab} />}
 
       {showTab === "overview" && (() => {
         // In a quiet period, the cards with nothing to show stay out (DB6); a card left without a partner spans the row (VD3)
@@ -807,7 +812,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
               const span = `${drawdown.peakDate ? fmtDay(drawdown.peakDate, { day: "numeric", month: "short", year: "2-digit" }) : "the start"} → ${fmtDay(drawdown.troughDate, { day: "numeric", month: "short", year: "2-digit" })}`;
               return (
                 <div className="dd-line" data-stat="Max drawdown">
-                  <span>Max drawdown <b className="tnum" style={{ color: C.red }}>{money(-drawdown.amount)}</b>{base > 0 && disp.mode !== "hidden" && !disp.capHidden ? <span className="tnum faint"> ({(drawdown.amount / base * 100).toFixed(1)}% from the high)</span> : null}</span>
+                  <span>Max drawdown <b className="tnum">{money(-drawdown.amount)}</b>{base > 0 && disp.mode !== "hidden" && !disp.capHidden ? <span className="tnum faint"> ({(drawdown.amount / base * 100).toFixed(1)}% from the high)</span> : null}</span>
                   <span className="faint">{span} · {drawdown.recovered ? "recovered" : drawdown.current > 0 ? <>now <span className="tnum">{money(drawdown.current)}</span> below the high</> : "at a new high"}</span>
                 </div>
               );
@@ -855,9 +860,9 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
             {/* In words: L means lakh everywhere else in the app (DB4) */}
             {showStreaks && <Card title="Streaks" sub="All time, this account">
               <div className="g3-fixed">
-                <Stat size="sm" label="Current" value={chrono.length ? runWords(Math.abs(curStreak), curStreak > 0) : "—"} color={curStreak > 0 ? C.green : curStreak < 0 ? C.red : C.textD} />
+                <Stat size="sm" label="Current" value={chrono.length ? runWords(Math.abs(curStreak), curStreak > 0) : "—"} color={curStreak > 0 ? C.green : curStreak < 0 ? C.amber : C.textD} />
                 <Stat size="sm" label="Best run" value={runWords(maxWin, true)} color={C.green} />
-                <Stat size="sm" label="Worst run" value={runWords(maxLoss, false)} color={C.red} />
+                <Stat size="sm" label="Worst run" value={runWords(maxLoss, false)} />
               </div>
             </Card>}
           </div>
@@ -869,15 +874,15 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
         <div className="g2" style={{ alignItems: "start" }}>
           <Card title="Adherence" sub={`Trades with no active behaviour flags · ${pName}`}>
             <div className="g2-fixed" style={{ marginBottom: 14 }}>
-              <Stat size="lg" label="Clean trades" value={pct(adherence)} color={adherence >= 80 ? C.green : adherence >= 60 ? C.amber : C.red} sub={`${cleanTrades.length} of ${filtered.length}`} />
+              <Stat size="lg" label="Clean trades" value={pct(adherence)} color={adherence >= 80 ? C.green : C.amber} sub={`${cleanTrades.length} of ${filtered.length}`} />
               <Stat size="lg" label="Clean streak" value={discStreak} color={discStreak >= 5 ? C.green : C.text} sub="in a row, all time" />
             </div>
-            <Meter value={adherence} color={adherence >= 80 ? C.green : adherence >= 60 ? C.amber : C.red} label="Adherence" />
+            <Meter value={adherence} color={adherence >= 80 ? C.green : C.amber} label="Adherence" />
             {flaggedTrades.length > 0 && (
               <>
                 <div className="g2-fixed" style={{ gap: 8, marginTop: 16 }}>
                   <div className="inset" style={{ borderLeft: `3px solid ${C.green}` }}><Stat size="sm" label={`Clean · ${cleanTrades.length}`} value={money(cleanPnl, { signed: true })} color={tone(cleanPnl)} sub={`${cleanWR.toFixed(0)}% win rate`} /></div>
-                  <div className="inset" style={{ borderLeft: `3px solid ${C.red}` }}><Stat size="sm" label={`Flagged · ${flaggedTrades.length}`} value={money(flaggedPnl, { signed: true })} color={tone(flaggedPnl)} sub={`${flaggedWR.toFixed(0)}% win rate`} /></div>
+                  <div className="inset" style={{ borderLeft: `3px solid ${C.amber}` }}><Stat size="sm" label={`Flagged · ${flaggedTrades.length}`} value={money(flaggedPnl, { signed: true })} color={tone(flaggedPnl)} sub={`${flaggedWR.toFixed(0)}% win rate`} /></div>
                 </div>
                 <p className="nsf-hint" style={{ marginTop: 10 }}>{flaggedPnl < cleanPnl ? "Flagged trades are dragging results down — discipline pays." : "Flagged trades held up this period. Small samples can be luck; watch the trend."}</p>
               </>
@@ -889,9 +894,9 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
           <Card title="Fear cost" sub="What your three fear patterns cost you" toneColor={totalFear > 0 ? C.red : undefined}
             aside={totalFear > 0 && <div className="tnum" style={{ fontSize: 17, fontWeight: 700, color: C.red }}>{money(-totalFear)}</div>}>
             <div>
-              {tiltLoss > 0 && <div className="list-row"><div><div style={{ fontSize: 14 }}>Tilt re-entries after a stop</div><div className="row-meta">{tiltCount} re-entr{tiltCount !== 1 ? "ies" : "y"} that lost</div></div><span className="tnum" style={{ fontWeight: 650, color: C.red }}>{money(-tiltLoss)}</span></div>}
+              {tiltLoss > 0 && <div className="list-row"><div><div style={{ fontSize: 14 }}>Tilt re-entries after a stop</div><div className="row-meta">{tiltCount} re-entr{tiltCount !== 1 ? "ies" : "y"} that lost</div></div><span className="tnum" style={{ fontWeight: 650 }}>{money(-tiltLoss)}</span></div>}
               {leftOnTable > 0 && <div className="list-row"><div><div style={{ fontSize: 14 }}>Cutting winners early</div><div className="row-meta">{earlyCount} trade{earlyCount !== 1 ? "s" : ""} closed short of target</div></div><span className="tnum" style={{ fontWeight: 650, color: C.amber }}>{money(-leftOnTable)}</span></div>}
-              {stopLeak > 0 && <div className="list-row"><div><div style={{ fontSize: 14 }}>Ignoring stops</div><div className="row-meta">{stopCount} trade{stopCount !== 1 ? "s" : ""} lost beyond the planned stop</div></div><span className="tnum" style={{ fontWeight: 650, color: C.red }}>{money(-stopLeak)}</span></div>}
+              {stopLeak > 0 && <div className="list-row"><div><div style={{ fontSize: 14 }}>Ignoring stops</div><div className="row-meta">{stopCount} trade{stopCount !== 1 ? "s" : ""} lost beyond the planned stop</div></div><span className="tnum" style={{ fontWeight: 650 }}>{money(-stopLeak)}</span></div>}
               <div className="list-row">
                 <div><div style={{ fontSize: 14 }}>Setups missed from hesitation</div><div className="row-meta">Tap + each time you skip a valid setup</div></div>
                 <div className="row" style={{ gap: 4 }}>
@@ -908,7 +913,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
             aside={flagEntries.length > 0 && <Btn size="sm" variant="ghost" onClick={() => go("trades")}>Review</Btn>}>
             {flagEntries.length ? (
               <div className="row" style={{ flexWrap: "wrap" }}>
-                {flagEntries.map(([f, n]) => <Badge key={f} color={C.red}><span className="tnum">{n}×</span> {f}</Badge>)}
+                {flagEntries.map(([f, n]) => <Badge key={f} color={C.amber}><span className="tnum">{n}×</span> {f}</Badge>)}
               </div>
             ) : <div className="row" style={{ color: C.green, fontSize: 14 }}><Icon name="shield" /> Clean period.</div>}
           </Card>

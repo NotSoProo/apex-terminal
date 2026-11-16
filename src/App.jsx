@@ -41,7 +41,7 @@ import { Dashboard } from "./pages/Dashboard.jsx";
 import { Import } from "./pages/Import.jsx";
 import { Journal } from "./pages/Trades.jsx";
 import { useIsMobile, usePersisted } from "./ui/hooks.js";
-import { Logo, Icon, Btn, IconBtn, Segmented, Stat, Alert, Group } from "./ui/kit.jsx";
+import { Logo, Icon, Btn, IconBtn, Segmented, Alert } from "./ui/kit.jsx";
 import { C, cx, tone, syncColor } from "./ui/theme.js";
 import { labelOf } from "./lib/instruments.js";
 import { ReviewMode } from "./components/ReviewMode.jsx";
@@ -1203,31 +1203,34 @@ export default function App({ big }) {
           <button type="button" className="nav-item" onClick={() => setModal("weekly")}><Icon name="review" />Weekly review</button>
           <button type="button" className="nav-item" onClick={() => setModal("monthly")}><Icon name="calendar" />Monthly review</button>
 
-          <div style={{ marginTop: "auto", paddingTop: 16 }}>
-            <div className="side-summary">
+          <div className="side-foot">
+            {/* focusable, since it scrolls on a short screen with many prop accounts */}
+            <div className="side-summary" tabIndex={0} role="region" aria-label="Summary">
               {world === "prop" ? <PropSide settings={settings} trades={tview} view={view} propStates={propStates} disp={propDisp} adherence={shell.adherence} streak={shell.streak}
                 onView={(id) => { setAccount(id); if (page !== "dashboard" && page !== "trades") go("dashboard"); }} /> : <>
                 <RiskSummary risk={risk} capital={risk.capital} allTime={risk.allTime ?? shell.allTimePersonal} shown={capShown} setShown={setCapShown} hideMode={hideMode} />
-                <div className="g2-fixed" style={{ marginTop: 12, gap: 8 }}>
-                  <Stat size="sm" label="Adherence" sub="all time" value={shell.adherence == null ? "—" : pct(shell.adherence)} color={shell.adherence == null ? C.textD : shell.adherence >= 80 ? C.green : shell.adherence >= 60 ? C.amber : C.red} />
-                  <Stat size="sm" label="Clean streak" value={shell.streak} color={shell.streak >= 5 ? C.green : C.text} />
-                </div>
+                {/* One line, and only once there's something to count (ST2, ST5) */}
+                {shell.adherence != null && (
+                  <div className="side-stats" data-side-stats>
+                    <span title="Clean trades, all time">Adherence<b style={{ color: shell.adherence >= 80 ? C.green : C.amber }}>{pct(shell.adherence)}</b></span>
+                    <span>Clean streak<b style={{ color: shell.streak >= 5 ? C.green : undefined }}>{shell.streak}</b></span>
+                  </div>
+                )}
               </>}
             </div>
             {!viewing && ( // a member's journal isn't synced from here (their sync time is in the Members box up top)
-              <button type="button" className="nav-item" onClick={() => setModal("settings")} title={sync.msg || undefined}>
+              <button type="button" className="nav-item" data-sync-row onClick={() => setModal("settings")} title={sync.msg || undefined}>
                 <span style={{ position: "relative", display: "flex" }}><Icon name={sync.state === "off" ? "cloudOff" : "cloud"} />{sync.state !== "off" && <span aria-hidden="true" style={{ position: "absolute", right: -2, bottom: -1, width: 8, height: 8, borderRadius: 8, background: syncColor(sync.state), boxShadow: `0 0 0 2px ${C.surface}` }} />}</span>
                 <span style={{ fontSize: 13, lineHeight: 1.3 }}>{SYNC_LABELS[sync.state]}{sync.state === "ok" && cloud.syncedAt ? ` · ${fmtClock(cloud.syncedAt)}` : ""}
-                  {kiteLive?.syncedAt && <span className="faint" style={{ display: "block", fontSize: 12 }}>{kiteNeedsLogin ? "Kite · login needed" : `Kite synced ${fmtClock(kiteLive.syncedAt)}`}</span>}
+                  {kiteLive?.syncedAt && <span className="nav-sub">{kiteNeedsLogin ? "Kite · login needed" : `Kite synced ${fmtClock(kiteLive.syncedAt)}`}</span>}
                 </span>
               </button>
             )}
-            <Group label="Show amounts as" style={{ padding: "6px 2px 10px" }}>
-              {/* Prop amounts are all in $: the switch says so, as a member's always has (DB10) */}
-              <Segmented label="Show amounts as" options={propOnly || world === "prop" ? DISPLAY_MODES.map(([k, l]) => [k, k === "numbers" ? "$" : l]) : DISPLAY_MODES} value={hideMode} onChange={setHideMode} />
-            </Group>
-            <button type="button" className="nav-item" onClick={() => openAccounts()}><Icon name="layers" />Accounts &amp; capital</button>
-            <button type="button" className="nav-item" onClick={() => setModal("settings")}><Icon name="sliders" />Settings</button>
+            {/* Two short rows side by side, so the sidebar fits a laptop screen; the amounts switch is in the header (ST2) */}
+            <div className="nav-pair">
+              <button type="button" className="nav-item" onClick={() => openAccounts()} aria-label="Accounts & capital" title="Accounts & capital"><Icon name="layers" />Accounts</button>
+              <button type="button" className="nav-item" onClick={() => setModal("settings")}><Icon name="sliders" />Settings</button>
+            </div>
           </div>
         </nav>
       )}
@@ -1282,6 +1285,9 @@ export default function App({ big }) {
                   <div className="v tnum" style={{ color: tone(shell.todayNet) }}>{shell.todayCount ? amt(shell.todayNet, pdisp, { signed: true }) : "—"}</div>
                 </div>
               )}
+              {/* Prop amounts are all in $: the switch says so, as a member's always has (DB10). Here, not the sidebar, so the
+                  sidebar fits a laptop screen (ST2) */}
+              <Segmented label="Show amounts as" className="header-amounts" options={propOnly || world === "prop" ? DISPLAY_MODES.map(([k, l]) => [k, k === "numbers" ? "$" : l]) : DISPLAY_MODES} value={hideMode} onChange={setHideMode} />
               <Bell count={bellItems.length} onOpen={() => setModal("notifications")} />
             </div>
           )}
