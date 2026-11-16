@@ -48,7 +48,7 @@ def seed(pg, settings=None):
       localStorage.setItem('nsf_trades', JSON.stringify(trades));
       localStorage.setItem('nsf_settings', JSON.stringify(settings));
       localStorage.setItem('nsf_period', JSON.stringify('all'));
-    }""", [SEED, settings or {"totalCapital": 1000000, "reviewSince": SINCE, "accounts": {"Offline": {"lotFee": "", "share": 100}}}])  # all yours here (the 50% split: test_share.py)
+    }""", [SEED, settings or {"reviewV2From": "2099-01-01", "totalCapital": 1000000, "reviewSince": SINCE, "accounts": {"Offline": {"lotFee": "", "share": 100}}}])  # all yours here (the 50% split: test_share.py)
     pg.reload(); pg.wait_for_timeout(1000)
 
 with sync_playwright() as p:
@@ -302,7 +302,7 @@ with sync_playwright() as p:
     pg.on("pageerror", lambda e: errs.append(str(e)))
     pg.goto(BASE); reset(pg)
     pg.evaluate("""(trades) => { localStorage.setItem('nsf_trades', JSON.stringify(trades)); localStorage.setItem('nsf_period', JSON.stringify('all'));
-      localStorage.setItem('nsf_settings', JSON.stringify({ totalCapital: 1000000, reviewSince: '2099-01-01', accounts: { Offline: { lotFee: '', share: 100 } } })); }""", MANY)
+      localStorage.setItem('nsf_settings', JSON.stringify({ reviewV2From: '2099-01-01', totalCapital: 1000000, reviewSince: '2099-01-01', accounts: { Offline: { lotFee: '', share: 100 } } })); }""", MANY)
     pg.reload(); pg.wait_for_timeout(900)
     nav(pg, "Trades")
     rows = pg.locator("[data-trade-row]")
@@ -346,7 +346,7 @@ with sync_playwright() as p:
     pp.on("pageerror", lambda e: errs.append(str(e)))
     pp.goto(BASE); reset(pp)
     pp.evaluate("""(trades) => { localStorage.setItem('nsf_trades', JSON.stringify(trades)); localStorage.setItem('nsf_period', JSON.stringify('all')); localStorage.setItem('nsf_page', JSON.stringify('trades'));
-      localStorage.setItem('nsf_settings', JSON.stringify({ totalCapital: 1000000, reviewSince: '2000-01-01', accounts: { Offline: { lotFee: '', share: 100 } } })); }""", LONG)
+      localStorage.setItem('nsf_settings', JSON.stringify({ reviewV2From: '2099-01-01', totalCapital: 1000000, reviewSince: '2000-01-01', accounts: { Offline: { lotFee: '', share: 100 } } })); }""", LONG)
     pp.reload(); pp.locator("[data-trade-row]").first.wait_for(timeout=15000); pp.wait_for_timeout(600)
     pp.locator("[data-trade-row]").first.locator(".trade-toggle").click(); pp.wait_for_timeout(400)
     pp.locator("[data-next-review]").click(); pp.wait_for_timeout(2200)

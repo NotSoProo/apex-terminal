@@ -23,7 +23,9 @@ with sync_playwright() as p:
         pg = ctx.new_page()
         pg.on("pageerror", lambda e: errors.append(str(e)))
         pg.on("console", lambda m: errors.append(m.text) if m.type == "error" and "ERR_TUNNEL" not in m.text and "Failed to load resource" not in m.text else None)
-        pg.goto(BASE); reset(pg); pg.reload(); pg.wait_for_timeout(500)
+        pg.goto(BASE); reset(pg)
+        pg.evaluate("localStorage.setItem('nsf_settings', JSON.stringify({ reviewV2From: '2099-01-01' }))")  # the old review (the new one: test_review_v2)
+        pg.reload(); pg.wait_for_timeout(500)
         check(pg.get_by_text("Welcome to NSF²").count() == 1, f"[{tag}] empty state shows welcome")
         if not mobile: axe(pg, "empty dashboard")
 
