@@ -17,7 +17,7 @@ SEED = [
 ]
 def seed(pg):
     pg.goto(BASE); reset(pg)
-    pg.evaluate("v => { localStorage.setItem('nsf_trades', JSON.stringify(v)); localStorage.setItem('nsf_settings', JSON.stringify({ totalCapital: 2000000 })); }", SEED)
+    pg.evaluate("v => { localStorage.setItem('nsf_trades', JSON.stringify(v)); localStorage.setItem('nsf_settings', JSON.stringify({ reviewV2From: '2099-01-01', totalCapital: 2000000 })); }", SEED)
     pg.reload(); ready(pg); pg.wait_for_timeout(400)
 def T_(pg, i): return next(t for t in nsf(pg, "trades") if t["id"] == i)
 def nav(pg, name): pg.locator("nav.sidebar").get_by_role("button", name=re.compile("^" + name)).first.click(); pg.wait_for_timeout(300)

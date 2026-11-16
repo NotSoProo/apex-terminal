@@ -5,7 +5,7 @@ import { AddStop } from "../components/AddStop.jsx";
 import { ExposureCard } from "../components/Exposure.jsx";
 import { BiasEdgeCard } from "../components/BiasEdge.jsx";
 import { GradeCard } from "../components/GradeCard.jsx";
-import { dailyIfStopsHit } from "../lib/thesis.js";
+import { dailyIfStopsHit, stopLocked } from "../lib/thesis.js";
 import { PeriodTabs, RangeBar } from "../components/Period.jsx";
 import { Cockpit, CockpitMini, RunsCard } from "../components/Cockpit.jsx";
 import { PlanningCard, PlansCard } from "../components/Plans.jsx";
@@ -18,7 +18,7 @@ import { cmp, pad2, today, addDays, weekStart, monthStart, shiftMonth, fmtDay, f
 import { fmt, fmtAbs, px, amt, axisAmt, pct } from "../lib/money.js";
 import { periodRange, periodName } from "../lib/periods.js";
 import { maxDrawdown, thinSeries } from "../lib/series.js";
-import { isUsd, multOf, shareOf, platformOf, chargesOf, cleanStreakOf, closedAt, costsOf, grossOf, netOf, rOf, riskedROf, closedDate, isClosed, isOpen, activeFlagsOf, flagLabel } from "../lib/trades.js";
+import { isUsd, multOf, shareOf, stopNowOf, platformOf, chargesOf, cleanStreakOf, closedAt, costsOf, grossOf, netOf, rOf, riskedROf, closedDate, isClosed, isOpen, activeFlagsOf, flagLabel } from "../lib/trades.js";
 import { isPlan, istStamp } from "../lib/plans.js";
 import { kiteSyncedToday, staleOf } from "../lib/needs.js";
 import { earlyExitStats } from "../lib/review.js";
@@ -230,6 +230,14 @@ function KiteQuestions({ questions, onAnswer, onUpload }) {
   );
 }
 
+// The stop on an open position's line: where it stands now, and what that is when it was moved (first stop kept for R)
+const slText = (t) => {
+  const now = +stopNowOf(t), first = +t.stopLoss, e = +t.entry, u = isUsd(t);
+  if (!(now > 0)) return "";
+  if (!(+t.stopNow > 0)) return ` · SL ${px(now, u)}`;
+  const tag = now === e ? "breakeven" : stopLocked(t) ? "locked" : "moved";
+  return ` · SL ${px(now, u)} ${tag}${first > 0 ? ` (first ${px(first, u)})` : ""}`;
+};
 function OpenPositions({ trades, settings, disp, onCloseManual, onEditManual, onSettle, onSetStop, kiteLive, onKiteSync, kiteBusy, early, twins = [], onFoldLogged, onDeleteTrade, missed = null, onUpload }) {
   const open = trades.filter(isOpen);
   const [closing, setClosing] = useState(null);
@@ -271,14 +279,16 @@ function OpenPositions({ trades, settings, disp, onCloseManual, onEditManual, on
             <div key={t.id} className="list-row" style={{ flexWrap: "wrap" }}>
               <div style={{ minWidth: 0, flex: "1 1 180px" }}>
                 <div className="row" style={{ gap: 6, flexWrap: "wrap" }}><span className="row-title">{labelOf(t)}</span><Badge color={t.direction === "Long" ? C.green : C.red}>{t.direction}</Badge>{badge && <Badge color={C.amber}>{badge}</Badge>}</div>
-                <div className="row-meta tnum">{codeOf(t) ? `${codeOf(t)} · ` : ""}{accountName(settings, platformOf(t))} · {qtyOpen} @ {px(t.entry, isUsd(t))} · {t.carriedIn ? `held before ${fmtDay(t.date)}` : `since ${fmtDay(t.date)}`}{+t.stopLoss > 0 ? ` · SL ${px(t.stopLoss, isUsd(t))}` : ""}{+t.target > 0 ? ` · target ${px(t.target, isUsd(t))}` : ""}</div>
+                <div className="row-meta tnum">{codeOf(t) ? `${codeOf(t)} · ` : ""}{accountName(settings, platformOf(t))} · {qtyOpen} @ {px(t.entry, isUsd(t))} · {t.carriedIn ? `held before ${fmtDay(t.date)}` : `since ${fmtDay(t.date)}`}{slText(t)}{+t.target > 0 ? ` · target ${px(t.target, isUsd(t))}` : ""}</div>
               </div>
               <div className="row" style={{ gap: 10, marginLeft: "auto" }}>
                 <div style={{ textAlign: "right" }}>
                   <div className="tnum" style={{ fontSize: 14, fontWeight: 650, color: fl == null ? C.textD : tone(fl) }}>{fl == null ? "—" : amt(fl, disp, { signed: true, cur: lp ? "₹" : isUsd(t) ? "$" : "₹" })}</div>
                   <div className="row-meta">{lp && !m ? `LTP ${px(lp.last)} · ${syncedLabel}` : m?.kind === "less" ? `Kite holds ${(+m.kiteQty).toLocaleString("en-IN")} of ${(+m.qty).toLocaleString("en-IN")}` : st || m ? "exit missing" : t.source === "manual" ? "manual" : "from import"}</div>
                 </div>
-                {onSetStop && !st && !(+t.stopLoss > 0) && closing !== t.id && stopping !== t.id && <Btn size="sm" variant="ghost" data-add-stop-btn onClick={() => { setStopping(t.id); setClosing(null); }}>Add stop</Btn>}
+                {/* One tap to breakeven while it's in profit (not already at breakeven or better) */}
+                {onSetStop && !st && !m && fl != null && fl > 0 && +t.entry > 0 && !stopLocked(t) && closing !== t.id && stopping !== t.id && <Btn size="sm" variant="ghost" data-breakeven onClick={() => onSetStop(t.id, { stopNow: String(t.entry) })}>Breakeven</Btn>}
+                {onSetStop && !st && !m && closing !== t.id && stopping !== t.id && <Btn size="sm" variant="ghost" data-add-stop-btn onClick={() => { setStopping(t.id); setClosing(null); }}>{+stopNowOf(t) > 0 ? "Move stop" : "Add stop"}</Btn>}
                 {t.source === "manual" && onEditManual && closing !== t.id && <IconBtn icon="edit" label={`Edit ${labelOf(t)}`} className="sm" onClick={() => onEditManual(t)} />}
                 {canClose && closing !== t.id && <Btn size="sm" variant={st ? "accent" : "ghost"} onClick={() => { setClosing(t.id); setStopping(null); setExitPx(""); setExitDt(st?.date || today()); }}>Close</Btn>}
                 {m && onUpload && <Btn size="sm" variant="accent" icon="upload" data-upload-tradebook onClick={onUpload}>Upload tradebook</Btn>}
@@ -289,7 +299,7 @@ function OpenPositions({ trades, settings, disp, onCloseManual, onEditManual, on
                 </p>
               )}
               {tw && <LoggedTwin pair={tw} onFold={onFoldLogged} onDelete={onDeleteTrade} />}
-              {stopping === t.id && <AddStop t={t} autoFocus onSave={(id, v) => { onSetStop(id, v); setStopping(null); }} onCancel={() => setStopping(null)} />}
+              {stopping === t.id && <AddStop t={t} autoFocus money={(n) => amt(n, disp, { cur: isUsd(t) ? "$" : "₹" })} onSave={(id, v) => { onSetStop(id, v); setStopping(null); }} onCancel={() => setStopping(null)} />}
               {closing === t.id && (
                 <form className="stack" style={{ flexBasis: "100%", gap: 8, marginTop: 4 }}
                   onSubmit={(e) => { e.preventDefault(); if (!pxOk(exitPx)) return; if (st) onSettle(t, exitPx, exitDt, st.kind); else onCloseManual(t, exitPx, exitDt); setClosing(null); }}>

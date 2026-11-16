@@ -27,7 +27,7 @@ SEED = [
     tr("old", stockName="NIFTY", market="Nifty 50", date=ago(40), exitDate=ago(40), grade="B", setupTag="NSS", liquidity="Yes", entry="24000", exitPrice="24100", stopLoss="23950", multiplier=65, pnl=6500),
 ]
 WK = (T + dt.timedelta(days=1)).isoformat() if T.weekday() == 6 else monday(T)   # the week the weekly review sets
-SETTINGS = {"totalCapital": 2000000, "inrCapital": 2000000, "reviewReminder": True, "reviewSince": ago(10),
+SETTINGS = {"reviewV2From": "2099-01-01", "totalCapital": 2000000, "inrCapital": 2000000, "reviewReminder": True, "reviewSince": ago(10),
             # biases set under the hand-logged names: CRUDEOIL's and SILVERM's (JR1)
             "bias": {monday(T - dt.timedelta(days=14)): {"CRUDE OIL": {"macro": "Bullish", "macroNote": "the bigger story"}},
                      WK: {"SILVER MINI": {"weekly": "Bearish", "weeklyNote": "into the low"}}}}
