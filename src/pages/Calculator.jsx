@@ -230,16 +230,26 @@ export function Calculator({ settings, setSettings, trades, disp, capital, pledg
         <div className="calc-grid">
           <div className="stack" style={{ gap: 16 }}>
             {ddScale < 1 && !isProp && <Alert><b>Drawdown mode.</b> This month is down — {acct.name}'s risk is cut to {ddScale === 0.5 ? "half" : "a quarter"}, {yours}% per trade, until you recover.</Alert>}
-            <Card title="Setup">
+            <Card title="The trade">
               <div className="stack" style={{ gap: 16 }}>
                 <Group label="Account">
-                  <div className="g4" style={{ gap: 6 }}>{accounts.map(a => <Chip key={a.id} className="square" on={platform === a.id} onClick={() => onPlatformChange(a.id)}>{a.name}</Chip>)}</div>
+                  {/* one line on a phone, scrolling sideways if there are many (LG3) */}
+                  <div className="g4 calc-accounts" style={{ gap: 6 }}>{accounts.map(a => <Chip key={a.id} className="square" on={platform === a.id} onClick={() => onPlatformChange(a.id)}>{a.name}</Chip>)}</div>
                 </Group>
-                {!isProp && (
-                  <Group label="Instrument type">
-                    <Segmented label="Instrument type" options={[["futures", "Futures"], ["stocks", "Stocks"]]} value={tradeType} onChange={onTradeTypeChange} />
+                {/* Direction beside the instrument type, so entry and stop come up sooner (LG3) */}
+                <div className={isProp ? undefined : "g2-fixed"} style={{ gap: 12 }}>
+                  {!isProp && (
+                    <Group label="Instrument type">
+                      <Segmented label="Instrument type" options={[["futures", "Futures"], ["stocks", "Stocks"]]} value={tradeType} onChange={onTradeTypeChange} />
+                    </Group>
+                  )}
+                  <Group label="Direction">
+                    <div className="row" style={{ gap: 6 }}>
+                      <Chip className="square fill" on={c.direction === "Long"} color={C.green} onClick={() => up({ direction: "Long" })}>Long</Chip>
+                      <Chip className="square fill" on={c.direction === "Short"} color={C.red} onClick={() => up({ direction: "Short" })}>Short</Chip>
+                    </div>
                   </Group>
-                )}
+                </div>
                 <Select label="Market" value={c.market} onChange={e => onMarketChange(e.target.value)} options={isProp ? MARKETS_USD : tradeType === "stocks" ? ["Stocks"] : MARKETS_INR.filter(m => m !== "Stocks")} />
                 {(isStocksCalc || isStockFut) && <Input label="Stock name" className="text" value={c.stockName} onChange={e => up({ stockName: e.target.value })} placeholder="e.g. Reliance" />}
                 {isCustom && isProp && (
@@ -248,16 +258,16 @@ export function Calculator({ settings, setSettings, trades, disp, capital, pledg
                     <Input label="Contract size" type="number" value={c.customMult} onChange={e => up({ customMult: e.target.value })} placeholder="e.g. 100" />
                   </div>
                 )}
-                <Group label="Direction">
-                  <div className="row" style={{ gap: 6 }}>
-                    <Chip className="square fill" on={c.direction === "Long"} color={C.green} onClick={() => up({ direction: "Long" })}>Long</Chip>
-                    <Chip className="square fill" on={c.direction === "Short"} color={C.red} onClick={() => up({ direction: "Short" })}>Short</Chip>
-                  </div>
-                </Group>
+                {/* Entry and stop with the trade, near the top: on a phone they used to sit a screen and a half down (LG3) */}
+                <div className="g2-fixed" style={{ gap: 12 }}>
+                  <Input label="Entry" type="number" value={c.entry} onChange={e => up({ entry: e.target.value })} placeholder="0.00" />
+                  <Input label="Stop loss" type="number" value={c.sl} onChange={e => up({ sl: e.target.value })} placeholder="0.00" aria-invalid={stopWrongSide}
+                    hint={stopWrongSide ? `Must be ${isLong ? "below" : "above"} entry` : entry && stop ? `${(Math.abs(entry - stop) / entry * 100).toFixed(2)}% from entry` : null} />
+                </div>
               </div>
             </Card>
 
-            <Card title="Risk and prices">
+            <Card title="Risk, target and size">
               <div className="stack" style={{ gap: 16 }}>
                 <Group label={`Risk per trade · ${m$(riskBudget)} · ${+riskPct.toFixed(2)}R`} hint={<>{acct.name}'s risk per trade is {yours}%{ddScale < 1 && !isProp ? " in drawdown mode" : ""} (set it in <button type="button" className="link-btn" onClick={openAccounts}>Accounts &amp; capital</button>) · max {maxRisk}%</>}>
                   <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
@@ -266,11 +276,6 @@ export function Calculator({ settings, setSettings, trades, disp, capital, pledg
                     <Input aria-label="Custom risk %" type="number" value={ownRisk || [0.25, 0.5, 1, 1.5, 2, 2.5].includes(+c.riskPct) ? "" : c.riskPct} onChange={e => up({ riskPct: e.target.value })} placeholder="Other %" className="compact" style={{ width: 96 }} />
                   </div>
                 </Group>
-                <div className="g2-fixed" style={{ gap: 12 }}>
-                  <Input label="Entry" type="number" value={c.entry} onChange={e => up({ entry: e.target.value })} placeholder="0.00" />
-                  <Input label="Stop loss" type="number" value={c.sl} onChange={e => up({ sl: e.target.value })} placeholder="0.00" aria-invalid={stopWrongSide}
-                    hint={stopWrongSide ? `Must be ${isLong ? "below" : "above"} entry` : entry && stop ? `${(Math.abs(entry - stop) / entry * 100).toFixed(2)}% from entry` : null} />
-                </div>
                 <Input label={<>Target <span className="opt">· optional, sets reward : risk</span></>} type="number" value={c.target} onChange={e => up({ target: e.target.value })} placeholder="Leave empty to use a preset" hint={targetPx > 0 && perUnitRisk > 0 ? `Reward : risk 1:${+rrFromTarget.toFixed(2)}` : null} />
                 {!targetPx && (
                   <Group label="Target, reward : risk">

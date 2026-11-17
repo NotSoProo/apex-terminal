@@ -245,15 +245,15 @@ with sync_playwright() as p:
     sweep(pg, after, "after add"); secondary(pg, after, "after add")
 
     # R mode: 1R = 1% of the selected account's capital, so the hero shows the month's % of capital, in R
-    pg.locator("nav.sidebar").get_by_role("button", name="R", exact=True).click(); pg.wait_for_timeout(900)
+    pg.get_by_role("group", name="Show amounts as").get_by_role("button", name="R", exact=True).click(); pg.wait_for_timeout(900)
     own = personal_of(after)
     month = sum(net(t) for t in own if t["date"] >= PSTART["Month"])
     p_ = abs(month) / (CAP + sum(net(t) for t in own if t["date"] < PSTART["Month"])) * 100  # of the capital on the 1st
     exp = ("−" if month < 0 else "+") + (jsfix(p_, 2) if p_ < 10 else jsfix(p_, 1)) + "R"
     check(pg.inner_text(".hero-value").strip() == exp, f"R mode hero {pg.inner_text('.hero-value')!r} vs {exp!r}")
-    pg.locator("nav.sidebar").get_by_role("button", name="Hide", exact=True).click(); pg.wait_for_timeout(300)
+    pg.get_by_role("group", name="Show amounts as").get_by_role("button", name="Hide", exact=True).click(); pg.wait_for_timeout(300)
     check("₹" not in pg.inner_text(".hero") and "₹" not in pg.inner_text(".tiles"), "hidden mode hides hero and tiles")
-    pg.locator("nav.sidebar").get_by_role("button", name="₹", exact=True).click(); pg.wait_for_timeout(300)
+    pg.get_by_role("group", name="Show amounts as").get_by_role("button", name="₹", exact=True).click(); pg.wait_for_timeout(300)
 
     # delete the added trade → everything returns to the seed numbers
     pg.locator("nav").get_by_role("button", name="Trades").first.click(); pg.wait_for_timeout(300)
