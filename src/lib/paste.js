@@ -214,7 +214,9 @@ const fnPhone = (tokens, when, desk = []) => {
     const t = tokens[i];
     if (deskAt.has(i)) { flush(); cur = null; continue; } // a computer layout's block: its own reader's
     if (/^overview$/i.test(t)) { flush(); cur = null; table = true; continue; } // FundedNext's history table from here
-    if (FN_HEAD.test(t)) { flush(); continue; }
+    // A heading between labels and their values (the phone's copy can put every label of the page first, then every
+    // value, "Trade summary" among the labels): the labels before it still wait for their values
+    if (FN_HEAD.test(t)) { if (values.length || !labels.length) flush(); continue; }
     const k = fnLabel(t);
     if (k) {
       if (values.length) flush();
