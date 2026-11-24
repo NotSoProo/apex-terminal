@@ -515,4 +515,10 @@ test("FundedNext trade details, every label first: an amount missing leaves the 
   const grouped = ["XAUUSD", "Swap", "Commission", "Net PnL", "Buy", "$2000.00", "+2.00%", "-5.00 USD", "$2005.00", "Trade summary", "Lots", "Open Price", "Close Price",
     "Open Time", "Close Time", "1", "2500.00000", "2520.00000", "2026.09.02 10:00:00", "2026-09-02 12:00:00"];
   assert.equal(pp(grouped.join("\n"), {}).positions.length, 0, "a missing swap value: the profit never taken for it");
+  // an amount and the profit's % both lost: the profit ($) still never taken for a swap or commission
+  for (const gone of ["0.00 USD", "-5.85 USD"]) {
+    const r = pp(lines.filter(l => l !== gone && l !== "+0.88%").join("\n"), {});
+    assert.equal(r.positions.length, 0, `${gone} and the % missing: not read`);
+  }
+  assert.equal(pp(grouped.filter(l => l !== "+2.00%").join("\n"), {}).positions.length, 0);
 });

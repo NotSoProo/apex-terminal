@@ -157,7 +157,10 @@ const money = (s) => num(String(s ?? "").replace(/\s*[A-Za-z]{3}$/, "")); // "-6
 const isAmount = (v) => DASH.test(v) || (money(v) != null && !PCT.test(v));
 const isPlain = (v) => /^[+\-−]?\d[\d,]*(\.\d+)?$/.test(v) || /^\.\d+$/.test(v);
 const isTime = (v) => YMD.test(v) || FNT.test(v);
-const KIND = { swap: isAmount, comm: isAmount, net: isAmount, gross: isAmount, lots: isPlain, openP: isPlain, closeP: isPlain, open: isTime, close: isTime,
+// swap and commission are written "0.00 USD", the profit "+$1234.00": a $ figure is never taken for either (with an
+// amount and the profit's % both lost from a copy, the profit would otherwise fill the gap)
+const fee = (v) => isAmount(v) && !v.includes("$");
+const KIND = { swap: fee, comm: fee, net: isAmount, gross: isAmount, lots: isPlain, openP: isPlain, closeP: isPlain, open: isTime, close: isTime,
   ticket: (v) => /^#?\d+$/.test(v), dur: (v) => DUR.test(v) };
 const isValue = (v) => PCT.test(v) || Object.values(KIND).some(f => f(v));
 const fnLabel = (t) => FN_LABELS[String(t || "").toLowerCase().replace(/\s+/g, " ").replace(/\s*:$/, "")];
