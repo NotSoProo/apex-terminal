@@ -157,7 +157,10 @@ const money = (s) => num(String(s ?? "").replace(/\s*[A-Za-z]{3}$/, "")); // "-6
 const isAmount = (v) => DASH.test(v) || (money(v) != null && !PCT.test(v));
 const isPlain = (v) => /^[+\-−]?\d[\d,]*(\.\d+)?$/.test(v) || /^\.\d+$/.test(v);
 const isTime = (v) => YMD.test(v) || FNT.test(v);
-const KIND = { swap: isAmount, comm: isAmount, net: isAmount, gross: isAmount, lots: isPlain, openP: isPlain, closeP: isPlain, open: isTime, close: isTime,
+// swap and commission are written "0.00 USD", the profit "+$1234.00": a $ figure is never taken for either (with an
+// amount and the profit's % both lost from a copy, the profit would otherwise fill the gap)
+const fee = (v) => isAmount(v) && !v.includes("$");
+const KIND = { swap: fee, comm: fee, net: isAmount, gross: isAmount, lots: isPlain, openP: isPlain, closeP: isPlain, open: isTime, close: isTime,
   ticket: (v) => /^#?\d+$/.test(v), dur: (v) => DUR.test(v) };
 const isValue = (v) => PCT.test(v) || Object.values(KIND).some(f => f(v));
 const fnLabel = (t) => FN_LABELS[String(t || "").toLowerCase().replace(/\s+/g, " ").replace(/\s*:$/, "")];
@@ -195,7 +198,10 @@ const fnPhone = (tokens, when, desk = []) => {
     } else if (cur && labels.length) {
       const vals = values.map((v, i) => ({ v, i })).filter(x => !PCT.test(x.v));
       const n = labels.length, lead = vals.slice(0, Math.max(0, vals.length - n)), tail = vals.slice(Math.max(0, vals.length - n));
-      if (tail.length < n || labels.some((k, j) => !KIND[k](tail[j].v))) cur.bad = true;
+      // the profit's % comes ahead of the amounts (a stray one after the last is copied along and passed over): one in
+      // between means an amount is missing and the profit was taken for one, so not read rather than saved shifted
+      const pctIn = tail.length > 1 && values.some((v, i) => i > tail[0].i && i < tail[tail.length - 1].i && PCT.test(v));
+      if (tail.length < n || pctIn || labels.some((k, j) => !KIND[k](tail[j].v))) cur.bad = true;
       else labels.forEach((k, j) => { if (cur[k] == null) cur[k] = tail[j].v; });
       if (labels.some(k => FN_MONEY.has(k))) {
         // ahead of the amounts: the profit, right before its % (anything after the % shifts the amounts: not read)
@@ -214,7 +220,9 @@ const fnPhone = (tokens, when, desk = []) => {
     const t = tokens[i];
     if (deskAt.has(i)) { flush(); cur = null; continue; } // a computer layout's block: its own reader's
     if (/^overview$/i.test(t)) { flush(); cur = null; table = true; continue; } // FundedNext's history table from here
-    if (FN_HEAD.test(t)) { flush(); continue; }
+    // A heading between labels and their values (the phone's copy can put every label of the page first, then every
+    // value, "Trade summary" among the labels): the labels before it still wait for their values
+    if (FN_HEAD.test(t)) { if (values.length || !labels.length) flush(); continue; }
     const k = fnLabel(t);
     if (k) {
       if (values.length) flush();

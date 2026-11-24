@@ -30,7 +30,7 @@ def txt(loc): return re.sub(r"\s+", " ", loc.inner_text()) if loc.count() else "
 def seed(pg, world="prop"):
     pg.goto(BASE); reset(pg)
     pg.evaluate("""([t, bias, world, from]) => { localStorage.setItem('nsf_trades', JSON.stringify(t));
-      localStorage.setItem('nsf_settings', JSON.stringify({ totalCapital: 1000000, bias, reviewSince: '2000-01-01', dailyBiasFrom: from,
+      localStorage.setItem('nsf_settings', JSON.stringify({ reviewV2From: '2099-01-01', totalCapital: 1000000, bias, reviewSince: '2000-01-01', dailyBiasFrom: from,
         accounts: { FundingPips: { name: 'FundingPips', kind: 'prop', firm: 'FundingPips', program: 'fp-1step', phase: 'p1', size: 100000 } } }));
       localStorage.setItem('nsf_world', JSON.stringify(world)); }""", [SEED, BIAS, world, d(-7)])
     pg.reload(); ready(pg); pg.wait_for_timeout(800)

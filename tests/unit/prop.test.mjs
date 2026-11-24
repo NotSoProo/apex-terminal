@@ -485,3 +485,40 @@ test("FundedNext trade details: a copy that lost the space between the date and 
   assert.deepEqual([p.side, p.vol, p.openT, p.closeT, p.profit, p.comm, p.ticket], ["sell", 0.25, "2026-11-11 14:15:54", "2026-11-16 06:19:04", 6588.75, -1.06, "292257101"]);
   assert.equal(r.netOff, 1, "the page's Net PnL adds the commission back again");
 });
+
+test("FundedNext trade details: every label first, then every value, a heading among the labels", async () => {
+  const { parsePaste: pp } = await import("../../src/lib/paste.js");
+  const text = ["XAUUSD", "Sell", "+$1234.00", "+0.88%", "Swap", "Commission", "Net PnL", "Trade summary", "Lots", "Open Price", "Close Price", "Open Time", "Close Time",
+    "0.00 USD", "-5.85 USD", "+$1239.85", "1", "3,657.64000", "3,645.30000", "2026.11.23 20:01:45", "2026-11-24 09:47:07",
+    "Trade details", "Trade ID", "Trade Duration", "123456789", "13:45:22"].join("\n");
+  const r = pp(text, {});
+  assert.equal(r.positions.length, 1);
+  const p = r.positions[0];
+  assert.deepEqual([p.side, p.vol, p.openP, p.closeP, p.openT, p.closeT, p.profit, p.comm, p.ticket],
+    ["sell", 1, 3657.64, 3645.3, "2026-11-23 20:01:45", "2026-11-24 09:47:07", 1234, -5.85, "123456789"]);
+  assert.equal(r.netOff, 1, "the page's Net PnL adds the commission back again");
+  // the labels with no values at all: still one trade that couldn't be read, not a wrong one
+  const cut = pp(text.split("\n").slice(0, 13).join("\n"), {});
+  assert.equal(cut.positions.length, 0); assert.equal(cut.rows, 1);
+});
+
+test("FundedNext trade details, every label first: an amount missing leaves the trade unread, never shifted", async () => {
+  const { parsePaste: pp } = await import("../../src/lib/paste.js");
+  const lines = ["XAUUSD", "Sell", "+$1234.00", "+0.88%", "Swap", "Commission", "Net PnL", "Trade summary", "Lots", "Open Price", "Close Price", "Open Time", "Close Time",
+    "0.00 USD", "-5.85 USD", "+$1239.85", "1", "3,657.64000", "3,645.30000", "2026.11.23 20:01:45", "2026-11-24 09:47:07",
+    "Trade details", "Trade ID", "Trade Duration", "123456789", "13:45:22"];
+  for (const gone of ["0.00 USD", "-5.85 USD", "+$1239.85"]) {
+    const r = pp(lines.filter(l => l !== gone).join("\n"), {});
+    assert.equal(r.positions.length, 0, `${gone} missing: not read`); assert.equal(r.rows, 1);
+  }
+  // the grouped copy (labels, then their values, section by section) the same way
+  const grouped = ["XAUUSD", "Swap", "Commission", "Net PnL", "Buy", "$2000.00", "+2.00%", "-5.00 USD", "$2005.00", "Trade summary", "Lots", "Open Price", "Close Price",
+    "Open Time", "Close Time", "1", "2500.00000", "2520.00000", "2026.09.02 10:00:00", "2026-09-02 12:00:00"];
+  assert.equal(pp(grouped.join("\n"), {}).positions.length, 0, "a missing swap value: the profit never taken for it");
+  // an amount and the profit's % both lost: the profit ($) still never taken for a swap or commission
+  for (const gone of ["0.00 USD", "-5.85 USD"]) {
+    const r = pp(lines.filter(l => l !== gone && l !== "+0.88%").join("\n"), {});
+    assert.equal(r.positions.length, 0, `${gone} and the % missing: not read`);
+  }
+  assert.equal(pp(grouped.filter(l => l !== "+2.00%").join("\n"), {}).positions.length, 0);
+});
