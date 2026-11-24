@@ -195,7 +195,10 @@ const fnPhone = (tokens, when, desk = []) => {
     } else if (cur && labels.length) {
       const vals = values.map((v, i) => ({ v, i })).filter(x => !PCT.test(x.v));
       const n = labels.length, lead = vals.slice(0, Math.max(0, vals.length - n)), tail = vals.slice(Math.max(0, vals.length - n));
-      if (tail.length < n || labels.some((k, j) => !KIND[k](tail[j].v))) cur.bad = true;
+      // the profit's % comes ahead of the amounts (a stray one after the last is copied along and passed over): one in
+      // between means an amount is missing and the profit was taken for one, so not read rather than saved shifted
+      const pctIn = tail.length > 1 && values.some((v, i) => i > tail[0].i && i < tail[tail.length - 1].i && PCT.test(v));
+      if (tail.length < n || pctIn || labels.some((k, j) => !KIND[k](tail[j].v))) cur.bad = true;
       else labels.forEach((k, j) => { if (cur[k] == null) cur[k] = tail[j].v; });
       if (labels.some(k => FN_MONEY.has(k))) {
         // ahead of the amounts: the profit, right before its % (anything after the % shifts the amounts: not read)
