@@ -182,3 +182,9 @@ test("the days a change arrived keep the earliest either device saw (#75)", asyn
   assert.equal(out.settings.biasMarketsFrom, "2026-12-02");
   assert.equal(out.settings.dailyBiasFrom, "2026-11-12");
 });
+
+test("how far Kite's funds statement reaches: the furthest either device has (#77)", async () => {
+  const { mergeData } = await import("../../src/lib/merge.js");
+  const out = mergeData({ trades: [], settings: {} }, { trades: [], settings: { kiteStatementThrough: "2026-10-31" } }, { trades: [], settings: { kiteStatementThrough: "2026-11-30" } });
+  assert.equal(out.settings.kiteStatementThrough, "2026-11-30");
+});

@@ -37,7 +37,7 @@ with sync_playwright() as p:
     dlg = pg.get_by_role("dialog", name="Settings")
     check("₹12.00L" not in dlg.inner_text() and "Of Kite's capital at the open · 1R = 1%" in dlg.inner_text(), "capital hidden in Settings too: the risk hint has no rupees")
     dlg.get_by_role("button", name="Cancel").click(); pg.wait_for_timeout(200)
-    pg.locator("nav.sidebar").get_by_role("button", name="Show capital").click(); pg.wait_for_timeout(150)
+    pg.locator("[data-risk=strip]").get_by_role("button", name="Show capital").click(); pg.wait_for_timeout(150)
     check("₹12.0K" in side() and "1R today ₹12.0K · Kite at the open" in side(), "shown: 1% of ₹12L, with its base")
 
     # ── Set 2.5% per trade in Settings ──
@@ -54,17 +54,16 @@ with sync_playwright() as p:
     check("₹30.0K" in sd and "of your capital" not in sd and "Adding to a winner: +₹30.0K (2.5%)" in sd, f"sidebar: ₹30K a trade, +₹30K on an add, no % line ({sd[:200]!r})")
 
     # ── Capital: a tap hides it, another shows it; Hide mode keeps it hidden ──
-    check("₹12.00L" in sd, "shown")
-    size = pg.locator("nav.sidebar .cap-value").evaluate("e => parseFloat(getComputedStyle(e).fontSize)")
-    check(size >= 22, f"shown, the capital is the big number ({size}px)")
-    pg.locator("nav.sidebar").get_by_role("button", name=re.compile("Tap to hide")).click(); pg.wait_for_timeout(150)
+    strip_txt = lambda: pg.inner_text("[data-risk=strip]")
+    check("₹12.00L" in strip_txt() and "₹12.00L" not in sd, "shown, on the strip (#77: the sidebar's eye is gone)")
+    pg.locator("[data-risk=strip]").get_by_role("button", name=re.compile("Tap to hide")).click(); pg.wait_for_timeout(150)
     sd = side()
-    check("₹12.00L" not in sd and "••••••" in sd and "₹30.0K" not in sd and "2.5%" in sd, "a tap hides it, and the rupee risk with it")
-    pg.locator("nav.sidebar").get_by_role("button", name="Show capital").click(); pg.wait_for_timeout(150)
-    check("₹12.00L" in side(), "another tap shows the capital")
+    check("₹12.00L" not in strip_txt() and "•••" in strip_txt() and "₹30.0K" not in sd and "2.5%" in sd, "a tap hides it, and the rupee risk with it")
+    pg.locator("[data-risk=strip]").get_by_role("button", name="Show capital").click(); pg.wait_for_timeout(150)
+    check("₹12.00L" in strip_txt(), "another tap shows the capital")
     pg.get_by_role("group", name="Show amounts as").get_by_role("button", name="Hide", exact=True).click(); pg.wait_for_timeout(200)
     check("₹30.0K" not in side() and "2.5%" in side(), "Hide mode hides the rupees, keeps the %")
-    check(pg.locator("nav.sidebar").get_by_role("button", name="Capital hidden (Hide mode)").is_disabled(), "and the capital can't be shown")
+    check(pg.locator("[data-risk=strip]").get_by_role("button", name="Capital hidden (Hide mode)").is_disabled(), "and the capital can't be shown")
     pg.get_by_role("group", name="Show amounts as").get_by_role("button", name="₹", exact=True).click(); pg.wait_for_timeout(200)
 
     # ── Journal: a trade with an add is allowed 2.5% + 2.5% (risk is of the capital the day before: ₹12L) ──
@@ -94,7 +93,7 @@ with sync_playwright() as p:
     off = nsf(pg, "settings")["accounts"]["Offline"]
     check(off["risk"] == 1 and off["add"] == 0, "Offline: 1% a trade, no adds")
     pg.keyboard.press("Escape"); pg.wait_for_timeout(200)
-    if pg.locator("nav.sidebar").get_by_role("button", name="Show capital").count(): pg.locator("nav.sidebar").get_by_role("button", name="Show capital").click(); pg.wait_for_timeout(150)
+    if pg.locator("[data-risk=strip]").get_by_role("button", name="Show capital").count(): pg.locator("[data-risk=strip]").get_by_role("button", name="Show capital").click(); pg.wait_for_timeout(150)
     rs = pg.inner_text("[data-risk=summary]")
     # the trades' charges took the capital just under ₹12L: 2% ≈ ₹23.9K, 1% ≈ ₹11.9K
     check(re.search(r"Risk per trade · Kite\n₹2[34]\.\dK\n", rs) and "(2%)" in rs and re.search(r"Offline: ₹1[12]\.\dK \(1%\)", rs), f"sidebar: Kite's 2%, with Offline's own 1% under it ({rs[:160]!r})")
@@ -128,7 +127,7 @@ with sync_playwright() as p:
     m.locator("header").get_by_role("button", name="Personal", exact=True).click(); m.wait_for_timeout(300)
     strip = m.locator('[data-risk="strip"]')
     st = strip.inner_text()
-    check(strip.count() == 1 and re.search(r"At risk\s*—", st) and re.search(r"Room\s*₹", st), f"phone strip on ₹, capital hidden: room in ₹ (the switch decides), nothing open at risk ({st!r})")
+    check(strip.count() == 1 and re.search(r"(At risk|Risk)\s*—", st) and re.search(r"Room\s*₹", st), f"phone strip on ₹, capital hidden: room in ₹ (the switch decides), nothing open at risk ({st!r})")
     check("₹12.00L" not in st, "phone: capital hidden")
     strip.get_by_role("button", name="Show capital").click(); m.wait_for_timeout(150)
     st = strip.inner_text()

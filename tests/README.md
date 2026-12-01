@@ -39,3 +39,5 @@ pass a function (`"() => …"`): plain expressions need `eval`, which the app's 
 
 Fixtures in `tests/fixtures` are synthetic (`make_fixtures.py` regenerates them byte-for-byte).
 **Never commit a real tradebook, passcode or API key**, even though the repo is private. Mocks use a dummy passcode.
+
+- **test_kite_book** (#77): the strip's order and one line at 390 / 360px, capital remembered on the device; the top card's time-weighted return across a deposit, its charges and money in-and-out sheets, no "Matches Kite"; the funds statement in the month close (made-up lines in Console's real layout: a hand deposit matched, re-upload adds nothing, the MTF loan ledger left out, lines not sorted, a short file asked about), the capital step (Use ₹Z from the 1st), Accounts' Recalculate, the bell's monthly ask, and Personal's prop-only money card.

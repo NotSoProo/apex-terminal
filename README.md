@@ -91,9 +91,37 @@ levels (`under`) and links to the Kite fill by symbol (`CRUDEOIL 8500 CE` ↔ `C
 
 **Your money vs prop money.** Every view is in one currency. *Personal* is every ₹ account: your own money, with capital
 = starting capital + deposits − withdrawals + net P&L, taken as it stood at the time for risk %, the weekly ceiling
-(capital on Monday), drawdown mode (capital on the 1st) and returns (Modified Dietz over the period). Prop accounts trade
+(capital on Monday), drawdown mode (capital on the 1st) and returns (time-weighted, below). Prop accounts trade
 the firm's money: their P&L stays in $ (never converted), risk % is of the account size, and only payouts less fees (₹,
-from the ledger) count as yours — the *Your money* card adds them to your trading.
+from the ledger) count as yours — on Personal the *Prop money* card is that line alone (the top card carries Kite's net).
+
+**Kite's own book** (`kiteBook.js`, #77; Personal / Kite only). *The strip* under the header, phone and desktop:
+Capital · Room · At risk · Today, one line (shorter labels on a phone, never wrapping); tap Capital to show or hide it,
+remembered on the device; tap Today for today on the Dashboard. *The top card* follows the period: its return is
+time-weighted (each day's net on that day's capital after its money in or out, the days chained), so deposits,
+withdrawals and a capital you set never move it, and it's hidden beside rupees while capital is (ST4). Its net also
+takes off the period's account charges. *Charges & taxes ›* breaks it down: trade charges (brokerage, STT, exchange,
+GST, stamp, SEBI) and account charges (AMC, Kite Connect, account fees, delayed-payment interest); *Deposits ·
+Withdrawals ›* lists the trading money in and out. A month not yet checked with Kite is in the bell, not on the card.
+*The funds statement* (Console → Funds → Statement, CSV) is the month close's second drop. Console's file is one ledger
+for equity and commodity (its cost centres name the segment); the MTF loan ledger, if dropped too, is left out. Each line
+is kept once by an id made from what it is (`ks_<id>`), so uploads repeated or overlapping add nothing: deposits and
+withdrawals (a hand entry of the same type and amount within ±3 days is the same money, matched; two that could match are
+asked), charges (`type: "charge"`, `book: "trading"` for AMC, Kite Connect, account and payment-gateway fees and
+delayed-payment interest; `"investments"` for DP, pledge and MTF interest, which only the Investments card shows, its
+actual interest replacing the estimate through the statement's last date), cash into or out of investments
+(`type: "investment"`: delivery settlements, MTF margin) and anything not recognised (`unsorted`, one tap to sort or
+ignore). Settlements and the margin Kite blocks and gives back each day aren't imported; each month's closing balance
+is kept (`settings.kiteCash`, with the margin still blocked added back). A DP charge on a stock a journal trade sold that
+day goes on the trade (`dpCharge`). Statement money that matches no hand entry waits under *Not sorted* for
+[Trading] [Investing]; investing money never moves trading capital or the return. *Trading capital* is a figure you set
+once a month (`type: "capital-set"`, `{ amount, date }`): from its day Kite's capital is that amount + trading money in
+and out + P&L − account charges, and the jump is money in or out, never a return. The sheet says *Kite total ₹A −
+investments ₹B = ₹Z* (A: Kite's cash, from the statement's closing balance or the sync, + trades closed but not settled
++ open F&O / MCX positions; B: investing money still in Kite's cash), then *NSF² has ₹W · Kite has ₹Z · difference ₹D*
+with what explains it and what doesn't, and [Use ₹Z] [Keep ₹W] [Other…]. It's the month close's last step, Recalculate
+in Accounts & capital, and the bell on each 1st once you've set one; the bell also says when trading capital is more
+than Kite holds. No automatic transfers.
 
 **Accounts & capital** shows the world you're in. Personal: your capital, then a tab per ₹ account (Kite, Offline…)
 with its own starting capital (`accounts[id].startCapital`) and its own deposits and withdrawals. Until any account has
@@ -128,7 +156,7 @@ margin, from 16 Oct 2026 when pledged margin started counting), so a trade sized
 called over risk. Sizing uses the same base: the calculator and the sidebar's risk per trade are on capital at the
 start of today (a win closed this morning counts from tomorrow, as the journal judges it). A stop on the wrong side of
 the entry risks nothing. Each Kite sync records the pledged margin when it changes (`settings.pledgedLog`, by day); R in the
-Personal and Kite views (and the header) is 1% of capital plus today's pledged margin. Returns ("% of capital") stay on
+Personal and Kite views (and the header) is 1% of capital plus today's pledged margin. Returns (time-weighted) stay on
 your own capital. Delivery equity is never a trade: an equity position is a trade only when opened and closed the
 same day or traded intraday (MIS); a delivery buy, or selling shares you've held, stays out of the journal (its fills
 are kept).
@@ -167,10 +195,10 @@ in Accounts & capital, every prop account (one per phase: Phase 1, Phase 2, Fund
 defaults for accounts without their own. A change is dated: "2.5% until 17 Oct · 2% from 18 Oct", and the journal
 judges each trade by the risk of the day it was entered (plus the add % for each add), so an old trade never turns over
 or under its risk because you changed yours. Passing a phase carries your risk into the next one; a funded account
-starts at 1%. Always in sight on Personal — the sidebar on a computer, a strip under the header on a phone: the chip's
+starts at 1%. Always in sight on Personal — the sidebar on a computer (the strip under the header has the rest): the chip's
 account (on Personal, Kite with any account whose risk differs listed under it), halved or quartered in drawdown mode,
-and what an add risks on top. The calculators start from the account's own %. The capital itself stays hidden until
-tapped, and in Hide mode it can't be shown. Prop screens use silver where Personal uses gold.
+and what an add risks on top. The calculators start from the account's own %. The capital itself (on the strip) stays
+hidden until tapped, and in Hide mode it can't be shown. Prop screens use silver where Personal uses gold.
 
 **Exness** (`accounts.js` `ExnessUSD`). Your own money in $, in the Personal world: a small account for trying ideas,
 judged in R. It has its own chip, starting capital, deposits and withdrawals (in $) and risk per trade (1% to start), so

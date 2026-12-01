@@ -26,7 +26,8 @@ with sync_playwright() as p:
     pg = b.new_page(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True); pg.on("pageerror", lambda e: errs.append(str(e)))
     seed(pg)
     strip = pg.locator('[data-risk="strip"]')
-    check("+2 no stop" not in strip.inner_text() and "+1 no stop" in strip.inner_text(), f"the short has no stop ({strip.inner_text()!r})")
+    ns = strip.locator(".strip-nostop")
+    check(ns.count() == 1 and ns.inner_text().strip().startswith("+1") and "1 open without a stop" in (strip.locator("[data-strip-risk]").get_attribute("title") or ""), f"the short has no stop ({strip.inner_text()!r})")
     sv = row(pg, "SILVERM27FEBFUT")
     # a short's stop below the entry: locked profit, said so and saved, not refused
     sv.get_by_role("button", name="Add stop").click(); pg.wait_for_timeout(200)

@@ -49,7 +49,9 @@ export const exactChargesOf = (t) => {
   const x = t.exactCharges;
   if (!x || typeof x !== "object" || !(+x.total >= 0)) return null;
   const n = (v) => +v || 0;
-  return { seg: segOf(t), brokerage: n(x.brokerage), stt: n(x.stt), exchange: n(x.exchange), sebi: n(x.sebi), gst: n(x.gst), stamp: n(x.stamp), dp: 0, totalInr: n(x.total), exact: true };
+  // Kite's order charges never carry DP; the funds statement's own DP charge for the day's sale does (#77)
+  const dp = +t.dpCharge > 0 ? +t.dpCharge : 0;
+  return { seg: segOf(t), brokerage: n(x.brokerage), stt: n(x.stt), exchange: n(x.exchange), sebi: n(x.sebi), gst: n(x.gst), stamp: n(x.stamp), dp, totalInr: n(x.total) + dp, exact: true };
 };
 
 export const calcCharges = (t) => {
@@ -75,7 +77,7 @@ export const calcCharges = (t) => {
 
   if (seg === "EQ_DELIVERY") {
     brokerage = 0; stt = turnover * 0.001; exchange = turnover * EQ_EXCHANGE; stampRate = 0.00015;
-    if (sellVal > 0) dp = DP_PER_SELL;
+    if (sellVal > 0) dp = +t.dpCharge > 0 ? +t.dpCharge : DP_PER_SELL; // the statement's figure, once it's in (#77)
   } else if (seg === "EQ_INTRADAY") {
     brokerage = perOrder(20); stt = sellVal * 0.00025; exchange = turnover * EQ_EXCHANGE; stampRate = 0.00003;
   } else if (seg === "EQ_FUT") {

@@ -16,9 +16,12 @@ import { rulesOf } from "./prop.js";
 import { riskOn } from "./risk.js";
 import { cmp, daysBetween, today } from "./dates.js";
 import { closedDate, isClosed, isOwnUsdTrade, isUsd, netOf, personalCapital, platformOf } from "./trades.js";
+import { isTradingFlow } from "./kiteBook.js";
 
+// The kinds you add by hand (Accounts & capital), and every kind the ledger holds: since #77 also Kite's statement
+// lines (kiteBook.js): charges, money not sorted yet, lines you ignored, and each month's trading capital you set
 export const LEDGER_TYPES = [["deposit", "Deposit"], ["withdrawal", "Withdrawal"], ["payout", "Prop payout"], ["fee", "Prop fee"]];
-export const LEDGER_LABEL = Object.fromEntries(LEDGER_TYPES);
+export const LEDGER_LABEL = { ...Object.fromEntries(LEDGER_TYPES), charge: "Charge", unsorted: "Not sorted", ignored: "Ignored", investment: "Investment", "capital-set": "Trading capital set" };
 const isDay = (d) => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d);
 const FLOW = { deposit: 1, withdrawal: -1 };
 
@@ -26,10 +29,18 @@ const FLOW = { deposit: 1, withdrawal: -1 };
 export const ledgerOf = (settings) => {
   const raw = settings?.ledger;
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return [];
+  // A statement line one of your own entries is matched to is that entry, wherever it was imported (#77): another
+  // device that imported the line before it had your entry, or an entry typed after the upload, never counts it twice
+  const claimed = new Set(Object.values(raw).filter(e => e && typeof e === "object" && e.stmt && e.src !== "statement").map(e => String(e.stmt)));
   return Object.entries(raw)
+    .filter(([, e]) => !(e && e.src === "statement" && claimed.has(String(e.stmt))))
     // a payout found in an MT5 report waits for the ₹ that reached you (amount 0, the $ taken out known)
     .filter(([, e]) => e && typeof e === "object" && LEDGER_LABEL[e.type] && isDay(e.date) && (+e.amount > 0 || (e.type === "payout" && +e.usd > 0)))
-    .map(([id, e]) => ({ id, date: e.date, type: e.type, account: String(e.account || ""), amount: +e.amount > 0 ? +e.amount : 0, usd: +e.usd > 0 ? +e.usd : 0, note: String(e.note || "") }))
+    .map(([id, e]) => ({ id, date: e.date, type: e.type, account: String(e.account || ""), amount: +e.amount > 0 ? +e.amount : 0, usd: +e.usd > 0 ? +e.usd : 0, note: String(e.note || ""),
+      // #77: where it came from and what it is (kiteBook.js)
+      ...(e.src ? { src: e.src } : {}), ...(e.stmt ? { stmt: String(e.stmt) } : {}), ...(e.book ? { book: e.book } : {}), ...(e.kind ? { kind: e.kind } : {}),
+      ...(e.sym ? { sym: e.sym } : {}), ...(e.tradeId ? { tradeId: e.tradeId } : {}), ...(e.dir ? { dir: e.dir } : {}), ...(Array.isArray(e.cands) ? { cands: e.cands } : {}), ...(e.refund ? { refund: true } : {}),
+      ...(+e.z ? { z: +e.z } : {}), ...(+e.w ? { w: +e.w } : {}) }))
     .sort((a, b) => cmp(a.date, b.date) || cmp(a.id, b.id));
 };
 export const newLedgerId = () => "l_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
@@ -82,16 +93,31 @@ export const capitalModel = (trades, settings) => {
   const split = capitalSplit(settings), starts = startCapitals(settings);
   // Exness ($, your own) has its own capital: its start and its own deposits, never in the ₹ total
   const usdStarts = Object.fromEntries(accountsOf(settings).filter(isOwnUsd).map(a => [a.id, +a.startCapital || 0]));
-  const entries = ledgerOf(settings).filter(e => FLOW[e.type] && !(e.account in usdStarts));
-  const usdEntries = ledgerOf(settings).filter(e => FLOW[e.type] && e.account in usdStarts);
-  const model = buildModel(trades, split ? Object.values(starts).reduce((a, x) => a + x, 0) : personalCapital(settings), entries, null);
+  const all = ledgerOf(settings);
+  // Money in and out that's trading money (#77: investing money in Kite never moves it, a statement line not sorted yet
+  // neither); Kite's account charges (AMC, Kite Connect, account fees, delayed-payment interest) come off its P&L
+  const entries = all.filter(e => FLOW[e.type] && isTradingFlow(e) && !(e.account in usdStarts));
+  const usdEntries = all.filter(e => FLOW[e.type] && isTradingFlow(e) && e.account in usdStarts);
+  const charges = all.filter(e => e.type === "charge" && e.book === "trading" && !e.tradeId && flowAccount(e) in starts).map(e => ({ date: e.date, v: -e.amount, account: flowAccount(e) }));
+  // Trading capital you set (#77): from its day Kite's capital is that amount; the jump is money in or out, never a
+  // return. Each is measured against Kite's own capital as it stood, sets before it included.
+  const jumps = [];
+  if ("Kite" in starts) {
+    const kiteOwn = (j) => buildModel(trades, starts.Kite, [...entries.filter(e => flowAccount(e) === "Kite"), ...j], "Kite", charges.filter(c => c.account === "Kite"));
+    for (const e of all.filter(x => x.type === "capital-set" && flowAccount(x) === "Kite")) {
+      const before = kiteOwn(jumps).startOf(e.date); // the day's start: its own money in or out comes on top
+      jumps.push({ date: e.date, type: "deposit", amount: 0, v: e.amount - before, account: "Kite", set: true });
+    }
+  }
+  const model = buildModel(trades, split ? Object.values(starts).reduce((a, x) => a + x, 0) : personalCapital(settings), [...entries, ...jumps], null, charges);
   // One account's own model (Kite, Offline): always available to show; `of` uses it only once capital is split
   const per = new Map();
   model.account = (id) => {
     const usd = id in usdStarts;
     if (!usd && !(id in starts)) return model;
     if (!per.has(id)) {
-      const m = usd ? buildModel(trades, usdStarts[id], usdEntries.filter(e => e.account === id), id) : buildModel(trades, starts[id], entries.filter(e => flowAccount(e) === id), id);
+      const m = usd ? buildModel(trades, usdStarts[id], usdEntries.filter(e => e.account === id), id)
+        : buildModel(trades, starts[id], [...entries.filter(e => flowAccount(e) === id), ...jumps.filter(j => j.account === id)], id, charges.filter(c => c.account === id));
       m.account = model.account; m.of = model.of; m.split = split; m.cur = usd ? "$" : "₹"; per.set(id, m);
     }
     return per.get(id);
@@ -103,9 +129,10 @@ export const capitalModel = (trades, settings) => {
   cache = { trades, settings, model };
   return model;
 };
-const buildModel = (trades, opening, entries, account) => {
-  const flows = entries.map(e => ({ date: e.date, v: FLOW[e.type] * e.amount }));
+const buildModel = (trades, opening, entries, account, extra = []) => {
+  const flows = entries.map(e => ({ date: e.date, v: e.v != null ? e.v : FLOW[e.type] * e.amount })).sort((a, b) => cmp(a.date, b.date));
   const byDay = new Map();
+  for (const c of extra) byDay.set(c.date, (byDay.get(c.date) || 0) + c.v); // account charges: a cost on their day
   for (const t of trades) {
     if (!isClosed(t) || (account ? platformOf(t) !== account : isUsd(t))) continue;
     const d = closedDate(t);
@@ -127,8 +154,10 @@ const buildModel = (trades, opening, entries, account) => {
     for (const f of flows) if (f.date >= start && f.date <= end) weighted += f.v * (daysBetween(f.date, end) + 1) / span;
     return c0 + weighted;
   };
-  return { opening, on, now, periodBase, contributed: (d) => contributed(d), pnlBefore: (d) => pnl.upTo(d, false),
-    flows: flows.reduce((a, f) => a + f.v, 0), pnl: pnl.upTo("9999", true) };
+  // startOf(d): before that day's money in or out
+  const startOf = (d) => contributed(d, false) + pnl.upTo(d, false);
+  return { opening, on, now, startOf, periodBase, contributed: (d) => contributed(d), pnlBefore: (d) => pnl.upTo(d, false),
+    flows: flows.reduce((a, f) => a + f.v, 0), pnl: pnl.upTo("9999", true), jumps: entries.filter(e => e.set).map(e => ({ date: e.date, v: e.v })) };
 };
 
 // ── Pledged margin (Kite) ──

@@ -12,7 +12,7 @@ with sync_playwright() as p:
     pg.on("pageerror", lambda e: errs.append(str(e)))
     pg.goto(BASE); reset(pg); pg.reload(); pg.wait_for_timeout(300)
     pg.locator("nav").get_by_role("button", name="Import").click()
-    pg.set_input_files("input[type=file][accept*=csv]:not([data-month-files])", CSV); pg.wait_for_timeout(500)
+    pg.set_input_files("input[type=file][accept*=csv]:not([data-month-files]):not([data-statement-files])", CSV); pg.wait_for_timeout(500)
     pg.get_by_role("button", name="Import all").click(); pg.wait_for_timeout(800)
     fills = pg.evaluate("window.__nsf.data().fills")
     check(all(f["key"].startswith("kite:NFO:") for f in fills), "CSV F&O fills now keyed NFO")
@@ -44,7 +44,7 @@ with sync_playwright() as p:
     check(abs(g - (GROSS - gone["pnl"])) < 5, f"gross {g:,.0f} unchanged (minus deleted)")
     # Re-upload the CSV and a fresh API sync of the same day: nothing new
     pg.locator("nav").get_by_role("button", name="Import").click()
-    pg.set_input_files("input[type=file][accept*=csv]:not([data-month-files])", CSV); pg.wait_for_timeout(500)
+    pg.set_input_files("input[type=file][accept*=csv]:not([data-month-files]):not([data-statement-files])", CSV); pg.wait_for_timeout(500)
     check(pg.get_by_text("already in the app").count() > 0, "re-upload adds nothing")
     b.close()
 finish(errs)

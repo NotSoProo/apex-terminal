@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import { fmtDay } from "../lib/dates.js";
+import { addDays, fmtDay, isTradingDay, shiftMonth, today } from "../lib/dates.js";
+import { ledgerOf } from "../lib/capital.js";
+import { parseStatement, suggestCapital } from "../lib/kiteBook.js";
+import { CapitalPanel, NotSorted } from "./KiteBook.jsx";
 import { parseKiteCsv } from "../lib/kite.js";
 import { checkMonth, kiteMonths, monthBounds, monthNeeds, monthStatus } from "../lib/monthClose.js";
 import { segOf, spanOfFills } from "../lib/coverage.js";
@@ -13,7 +16,11 @@ const LONG = (ym) => new Date(`${ym}-15T00:00:00Z`).toLocaleString("en-IN", { mo
 const SHORT = (ym) => new Date(`${ym}-15T00:00:00Z`).toLocaleString("en-IN", { month: "short", timeZone: "UTC" });
 const qty = (q) => (+q || 0).toLocaleString("en-IN");
 
-export function MonthClose({ due, trades = null, fills, ignored, settings, onImportBook, onKiteIgnored, onMonthChecked, notify }) {
+// The FY's start: the first funds statement reaches back to it, so the year's figures are whole from the start (#77)
+const lastTradingDayOf = (d) => { let x = d; for (let i = 0; i < 15 && !isTradingDay(x); i++) x = addDays(x, -1); return x; };
+const FY_START = (d = today()) => `${+d.slice(5, 7) >= 4 ? d.slice(0, 4) : +d.slice(0, 4) - 1}-04-01`;
+
+export function MonthClose({ due, trades = null, fills, ignored, settings, onImportBook, onKiteIgnored, onMonthChecked, notify, kiteBook = null }) {
   const months = useMemo(() => kiteMonths({ fills, ignored, settings }).slice(0, 12), [fills, ignored, settings]);
   const [month, setMonth] = useState(() => due?.month || months.find(m => !m.ok)?.month || months[0]?.month || null);
   const [book, setBook] = useState(null); // this month's tradebook fills, every file dropped this session
@@ -143,7 +150,77 @@ export function MonthClose({ due, trades = null, fills, ignored, settings, onImp
             {res.unchecked && <p className="nsf-hint" style={{ margin: 0 }}>No Kite record of {fmtDay(res.unchecked)}'s open (no sync that day), so what you held at the month's end couldn't be checked.</p>}
           </div>
         )}
+        {kiteBook && <Statement month={month} settings={settings} trades={trades} book={kiteBook} notify={notify} />}
       </div>
     </Card>
+  );
+}
+
+// ── The funds statement (#77): the second drop of the month close. Console's ledger, equity and commodity, each line
+// kept once. Then what NSF² couldn't sort, and the month's trading capital. ──
+function Statement({ month, settings, trades, book, notify }) {
+  const [msg, setMsg] = useState(null);
+  const [err, setErr] = useState(null);
+  const [short, setShort] = useState(null); // the file's lines stop before the month's last trading day: asked
+  const [, to] = monthBounds(month);
+  const through = settings?.kiteStatementThrough || null;
+  const from = through ? (through < to ? through : monthBounds(month)[0]) : FY_START(to);
+  // This month's own lines are in, and the statement reaches its last trading day (a weekend after it has no lines)
+  const done = !!settings?.kiteCash?.[month] && !!through && (through >= to || through >= lastTradingDayOf(to));
+  const ledger = ledgerOf(settings);
+  // The capital step belongs to the latest month: setting the next month's from its close
+  const latest = month === shiftMonth(today().slice(0, 7), -1);
+  const next = `${shiftMonth(month, 1)}-01`;
+  const set = ledger.find(e => e.type === "capital-set" && e.date === next);
+  const read = async (list) => {
+    const files = [...(list || [])];
+    if (!files.length) return;
+    setErr(null); setMsg(null);
+    try {
+      const parsed = [];
+      for (const f of files) {
+        const r = parseStatement(await f.text());
+        if (r.missing.length) { setErr(`"${f.name}" doesn't look like Kite's funds statement (no ${r.missing.join(", ")} column).`); return; }
+        parsed.push(r);
+      }
+      const plan = book.onImportStatement(parsed);
+      const fresh = plan.add.length + plan.match.length;
+      const toSort = plan.add.filter(([, e]) => e.type === "unsorted" || ((e.type === "deposit" || e.type === "withdrawal") && !e.book)).length;
+      const text = !fresh ? `Statement read: all ${plan.lines} line${plan.lines !== 1 ? "s" : ""} already here.`
+        : `${fresh} new line${fresh !== 1 ? "s" : ""}${plan.match.length ? ` · ${plan.match.length} matched to your own entries` : ""}${toSort ? ` · ${toSort} to sort below` : ""}${plan.settlements ? ` · ${plan.settlements} settlement${plan.settlements !== 1 ? "s" : ""} left out (the trades already count them)` : ""}.`;
+      setMsg(text); notify?.(fresh ? `${fresh} statement line${fresh !== 1 ? "s" : ""} in` : "Statement read: nothing new");
+      // A quiet end of month has no lines: asked, never assumed, before its closing balance counts
+      const reach = [settings?.kiteStatementThrough, plan.last].filter(Boolean).sort().pop();
+      setShort(plan.last && plan.last >= monthBounds(month)[0] && reach < lastTradingDayOf(to) ? plan.last : null);
+    } catch (e) { setErr("Couldn't read these files: " + e.message); }
+  };
+  const sug = latest && !set ? suggestCapital({ settings, ledger, trades: trades || [], kiteLive: book.kiteLive, model: book.capital, month, setDate: next }) : null;
+  return (
+    <div className="stack" style={{ gap: 10, marginTop: 4, paddingTop: 12, borderTop: "1px solid var(--border)" }} data-statement={done ? "done" : "due"}>
+      <div className="between" style={{ gap: 10 }}>
+        <h3 className="sub-head" style={{ margin: 0 }}>Funds statement</h3>
+        {done && <span style={{ color: C.green, fontSize: 13, fontWeight: 600 }} data-statement-through={through}>✓ Through {fmtDay(through)}</span>}
+      </div>
+      {!done && <p className="nsf-hint" style={{ margin: 0 }} data-statement-what>Console → Funds → Statement · <b>equity and commodity</b> · {fmtDay(from, { day: "numeric", month: "short", year: "numeric" })} – {fmtDay(to, { day: "numeric", month: "short", year: "numeric" })}, then drop the CSV{"s"} here. Deposits, withdrawals and every account charge come in; settlements don't (the trades already count them).</p>}
+      <label className="month-drop" style={{ display: "flex", alignItems: "center", gap: 10, padding: "12px 14px", border: `1px dashed ${C.border}`, borderRadius: 12, cursor: "pointer" }}>
+        <input type="file" multiple accept=".csv,.txt,text/csv" className="sr-only" data-statement-files onChange={(e) => { read(e.target.files); e.target.value = ""; }} />
+        <Icon name="upload" size={18} /> <span style={{ fontWeight: 600 }}>Choose the funds statement{done ? " (again, or a later one)" : ""}</span>
+      </label>
+      {err && <p role="alert" style={{ margin: 0, color: C.red }}>{err}</p>}
+      {msg && <p role="status" style={{ margin: 0 }} data-statement-result>{msg}</p>}
+      {short && !done && (
+        <div className="stack" style={{ gap: 6 }} data-statement-short={short}>
+          <span>Its lines run to {fmtDay(short)}. Did you download all of {LONG(month).split(" ")[0]} (to {fmtDay(to)})?</span>
+          <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+            <Btn size="sm" variant="accent" onClick={() => { book.onStatementThrough(to); setShort(null); }}>Yes, all of {LONG(month).split(" ")[0]}</Btn>
+            <Btn size="sm" variant="ghost" onClick={() => setShort(null)}>No, I'll download it</Btn>
+          </div>
+        </div>
+      )}
+      <NotSorted ledger={ledger} onSort={book.onSort} hidden={book.hidden} />
+      {latest && (set
+        ? <p style={{ margin: 0, color: C.green, fontWeight: 600 }} data-capital-set={next}>✓ Trading capital for {LONG(shiftMonth(month, 1)).split(" ")[0]} set</p>
+        : <CapitalPanel sug={sug} title={`Trading capital for ${LONG(shiftMonth(month, 1)).split(" ")[0]}`} onSet={(v) => book.onSetCapital(next, v, sug)} hidden={book.hidden} />)}
+    </div>
   );
 }

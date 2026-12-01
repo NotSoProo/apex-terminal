@@ -1,6 +1,8 @@
 import { createContext, useContext, useEffect, useId, useState } from "react";
 import { accountsOf, DEFAULT_SPLIT, isMemberApp, isOwnUsd, newAccountId, worldOfAccount } from "../lib/accounts.js";
 import { LEDGER_LABEL, LEDGER_TYPES, ledgerOf, newLedgerId, propMoney, withStartCapital } from "../lib/capital.js";
+import { notSorted, statementTwin } from "../lib/kiteBook.js";
+import { NotSorted } from "./KiteBook.jsx";
 import { addDays, fmtDay, today } from "../lib/dates.js";
 import { riskChange, riskDefaults, riskHistory, riskOn } from "../lib/risk.js";
 import { fmt, fmt as fmtMoney } from "../lib/money.js";
@@ -41,7 +43,7 @@ function usePendingScope() {
 // Accounts & capital, for the world you're in. Personal: your own money, one tab per ₹ account (Kite, Offline…) with
 // its own starting capital and money in and out. Prop: what the firms paid you, your prop accounts (with what each
 // challenge cost) and their payouts and fees. Changes apply straight away (each one is its own synced record).
-export function AccountsModal({ settings, trades, capital, kiteLive = null, mtfBuys = [], onChange, onClose, notify, focus = null, world = "personal", propActions }) {
+export function AccountsModal({ settings, trades, capital, kiteLive = null, mtfBuys = [], onChange, onClose, notify, focus = null, world = "personal", propActions, kiteBook = null }) {
   const accounts = accountsOf(settings);
   const ledger = ledgerOf(settings);
   const used = new Set(trades.map(platformOf));
@@ -65,7 +67,7 @@ export function AccountsModal({ settings, trades, capital, kiteLive = null, mtfB
           <AccountsSection accounts={accounts} used={used} ledger={ledger} settings={settings} trades={trades} setAccount={setAccount} setEntry={setEntry} onChange={onChange} notify={notify} focus={focus} world={world} propActions={propActions} />
           <LedgerSection accounts={accounts} ledger={ledger} setEntry={setEntry} notify={notify} world={world} focus={focus} />
         </> : <>
-          <PersonalSection settings={settings} accounts={accounts} used={used} ledger={ledger} capital={capital} kiteLive={kiteLive} mtfBuys={mtfBuys} focus={focus} setEntry={setEntry} onChange={onChange} notify={notify} />
+          <PersonalSection settings={settings} accounts={accounts} used={used} ledger={ledger} capital={capital} kiteLive={kiteLive} mtfBuys={mtfBuys} focus={focus} setEntry={setEntry} onChange={onChange} notify={notify} kiteBook={kiteBook} />
           <AccountsSection accounts={accounts} used={used} ledger={ledger} settings={settings} trades={trades} setAccount={setAccount} setEntry={setEntry} onChange={onChange} notify={notify} focus={focus} world={world} propActions={propActions} />
         </>}
       </div>
@@ -93,12 +95,13 @@ function PropMoneySection({ settings, trades }) {
 
 // Personal: your capital, every ₹ account together, then one tab per account with its own, and your investments
 const INV = "__investments";
-function PersonalSection({ settings, accounts, used, ledger, capital, kiteLive, mtfBuys, focus, setEntry, onChange, notify }) {
+function PersonalSection({ settings, accounts, used, ledger, capital, kiteLive, mtfBuys, focus, setEntry, onChange, notify, kiteBook = null }) {
   const keep = (a) => !a.archived || used.has(a.id) || ledger.some(e => e.account === a.id);
   const own = accounts.filter(a => a.kind === "broker" && a.cur === "₹" && keep(a));
   const usd = accounts.filter(a => isOwnUsd(a) && keep(a)); // Exness: your own $, apart from the ₹ total
   const tabs = [...own, ...usd];
-  const [seg, setSeg] = useState(focus === "investments" ? INV : tabs.some(x => x.id === focus) ? focus : own[0]?.id || "Kite");
+  const [seg, setSeg] = useState(focus === "investments" ? INV : focus === "kite-book" ? "Kite" : tabs.some(x => x.id === focus) ? focus : own[0]?.id || "Kite");
+  useEffect(() => { if (focus === "kite-book") document.getElementById("acc-kite-book")?.scrollIntoView({ block: "start" }); }, [focus]);
   const a = seg === INV ? null : tabs.find(x => x.id === seg) || own[0];
   // Another tab: what's typed on this one (its capital, risk and ledger forms) is saved first, as Done would, and never
   // carried over to the next account. Forms elsewhere in the dialog are left alone.
@@ -119,6 +122,8 @@ function PersonalSection({ settings, accounts, used, ledger, capital, kiteLive, 
       {a && isOwnUsd(a) && <p className="nsf-hint" style={{ margin: 0 }} data-own-usd={a.id}>Your own money in $, kept apart: it never counts in your ₹ capital, risk per trade or weekly ceiling. 1R is 1% of its own capital on the day of each trade, so add deposits below (not by changing the starting capital) and your R stays comparable.</p>}
       <Pending.Provider value={tab}>
       {a && <AccountCapital key={a.id} account={a} model={capital.account(a.id)} start={isOwnUsd(a) ? +a.startCapital || 0 : capital.starts[a.id] || 0} onChange={onChange} notify={notify} />}
+      {a?.id === "Kite" && kiteBook && <TradingCapital ledger={ledger} model={capital.account("Kite")} onRecalculate={kiteBook.onRecalculate} hidden={kiteBook.hidden} />}
+      {a?.id === "Kite" && kiteBook && <NotSorted ledger={ledger} onSort={kiteBook.onSort} hidden={kiteBook.hidden} />}
       {a && <AccountRisk key={"r" + a.id} settings={settings} account={a} capitalOpen={capital.of(a.id).on(today()) + (a.id === "Kite" ? pledgedMarginOf(kiteLive) : 0)} onChange={onChange} notify={notify} />}
       {a && <LedgerSection key={"l" + a.id} accounts={accounts} ledger={ledger} setEntry={setEntry} notify={notify} world="personal" account={a.id} />}
       </Pending.Provider>
@@ -126,9 +131,25 @@ function PersonalSection({ settings, accounts, used, ledger, capital, kiteLive, 
   );
 }
 
+// Kite's trading capital (#77): a figure you set, checked against Kite once a month; Recalculate resets it any day
+function TradingCapital({ ledger, model, onRecalculate, hidden }) {
+  const last = ledger.filter(e => e.type === "capital-set" && (e.account || "Kite") === "Kite").pop();
+  return (
+    <div className="inset between" style={{ gap: 12, flexWrap: "wrap" }} id="acc-kite-book" data-trading-capital={last ? last.date : "none"}>
+      <div style={{ minWidth: 0 }}>
+        <div className="nsf-stat-label">Trading capital · Kite</div>
+        <div className="tnum" style={{ fontSize: 20, fontWeight: 700, marginTop: 2 }}>{hidden ? "•••" : fmt(model.now())}</div>
+        <div className="nsf-hint" style={{ marginTop: 2 }}>{last ? `Set to ${hidden ? "•••" : fmt(last.amount)} from ${fmtDay(last.date, { day: "numeric", month: "short", year: "numeric" })}, then trading money in and out, P&L and charges.` : "Not set from Kite yet: the first is at your next month close, or Recalculate now."}</div>
+      </div>
+      <Btn size="sm" variant="ghost" icon="refresh" onClick={onRecalculate} data-recalculate>Recalculate from Kite</Btn>
+    </div>
+  );
+}
+
 function AccountCapital({ account, model, start, onChange, notify }) {
   const [v, setV] = useState(() => String(start || ""));
   const now = model.now(), flows = model.flows, pnl = model.pnl, cur = account.cur;
+  const setJumps = (model.jumps || []).reduce((x, j) => x + j.v, 0); // trading capital you set (#77): not money in or out
   // A small $ account (Exness) to the cent: $1,010, not $1.0K
   const fmt = (n) => cur === "$" ? "$" + (+n || 0).toLocaleString("en-US", { maximumFractionDigits: 2 }) : fmtMoney(n, cur);
   const save = (e) => {
@@ -148,7 +169,7 @@ function AccountCapital({ account, model, start, onChange, notify }) {
         <div className="nsf-stat-label">{account.name} · capital now</div>
         <div className="tnum" style={{ fontSize: 22, fontWeight: 700, marginTop: 2, color: now < 0 ? C.red : C.text }}>{now < 0 ? "−" : ""}{fmt(Math.abs(now))}</div>
         <div className="nsf-hint tnum" style={{ marginTop: 4 }}>
-          Starting {fmt(start)} · money in/out <span style={{ color: tone(flows), whiteSpace: "nowrap" }}>{flows >= 0 ? "+" : "−"}{fmt(Math.abs(flows))}</span> · net P&amp;L <span style={{ color: tone(pnl), whiteSpace: "nowrap" }}>{pnl >= 0 ? "+" : "−"}{fmt(Math.abs(pnl))}</span>
+          Starting {fmt(start)} · money in/out <span style={{ color: tone(flows - setJumps), whiteSpace: "nowrap" }}>{flows - setJumps >= 0 ? "+" : "−"}{fmt(Math.abs(flows - setJumps))}</span>{Math.abs(setJumps) >= 1 ? <> · capital you set <span style={{ whiteSpace: "nowrap" }}>{setJumps >= 0 ? "+" : "−"}{fmt(Math.abs(setJumps))}</span></> : ""} · net P&amp;L{model.jumps?.length || account.id === "Kite" ? " after account charges" : ""} <span style={{ color: tone(pnl), whiteSpace: "nowrap" }}>{pnl >= 0 ? "+" : "−"}{fmt(Math.abs(pnl))}</span>
         </div>
       </div>
       <form className="row" style={{ alignItems: "flex-end", flexWrap: "wrap" }} onSubmit={save} noValidate>
@@ -211,7 +232,9 @@ const emptyEntry = (type = "deposit") => ({ type, account: "", date: today(), am
 // Money in and out for the world you're in: Personal, one account's deposits and withdrawals (those from before
 // accounts were picked count as Kite's); Prop, the firms' payouts and what the challenges cost.
 const PROP_TYPES = new Set(["payout", "fee"]);
+const LISTED = new Set(["deposit", "withdrawal", "capital-set"]);
 function LedgerSection({ accounts, ledger, setEntry, notify, world, focus, account: fixed = null }) {
+  const notSortedIds = new Set(notSorted(ledger).map(e => e.id));
   const isProp = world === "prop";
   const cur = fixed ? accounts.find(a => a.id === fixed)?.cur || "₹" : "₹"; // Exness: its money in and out in $
   const fmt = (n) => fmtMoney(n, cur);
@@ -228,7 +251,9 @@ function LedgerSection({ accounts, ledger, setEntry, notify, world, focus, accou
     if (!f.date || f.date > today()) { setErr("Pick a date up to today."); return false; }
     if (isProp && !acct) { setErr("Add a prop account first (below)."); return false; }
     const id = newLedgerId();
-    setEntry(id, { type: f.type, account: acct, date: f.date, amount: +f.amount, ...(f.type === "payout" && +f.usd > 0 ? { usd: +f.usd } : {}), ...(f.note.trim() ? { note: f.note.trim() } : {}) });
+    // the same money already in from Kite's funds statement: this entry is that line (#77)
+    const stmt = !isProp ? statementTwin(ledger, { type: f.type, account: acct, date: f.date, amount: +f.amount }) : null;
+    setEntry(id, { type: f.type, account: acct, date: f.date, amount: +f.amount, ...(f.type === "payout" && +f.usd > 0 ? { usd: +f.usd } : {}), ...(f.note.trim() ? { note: f.note.trim() } : {}), ...(stmt ? { stmt } : {}) });
     notify(`${LEDGER_LABEL[f.type]} of ${fmt(+f.amount)} added`);
     setF({ ...emptyEntry(), type: f.type, account: acct });
     return true;
@@ -236,7 +261,10 @@ function LedgerSection({ accounts, ledger, setEntry, notify, world, focus, accou
   usePending(f.amount !== "" || !!f.note.trim() || f.usd !== "", add);
   const nameOf = (id) => accounts.find(a => a.id === id)?.name || id;
   const sign = (t) => t === "deposit" || t === "payout" ? 1 : -1;
-  const list = ledger.filter(e => PROP_TYPES.has(e.type) === isProp && (!fixed || (e.account || "Kite") === fixed)).reverse();
+  // Money in and out (and the trading capital you set); the statement's charges are on the Dashboard's charges and the
+  // Investments card, and its lines still to sort just above
+  const shown = isProp ? PROP_TYPES : LISTED;
+  const list = ledger.filter(e => shown.has(e.type) && !(e.type !== "capital-set" && notSortedIds.has(e.id)) && (!fixed || (e.account || "Kite") === fixed)).reverse();
   return (
     <section className="stack" style={{ gap: 10 }} aria-labelledby="acc-ledger">
       <h3 id="acc-ledger" className="sub-head">{fixed ? `Money in and out · ${choices[0]?.name || fixed}` : isProp ? "Payouts and fees" : "Money in and out"}</h3>
@@ -245,12 +273,14 @@ function LedgerSection({ accounts, ledger, setEntry, notify, world, focus, accou
           {list.map(e => (
             <div key={e.id} className="list-row">
               <div style={{ minWidth: 0 }}>
-                <div className="row" style={{ gap: 6, flexWrap: "wrap" }}><span className="row-title">{LEDGER_LABEL[e.type]}</span><Badge color={C.textM}>{nameOf(e.account) || "Personal"}</Badge></div>
+                <div className="row" style={{ gap: 6, flexWrap: "wrap" }}><span className="row-title">{LEDGER_LABEL[e.type]}</span><Badge color={C.textM}>{nameOf(e.account) || "Personal"}</Badge>
+                  {e.book === "investing" && <Badge color={C.textM}>Investing</Badge>}{(e.src === "statement" || e.stmt) && <Badge color={C.green}>{e.src === "statement" ? "Statement" : "✓ Statement"}</Badge>}</div>
                 <div className="row-meta">{fmtDay(e.date, { day: "numeric", month: "short", year: "numeric" })}{e.usd ? ` · $${e.usd.toLocaleString("en-US")} out of the account` : ""}{e.note ? ` · ${e.note}` : ""}</div>
               </div>
               <div className="row" style={{ gap: 6 }}>
                 {e.type === "payout" && !e.amount ? <RupeesFor e={e} setEntry={setEntry} notify={notify} /> :
-                <span className="tnum" style={{ fontWeight: 650, color: sign(e.type) > 0 ? C.green : C.red }}>{sign(e.type) > 0 ? "+" : "−"}{fmt(e.amount)}</span>}
+                e.type === "capital-set" ? <span className="tnum" style={{ fontWeight: 650 }}>{fmt(e.amount)}</span> :
+                <span className="tnum" style={{ fontWeight: 650, color: e.book === "investing" ? C.textD : sign(e.type) > 0 ? C.green : C.red }}>{sign(e.type) > 0 ? "+" : "−"}{fmt(e.amount)}</span>}
                 <IconBtn icon="trash" className="sm" label={`Delete ${LEDGER_LABEL[e.type].toLowerCase()} of ${fmt(e.amount)} on ${fmtDay(e.date)}`} onClick={() => {
                   const { id, ...entry } = e;
                   setEntry(id, null);

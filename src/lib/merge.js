@@ -189,6 +189,9 @@ export const mergeData = (base, local, remote, { keepLocal = false } = {}) => {
     const days = [local.settings?.[k], remote.settings?.[k]].filter(d => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
     if (days.length) settings = { ...settings, [k]: days[0] };
   }
+  // How far Kite's funds statement reaches (#77): the furthest either device has, never moved back
+  const thru = [local.settings?.kiteStatementThrough, remote.settings?.kiteStatementThrough].filter(d => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d)).sort().pop();
+  if (thru) settings = { ...settings, kiteStatementThrough: thru };
   const lk = local.kiteLive, rk = remote.kiteLive;
   const merged = mergeRecords(b ? arr(b.trades) : null, arr(local.trades), arr(remote.trades), t => t.id, tradeUnchanged, keepLocal);
   const sets = mergeSets(b ? arr(b.ignored) : null, arr(local.ignored), arr(remote.ignored), keepLocal);

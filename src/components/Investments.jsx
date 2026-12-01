@@ -104,8 +104,10 @@ function MtfView({ mtf, settings, onMtf, m }) {
         </div>
         <div className="nsf-hint" style={{ marginTop: 10 }}>
           {mtf.yearPct != null ? <>At this size the interest is about <span className="tnum">{mtf.yearPct.toFixed(0)}%</span> of your money a year. </> : ""}
-          {paid.total - mtf.paidNow > 1 ? <>All MTF interest since {fmtDay(paid.start)}, holdings sold included: <span className="tnum">{m(paid.total)}</span>.</> : ""}
+          {paid.total - mtf.paidNow > 1 ? <>All MTF interest{paid.actualThrough ? "" : ` since ${fmtDay(paid.start)}`}, holdings sold included: <span className="tnum">{m(paid.total)}</span>.</> : ""}
+          {paid.actualThrough ? <> <span data-mtf="actual">Actual from Kite's statement through {fmtDay(paid.actualThrough)}{paid.estimatedSince > 0 ? " · estimate since" : ""}.</span></> : ""}
         </div>
+        {mtf.charges && <div className="nsf-hint" style={{ marginTop: 6 }} data-mtf="charges">Charges from the statement: DP <span className="tnum">{m(mtf.charges.dp)}</span> · pledge <span className="tnum">{m(mtf.charges.pledge)}</span>.</div>}
       </div>
       {mtf.list.map(x => <MtfHolding key={x.sym} x={x} settings={settings} onMtf={onMtf} m={m} />)}
       <p className="nsf-hint" style={{ margin: 0 }}>Your money is the margin Kite says you put up; P&amp;L on your money is what leverage multiplies. Margin gone at: the price where the loss equals your margin (Zerodha collects losses from your cash each day well before that).</p>
@@ -181,7 +183,8 @@ export function InvestmentsCard({ inv, disp, onOpen }) {
         </div>
           : <div className="between" style={{ fontSize: 14 }}><span className="faint">P&amp;L on <span className="tnum">{m(inv.invested)}</span> invested</span><span className="tnum" style={{ color: tone(inv.pnl), fontWeight: 650 }}>{m(inv.pnl, { signed: true })}</span></div>}
         {inv.pledgedMargin > 0 && <div className="between" style={{ fontSize: 14 }}><span className="faint">Pledged margin{inv.collateralUsed > 0 ? <> · <span className="tnum">{m(inv.collateralUsed)}</span> funding trades</> : ""}</span><span className="tnum" style={{ fontWeight: 650 }}>{m(inv.pledgedMargin)}</span></div>}
-        {lev && <div className="between" style={{ fontSize: 14, gap: 12 }} data-mtf="card"><span className="faint">MTF interest · <span className="tnum">{m(inv.mtf.perDay)}</span> a day</span><span style={{ textAlign: "right", whiteSpace: "nowrap" }}><span className="tnum" style={{ fontWeight: 650 }}>{m(inv.mtf.paid.month)}</span> <span className="faint" style={{ fontSize: 12 }}>this month</span></span></div>}
+        {lev && <div className="between" style={{ fontSize: 14, gap: 12 }} data-mtf="card"><span className="faint">MTF interest · <span className="tnum">{m(inv.mtf.perDay)}</span> a day{inv.mtf.paid.actualThrough ? <> · actual through {fmtDay(inv.mtf.paid.actualThrough, { month: "short" })}{inv.mtf.paid.estimatedSince > 0 ? ", estimate since" : ""}</> : ""}</span><span style={{ textAlign: "right", whiteSpace: "nowrap" }}><span className="tnum" style={{ fontWeight: 650 }}>{m(inv.mtf.paid.month)}</span> <span className="faint" style={{ fontSize: 12 }}>this month</span></span></div>}
+        {inv.mtf.charges && <div className="between" style={{ fontSize: 14, gap: 12 }} data-investments="charges"><span className="faint">Charges · DP and pledge</span><span className="tnum" style={{ fontWeight: 650 }}>{m(inv.mtf.charges.dp + inv.mtf.charges.pledge)}</span></div>}
         <CashRule inv={inv} m={(n) => m(n)} />
         <Btn size="sm" variant="ghost" onClick={onOpen} style={{ alignSelf: "flex-start" }}>Holdings</Btn>
       </div>

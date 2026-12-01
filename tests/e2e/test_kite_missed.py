@@ -71,7 +71,7 @@ with sync_playwright() as p:
     # two files at once (one per segment in Console): the missed exits arrive, on their real days
     a = csv("missed_crude.csv", [f"{CRUDE},,{day(1)},MCX,COM,,sell,false,500,8024,c9,o9,{day(1)}T11:20:00,2027-12-17"])
     b2 = csv("missed_gold.csv", [f"{GOLD},,{day(9)},MCX,COM,,sell,false,50,138202,g9,o8,{day(9)}T15:50:00,2027-12-03"])
-    pg.set_input_files("input[type=file][accept*=csv]:not([data-month-files])", [a, b2]); pg.wait_for_timeout(500)
+    pg.set_input_files("input[type=file][accept*=csv]:not([data-month-files]):not([data-statement-files])", [a, b2]); pg.wait_for_timeout(500)
     check(pg.get_by_text("Found 2 new fills").count() > 0, "both files read at once")
     pg.get_by_role("button", name=re.compile("^Import")).last.click(); pg.wait_for_timeout(700)
     check(pg.locator("[data-missed-ask]").count() == 0, "the ask goes once the tradebook brings them in")

@@ -68,6 +68,8 @@ export const openPositions = (positions) => (positions?.net || []).filter(p => +
     sym: p.tradingsymbol, exchange: p.exchange, product: p.product,
     qty: +p.quantity * f, avg: +p.average_price, last: +p.last_price,
     pnl: p.unrealised != null ? +p.unrealised : +p.pnl, overnight: +p.overnight_quantity * f,
+    // the move since the last close: a future's part not yet settled into the cash (setting trading capital, #77)
+    ...(p.m2m != null ? { m2m: +p.m2m } : {}),
   };
 });
 
