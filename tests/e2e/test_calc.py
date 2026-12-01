@@ -163,7 +163,7 @@ def secondary(pg, trades, label):
     limit = (CAP + sum(net(t) for t in personal if t["date"] < PSTART["Week"])) * 0.02
     card = pg.locator('section[aria-labelledby]').filter(has_text="Weekly loss ceiling").first.inner_text()
     check(f"{amt(limit)}" not in card, f"[{label}] capital hidden: the ceiling reads in R, never rupees beside its % (ST4)")
-    pg.locator("nav.sidebar").get_by_role("button", name="Show capital").click(); pg.wait_for_timeout(150)
+    pg.locator("[data-risk=strip]").get_by_role("button", name="Show capital").click(); pg.wait_for_timeout(150)
     card = pg.locator('section[aria-labelledby]').filter(has_text="Weekly loss ceiling").first.inner_text()
     if wk < 0:
         exp = f"{round(max(0, -wk) / limit * 100)}% used"
@@ -180,10 +180,10 @@ def secondary(pg, trades, label):
     m_pct = m_net / (CAP + sum(net(t) for t in personal if t["date"] < PSTART["Month"])) * 100
     rpct = 1 if m_pct > -4 else 0.5 if m_pct > -7 else 0.25
     check(fmt_abs(cap_start * rpct / 100) in side and fmt_abs(cap_start / 100) in side, f"[{label}] risk per trade {fmt_abs(cap_start * rpct / 100)} ({rpct}% of capital at today's start) in the sidebar, with 1R")
-    check(fmt_abs(cap_now) in side, f"[{label}] sidebar capital {fmt_abs(cap_now)} once tapped")
-    pg.locator("nav.sidebar").get_by_role("button", name=re.compile("Tap to hide")).click(); pg.wait_for_timeout(150)
+    check(fmt_abs(cap_now) in pg.inner_text("[data-risk=strip]"), f"[{label}] the strip's capital {fmt_abs(cap_now)} once tapped")
+    pg.locator("[data-risk=strip]").get_by_role("button", name=re.compile("Tap to hide")).click(); pg.wait_for_timeout(150)
     side = pg.inner_text("nav.sidebar")
-    check(fmt_abs(cap_now) not in side and "••••••" in side and fmt_abs(cap_start * rpct / 100) not in side, f"[{label}] hidden again, the rupee risk with it")
+    check(fmt_abs(cap_now) not in pg.inner_text("[data-risk=strip]") and "•••" in pg.inner_text("[data-risk=strip]") and fmt_abs(cap_start * rpct / 100) not in side, f"[{label}] hidden again, the rupee risk with it")
     # calendar cell for today (screen-reader text carries the full amount)
     day_net = sum(net(t) for t in personal if t["date"] == TODAY.isoformat())
     cal = pg.locator(".cal-day.today .sr-only").inner_text()

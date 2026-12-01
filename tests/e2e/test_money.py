@@ -55,9 +55,9 @@ with sync_playwright() as p:
     # ── Capital: starting capital + money in/out + P&L ──
     side = lambda: pg.inner_text("nav.sidebar")
     check("₹10.15L" not in side() and "₹10.2K" not in side() and "1%" in side(), "capital hidden: risk per trade in sight as 1%, no rupees beside it")
-    pg.locator("nav.sidebar").get_by_role("button", name="Show capital").click(); pg.wait_for_timeout(150)
+    pg.locator("[data-risk=strip]").get_by_role("button", name="Show capital").click(); pg.wait_for_timeout(150)
     check("₹10.2K" in side(), "risk per trade: 1% of ₹10.20L, the capital at today's start (today's −₹5K counts from tomorrow)")
-    check("₹10.15L" in side(), "capital now = 10L + 20K − 5K (prop P&L isn't yours)")
+    check("₹10.15L" in pg.inner_text("[data-risk=strip]"), "capital now = 10L + 20K − 5K (prop P&L isn't yours)")
     nav(pg, "Accounts & capital")
     dlg = pg.get_by_role("dialog", name="Accounts & capital")
     def add_entry(kind, amount, day, account=None, usd=None, label="Amount (₹)"):
@@ -112,13 +112,13 @@ with sync_playwright() as p:
     sd = side()
     check("Prop money · all time" in sd and "Tradeify 50K" in sd and "+₹31.0K" in sd, f"the Prop world's sidebar: ₹31K payouts less fees, then the active accounts ({sd[:240]!r})")
     world(pg, "Personal")
-    check("₹11.65L" in side(), "sidebar capital follows deposits and withdrawals")
+    check("₹11.65L" in pg.locator("[data-risk=strip] [data-strip-capital]").inner_text(), "the strip's capital follows deposits and withdrawals")
     # weekly ceiling: 2% of the capital on Monday = (10L + 20K + 2L − 50K) × 2% = 23.4K
     check("₹23.4K" in card(pg, "Weekly loss ceiling").inner_text(), "weekly ceiling measured on Monday's capital")
-    # Your money (Personal, this month): trading −5K + payout 40K − fee 9K = +26K
+    # Personal's money card (#77): the prop line only, payout 40K − fee 9K = +31K (the top card carries Kite's net)
     pg.locator('[aria-label="Period"]').get_by_role("button", name="Month", exact=True).click(); pg.wait_for_timeout(700)
-    money = card(pg, "Your money").inner_text()
-    check("+₹26.0K" in money and "+₹40.0K" in money and "−₹9.0K" in money, f"your money: trading + payouts − fees ({money[:120]!r})")
+    money = card(pg, "Prop money").inner_text()
+    check("+₹31.0K" in money and "+₹40.0K" in money and "−₹9.0K" in money and "Trading" not in money, f"Personal's money card: payouts − fees only ({money[:120]!r})")
     check("FundingPips $800 profit" in money and "$640" in money, "unpaid prop profit and your 80% share")
     # Prop account view: dollars, % of its own size
     world(pg, "Prop"); chip(pg, "FundingPips")

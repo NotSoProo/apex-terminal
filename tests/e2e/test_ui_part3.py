@@ -23,7 +23,7 @@ with sync_playwright() as p:
     pg = b.new_page(viewport={"width": 1366, "height": 768}); pg.on("pageerror", lambda e: errs.append(str(e)))
     seed(pg)
     tabs = pg.locator("[aria-label='Dashboard section']")
-    check(top(tabs) < 320, f"DB5: the sections are near the top ({top(tabs):.0f}px)")
+    check(top(tabs) < 370, f"DB5: the sections are near the top, under the header's strip (#77) ({top(tabs):.0f}px)")
     check(pg.locator("nav.sidebar").evaluate("e => e.scrollHeight <= e.clientHeight + 1"), "ST2: the sidebar fits 768px without scrolling")
     check(pg.evaluate(FOLD) == [], f"ST2: nothing in the sidebar below the screen ({pg.evaluate(FOLD)})")
     side = pg.locator("nav.sidebar")

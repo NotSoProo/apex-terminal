@@ -11,6 +11,8 @@ import { Cockpit, CockpitMini, RunsCard } from "../components/Cockpit.jsx";
 import { PlanningCard, PlansCard } from "../components/Plans.jsx";
 import { accountName, accountsOf, firmOfAccount, PROP } from "../lib/accounts.js";
 import { ledgerOf, propMoney } from "../lib/capital.js";
+import { kiteBookOf, twrOf } from "../lib/kiteBook.js";
+import { ChargesSheet, FlowsSheet } from "../components/KiteBook.jsx";
 import { investmentsOf } from "../lib/investments.js";
 import { InvestmentsCard } from "../components/Investments.jsx";
 import { CHARGE_PARTS, segOf } from "../lib/charges.js";
@@ -199,13 +201,7 @@ function LoggedTwin({ pair, onFold, onDelete }) {
 
 // An exit price can be 0 (an option that expired worthless), never blank or negative
 const pxOk = (v) => String(v).trim() !== "" && Number.isFinite(+v) && +v >= 0;
-// Proven against Kite's tradebook, month by month (monthClose.js): the month waiting, or how far it's proven
-function KiteCheck({ check, onNeed }) {
-  if (check?.due) return <button type="button" className="link-btn" data-kite-check="due" style={{ color: C.amber }} onClick={() => onNeed?.({ kind: "month-close" })}>{monthName(check.due.month)} not checked with Kite</button>;
-  if (check?.through) return <span data-kite-check="ok" style={{ color: C.green }}>✓ {check.through.status === "ok" ? "Matches Kite" : "Fills match Kite"} through {monthName(check.through.month)}</span>;
-  return null;
-}
-const monthName = (ym) => new Date(`${ym}-15T00:00:00Z`).toLocaleString("en-IN", { month: "short", timeZone: "UTC" });
+// A month not yet checked with Kite shows in the bell (needs.js), not on the card (#77)
 // Where Kite's later record fits two stories and no tradebook settles it, one question each (kite.js reconcileKite)
 function KiteQuestions({ questions, onAnswer, onUpload }) {
   return (
@@ -397,12 +393,13 @@ const propMoneyFor = (view, settings, allTrades, from, to) => {
   const pm = propMoney(settings, allTrades, { ids, from, to });
   return pm.accounts.some(a => !a.archived || a.pnl) || pm.any ? pm : null;
 };
-function MoneyCard({ pm, view, totalNet, pName, disp, openAccounts }) {
+function MoneyCard({ pm, pName, disp, openAccounts }) {
   const rs = { ...disp, cur: "₹" };
   const m = (n, o) => amt(n, rs, o);
   const u = (n) => disp.mode === "hidden" ? "•••" : fmt(n, "$");
   const unpaid = pm.accounts.filter(a => a.unpaid > 0);
-  const total = view.kind === "personal" ? totalNet + pm.net : pm.net;
+  // Personal: the top card carries Kite's net; this is the prop line only (payouts − fees) (#77)
+  const total = pm.net;
   const line = (label, value, color, sub) => (
     <div className="list-row">
       <div><div style={{ fontSize: 14 }}>{label}</div>{sub && <div className="row-meta">{sub}</div>}</div>
@@ -410,9 +407,8 @@ function MoneyCard({ pm, view, totalNet, pName, disp, openAccounts }) {
     </div>
   );
   return (
-    <Card title={view.kind === "personal" ? "Your money" : "Prop money"} sub={`What reached you · ${pName}`}
+    <Card title="Prop money" sub={`What reached you · ${pName}`}
       aside={<div className="tnum" style={{ fontSize: 17, fontWeight: 700, color: tone(total) }}>{Math.abs(total) >= 0.5 ? m(total, { signed: true }) : "—"}</div>}>
-      {view.kind === "personal" && line("Trading · your own accounts", m(totalNet, { signed: true }), tone(totalNet), "Net of charges and taxes")}
       {line("Prop payouts", pm.payouts ? m(pm.payouts, { signed: true }) : "—", pm.payouts ? C.green : C.textD)}
       {line("Prop fees", pm.fees ? m(-pm.fees) : "—", pm.fees ? C.red : C.textD, "Challenges and resets")}
       {unpaid.length > 0 && (
@@ -425,7 +421,7 @@ function MoneyCard({ pm, view, totalNet, pName, disp, openAccounts }) {
   );
 }
 
-export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, settings, setSettings, disp, view, capital, allCapital = capital, setAccount, needs = [], plans, onCloseManual, onEditManual, onSettle, missed = null, kiteQuestions = [], onAnswerKite, kiteCheck = null, onNeed, go, onAdd, openAccounts, propStates = [], propActions, twins, onFoldLogged, onDeleteTrade, onSetStop, onSetDelta, exposureLive = null, mtfBuys = [], reviewBar = false, startPeriod = null }) {
+export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, settings, setSettings, disp, view, capital, allCapital = capital, setAccount, needs = [], plans, onCloseManual, onEditManual, onSettle, missed = null, kiteQuestions = [], onAnswerKite, onNeed, go, onAdd, openAccounts, propStates = [], propActions, twins, onFoldLogged, onDeleteTrade, onSetStop, onSetDelta, exposureLive = null, mtfBuys = [], reviewBar = false, startPeriod = null }) {
   // startPeriod: opened on a period for this visit only (the phone strip's Today), leaving the remembered one alone
   const [savedPeriod, setSavedPeriod] = usePersisted("nsf_period", "month");
   const [period, setPeriodNow] = useState(() => startPeriod || savedPeriod);
@@ -433,6 +429,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
   const [range, setRange] = usePersisted("nsf_range", { from: monthStart(), to: today() });
   // Opens on Overview each visit: open positions and what needs you live there (DB5)
   const [tab, setTab] = useState("overview");
+  const [sheet, setSheet] = useState(null); // the top card's "charges" or "flows" sheet (#77)
   const [eqAll, setEqAll] = usePersisted("nsf_eq_all", false); // the equity curve: the period above, or all time (DB2)
   const [breakdownTab, setBreakdownTab] = useState("instrument");
   const [calMonth, setCalMonth] = useState(today().slice(0, 7));
@@ -659,7 +656,20 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
   [...filtered].sort((a, b) => cmp(closedDate(a), closedDate(b)) || cmp(closedAt(a), closedAt(b)))
     .forEach(t => periodCurve.push({ v: (periodCurve.length ? periodCurve[periodCurve.length - 1].v : 0) + net(t) }));
   if (periodCurve.length) periodCurve.unshift({ v: 0 });
-  const retPct = capBase > 0 && filtered.length ? totalNet / capBase * 100 : null;
+  // Kite's own book (#77): the period's account charges (AMC, Kite Connect, account fees, delayed-payment interest) are
+  // a trading cost, off the net with the trades' own; money in and out shown beside it. Personal views with Kite only.
+  const withKite = !usdView && view.world !== "prop" && view.accounts.some(a => a.id === "Kite");
+  const book = withKite ? kiteBookOf(ledgerOf(settings), rFrom, rTo) : null;
+  const acctCharges = book?.charges || 0;
+  const bookNet = totalNet - acctCharges;
+  // Return: time-weighted (TWR). Each day's net on that day's capital after its money in or out, the days chained, so
+  // deposits and withdrawals (and a capital you set) never move it. Prop: of the account size, as before.
+  const retPct = !filtered.length ? null : usdView ? (capBase > 0 ? totalNet / capBase * 100 : null) : (() => {
+    const daily = new Map();
+    for (const t of filtered) daily.set(closedDate(t), (daily.get(closedDate(t)) || 0) + net(t));
+    for (const c of book?.chargeList || []) daily.set(c.date, (daily.get(c.date) || 0) - c.amount);
+    return twrOf(capital, daily, rFrom, rTo);
+  })();
   const tiles = [
     { label: "Win rate", value: winRate, fmtV: v => pct(v), color: winRate == null ? C.textD : winRate >= 55 ? C.green : winRate >= 40 ? undefined : C.amber, sub: filtered.length ? `${wins.length} won · ${losses.length} lost` : "—" }, // L reads as lakh (DB4)
     { label: "Profit factor", value: profitFactor === Infinity ? null : profitFactor, fmtV: v => profitFactor === Infinity ? "∞" : v == null ? "—" : v.toFixed(2), color: profitFactor == null ? C.textD : profitFactor >= 1.5 ? C.green : profitFactor >= 1 ? undefined : C.amber, sub: "Wins ÷ losses" },
@@ -697,23 +707,28 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
         <section className="nsf-card empty-period" data-empty-period aria-label={`No closed trades ${pName}`}>
           <span><b>{closedTrades.length ? `No closed trades ${pName}` : "No closed trades yet"}</b>{lastDay && <span className="faint"> · last on {fmtDay(lastDay, { day: "numeric", month: "short", year: lastDay.slice(0, 4) !== today().slice(0, 4) ? "numeric" : undefined })}</span>}</span>
           {period !== "all" && closedTrades.length > 0 && <Btn size="sm" variant="ghost" onClick={() => setPeriod("all")}>Show all time</Btn>}
-          <KiteCheck check={kiteCheck} onNeed={onNeed} />
         </section>
       ) : <>
       {/* Hero: the one number that matters, with its curve */}
       <section className="nsf-card hero" aria-label={`${usdView ? "Account" : "Net"} P&L ${pName}`}>
         <div className="hero-main">
           <div className="nsf-stat-label">{usdView ? <>Account P&amp;L after commission &amp; swap · {pName} · {view.label}</> : <>Net P&amp;L after charges &amp; taxes · {pName}{view.id !== "All" ? ` · ${view.label}` : ""}</>}</div>
-          <div className="hero-value tnum" style={{ color: filtered.length ? tone(totalNet) : C.textD }}>
-            <AnimatedNumber value={totalNet} format={v => money(v, { signed: true })} />
+          <div className="hero-value tnum" style={{ color: filtered.length ? tone(bookNet) : C.textD }}>
+            <AnimatedNumber value={bookNet} format={v => money(v, { signed: true })} />
           </div>
           <div className="hero-sub">
             {filtered.length ? <>
               <span>Gross <span className="tnum">{money(totalGross, { signed: true })}</span></span>
-              <span>{usdView ? "Commission & swap" : <>Charges &amp; taxes</>} <span className="tnum">{money(-totalCharges)}</span></span>
-              {retPct != null && disp.mode !== "hidden" && !disp.capHidden && <span className="tnum" style={{ color: tone(retPct) }}>{retPct >= 0 ? "+" : "−"}{Math.abs(retPct).toFixed(2)}% of {usdView && view.world === "prop" ? "account size" : "capital"}</span>}
+              {usdView ? <span>Commission &amp; swap <span className="tnum">{money(-totalCharges)}</span></span>
+                : <button type="button" className="link-btn hero-link" onClick={() => setSheet("charges")} data-hero-charges>Charges &amp; taxes <span className="tnum">{money(-(totalCharges + acctCharges))}</span> ›</button>}
+              {/* TWR beside rupees gives your capital away while it's hidden (ST4) */}
+              {retPct != null && disp.mode !== "hidden" && !disp.capHidden && <span className="tnum" data-hero-return={usdView ? "capital" : "twr"} title={usdView ? undefined : "Time-weighted: deposits and withdrawals don't move it"} style={{ color: tone(retPct) }}>{retPct >= 0 ? "+" : "−"}{Math.abs(retPct).toFixed(2)}%{usdView ? ` of ${view.world === "prop" ? "account size" : "capital"}` : ""}</span>}
             </> : <span>No closed trades {pName}</span>}
-            <KiteCheck check={kiteCheck} onNeed={onNeed} />
+            {book && (book.deposits > 0 || book.withdrawals > 0) && (
+              <button type="button" className="link-btn hero-link" onClick={() => setSheet("flows")} data-hero-flows>
+                {book.deposits > 0 && <>Deposits <span className="tnum">{money(book.deposits, { signed: true })}</span></>}{book.deposits > 0 && book.withdrawals > 0 ? " · " : ""}{book.withdrawals > 0 && <>Withdrawals <span className="tnum">{money(-book.withdrawals)}</span></>} ›
+              </button>
+            )}
           </div>
         </div>
         <div className="hero-chart" aria-hidden="true">
@@ -729,6 +744,8 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
         </div>
       </section>
 
+      {sheet === "charges" && <ChargesSheet trades={filtered} settings={settings} book={book} money={money} pName={pName} onClose={() => setSheet(null)} />}
+      {sheet === "flows" && <FlowsSheet book={book} money={money} pName={pName} onClose={() => setSheet(null)} />}
       {/* Six equal tiles */}
       <div className="tiles" role="list" aria-label="Key numbers">
         {tiles.map(t => (
@@ -753,7 +770,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
         const side = [
           <NeedsYou key="needs" items={needs} onAction={onNeed} besideBar={reviewBar} />,
           hasCeiling && <WeeklyCeiling key="ceiling" trades={allTrades} settings={settings} disp={disp} kiteLive={kiteLive} capital={allCapital} />,
-          showMoney && <MoneyCard key="money" pm={pm} view={view} totalNet={totalNet} pName={pName} disp={disp} openAccounts={openAccounts} />,
+          showMoney && <MoneyCard key="money" pm={pm} pName={pName} disp={disp} openAccounts={openAccounts} />,
           inv?.any && <InvestmentsCard key="inv" inv={inv} disp={disp} onOpen={() => openAccounts("investments")} />,
           runs && <RunsCard key="runs" accounts={accountsOf(settings).filter(a => !view.firm || firmOfAccount(a) === view.firm)} ledger={ledgerOf(settings)} disp={disp} onView={setAccount} openAccounts={openAccounts} />,
         ].filter(Boolean);

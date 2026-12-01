@@ -32,7 +32,7 @@ function MissedAsk({ missed }) {
   );
 }
 
-export function Import({ world, settings, onImportMt5, onImportPaste, currentAccount, disp, capOf, kite, openSettings, trades, fills, ignored, onImportFills, onImportBook = null, onKiteIgnored, onMonthChecked, monthDue = null, notify, missed = null }) {
+export function Import({ world, settings, onImportMt5, onImportPaste, currentAccount, disp, capOf, kite, openSettings, trades, fills, ignored, onImportFills, onImportBook = null, onKiteIgnored, onMonthChecked, monthDue = null, notify, missed = null, book = null }) {
   const [status, setStatus] = useState(null); // { tone: "ok"|"warn"|"err", text }
   const [pending, setPending] = useState(null); // { fills, newCount, preview, fileName }
   const [drag, setDrag] = useState(false);
@@ -89,7 +89,7 @@ export function Import({ world, settings, onImportMt5, onImportPaste, currentAcc
     <div className="stack" style={{ gap: 16 }}>
       {world === "prop" && <Mt5Import settings={settings} trades={trades} ignored={ignored} onImport={onImportMt5} onImportPaste={onImportPaste} currentAccount={currentAccount} notify={notify} disp={disp} capOf={capOf} />}
       {world !== "prop" && <>
-      {onImportBook && <MonthClose due={monthDue} trades={trades} fills={fills} ignored={ignored} settings={settings} onImportBook={onImportBook} onKiteIgnored={onKiteIgnored} onMonthChecked={onMonthChecked} notify={notify} />}
+      {onImportBook && <MonthClose due={monthDue} trades={trades} fills={fills} ignored={ignored} settings={settings} onImportBook={onImportBook} onKiteIgnored={onKiteIgnored} onMonthChecked={onMonthChecked} notify={notify} kiteBook={book} />}
       <Card title="Kite daily sync" sub="Pulls today's trades and your open positions straight from Zerodha."
         aside={kite.live?.syncedAt ? <Badge color={C.green}>{fmtDay(new Date(kite.live.syncedAt).toISOString().slice(0, 10))} · {fmtClock(kite.live.syncedAt)}</Badge> : <Badge>Not synced yet</Badge>}>
         {!kite.cloudOn ? (

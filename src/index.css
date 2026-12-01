@@ -797,15 +797,28 @@ kbd { font-family: var(--font-mono); font-size: 11px; padding: 1px 6px; border-r
 .cap-toggle.open .cap-value { grid-column: 1 / -1; font-size: 24px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.15; }
 .cap-toggle.open .cap-all { grid-column: 1 / -1; font-size: 12px; }
 .cap-toggle.compact.open .cap-value { font-size: 16px; font-weight: 700; }
-.risk-strip { flex: 1 1 100%; display: flex; align-items: center; gap: 12px; font-size: 13px; padding-top: 2px; margin-top: 2px; border-top: 1px solid var(--border); white-space: nowrap; min-width: 0; overflow: hidden; }
-.risk-strip > span { min-width: 0; flex-shrink: 0; }
-/* too wide for one line (your capital shown on a narrow phone): the capital goes under, never over the figures */
-.risk-strip { flex-wrap: wrap; row-gap: 4px; }
-.strip-day { display: flex; align-items: center; gap: 12px; flex-shrink: 0; min-height: 44px; padding: 0; margin: 0; background: none; border: 0; color: inherit; font: inherit; cursor: pointer; text-align: left; }
-.strip-day:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
-.risk-strip > .cap-toggle { margin-left: auto; }
-@media (max-width: 899px) { .topbar.has-strip { flex-wrap: wrap; row-gap: 8px; } }
-@media (max-width: 359px) { .risk-strip .hide-xs { display: none; } }
+/* The strip under the header, phone and desktop (#77): Capital · Room · At risk · Today, one line, never wrapping */
+.risk-strip { flex: 1 1 100%; display: flex; align-items: center; gap: 22px; font-size: 13.5px; padding-top: 2px; margin-top: 2px; border-top: 1px solid var(--border); white-space: nowrap; min-width: 0; overflow: hidden; flex-wrap: nowrap; }
+.risk-strip > span, .risk-strip > button { min-width: 0; flex-shrink: 0; }
+.risk-strip b { font-weight: 650; }
+.risk-strip .strip-lbl { margin-right: 5px; }
+.topbar .risk-strip { order: 10; } /* under the title and the header's own figures */
+.strip-day, .strip-cap { display: flex; align-items: center; flex-shrink: 0; min-height: 34px; padding: 0; margin: 0; background: none; border: 0; color: inherit; font: inherit; cursor: pointer; text-align: left; }
+.strip-cap:disabled { cursor: default; }
+.strip-day:focus-visible, .strip-cap:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+.risk-strip .lbl-short { display: none; }
+.topbar.has-strip { flex-wrap: wrap; row-gap: 6px; }
+@media (max-width: 899px) { .topbar.has-strip { row-gap: 8px; } .risk-strip { gap: 14px; } }
+/* A phone: shorter labels and tighter spacing, still one line at 390px */
+@media (max-width: 520px) {
+  .risk-strip { gap: 6px; font-size: 12px; justify-content: space-between; letter-spacing: -0.01em; }
+  .risk-strip .strip-lbl { margin-right: 3px; }
+  .risk-strip .strip-nostop { font-size: 11px; }
+  .risk-strip .lbl-full { display: none; }
+  .risk-strip .lbl-short { display: inline; }
+  .strip-day, .strip-cap { min-height: 44px; }
+}
+@media (max-width: 374px) { .risk-strip { gap: 4px; font-size: 11px; } .risk-strip .strip-lbl { margin-right: 2px; } }
 
 /* Phones: a trade row keeps its symbol and details on one line; what it risked shows in the trade itself (Risk) */
 @media (max-width: 480px) { .risked-part { display: none; } }

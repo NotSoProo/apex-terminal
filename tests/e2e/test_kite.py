@@ -112,7 +112,7 @@ with sync_playwright() as p:
     check("Add ₹30.0K in cash" in it and "₹1.10L funding trades" in it, f"₹50K cash pays first, pledged stocks fund ₹1.10L of ₹1.60L: ₹30K over the half ({it[:200]!r})")
     check("cash ₹50.0K" in it and "F&O margin in use ₹1.60L" in it, "the warning shows Kite's own numbers, to check against Kite's Funds page")
     check("pledged" not in pg.inner_text("nav.sidebar [data-risk=summary]"), "capital hidden: no rupees of the risk base, pledged margin included (ST4)")
-    pg.locator("nav.sidebar").get_by_role("button", name="Show capital").click(); pg.wait_for_timeout(150)
+    pg.locator("[data-risk=strip]").get_by_role("button", name="Show capital").click(); pg.wait_for_timeout(150)
     rs = pg.inner_text("nav.sidebar [data-risk=summary]")
     check("Includes ₹2.00L pledged margin" in rs and re.search(r"₹10\.[01]K", rs), f"risk per trade: 1% of (₹8L + the day's trading P&L) + ₹2L pledged ≈ ₹10.1K ({rs[:90]!r})")
     pg.locator("[data-investments=card]").get_by_role("button", name="Holdings").click(); pg.wait_for_timeout(300)

@@ -55,7 +55,7 @@ with sync_playwright() as p:
     m = main(pg)
     check(f"Close {LMN}: upload its tradebook" in m, f"Needs you: close {LMN}")
     check("1 question about Kite trades" in m, "Needs you: the one question")
-    check(pg.locator("[data-kite-check='due']").count() == 1 and f"{LMS} not checked with Kite" in pg.locator("[data-kite-check='due']").inner_text(), "the hero says the month isn't checked")
+    check(pg.locator("[data-kite-check]").count() == 0, "#77: the card doesn't say it; a month not yet checked is in the bell")
     # the question, answered: a new position opened on a missed day
     q = pg.locator("[data-kite-questions]")
     check("Kite still held 500" in q.inner_text() and "typed 1,000 closed" in q.inner_text(), "the question says what Kite held and what was typed")
@@ -67,9 +67,9 @@ with sync_playwright() as p:
     pg.locator("nav.sidebar").get_by_role("button", name=re.compile("^Trades")).first.click(); pg.wait_for_timeout(500)
     pg.get_by_role("button", name=re.compile("^All$")).first.click() if pg.get_by_role("button", name=re.compile("^All$")).count() else None
     check(pg.get_by_text("Typed exit", exact=True).count() >= 1, "a typed exit is marked as typed")
-    # close the month from the hero
-    pg.locator("nav.sidebar").get_by_role("button", name=re.compile("^Dashboard")).first.click(); pg.wait_for_timeout(400)
-    pg.locator("[data-kite-check='due']").click(); pg.wait_for_timeout(600)
+    # close the month from the bell (#77: not from the card)
+    pg.locator("header").get_by_role("button", name=re.compile("^Notifications")).click(); pg.wait_for_timeout(300)
+    pg.get_by_role("dialog").locator("li, .list-row, div").filter(has_text=f"Close {LMN}").get_by_role("button", name="Upload").first.click(); pg.wait_for_timeout(600)
     card = pg.locator("[data-month-close]")
     check(card.count() == 1 and f"Close {LMN}" in pg.locator("#month-close").inner_text(), "Import opens on the month's close")
     what = card.locator("[data-month-what]").inner_text()
@@ -105,7 +105,7 @@ with sync_playwright() as p:
     ig = data(pg, "ignored")
     check(all(k not in ig for k in SILVER_KEYS) and "kite:MCX:g1" in ig, "restored and removed (both undoable)")
     pg.locator("nav.sidebar").get_by_role("button", name=re.compile("^Dashboard")).first.click(); pg.wait_for_timeout(500)
-    check(pg.locator("[data-kite-check='ok']").count() == 1 and f"Matches Kite through {LMS}" in pg.locator("[data-kite-check='ok']").inner_text(), "the hero: matches Kite")
+    check(pg.locator("[data-kite-check]").count() == 0 and "Matches Kite" not in main(pg), "#77: no green Matches Kite on the card")
     check(f"Close {LMN}" not in main(pg), "nothing left to close")
     pg.close()
 
@@ -113,8 +113,9 @@ with sync_playwright() as p:
     ph = b.new_page(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True); ph.on("pageerror", lambda e: errs.append(str(e)))
     seed(ph)
     ph.evaluate("window.scrollTo(0, 0)")
-    ph.locator("[data-kite-check='due']").click(); ph.wait_for_timeout(600)
-    check(ph.locator("[data-month-close]").count() == 1, "[phone] the hero opens the month's close")
+    ph.locator("header").get_by_role("button", name=re.compile("^Notifications")).click(); ph.wait_for_timeout(300)
+    ph.get_by_role("dialog").locator("li, .list-row, div").filter(has_text=f"Close {LMN}").get_by_role("button", name="Upload").first.click(); ph.wait_for_timeout(600)
+    check(ph.locator("[data-month-close]").count() == 1, "[phone] the bell opens the month's close")
     w = ph.evaluate("document.documentElement.scrollWidth - window.innerWidth")
     check(w <= 0, f"[phone] no sideways scroll ({w}px)")
     ph.close()

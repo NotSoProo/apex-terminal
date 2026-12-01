@@ -75,7 +75,7 @@ with sync_playwright() as p:
     pg.locator("nav").get_by_role("button", name="Dashboard").click(); pg.wait_for_timeout(900)
     # with your capital hidden the ceiling reads in R (ST4); shown, in rupees
     check("₹20.0K" not in pg.locator(".nsf-card").filter(has_text="Weekly loss ceiling").inner_text(), "capital hidden: no rupee limit beside the %")
-    pg.locator("nav.sidebar").get_by_role("button", name="Show capital").click(); pg.wait_for_timeout(200)
+    pg.locator("[data-risk=strip]").get_by_role("button", name="Show capital").click(); pg.wait_for_timeout(200)
     card = pg.locator(".nsf-card").filter(has_text="Weekly loss ceiling").inner_text()
     print(card.replace("\n", " | "))
     week_inr = [t for t in seed if t["exitDate"] >= d(mon) and t["platform"] in ("Kite", "Offline")]

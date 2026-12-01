@@ -7,6 +7,9 @@
 // kiteLive.margins:  { cash, collateral (margin from pledged stocks and funds, after the haircut), span, exposure, premium,
 //                      liquidCollateral (the part of it from liquid funds), mcx?: { cash, span, exposure, premium }, … }
 import { mtfHoldings, mtfInterest } from "./mtf.js";
+import { ledgerOf } from "./capital.js";
+import { chargeAmt, investmentCharges } from "./kiteBook.js";
+import { today as todayOf } from "./dates.js";
 
 export const DPC_PER_DAY = 0.00035;   // delayed payment charge on a cash shortfall: 0.035% a day (12.775% a year)
 export const GST = 0.18;
@@ -43,7 +46,17 @@ export const investmentsOf = (kiteLive, { settings = null, fills = [] } = {}) =>
 // interest so far. Margin gone: the price where the loss equals your margin (Zerodha collects losses from your cash
 // each day well before that; past it, the loan is bigger than the shares).
 const mtfOf = (kiteLive, settings, fills) => {
-  const paid = mtfInterest(settings, fills);
+  const est = mtfInterest(settings, fills);
+  // Kite's funds statement (#77) has the interest actually charged: it replaces the estimate up to its last date, and
+  // the estimate carries on after it ("actual through Nov · estimate since"). Its DP and pledge charges are listed too.
+  const stmt = settings ? investmentCharges(ledgerOf(settings), settings) : null;
+  let paid = est;
+  if (stmt?.through && stmt.mtf > 0) {
+    const thru = stmt.through, m0 = `${todayOf().slice(0, 7)}-01`;
+    const since = thru < todayOf() ? Math.max(0, est.total - mtfInterest(settings, fills, thru).total) : 0;
+    const actualMonth = stmt.list.filter(e => e.kind === "mtf" && e.date >= m0).reduce((x, e) => x + chargeAmt(e), 0);
+    paid = { ...est, total: stmt.mtf + since, month: actualMonth + (thru < m0 ? est.month : since), actualThrough: thru, estimatedSince: since };
+  }
   const list = mtfHoldings(kiteLive, settings).map(p => {
     const last = p.qty > 0 ? p.value / p.qty : 0, pnl = p.value - p.cost, i = paid.bySym[p.sym] || null, cost = i ? i.paid : 0;
     const on = (x) => p.margin > 0 ? x / p.margin * 100 : null;
@@ -57,7 +70,8 @@ const mtfOf = (kiteLive, settings, fills) => {
   return { list, any: list.length > 0, unknown: list.length - known.length,
     value: sum(list, "value"), cost: sum(known, "cost"), margin, borrowed: sum(known, "borrowed"), lev: margin > 0 ? sum(known, "cost") / margin : null,
     pnl, pnlPct: margin > 0 ? pnl / margin * 100 : null, perDay, perYear: perDay * 365, yearPct: margin > 0 ? perDay * 365 / margin * 100 : null,
-    paidNow, net: pnl - paidNow, netPct: margin > 0 ? (pnl - paidNow) / margin * 100 : null, paid };
+    paidNow, net: pnl - paidNow, netPct: margin > 0 ? (pnl - paidNow) / margin * 100 : null, paid,
+    charges: stmt && (stmt.dp > 0 || stmt.pledge > 0) ? { dp: stmt.dp, pledge: stmt.pledge, through: stmt.through } : null };
 };
 
 // Zerodha (from 1 Apr 2026): while the cash shortfall is over ₹5L, each F&O order costs ₹20 more.
