@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { reviewDaysText } from "../lib/needs.js";
-import { today } from "../lib/dates.js";
+import { fmtDay, today } from "../lib/dates.js";
 import { Btn, Empty, Icon, Modal } from "../ui/kit.jsx";
 import { C } from "../ui/theme.js";
 
@@ -45,6 +45,27 @@ export function ReviewBar({ here, other, world, onReview, onSkip, onTurnOff }) {
           </div>
         </div>
       )}
+    </section>
+  );
+}
+
+/**
+ * The bias reminder (#75), slim, on the Dashboard in both worlds: which of the seven markets still need this week's
+ * weekly (from Sunday: next week's) or this month's monthly. Stays until all seven have both; no pop-up.
+ */
+const listOf = (names) => names.length === 7 ? "all 7 markets" : names.join(", ");
+export function BiasReminder({ due, onOpen }) {
+  if (!due) return null;
+  return (
+    <section className="review-bar bias-reminder" aria-label="Bias reminder" data-bias-reminder style={{ "--c": C.amber }}>
+      <div className="review-bar-main">
+        <span className="review-bar-icon" aria-hidden="true"><Icon name="target" size={18} /></span>
+        <div className="review-bar-text">
+          {due.weekly.length > 0 && <div data-bias-due="weekly"><b>Weekly bias not set:</b> {listOf(due.weekly)}</div>}
+          {due.monthly.length > 0 && <div data-bias-due="monthly"><b>Monthly bias not set for {fmtDay(due.month, { month: "long" })}:</b> {listOf(due.monthly)}</div>}
+        </div>
+        <Btn size="sm" variant="primary" onClick={onOpen} data-bias-open>Set bias</Btn>
+      </div>
     </section>
   );
 }

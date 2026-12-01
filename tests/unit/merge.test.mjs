@@ -174,3 +174,11 @@ test("keepLocal: after a rollback past the mirror, a near-empty cloud deletes no
   assert.deepEqual(m.ignored, ["k1"]);
   assert.deepEqual(ids(mergeData(base, local, remote)), ["new", "t"], "normally y would be deleted");
 });
+
+test("the days a change arrived keep the earliest either device saw (#75)", async () => {
+  const { mergeData } = await import("../../src/lib/merge.js");
+  const base = { trades: [], settings: {} };
+  const out = mergeData(base, { trades: [], settings: { biasMarketsFrom: "2026-12-04", dailyBiasFrom: "2026-11-12" } }, { trades: [], settings: { biasMarketsFrom: "2026-12-02", dailyBiasFrom: "2026-11-14" } });
+  assert.equal(out.settings.biasMarketsFrom, "2026-12-02");
+  assert.equal(out.settings.dailyBiasFrom, "2026-11-12");
+});

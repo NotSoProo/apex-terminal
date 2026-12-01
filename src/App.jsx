@@ -6,14 +6,14 @@ import { PlanEditor } from "./components/Plans.jsx";
 import { QuickAdd } from "./components/QuickAdd.jsx";
 import { RiskStrip, RiskSummary } from "./components/RiskBar.jsx";
 import { MonthlyReviewModal, WeeklyReviewModal } from "./components/Reviews.jsx";
-import { Bell, NotificationsModal, ReviewBar } from "./components/Notify.jsx";
+import { BiasReminder, Bell, NotificationsModal, ReviewBar } from "./components/Notify.jsx";
 import { SettingsModal } from "./components/Settings.jsx";
 import { autoAllowance, cloudCall, cloudError, coreOf, deviceName, otherJournalMsg, PUSH_DEBOUNCE_MS, PULL_MIN_GAP_MS, sameCore, startKiteLogin, syncCore, SYNC_LABELS, SYNC_TIMING, whoOf, whoseLabel, WHOSE_KEY } from "./lib/cloud.js";
 import { accountById, accountFees, accountShares, accountsOf, isOwnUsd, newAccountId, ownUsdIds, PERSONAL, PROP, setMemberApp, viewOf, worldAccounts, worldOfTrade, WORLDS } from "./lib/accounts.js";
 import { capitalModel, ledgerOf, pledgedOn, rUnits, withPledgedLog } from "./lib/capital.js";
 import { riskOn } from "./lib/risk.js";
 import { DISPLAY_MODES, DISPLAY_NAMES, DEFAULT_SETTINGS } from "./lib/constants.js";
-import { cmp, isDay, today, weekStart, monthStart, shiftMonth, fmtClock, fmtToday, istDayOfMonth, istWeekday } from "./lib/dates.js";
+import { addDays, cmp, isDay, today, weekStart, monthStart, shiftMonth, fmtClock, fmtToday, istDayOfMonth, istWeekday } from "./lib/dates.js";
 import { reflagAll } from "./lib/flags.js";
 import { carryFills, ENGINE_VERSION, hasKiteFills, kiteConflicts, rebuildKite, normalizeKiteData } from "./lib/kite.js";
 import { addCoverage } from "./lib/coverage.js";
@@ -22,7 +22,7 @@ import { pledgedMarginOf } from "./lib/investments.js";
 import { mtfHoldings, withMtfLog } from "./lib/mtf.js";
 import { combineGroups } from "./lib/groups.js";
 import { kiteMissed, needsYouItems } from "./lib/needs.js";
-import { setBiasSettings } from "./lib/bias.js";
+import { BIAS_MARKETS_FROM_KEY, biasReminder, setBiasSettings } from "./lib/bias.js";
 import { exposureOpts, fundedTogether, ideasOver, stopLocked } from "./lib/thesis.js";
 import { foldTwin, loggedTwins } from "./lib/twins.js";
 import { reviewOn, reviewSinceOf, toReview } from "./lib/review.js";
@@ -62,6 +62,9 @@ const loadInitial = (big = {}) => {
   const settings = { ...DEFAULT_SETTINGS, ...store.get("nsf_settings", {}) };
   // The daily bias is required from the day this arrived (#51): a history reviewed before stays reviewed
   if (!settings.dailyBiasFrom) settings.dailyBiasFrom = today();
+  // EURUSD, Nasdaq / S&P and BTC read their own bias from the day after this arrived (#75): trades before, including
+  // today's already reviewed on the old version, keep theirs
+  if (!settings[BIAS_MARKETS_FROM_KEY]) settings[BIAS_MARKETS_FROM_KEY] = addDays(today(), 1);
   setAccountFees(accountFees(settings)); setAccountShares(accountShares(settings)); setOwnUsdAccounts(ownUsdIds(settings)); setBiasSettings(settings);
   // Stored data is checked on the way in: one damaged record must never take the app down
   const arr = (v) => Array.isArray(v) ? v : [];
@@ -659,7 +662,6 @@ export default function App({ big }) {
   // Your MTF buys, for when each MTF holding started paying interest
   const mtfBuys = useMemo(() => fills.filter(f => f.side === "buy" && String(f.product || "").toUpperCase() === "MTF"), [fills]);
   const editTrade = useCallback((t) => setQuickAdd({ prefill: null, editing: t }), []);
-  const openWeekly = useCallback(() => setModal("weekly"), []);
   // ── Plans (lib/plans.js): made in the calculator, kept with your trades, every change timestamped ──
   const [planEditing, setPlanEditing] = useState(null); // plan id
   const plans = useMemo(() => ({
@@ -987,6 +989,9 @@ export default function App({ big }) {
 
   // ── What needs you (lib/needs.js): the dashboard card, the 🔔 and the daily review all read this ──
   const reviewing = reviewOn(settings), reviewSince = reviewSinceOf(settings);
+  // The bias for the week or the month not set on every market (#75): a slim bar on the Dashboard, a dot on Review.
+  // Not while looking at a member's journal: theirs to set.
+  const biasDue = viewing ? null : biasReminder(settings, today(), istWeekday());
   // Ideas past your limits right now (#54): risk if every stop hits, leverage, trades today on one idea (on prop, the
   // funded accounts together, as the Dashboard's card), and each prop account's daily limit if every stop hits
   const ideasDay = today(); // a new day: capital at the new day's open
@@ -1006,7 +1011,7 @@ export default function App({ big }) {
   const needs = useMemo(() => needsYouItems({ trades: tview.filter(t => !isPlan(t) && worldOfTrade(t) === world), kiteLive: world === "prop" ? null : kiteLive, reviews: world === "prop" ? null : reviews,
     propStates: world === "prop" ? propStates : [], ledger: world === "prop" ? ledgerOf(settings) : [], reviewSince: reviewing ? reviewSince : null, ideas, missed: world === "prop" ? null : missed, questions: world === "prop" ? [] : kiteQuestions, monthDue: world === "prop" ? null : monthDue }), [tview, world, kiteLive, reviews, propStates, settings, reviewing, reviewSince, ideas, missed, kiteQuestions, monthDue]);
   const otherWorld = world === "prop" ? "personal" : "prop";
-  const otherReview = useMemo(() => reviewing ? toReview(tview.filter(t => !isPlan(t) && worldOfTrade(t) === otherWorld), reviewSince).length : 0, [tview, otherWorld, reviewing, reviewSince, settings.bias, settings.dailyBiasFrom]); // eslint-disable-line react-hooks/exhaustive-deps
+  const otherReview = useMemo(() => reviewing ? toReview(tview.filter(t => !isPlan(t) && worldOfTrade(t) === otherWorld), reviewSince).length : 0, [tview, otherWorld, reviewing, reviewSince, settings.bias, settings.dailyBiasFrom, settings.biasMarketsFrom]); // eslint-disable-line react-hooks/exhaustive-deps
   const reviewItem = needs.find(x => x.kind === "review") || null;
   const kiteToday = kiteNeedsLogin && kiteSnooze !== today() && [1, 2, 3, 4, 5].includes(istWeekday());
   // The review bar is the daily review's one place on screen: while it shows, the bell and Needs you leave it out, so
@@ -1199,7 +1204,7 @@ export default function App({ big }) {
             </button>
           ))}
           <div className="nav-section">Review</div>
-          <button type="button" className="nav-item" aria-current={page === "review" ? "page" : undefined} onClick={() => go("review")}><Icon name="check" />Daily review</button>
+          <button type="button" className="nav-item" aria-current={page === "review" ? "page" : undefined} onClick={() => go("review")} data-nav-review><Icon name="check" />Daily review{biasDue && <span className="bias-due-dot" role="img" aria-label="bias not set" title="Bias for the week or month not set" data-bias-dot />}</button>
           <button type="button" className="nav-item" onClick={() => setModal("weekly")}><Icon name="review" />Weekly review</button>
           <button type="button" className="nav-item" onClick={() => setModal("monthly")}><Icon name="calendar" />Monthly review</button>
 
@@ -1327,11 +1332,12 @@ export default function App({ big }) {
           )}
           {reviewing && !(page === "trades" && journalReviewing) && <ReviewBar here={reviewItem} other={otherReview} world={world} onReview={(w) => onNeed({ kind: "review", world: w, since: reviewSince })} onSkip={skipReview} onTurnOff={turnOffReview} />}
           {page === "trades" && <AccountBar account={view.id} setAccount={setAccount} settings={settings} world={world} />}
+          {page === "dashboard" && <BiasReminder due={biasDue} onOpen={() => go("review")} />}
           {page === "dashboard" && <Dashboard key={dashAt} startPeriod={dashStart} kiteLive={view.id === "All" || view.id === "Kite" ? kiteLive : null} onKiteSync={cloud.enabled ? kiteSync : null} kiteBusy={kiteBusy} trades={viewTrades} allTrades={tview} settings={settings} setSettings={setSettings} disp={disp} view={view} capital={viewCapital} allCapital={capital} setAccount={setAccount} needs={offBar(needs)} reviewBar={barShown} plans={plans} onCloseManual={closeManualTrade} onEditManual={editTrade} onSettle={settleKitePosition} missed={missed} kiteQuestions={world === "prop" ? [] : kiteQuestions} onAnswerKite={answerKite} kiteCheck={world !== "prop" && (view.id === "All" || view.id === "Kite") ? { due: monthDue, through: kiteThrough } : null} onSetStop={setStop} onSetDelta={setDelta} exposureLive={world === "prop" ? null : kiteLive} twins={twins.filter(p => !p.sure)} onFoldLogged={(p) => foldLogged([p])} onDeleteTrade={deleteTrade} mtfBuys={mtfBuys} onNeed={onNeed} go={go} onAdd={() => setQuickAdd({ prefill: null })} openAccounts={openAccounts} propStates={propStates} propActions={propActions} />}
-          {page === "trades" && <Journal key={journalPreset?.at || "j"} preset={journalPreset} trades={tview} view={view} capital={capital} setTrades={setTrades} reflag={reflag} settings={settings} setSettings={setSettings} disp={disp} udisp={udisp} plans={plans} onDelete={deleteTrade} onEdit={editTrade} onAdd={() => setQuickAdd({ prefill: null })} onWeekly={openWeekly} go={go}
+          {page === "trades" && <Journal key={journalPreset?.at || "j"} preset={journalPreset} trades={tview} view={view} capital={capital} setTrades={setTrades} reflag={reflag} settings={settings} setSettings={setSettings} disp={disp} udisp={udisp} plans={plans} onDelete={deleteTrade} onEdit={editTrade} onAdd={() => setQuickAdd({ prefill: null })} onBias={() => go("review")} go={go}
             onReviewMode={(ids, o) => openReview(world, ids, o)} onReviewFilter={setJournalReviewing} />}
           {page === "import" && <Import world={world} settings={settings} onImportMt5={importMt5} onImportPaste={importPaste} currentAccount={views?.prop} disp={propDisp} capOf={usdCapOf} kite={{ live: kiteLive, busy: kiteBusy, sync: kiteSync, cloudOn: cloud.enabled }} openSettings={(section) => openSettingsAt(section)} trades={trades} fills={fills} ignored={ignored} onImportFills={applyKiteFills} onImportBook={importTradebook} onKiteIgnored={setKiteIgnored} onMonthChecked={markMonth} monthDue={monthDue} notify={notify} missed={missed} />}
-          {page === "review" && <ReviewPage world={world} trades={tview.filter(t => !isPlan(t) && worldOfTrade(t) === world)} settings={settings} reviews={reviews} reviewing={reviewing} reviewSince={reviewSince} dispOf={tradeDisp}
+          {page === "review" && <ReviewPage world={world} trades={tview.filter(t => !isPlan(t) && worldOfTrade(t) === world)} settings={settings} setSettings={setSettings} reviews={reviews} reviewing={reviewing} reviewSince={reviewSince} dispOf={tradeDisp}
             onStart={(ids) => openReview(world, ids)} onWeekly={() => setModal("weekly")} onMonthly={() => setModal("monthly")} onOpenTrades={() => go("trades")} openSettings={() => setModal("settings")} />}
           {page === "calculator" && world === "prop" && <PropCalc settings={settings} propStates={propStates} trades={tview} disp={propDisp} isMobile={isMobile} onLogTrade={(pf) => setQuickAdd({ prefill: pf })} onLockPlan={plans.lock} openAccounts={openAccounts} go={go} viewIds={view.world === "prop" ? view.accounts.map(a => a.id) : []} />}
           {page === "calculator" && world !== "prop" && <Calculator settings={settings} setSettings={setSettings} trades={tview} disp={pdisp} capital={capital} pledged={pledgedMarginOf(kiteLive)} isMobile={isMobile} ddScale={shell.ddScale} onLogTrade={(pf) => setQuickAdd({ prefill: pf })} onLockPlan={plans.lock} openAccounts={openAccounts} onSetStop={setStop} />}
@@ -1346,7 +1352,8 @@ export default function App({ big }) {
           ))}
           <button type="button" className="tab-add" aria-label="Add a trade" onClick={() => setQuickAdd({ prefill: null })}><Icon name="plus" size={24} strokeWidth={2.2} /></button>
           {["calculator", "review"].map(id => (
-            <button key={id} type="button" className="tab" aria-current={page === id ? "page" : undefined} onClick={() => go(id)}><Icon name={PAGES[id].icon} size={21} />{id === "calculator" ? "Calc" : PAGES[id].label}</button>
+            <button key={id} type="button" className="tab" aria-current={page === id ? "page" : undefined} onClick={() => go(id)}><Icon name={PAGES[id].icon} size={21} />{id === "calculator" ? "Calc" : PAGES[id].label}
+              {id === "review" && biasDue && <span className="bias-due-dot" role="img" aria-label="bias not set" title="Bias for the week or month not set" data-bias-dot />}</button>
           ))}
         </nav>
       )}

@@ -54,14 +54,14 @@ with sync_playwright() as p:
     k2 = pg.locator("[data-trade-id='k2']")
     k2.locator("[data-more]").click(); pg.wait_for_timeout(200)
     summ = k2.locator("[data-bias-summary]").inner_text() if k2.locator("[data-bias-summary]").count() else ""
-    check(summ.startswith("USOIL · M ↑"), f"JR1/#51: a bias set on 'CRUDE OIL' shows on the Kite CRUDEOIL trade, as USOIL ({summ!r})")
+    check(summ.startswith("Oil · M ↑"), f"JR1/#51: a bias set on 'CRUDE OIL' shows on the Kite CRUDEOIL trade, as Oil ({summ!r})")
     k2.locator(".trade-toggle").click(); pg.wait_for_timeout(200)
     pg.locator("nav.sidebar").get_by_role("button", name="Weekly review").click(); pg.wait_for_timeout(400)
-    wkb = pg.locator("[data-bias-week]")
+    wkb = pg.get_by_role("dialog").locator("[data-bias-card]")
     syms = [wkb.locator("[data-bias-sym]").nth(i).get_attribute("data-bias-sym") for i in range(wkb.locator("[data-bias-sym]").count())]
-    check(syms == ["DXY", "XAUUSD", "USOIL", "NIFTY"], f"JR1/#51: the four bias markets, each once ({syms})")
+    check(syms == ["NIFTY", "DXY", "EURUSD", "XAUUSD", "USOIL", "NASSPX", "BTC"], f"JR1/#75: the seven bias markets, each once, on the weekly review's Bias card ({syms})")
     sv = wkb.locator('[data-bias-sym="XAUUSD"]')
-    check("silver" in sv.inner_text(), "JR1/#51: silver reads from XAUUSD")
+    check("silver" in sv.inner_text(), "JR1/#51: silver reads from Gold / Silver")
     pg.keyboard.press("Escape"); pg.wait_for_timeout(300)
     nav(pg, "Dashboard")
     pg.get_by_role("group", name="Period").get_by_role("button", name="All").click(); pg.wait_for_timeout(300)
@@ -165,7 +165,7 @@ with sync_playwright() as p:
         if rm.locator("[data-review-finished]").count(): break
         pg.keyboard.press("ArrowRight"); pg.wait_for_timeout(120)
     rm.get_by_role("button", name="Weekly review").click(); pg.wait_for_timeout(400)
-    inside = pg.evaluate("!!document.activeElement?.closest('[role=dialog]')?.querySelector('[data-bias-week]')")
+    inside = pg.evaluate("!!document.activeElement?.closest('[role=dialog]')?.querySelector('[data-bias-card]')")
     check(pg.locator("[data-review-mode]").count() == 0 and inside, "BI1: Weekly review from the finish screen keeps focus in the weekly review")
     pg.keyboard.press("Escape"); pg.wait_for_timeout(300)
     check(pg.locator("[role=dialog]").count() == 0 and pg.evaluate("document.activeElement?.closest('[data-review-bar]') != null"), "BI1: …and closing it puts you back on the Review button")

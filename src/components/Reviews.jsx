@@ -1,6 +1,5 @@
 import { useState, useId } from "react";
-import { BIAS_MARKETS, BIAS_OPTS, biasFor, biasWeekToSet, copyLastWeek, entryOf, withBias } from "../lib/bias.js";
-import { useDraft } from "../ui/hooks.js";
+import { BiasCard } from "./BiasCard.jsx";
 import { today, addDays, weekStart, shiftMonth, fmtDay, istDayOfMonth, istWeekday } from "../lib/dates.js";
 import { overDefault, riskLimits, tradeCapital } from "../lib/capital.js";
 import { amt, fmt, pct } from "../lib/money.js";
@@ -9,7 +8,7 @@ import { isPremium, pendingFlags, reviewGaps } from "../lib/review.js";
 import { gradeOf } from "../lib/reviewV2.js";
 import { mistakesOf } from "../lib/reviewFields.js";
 
-import { Icon, Btn, CloseButton, Segmented, Stat, Alert, Empty, Textarea, Modal, Toggle, Select } from "../ui/kit.jsx";
+import { Icon, Btn, CloseButton, Segmented, Stat, Alert, Empty, Textarea, Modal } from "../ui/kit.jsx";
 import { C, tone } from "../ui/theme.js";
 import { labelOf } from "../lib/instruments.js";
 
@@ -86,67 +85,6 @@ export function MonthlyReviewModal({ trades, disp, capital, reviews, onSave, onC
       <ReviewStats st={st} disp={disp} period={month === thisMonth ? "this month" : "last month"} />
       <ReviewForm id={formId} questions={QUESTIONS} form={d.form} onField={d.onField} onSubmit={d.submit} />
     </Modal>
-  );
-}
-
-// Your bias for the week ahead, per instrument: macro (the bigger story, carried forward until you change it) and
-// weekly. Every trade on it that week shows them in its review. Saved as you pick, apart from the review's answers.
-// carried: a macro set in an earlier week and still standing (it shows, greyed, until you change or restate it)
-function BiasField({ label, value, carried, note, onPick, onNote, placeholder }) {
-  const d = useDraft(note, v => onNote(v.trim()));
-  return (
-    <div className="bias-field" data-carried={carried ? carried.macroWeek : undefined}>
-      <span className="bias-label">{label}</span>
-      <Toggle label={label} value={value} options={BIAS_OPTS} onChange={onPick} />
-      <input className="nsf-input text bias-input" type="text" aria-label={`${label} in one line`} placeholder={carried ? `${carried.macroNote ? carried.macroNote + " · " : ""}from ${fmtDay(carried.macroWeek)}` : placeholder} {...d} />
-    </div>
-  );
-}
-// The bias for the week (#51): monthly (macro) and weekly on the four markets every trade reads from. Set on Sunday
-// for the week ahead; during the week a change counts from the day you pick (today, or back to Monday if you forgot),
-// and every trade from that day reads it.
-function BiasWeek({ settings, setSettings, wk }) {
-  const day = today(), started = wk <= day;
-  const days = started ? [0, 1, 2, 3, 4, 5, 6].map(i => addDays(wk, i)).filter(d => d <= day) : [wk];
-  const [pickFrom, setFrom] = useState(null);
-  const from = pickFrom && days.includes(pickFrom) ? pickFrom : days[days.length - 1];
-  const set = (sym, patch) => setSettings(s => withBias(s, from, sym, patch));
-  const lastWeekly = BIAS_MARKETS.some(([m]) => { const b = biasFor(settings, m, addDays(wk, -1)); return b?.weekly && b.weeklyFrom >= addDays(wk, -7); });
-  const done = BIAS_MARKETS.filter(([m]) => { const b = biasFor(settings, m, from); return b?.macro && b?.weekly; }).length;
-  // the week a month starts in: the monthly bias asked again
-  const newMonth = [0, 1, 2, 3, 4, 5, 6].some(i => addDays(wk, i).slice(8) === "01");
-  return (
-    <section className="inset bias-week" aria-label="Bias for the week" data-bias-week={wk} style={{ marginBottom: 16, padding: "14px 16px" }}>
-      <div className="between" style={{ gap: 10, flexWrap: "wrap", marginBottom: 8 }}>
-        <div><div className="nsf-card-title">Bias for the week of {fmtDay(wk)}</div><div className="nsf-hint">Four markets. Every trade reads its bias from them: EURUSD from DXY (the other way), gold and silver from XAUUSD, crude from USOIL, Nifty F&amp;O and F&amp;O stocks from the Nifty 50.</div></div>
-        <div className="row" style={{ gap: 10 }}>
-          <span className="tnum muted" style={{ fontSize: 13 }}>{done}/{BIAS_MARKETS.length} set</span>
-          {from === wk && lastWeekly && <Btn size="sm" variant="ghost" onClick={() => setSettings(s => copyLastWeek(s, wk))}>Same weekly as last week</Btn>}
-        </div>
-      </div>
-      {days.length > 1 && (
-        <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 10 }} data-bias-from>
-          <span className="nsf-hint" style={{ margin: 0 }}>A change counts from</span>
-          <Select aria-label="A change counts from" value={from} onChange={e => setFrom(e.target.value)} options={days.map(d => ({ value: d, label: d === day ? `today, ${fmtDay(d)}` : fmtDay(d) }))} className="compact" />
-          <span className="nsf-hint" style={{ margin: 0 }}>Trades before it keep the bias they had.</span>
-        </div>
-      )}
-      {newMonth && <p className="nsf-hint" style={{ margin: "0 0 10px", color: C.accent }} data-new-month>A new month: is your monthly bias still the same?</p>}
-      {BIAS_MARKETS.map(([sym, name, follows]) => {
-        const b = biasFor(settings, sym, from), own = entryOf(settings?.bias?.[from], sym) || {}; // set from this day
-        return (
-          <div key={sym} className="bias-sym" data-bias-sym={sym}>
-            <div className="bias-sym-name">{name}<span className="faint bias-sym-key">{follows}</span></div>
-            <div className="stack" style={{ gap: 8, minWidth: 0, flex: 1 }}>
-              <BiasField label="Monthly" value={b?.macro} carried={!own.macro && b?.macro ? b : null} note={own.macro ? own.macroNote || "" : ""} onPick={v => set(sym, { macro: v })}
-                onNote={v => set(sym, own.macro || !b?.macro ? { macroNote: v } : { macro: b.macro, macroNote: v })} placeholder="The bigger story, in one line" />
-              <BiasField label="Weekly" value={b?.weekly} carried={!own.weekly && b?.weekly ? { macroNote: b.weeklyNote, macroWeek: b.weeklyFrom } : null} note={own.weekly ? own.weeklyNote || "" : ""} onPick={v => set(sym, { weekly: v })}
-                onNote={v => set(sym, own.weekly || !b?.weekly ? { weeklyNote: v } : { weekly: b.weekly, weeklyNote: v })} placeholder="Where the week is drawing to" />
-            </div>
-          </div>
-        );
-      })}
-    </section>
   );
 }
 
@@ -233,7 +171,8 @@ export function WeeklyReviewModal({ trades, settings, setSettings, disp, capital
           )}
         </>
       )}
-      {setSettings && <BiasWeek settings={settings} setSettings={setSettings} wk={biasWeekToSet(today(), istWeekday())} />}
+      {/* the same Bias card as on Review (#75): one place to set it, shown here too for Sunday's review */}
+      {setSettings && <div style={{ marginBottom: 16 }}><BiasCard settings={settings} setSettings={setSettings} inset /></div>}
       <ReviewForm id={formId} questions={QUESTIONS} form={d.form} onField={d.onField} onSubmit={d.submit} />
     </Modal>
   );

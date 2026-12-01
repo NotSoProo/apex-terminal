@@ -40,7 +40,7 @@ between devices and to keep daily backups.
 
 | Path | What lives there |
 | --- | --- |
-| `src/lib/` | Pure logic, importable from Node for unit tests: charges (`charges.js`), trade maths (`trades.js`), option pricing and the options calculator (`options.js`, `optcalc.js`), accounts and views (`accounts.js`), capital, ledger and prop money (`capital.js`), trade plans (`plans.js`), Kite CSV/positions engine (`kite.js`), MT5 report reader (`mt5.js`), prop programs, rules, the firm's clock and the cockpit (`prop.js`), your risk per trade per account and its changes (`risk.js`), behaviour flags (`flags.js`), what a review needs and early exits (`review.js`), one name per market (`instruments.js`), the weekly bias (`bias.js`), orders combined into one trade (`groups.js`), the "needs you" list (`needs.js`), sync merge (`merge.js`), cloud client (`cloud.js`), storage, dates, money formatting, periods, chart series |
+| `src/lib/` | Pure logic, importable from Node for unit tests: charges (`charges.js`), trade maths (`trades.js`), option pricing and the options calculator (`options.js`, `optcalc.js`), accounts and views (`accounts.js`), capital, ledger and prop money (`capital.js`), trade plans (`plans.js`), Kite CSV/positions engine (`kite.js`), MT5 report reader (`mt5.js`), prop programs, rules, the firm's clock and the cockpit (`prop.js`), your risk per trade per account and its changes (`risk.js`), behaviour flags (`flags.js`), what a review needs and early exits (`review.js`), one name per market (`instruments.js`), the bias and its card (`bias.js`), orders combined into one trade (`groups.js`), the "needs you" list (`needs.js`), sync merge (`merge.js`), cloud client (`cloud.js`), storage, dates, money formatting, periods, chart series |
 | `src/pages/` | Dashboard, Trades (journal), Calculator, Import, Review (the phone's Review tab) |
 | `src/components/` | Quick add, Accounts & capital, plans (card, editor, plan vs actual, planning stats), Settings (cloud, backups), weekly/monthly reviews, the daily review bar and the 🔔 (`Notify.jsx`), a trade's Finish block (`Finish.jsx`), review mode (`ReviewMode.jsx`), keyboard shortcuts (`Keys.jsx`), recovery screen, restore |
 | `src/ui/` | Design kit, theme, hooks (`useDraft` for text fields over big data) |
@@ -55,7 +55,7 @@ between devices and to keep daily backups.
 | plans (in `trades`) | `{ id: "p_…", source: "plan", status: "Planned" \| "Filled" \| "Cancelled", platform, stockName, market, direction, entry, stopLoss, target, qty, confidence, plannedAt, history: [{ at, …numbers }], tradeId?, cancelReason? }` | Locked from the calculator. Nothing is frozen: every save adds to `history` with its time. Kite positions link themselves (same instrument and direction, entered after the plan, only when unambiguous); other accounts link when you log the entry from the plan |
 | `fills` | `[{ key, sym, side, qty, price, date, time, ts, orderId, exchange, segment, expiry, oc? }]` | One per broker fill, keyed `kite:EXCH:trade_id`, so CSV uploads and daily syncs never double count. Kite positions are **rebuilt** from fills (FIFO per symbol) and inherit review work by id or shared fill; the open part of a partial close hands its review to the trade it closes into (`trades.js fillReview`: what the trade lacks, and every lesson written). A carried position you delete stays deleted on the days after (no new copy from the next carried record, no phantom short when it's sold). `oc`: Zerodha's exact charges for the fill's order, shared over positions by quantity |
 | `ignored` | `["kite:NFO:…", "mt5:<login>:<position>", "paste:<account>:<row>", "gone:<account>:t:<ticket>", "gone:<account>:f:<mt5\|paste>:<fingerprint>"]` | What you deleted, so it stays deleted on re-import: Kite fill keys, and for prop trades the way they came in plus `gone:` keys that keep them out when they come back the other way (report ↔ paste), on any device: their MT5 tickets (a trade stays out only when every ticket in it was deleted), and where no ticket can tell (FundingPips' table) a counted fingerprint (instrument, side, open minute, size; `#1`, `#2`…), so only as many look-alikes stay out as you deleted. Kite's *Restore deleted* and *Clear Kite imports* leave the prop keys alone |
-| `settings` | `{ totalCapital, accounts, ledger, weeklyCeilingPct, defaultRiskPct, maxRiskPct, stopPresets, maxTradesDay, propMaxTradesDay, … }` | `totalCapital` is the **starting** capital of your ₹ accounts. `maxTradesDay` (Kite & Offline) and `propMaxTradesDay` (all prop accounts; each 3 by default) are each world's trades a day: only the trades past it, in the order taken, are flagged as overtrading; Exness counts on its own. Revenge and tilt re-entries look across worlds (it's you either way). `accounts: { [id]: { name, kind: "broker" \| "prop", cur, size, split, archived, … } }` (the four originals keep their old names as ids); a prop account is one MT5 login with `firm, program, phase (p1 \| p2 \| funded), status, login, start, run, risk, myDaily, commission, tz, rules`; a ₹ account has `startCapital, risk, add` (and `lotFee`). Every account can carry `riskLog: [{ from, risk, add }]`, the days its risk changed (`from: "0000"` for before the first change). `ledger: { [id]: { date, type: deposit \| withdrawal \| payout \| fee, account, amount (₹), usd? } }`. `bias: { [Monday]: { [instrument]: { macro, macroNote, weekly, weeklyNote } } }` (the weekly bias, below). Maps, so each account, entry and bias merges on its own |
+| `settings` | `{ totalCapital, accounts, ledger, weeklyCeilingPct, defaultRiskPct, maxRiskPct, stopPresets, maxTradesDay, propMaxTradesDay, … }` | `totalCapital` is the **starting** capital of your ₹ accounts. `maxTradesDay` (Kite & Offline) and `propMaxTradesDay` (all prop accounts; each 3 by default) are each world's trades a day: only the trades past it, in the order taken, are flagged as overtrading; Exness counts on its own. Revenge and tilt re-entries look across worlds (it's you either way). `accounts: { [id]: { name, kind: "broker" \| "prop", cur, size, split, archived, … } }` (the four originals keep their old names as ids); a prop account is one MT5 login with `firm, program, phase (p1 \| p2 \| funded), status, login, start, run, risk, myDaily, commission, tz, rules`; a ₹ account has `startCapital, risk, add` (and `lotFee`). Every account can carry `riskLog: [{ from, risk, add }]`, the days its risk changed (`from: "0000"` for before the first change). `ledger: { [id]: { date, type: deposit \| withdrawal \| payout \| fee, account, amount (₹), usd? } }`. `bias: { [day]: { [market]: { macro, macroNote, weekly, weeklyNote, daily, dailyNote, keepWeekly } } }` (the Bias card, below; a pick is saved under the day it counts from), `biasMarketsFrom` (#75's markets from that day). Maps, so each account, entry and bias merges on its own |
 | `reviews` | `{ "2026-09": {…}, "week_2026-10-05": {…} }` | Weekly and monthly reviews |
 | `kiteLive` | `{ syncedAt, positions, missing }` | Last Kite snapshot (floating P&L, never counted in stats) |
 
@@ -202,17 +202,26 @@ target and planned target, each target with its reward:risk against the stop (1:
 pasted into it becomes the trade's chart (only https links that `chartOf` accepts). Only grade, setup, liquidity and
 flags are needed to finish; everything new is optional, and an amber dot marks what's still needed.
 
-**The weekly bias** (`bias.js`). In the weekly review, per instrument (what you set last week, then what you traded in
-the four weeks before, most traded first; or added by hand): **macro**, the bigger story, carried forward until you
-change it, and **weekly**, that week only, each a Bull / Bear / Neutral pick and a line. Sunday's review sets next
-week's; any other day, this week's. *Same as last week* copies what this week hasn't set. One name per market
-(`instruments.js`): a Kite contract, a trade logged by hand and a market picked from the list are one instrument
-(SILVERM26NOVFUT, Silver Mini and MCX Silver Mini are all Silver Mini; the options calculator's NIFTY 25000 CE and a
-trade on "Nifty Options" are Nifty; Gold and Gold Mini stay two), and prop symbols drop the broker suffix (XAUUSD.r →
-XAUUSD, NATGAS.cash sharing Natural Gas's row), so every trade on one finds its bias and the breakdown adds them together. A
-bias set under an older name (CRUDE OIL) still counts, and moves to the market's key the next time you change it.
-Trades read as the market and the contract ("Silver Mini · Nov fut", "Nifty · 18 Nov 25000 CE"), with the code
-underneath. Saved as you pick, apart from the review's written answers.
+**The Bias card** (`bias.js`, `BiasCard.jsx`, #75). At the top of **Review** in both worlds (the weekly review shows
+the same card): per row, market | Monthly ↑ → ↓ | Weekly ↑ → ↓ | one line, two lines a row on a phone, "N of 7 set" in the
+header. Seven markets, and every trade reads its bias from one: **Nifty 50** (Nifty F&O and F&O stocks), **DXY** (USD
+pairs but EURUSD: GBP, AUD, NZD the other way; JPY, CAD, CHF the same way), **EURUSD** (its own terms: EURUSD up is
+bullish; no warning when it and DXY disagree), **Gold / Silver** (XAUUSD, XAGUSD, MCX gold and silver), **Oil**,
+**Nasdaq / S&P** (NAS100, US100, USTEC, US500, SPX500, SPX; no Dow) and **BTC** (BTCUSD, BTCUSDT, Delta's perps and
+options; no other coin). Bank Nifty, copper, crosses, the Dow and other coins have none. Exposure (`thesis.js`) still
+counts EURUSD against the dollar. EURUSD, Nasdaq / S&P and BTC read their own rows from the day after this arrived
+(`settings.biasMarketsFrom`, set on first open; sync keeps the earliest); trades before keep the market they had, so a
+finished review doesn't reopen. Sunday's card is next week's. A **first pick** covers the whole week (from Monday) or month (from the 1st), so
+one set late still reaches the trades before it; a **change** to one already set counts from the day picked under the
+card (today, back to Monday), and trades before keep theirs. Tapping the arrow already picked never reaches past that
+day: with an earlier day picked it moves the pick back to it; a change made today is taken back. A first pick corrected
+in the same visit replaces itself. Last month's monthly carries over faint until kept (a tap,
+or *Keep last month's monthly*) or changed. Neutral counts as set. Until all seven have this week's weekly and this
+month's monthly, the Dashboard (both worlds) shows a slim reminder naming the markets left, and Review has a dot; no
+pop-up. One name per market (`instruments.js`): a Kite contract, a trade logged by hand and a market picked from the
+list are one instrument (SILVERM26NOVFUT, Silver Mini and MCX Silver Mini are all Silver Mini), and prop symbols drop
+the broker suffix (XAUUSD.r → XAUUSD). Weeks saved per instrument before #51 still read for a trade on that instrument.
+Saved as you pick.
 
 **The daily review.** A bar on every screen counts the trades still to review by the day they closed — the two newest
 days, then the rest together ("today 3 · yesterday 4 · 5 older"), leftovers from earlier days included — with the other
