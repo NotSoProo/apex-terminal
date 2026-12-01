@@ -6,10 +6,10 @@ import { reviewGaps, isPremium } from "../../src/lib/review.js";
 import { checklistV2, costliestMisses, gapsV2, gradeOf, isV2, pickGrade, systemGrade } from "../../src/lib/reviewV2.js";
 import { setRUnit } from "../../src/lib/trades.js";
 
-const T = (o = {}) => ({ id: "t", platform: "FundingPips", cur: "$", market: "EURUSD", stockName: "EURUSD", direction: "Short", status: "Closed",
+const T = (o = {}) => ({ id: "t", platform: "FundingPips", cur: "$", market: "AUDUSD", stockName: "AUDUSD", direction: "Short", status: "Closed",
   entry: "1.1", stopLoss: "1.102", exitPrice: "1.098", qty: "1", multiplier: 100000, pnl: 200, date: "2026-11-17", exitDate: "2026-11-17", ...o });
 const ALL = { range: true, smt: true, keytime: true, ob: true, closing: true, news: true };
-// EURUSD sold is DXY up
+// AUDUSD sold is DXY up (EURUSD has its own row since #75)
 let S = withBias({}, "2026-11-16", "DXY", { macro: "Bullish", weekly: "Bullish" });
 S = withBias(S, "2026-11-17", "DXY", { daily: "Bullish" });
 

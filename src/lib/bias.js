@@ -1,4 +1,5 @@
-// Your bias, set in the weekly review and shown in every review of a trade.
+// Your bias, set on the Bias card (Review, both worlds; the weekly review shows the same card) and shown in every
+// review of a trade.
 //
 // settings.bias = { [day "YYYY-MM-DD"]: { [market]: { macro, macroNote, weekly, weeklyNote, daily, dailyNote, keepWeekly } } }
 //   A change takes effect from its day: the weekly review saves next week's under its Monday; a change mid-week (or one
@@ -8,8 +9,9 @@
 //   weekly  from its day to the end of that week
 //   daily   that day only, one per market (#51): set in a trade's review, shared by every trade on the market that day
 //   keepWeekly  you said the weekly hadn't changed, though the daily went against it: not asked again that day
-// Since #51 the markets are four, DXY, XAUUSD, USOIL and NIFTY, and a trade reads its bias through them (biasLeanOf):
-// EURUSD bought is a bet on DXY down. Weeks saved before, per instrument, still read for a trade on that instrument.
+// Since #51 a trade reads its bias through a few markets (biasLeanOf); since #75 they're seven: Nifty 50, DXY, EURUSD
+// (its own terms, no longer DXY's), Gold / Silver, Oil, Nasdaq / S&P and BTC. GBPUSD bought is a bet on DXY down.
+// Weeks saved before, per instrument, still read for a trade on that instrument.
 // Instruments are named by their key (lib/instruments.js): CRUDEOIL26NOVFUT, Crude Oil and CRUDE OIL are all CRUDEOIL,
 // XAUUSD.r is XAUUSD. A week saved before that under another name of the same market (GOLD MINI) still reads as it.
 // Nested objects merge field by field when two devices edit at once (merge.js), so a bias set on the phone and one
@@ -17,6 +19,7 @@
 
 import { addDays, cmp, weekStart } from "./dates.js";
 import { contractOf, INSTRUMENT_NAMES, instrumentKey, keyOfName } from "./instruments.js";
+import { canonSymbol } from "./prop.js";
 import { leanOf, optionOf } from "./thesis.js";
 import { isClosed, isOwnUsdTrade, isUsd, rOf } from "./trades.js";
 
@@ -127,19 +130,45 @@ export const copyLastWeek = (settings, wk) => {
 
 // ── #51: four markets, a trade's bias through them, a daily bias you must give on prop ──
 
-/** The markets your bias is set on: [key, name, what follows it] */
+/** The markets your bias is set on, in the Bias card's order (#75): [key, name, what follows it] */
 export const BIAS_MARKETS = [
-  ["DXY", "DXY", "EUR, GBP, AUD, NZD vs USD the other way; USD vs JPY, CAD, CHF the same way"],
-  ["XAUUSD", "XAUUSD", "gold and silver, prop and MCX"],
-  ["USOIL", "USOIL", "crude, prop and MCX"],
   ["NIFTY", "Nifty 50", "Nifty F&O and F&O stocks"],
+  ["DXY", "DXY", "USD pairs but EURUSD: GBP, AUD, NZD the other way; JPY, CAD, CHF the same way"],
+  ["EURUSD", "EURUSD", "EURUSD only, in its own terms"],
+  ["XAUUSD", "Gold / Silver", "gold and silver, prop and MCX"],
+  ["USOIL", "Oil", "crude, prop and MCX"],
+  ["NASSPX", "Nasdaq / S&P", "NAS100, US100, USTEC, US500, SPX500, SPX"],
+  ["BTC", "BTC", "BTC perps and options"],
 ];
 export const BIAS_MARKET_NAMES = Object.fromEntries(BIAS_MARKETS.map(([k, n]) => [k, n]));
 const MARKET_OF = { DXY: "DXY", GOLD: "XAUUSD", OIL: "USOIL", NIFTY: "NIFTY" };
+// #75's three new markets read from the day they arrived (settings.biasMarketsFrom, set on the app's first open with
+// them, as dailyBiasFrom is): a trade before it keeps the market it had (EURUSD on DXY; Nasdaq, S&P and BTC on none),
+// so a review finished then doesn't reopen or change its grade.
+export const BIAS_MARKETS_FROM_KEY = "biasMarketsFrom";
+const US_INDEX = new Set(["NAS100", "US100", "USTEC", "US500", "SPX500", "SPX"]); // no Dow (US30)
+const BTC_SYM = /^X?BTC(USDT?|USDC|USD|INR|PERP)?$/; // BTCUSD, BTCUSDT, BTC/USD, BTC-PERP; not ETH or any other coin
+/** EURUSD in its own terms, the US indices and BTC: { market, sign }, or null */
+const ownMarketOf = (t) => {
+  const name = String(t.stockName || t.market || "").trim(), raw = name.toUpperCase();
+  const sym = canonSymbol(name), long = t.direction !== "Short"; // the original case: EURUSDm's suffix comes off
+  // Delta Exchange's options: C-BTC-95000-051226 is a call, P-BTC-… a put
+  const delta = /^([CP])-BTC-\d/.exec(raw);
+  if (delta || BTC_SYM.test(sym) || raw === "BITCOIN") {
+    const opt = delta ? { call: delta[1] === "C" } : optionOf(t);
+    return { market: "BTC", sign: (opt ? opt.call === long : long) ? 1 : -1 };
+  }
+  if (US_INDEX.has(sym)) return { market: "NASSPX", sign: long ? 1 : -1 };
+  if (sym === "EURUSD" && isUsd(t)) return { market: "EURUSD", sign: long ? 1 : -1 };
+  return null;
+};
 const INDICES = new Set(["NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "NIFTYNXT50", "SENSEX", "BANKEX"]);
 // A stock's futures or options (not the stock itself, not an index, not a commodity): RELIANCE26NOVFUT, Stock Options
+// Coins (#75: BTC has its own row, every other coin none): never read as an F&O stock
+const COIN = /^([CP]-[A-Z0-9]+-\d|(X?BTC|ETH|SOL|XRP|BNB|DOGE|ADA|AVAX|DOT|LTC|LINK|MATIC|TRX|SHIB|BCH|TON|PEPE)(USDT?|USDC|USD|INR|PERP)?\b)/;
 const fnoStock = (t) => {
   if (isUsd(t)) return false;
+  if (COIN.test(String(t.stockName || t.market || "").trim().toUpperCase())) return false;
   const k = instrumentKey(t);
   if (!k || INSTRUMENT_NAMES[k] || INDICES.has(k)) return false;
   // NSE currency futures and options (USDINR, EURINR…) aren't stocks: no bias
@@ -148,9 +177,13 @@ const fnoStock = (t) => {
 };
 
 /** The market a trade's bias comes from and how the trade sits on it: { market, sign } (+1: the trade makes money if
- *  the market goes up; EURUSD bought is DXY −1), or null (copper, Bank Nifty, crosses: no bias) */
-export const biasLeanOf = (t) => {
+ *  the market goes up; GBPUSD bought is DXY −1, EURUSD bought EURUSD +1), or null (copper, Bank Nifty, crosses, the
+ *  Dow, other coins: no bias). Exposure (thesis.js) still counts EURUSD against the dollar. */
+export const biasLeanOf = (t, settings = biasSettings) => {
   if (!t || !t.direction) return null;
+  const from = settings?.[BIAS_MARKETS_FROM_KEY];
+  const own = !from || !t.date || t.date >= from ? ownMarketOf(t) : null;
+  if (own) return own;
   const l = leanOf(t);
   if (l) return { market: MARKET_OF[l.thesis], sign: l.sign };
   if (!fnoStock(t)) return null;
@@ -165,7 +198,7 @@ const FLIP = { Bullish: "Bearish", Bearish: "Bullish", Neutral: "Neutral" };
  * had then, turned into the market's terms.
  */
 export const tradeBias = (settings, t) => {
-  const lean = biasLeanOf(t);
+  const lean = biasLeanOf(t, settings);
   if (!lean || !t.date) return null;
   const b = biasFor(settings, lean.market, t.date);
   if (b?.macro && b?.weekly) return { ...lean, ...b };
@@ -194,7 +227,7 @@ export const DAILY_BIAS_FROM_KEY = "dailyBiasFrom";
 export const needsDailyBias = (t, settings = biasSettings) => {
   const from = settings?.[DAILY_BIAS_FROM_KEY];
   if (!from || !t?.date || t.date < from || !isUsd(t) || isOwnUsdTrade(t)) return false;
-  const lean = biasLeanOf(t);
+  const lean = biasLeanOf(t, settings);
   return !!lean && !biasFor(settings, lean.market, t.date)?.daily;
 };
 
@@ -232,4 +265,105 @@ export const biasEdge = (settings, trades) => {
     markets: BIAS_MARKETS.filter(([k]) => byMarket[k]).map(([k, name]) => ({ market: k, name, with: sum(byMarket[k].with), against: sum(byMarket[k].against) })),
     ltf: { with: sum(ltf.with), against: sum(ltf.against) },
   };
+};
+
+// ── #75: the Bias card, monthly and weekly for the seven markets, and its reminder ──
+//
+// The card speaks for a day: Sunday's for next week (its Monday), any other day's for today. Per market:
+//   weekly   set when this week has one. The first pick of the week counts from Monday, whatever day it's made (forgot
+//            on Sunday? trades earlier in the week get it); a change to one already set counts from the day you pick
+//            (today, or back to Monday), and trades before it keep what they had.
+//   monthly  confirmed when it was picked on or after the 1st. Until then last month's carries over, shown faint. The
+//            first pick of the month (or tapping last month's to keep it) counts from the 1st; a change, from its day.
+// Neutral counts as set. One note a row: the week's (weeklyNote), kept with the weekly when it changes.
+
+/** The day a Bias card speaks for: Sunday's is next week's Monday; any other day, the day itself */
+export const biasCardDay = (day, weekday) => weekday === 0 ? addDays(day, 1) : day;
+const monthOf = (day) => day.slice(0, 7) + "-01";
+const later = (a, b) => (a > b ? a : b);
+
+/** The card on `day` (biasCardDay): { day, week, month, rows: [{ market, name, follows, macro, macroSet, macroFrom,
+ *  weekly, weeklyFrom, note }], set (rows with both), weeklyMissing, monthlyMissing (market keys) } */
+export const biasCard = (settings, day) => {
+  const week = weekStart(day), month = monthOf(day);
+  const rows = BIAS_MARKETS.map(([market, name, follows]) => {
+    const b = biasFor(settings, market, day);
+    const own = entryOf(settings?.bias?.[week], market) || {}; // a note written before the weekly was picked
+    const weekly = b?.weekly || null;
+    return {
+      market, name, follows,
+      macro: b?.macro || null, macroSet: !!b?.macro && b.macroWeek >= month, macroFrom: b?.macroWeek || null,
+      weekly, weeklyFrom: b?.weeklyFrom || null,
+      note: weekly ? b.weeklyNote || "" : String(own.weeklyNote || ""),
+    };
+  });
+  return {
+    day, week, month, rows,
+    set: rows.filter(r => r.macroSet && r.weekly).length,
+    weeklyMissing: rows.filter(r => !r.weekly).map(r => r.market),
+    monthlyMissing: rows.filter(r => !r.macroSet).map(r => r.market),
+  };
+};
+
+// A change from `at` on: the same pick later in the period (a change made after it) gives way, so "from Monday"
+// means from Monday on. Its note goes with it; dailies and the rest stay.
+const clearAfter = (settings, market, field, at, until) => {
+  let out = settings;
+  for (const d of daysOf(settings)) {
+    if (d <= at || d > until) continue;
+    const e = entryOf(out.bias[d], market);
+    if (e?.[field]) out = withBias(out, d, market, { [field]: null, [field === "weekly" ? "weeklyNote" : "macroNote"]: null });
+  }
+  return out;
+};
+const monthEnd = (ms) => addDays(monthOf(addDays(ms, 31)), -1);
+
+/**
+ * settings with a pick made on the Bias card. field: "weekly" | "macro" (monthly); v: Bullish / Bearish / Neutral
+ * (the arrow tapped), or null to take the current one back outright. day: the card's day (biasCardDay); from: the day
+ * a change counts from (the card's "from" picker; default the card's day).
+ * Tapping the arrow already picked never reaches back past `from`: with `from` before the day it counts from, it moves
+ * back to `from` (back-dating the pick you have); made from `from` itself (a change made today), it's taken back and
+ * the one before shows again; set earlier than `from`, nothing changes.
+ */
+export const pickOnCard = (settings, day, market, field, v, from = day) => {
+  const week = weekStart(day), ms = monthOf(day);
+  const weekly = field === "weekly";
+  const start = weekly ? week : ms, end = weekly ? addDays(week, 6) : monthEnd(ms);
+  const note = weekly ? "weeklyNote" : "macroNote";
+  const b = biasFor(settings, market, day);
+  const cur = weekly ? b?.weekly : b?.macro, curFrom = weekly ? b?.weeklyFrom : b?.macroWeek;
+  const set = !!cur && curFrom >= start; // this week's weekly is always this week's; the monthly must be this month's
+  const at = later(from > day ? day : from, start);
+  const take = (s) => withBias(s, curFrom, market, curFrom === start ? { [field]: null } : { [field]: null, [note]: null });
+  if (!v) return set ? take(settings) : settings;
+  if (!set) return withBias(settings, start, market, { [field]: v }); // the first of the week (month): from its start
+  if (cur === v) {
+    if (at < curFrom) return withBias(clearAfter(settings, market, field, at, end), at, market, { [field]: v, ...(weekly && b.weeklyNote ? { weeklyNote: b.weeklyNote } : {}) });
+    return curFrom === at ? take(settings) : settings;
+  }
+  const out = clearAfter(settings, market, field, at, end);
+  return withBias(out, at, market, { [field]: v, ...(weekly && b.weeklyNote && !entryOf(out.bias?.[at], market)?.weeklyNote ? { weeklyNote: b.weeklyNote } : {}) });
+};
+
+/** settings with a row's one-line note: the week's, beside its weekly (before it's picked, on Monday) */
+export const noteOnCard = (settings, day, market, note) => {
+  const b = biasFor(settings, market, day);
+  return withBias(settings, b?.weekly ? b.weeklyFrom : weekStart(day), market, { weeklyNote: note || null });
+};
+
+/** settings with last month's monthly kept, from the 1st, on every row that hasn't confirmed this month's */
+export const keepLastMonth = (settings, day) => {
+  let out = settings;
+  for (const r of biasCard(settings, day).rows) if (r.macro && !r.macroSet) out = withBias(out, monthOf(day), r.market, { macro: r.macro });
+  return out;
+};
+
+/** The reminder (#75), or null when all seven are set: { day, week, month (its 1st), weekly: [names], monthly: [names] }. Sunday's is about
+ *  next week (and the month it starts in). */
+export const biasReminder = (settings, day, weekday) => {
+  const c = biasCard(settings, biasCardDay(day, weekday));
+  if (!c.weeklyMissing.length && !c.monthlyMissing.length) return null;
+  const names = (keys) => keys.map(k => BIAS_MARKET_NAMES[k]);
+  return { day: c.day, week: c.week, month: c.month, weekly: names(c.weeklyMissing), monthly: names(c.monthlyMissing) };
 };

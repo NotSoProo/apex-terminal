@@ -1019,3 +1019,32 @@ kbd { font-family: var(--font-mono); font-size: 11px; padding: 1px 6px; border-r
   .rv2-grade { padding-top: 8px; padding-bottom: 8px; }
   .rv2-seg button { height: 36px; }
 }
+
+/* The Bias card (#75): per row, market | Monthly ↑ → ↓ | Weekly ↑ → ↓ | one line; on a phone, two lines a row */
+.bias-card .bc-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.bias-card .bc-count { flex: none; font-size: 13px; font-weight: 600; white-space: nowrap; padding-top: 2px; }
+.bc-grid { display: grid; }
+.bc-row { display: grid; grid-template-columns: minmax(118px, 160px) 118px 118px minmax(0, 1fr); align-items: center; gap: 6px 14px; padding: 7px 0; border-top: 1px solid var(--border); }
+.bc-row.bc-cols { border-top: 0; padding: 0 0 4px; font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--text-3); }
+.bc-name { display: flex; flex-wrap: wrap; align-items: center; column-gap: 6px; font-size: 14px; font-weight: 650; min-width: 0; }
+.bc-follows { flex-basis: 100%; font-size: 11px; font-weight: 500; color: var(--text-3); line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bc-dot { width: 6px; height: 6px; border-radius: 6px; background: var(--amber); flex: none; }
+.bc-arrows { display: inline-flex; gap: 2px; padding: 2px; background: var(--surface); border: 1px solid var(--border); border-radius: 9px; }
+.bc-arrows > button { --c: var(--text-2); width: 36px; min-height: 32px; border: 0; border-radius: 7px; background: transparent; color: var(--text-3); font-size: 17px; font-weight: 700; line-height: 1; cursor: pointer; transition: background-color .15s, color .15s; }
+.bc-arrows > button:hover { color: var(--text); }
+.bc-arrows > button[aria-pressed="true"] { background: color-mix(in srgb, var(--c) 22%, var(--surface-3)); color: var(--c); }
+.bc-arrows > button.carried { color: color-mix(in srgb, var(--c) 55%, transparent); background: color-mix(in srgb, var(--c) 7%, transparent); outline: 1px dashed color-mix(in srgb, var(--c) 45%, transparent); outline-offset: -3px; }
+.bc-note { min-height: 34px; padding: 6px 10px; font-size: 13.5px; width: 100%; }
+.bc-foot { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
+.bc-foot .nsf-select { width: auto; flex: none; }
+@media (max-width: 600px) {
+  .bc-row { grid-template-columns: minmax(0, 1fr) 112px 112px; gap: 6px 8px; }
+  .bc-note-cell { grid-column: 1 / -1; }
+  .bc-row.bc-cols .bc-note-h, .bc-follows { display: none; }
+  .bc-arrows > button { width: 34px; min-height: 36px; }
+}
+/* A dot on Review when the bias for the week or month isn't set (#75) */
+.bias-due-dot { width: 7px; height: 7px; border-radius: 7px; background: var(--amber); flex: none; }
+.nav-item .bias-due-dot { margin-left: auto; }
+.tab { position: relative; }
+.tab .bias-due-dot { position: absolute; top: 7px; left: calc(50% + 9px); box-shadow: 0 0 0 2px var(--surface); }

@@ -35,7 +35,7 @@ const lineUp = (id, behavior = "auto") => {
 };
 
 
-export function Journal({ preset, trades, view, capital, setTrades, reflag, settings, setSettings, disp, udisp, plans, onDelete, onEdit, onAdd, onWeekly, go, onReviewMode = null, onReviewFilter = null }) {
+export function Journal({ preset, trades, view, capital, setTrades, reflag, settings, setSettings, disp, udisp, plans, onDelete, onEdit, onAdd, onBias, go, onReviewMode = null, onReviewFilter = null }) {
   // The dashboard's period control, remembered on its own (JR7); opened for a review or for stops, it shows every date
   const [savedPeriod, setSavedPeriod] = usePersisted("nsf_trades_period", "all");
   const [period, setPeriodNow] = useState(() => preset?.reviewOnly || preset?.noStopOnly ? "all" : savedPeriod);
@@ -329,7 +329,7 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
               {g.items.map(t => (
                 <TradeRow key={t.id} t={t} setSettings={setSettings} open={!splitView && expanded === t.id} onToggle={splitView ? pickRow : toggle} splitRow={splitView} current={splitView && current?.id === t.id} onFull={isMobileNow ? fullScreen : null} riskPct={riskPct.get(t.id) ?? null} made={made.get(t.id) ?? null} cap={capMap.get(t.id) || 0} selecting={selecting} picked={picked.has(t.id)} onPick={pick} onSplit={split}
                   plan={t.planId ? plansById.get(t.planId) || null : null} candidates={expanded === t.id && !t.planId ? waiting.filter(p => planFits(p, t)) : NONE}
-                  update={update} updateAndReflag={updateAndReflag} settings={settings} limits={limitsOf(t)} disp={dispOf(t)} onDelete={remove} onEdit={onEdit} onWeekly={onWeekly} plans={plans}
+                  update={update} updateAndReflag={updateAndReflag} settings={settings} limits={limitsOf(t)} disp={dispOf(t)} onDelete={remove} onEdit={onEdit} onBias={onBias} plans={plans}
                   onNext={expanded === t.id && nextId ? openNext : null} />
               ))}
             </div>
@@ -340,7 +340,7 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
             <aside className="journal-split-pane" aria-label={`${labelOf(current)}, open`} data-split-pane={current.id}>
               <TradeRow key={`pane-${current.id}`} t={current} setSettings={setSettings} open onToggle={NOOP} inPane riskPct={riskPct.get(current.id) ?? null} made={made.get(current.id) ?? null} cap={capMap.get(current.id) || 0} selecting={false} picked={false} onPick={pick} onSplit={split}
                 plan={current.planId ? plansById.get(current.planId) || null : null} candidates={!current.planId ? waiting.filter(p => planFits(p, current)) : NONE}
-                update={update} updateAndReflag={updateAndReflag} settings={settings} limits={limitsOf(current)} disp={dispOf(current)} onDelete={remove} onEdit={onEdit} onWeekly={onWeekly} plans={plans}
+                update={update} updateAndReflag={updateAndReflag} settings={settings} limits={limitsOf(current)} disp={dispOf(current)} onDelete={remove} onEdit={onEdit} onBias={onBias} plans={plans}
                 onNext={nextAfter(current.id)} />
             </aside>
           )}
@@ -416,7 +416,7 @@ function totalOf(list, disp, usdDisp) {
 }
 
 const NO_LIMITS = { def: 1, max: 2.5 };
-const TradeRow = memo(function TradeRow({ t, open, onToggle, splitRow = false, current = false, inPane = false, onFull = null, riskPct, made = null, cap = 0, plan, candidates, update, updateAndReflag, settings, setSettings, limits = NO_LIMITS, disp, onDelete, onEdit, onWeekly, onNext = null, plans, selecting, picked, onPick, onSplit }) {
+const TradeRow = memo(function TradeRow({ t, open, onToggle, splitRow = false, current = false, inPane = false, onFull = null, riskPct, made = null, cap = 0, plan, candidates, update, updateAndReflag, settings, setSettings, limits = NO_LIMITS, disp, onDelete, onEdit, onBias, onNext = null, plans, selecting, picked, onPick, onSplit }) {
   const bodyId = useId();
   const net = netOf(t);
   const cur = curOf(t);
@@ -526,7 +526,7 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, splitRow = false, c
           <div className="review-grid">
             {/* Mistakes, what failed, execution, mood, exit: only what's picked; a tap opens its sheet (#53) */}
             {!v2 && <ReviewSheets t={t} net={net} name={`${name} · ${t.direction || "P&L only"}`} update={update} updateAndReflag={updateAndReflag} />}
-            {t.direction && <div className="stack" style={{ gap: 18, minWidth: 0 }}><BiasBlock t={t} settings={settings} setSettings={setSettings} update={update} onWeekly={onWeekly} /></div>}
+            {t.direction && <div className="stack" style={{ gap: 18, minWidth: 0 }}><BiasBlock t={t} settings={settings} setSettings={setSettings} update={update} onBias={onBias} /></div>}
           </div>
 
           <h3 className="sub-head">Risk</h3>
@@ -617,11 +617,11 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, splitRow = false, c
   );
 });
 
-// The trade's bias (#51): the market it reads from (DXY for EURUSD, the other way round), the monthly and weekly as
+// The trade's bias (#51, #75): the market it reads from (DXY for GBPUSD, the other way round; EURUSD its own), the monthly and weekly as
 // they stood on its day, each changeable here from that day on (forgot to change it mid-week? set it from the
 // trade's day and every trade since reads it); the daily is asked in Finish. The LTF stays the trade's own.
 const biasCol = (v) => v === "Bullish" ? C.green : v === "Bearish" ? C.red : C.textM;
-function BiasBlock({ t, settings, setSettings, update, onWeekly }) {
+function BiasBlock({ t, settings, setSettings, update, onBias }) {
   const b = tradeBias(settings, t);
   const [more, setMore] = useState(() => !!(t.ltfBias || t.ltfNote || t.dailyBias || t.dailyNote));
   const name = b ? BIAS_MARKET_NAMES[b.market] || b.market : "";
@@ -633,7 +633,7 @@ function BiasBlock({ t, settings, setSettings, update, onWeekly }) {
         <span className="nsf-label" style={{ margin: 0 }}>Bias</span>
         {b ? <span data-bias-summary style={{ fontSize: 14 }} className="tnum">{name} · <span style={{ color: biasCol(b.macro) }}>M {biasArrow(b.macro)}</span> <span style={{ color: biasCol(b.weekly) }}>W {biasArrow(b.weekly)}</span> <span style={{ color: biasCol(b.daily) }}>D {biasArrow(b.daily)}</span></span>
           : <span className="nsf-hint">No bias market for {instrumentName(instrumentOf(t)) || "this instrument"}</span>}
-        {b && !b.macro && !b.weekly && !b.daily && onWeekly && t.date >= weekOf(today()) && <button type="button" className="link-btn" style={{ fontSize: 13 }} onClick={onWeekly} data-bias-set>Set {name} in the weekly review</button>}
+        {b && !b.macro && !b.weekly && !b.daily && onBias && t.date >= weekOf(today()) && <button type="button" className="link-btn" style={{ fontSize: 13 }} onClick={onBias} data-bias-set>Set {name} on the Bias card</button>}
         {side != null && <span className="bias-side" style={{ color: side ? C.green : C.amber }}>{side ? "✓ with the trade" : "against the trade"}</span>}
         <button type="button" className="link-btn" style={{ fontSize: 13, marginLeft: "auto" }} aria-expanded={more} onClick={() => setMore(m => !m)} data-bias-more>{more ? "Less" : b ? "Change, notes & LTF" : "LTF"}</button>
       </div>
@@ -650,7 +650,7 @@ function BiasBlock({ t, settings, setSettings, update, onWeekly }) {
           ))}
           {!b?.daily && t.dailyBias && <BiasLine label="Daily" value={t.dailyBias} note={t.dailyNote} direction={t.direction} locked empty="" />}
           <BiasLine label="LTF" value={t.ltfBias} note={t.ltfNote} direction={t.direction} onPick={v => update(t.id, { ltfBias: v })} onNote={v => update(t.id, { ltfNote: v })} placeholder="LTF in one line" />
-          {onWeekly && <button type="button" className="link-btn" style={{ fontSize: 12, justifySelf: "start" }} onClick={onWeekly}>Monthly &amp; weekly for all four markets: the weekly review</button>}
+          {onBias && <button type="button" className="link-btn" style={{ fontSize: 12, justifySelf: "start" }} onClick={onBias} data-bias-card-link>Monthly &amp; weekly for all seven markets: the Bias card</button>}
         </div>
       )}
     </div>

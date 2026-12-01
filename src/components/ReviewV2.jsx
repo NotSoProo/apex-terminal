@@ -77,7 +77,7 @@ export function ReviewV2({ t, update, settings, setSettings, stopDraft, yourRisk
         <div className="rv2-card rv2-list" data-rv2-checklist>
           <div className="rv2-row" data-rv2-row="daily">
             <span className="rv2-label">Daily bias{daily.market ? <span className="rv2-faint"> · {BIAS_MARKET_NAMES[daily.market]}</span> : null}</span>
-            {daily.market && <span className="rv2-mw tnum" title="Monthly and weekly, from your weekly review">M {biasArrow(mw.macro)}  W {biasArrow(mw.weekly)}</span>}
+            {daily.market && <span className="rv2-mw tnum" title="Monthly and weekly, from your Bias card">M {biasArrow(mw.macro)}  W {biasArrow(mw.weekly)}</span>}
             <div className="rv2-tog" role="group" aria-label={`${daily.market ? BIAS_MARKET_NAMES[daily.market] : "Daily"} bias`}>
               {DAILY.map(([v, a, name]) => <button key={v} type="button" aria-label={name} aria-pressed={daily.bias === v} className={v === "Bullish" ? "rv2-yes" : v === "Bearish" ? "rv2-no" : "rv2-neu"} data-side={v} onClick={() => setDaily(v)}>{a}</button>)}
             </div>

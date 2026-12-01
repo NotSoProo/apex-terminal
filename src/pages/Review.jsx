@@ -1,4 +1,4 @@
-import { BIAS_MARKETS, biasFor } from "../lib/bias.js";
+import { BiasCard } from "../components/BiasCard.jsx";
 import { addDays, fmtDay, istDayOfMonth, istWeekday, shiftMonth, today, weekStart } from "../lib/dates.js";
 import { codeOf, labelOf } from "../lib/instruments.js";
 import { amt } from "../lib/money.js";
@@ -7,22 +7,20 @@ import { closedDate, curOf, isClosed, netOf } from "../lib/trades.js";
 import { Badge, Btn, Card, Empty, Icon } from "../ui/kit.jsx";
 import { C, tone } from "../ui/theme.js";
 
-// Review, in one place (PH2): today's trades and the daily review, the weekly review with its bias, the monthly one.
-// trades: the world's trades (no plans). The phone's tab bar has it where Import was.
-export function ReviewPage({ world, trades, settings, reviews, reviewing, reviewSince, dispOf, onStart, onWeekly, onMonthly, onOpenTrades, openSettings }) {
+// Review, in one place (PH2): the Bias card on top (#75, both worlds), today's trades and the daily review, the weekly
+// review, the monthly one. trades: the world's trades (no plans). The phone's tab bar has it where Import was.
+export function ReviewPage({ world, trades, settings, setSettings, reviews, reviewing, reviewSince, dispOf, onStart, onWeekly, onMonthly, onOpenTrades, openSettings }) {
   const closed = trades.filter(isClosed);
   const due = reviewing ? toReview(closed, reviewSince) : closed.filter(needsReview);
   const todays = closed.filter(t => closedDate(t) === today()).sort((a, b) => (b.exitTime || b.entryTime || "").localeCompare(a.exitTime || a.entryTime || ""));
   const money = (t) => amt(netOf(t), dispOf(t), { signed: true, cur: curOf(t) }); // as the journal shows it
   const wk = istWeekday() === 1 ? addDays(weekStart(), -7) : weekStart(); // Monday reviews last week
   const weekSaved = !!reviews?.["week_" + wk];
-  // the four bias markets (#51), as they stand today
-  const syms = BIAS_MARKETS.map(([m]) => m);
-  const biasSet = syms.filter(s => { const b = biasFor(settings, s, today()); return b?.macro && b?.weekly; }).length;
   const month = istDayOfMonth() <= 10 ? shiftMonth(today().slice(0, 7), -1) : today().slice(0, 7);
   const monthName = new Date(+month.slice(0, 4), +month.slice(5) - 1, 1).toLocaleDateString("en-GB", { month: "long" });
   return (
     <div className="stack" style={{ gap: 16 }} data-review-page>
+      {setSettings && <BiasCard settings={settings} setSettings={setSettings} />}
       <Card title="Daily review" sub={reviewing ? `Trades closed since ${fmtDay(reviewSince)}: grade, setup, draw on liquidity and flags` : "The daily review is off: these are every trade still open to review"}
         aside={due.length > 0 && <Btn variant="primary" icon="review" onClick={() => onStart(due.map(t => t.id))} data-start-review>Review {due.length}</Btn>}>
         {due.length === 0
@@ -53,7 +51,7 @@ export function ReviewPage({ world, trades, settings, reviews, reviewing, review
       {world !== "prop" && (
         <Card title="Weekly review" sub={`${fmtDay(wk)} – ${fmtDay(addDays(wk, 6))}${weekSaved ? " · saved" : ""}`} toneColor={weekSaved ? undefined : C.accent}
           aside={<Btn variant={weekSaved ? "ghost" : "primary"} onClick={onWeekly} data-open-weekly>{weekSaved ? "Open" : "Start"}</Btn>}>
-          <p className="nsf-hint" style={{ margin: 0 }}>{syms.length ? `Bias for this week: ${biasSet} of ${syms.length} markets set. ` : ""}What worked, what didn't, and one rule to enforce next week.</p>
+          <p className="nsf-hint" style={{ margin: 0 }}>What worked, what didn't, and one rule to enforce next week.</p>
         </Card>
       )}
       <Card title="Monthly review" sub={`${monthName}${reviews?.[month] ? " · saved" : ""}`}

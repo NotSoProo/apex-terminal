@@ -5,7 +5,7 @@ from playwright.sync_api import sync_playwright
 from _nsf import BASE, NO_NUDGES, check, finish, launch, ready, reset, open_trade
 import datetime as dt
 
-D = (dt.date.today() - dt.timedelta(days=1)).isoformat()
+D = (dt.date.today() - dt.timedelta(days=1)).isoformat()  # yesterday: on the 1st, last month, so the Dashboard shows all time
 # Made up: one lot of crude, long 6,000 → 6,200 (the account made ₹20K), stop 5,980 (₹2K at risk); ₹5,000 a lot
 TRADE = {"id": "o1", "source": "manual", "platform": "Offline", "market": "MCX Crude Oil", "stockName": "Crude Oil", "direction": "Long", "entry": "6000",
          "exitPrice": "6200", "stopLoss": "5980", "qty": "1", "multiplier": 100, "status": "Closed", "pnl": 20000, "date": D, "exitDate": D, "entryTime": "10:00", "segment": "COM",
@@ -18,7 +18,7 @@ with sync_playwright() as p:
     pg.on("pageerror", lambda e: errs.append(str(e)))
     pg.goto(BASE); reset(pg)
     pg.evaluate("""([t, s, n]) => { localStorage.setItem('nsf_trades', JSON.stringify(t)); localStorage.setItem('nsf_settings', JSON.stringify(s));
-      localStorage.setItem('nsf_world', JSON.stringify('personal')); eval(n); }""", [[TRADE], SETTINGS, NO_NUDGES])
+      localStorage.setItem('nsf_world', JSON.stringify('personal')); localStorage.setItem('nsf_period', JSON.stringify('all')); eval(n); }""", [[TRADE], SETTINGS, NO_NUDGES])
     pg.reload(); ready(pg); pg.wait_for_timeout(800)
     nav = lambda name: pg.locator("nav.sidebar").get_by_role("button", name=re.compile("^" + name)).first.click()
 

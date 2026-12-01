@@ -170,6 +170,7 @@ export const combineSettings = (cloud, device) => {
  */
 // keepLocal: nothing this device has is deleted because the cloud lacks it (used once after a rollback past the mirror,
 // when an older version may have uploaded a near-empty journal); edits still merge against the base.
+const ARRIVED = ["dailyBiasFrom", "biasMarketsFrom"];
 export const mergeData = (base, local, remote, { keepLocal = false } = {}) => {
   const b = base && typeof base === "object" ? base : null;
   const settings0 = b
@@ -182,6 +183,12 @@ export const mergeData = (base, local, remote, { keepLocal = false } = {}) => {
   let settings = settings0;
   if (cleared) { settings = { ...settings0 }; delete settings.kiteCoverage; }
   else if (has(local) || has(remote)) settings = { ...settings0, kiteCoverage: unionCoverage(local.settings?.kiteCoverage, remote.settings?.kiteCoverage) };
+  // The days a change arrived (the daily bias, #75's markets): the earliest either device saw, so a device that opened
+  // the new version later can't move it forward and reopen reviews done in between
+  for (const k of ARRIVED) {
+    const days = [local.settings?.[k], remote.settings?.[k]].filter(d => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
+    if (days.length) settings = { ...settings, [k]: days[0] };
+  }
   const lk = local.kiteLive, rk = remote.kiteLive;
   const merged = mergeRecords(b ? arr(b.trades) : null, arr(local.trades), arr(remote.trades), t => t.id, tradeUnchanged, keepLocal);
   const sets = mergeSets(b ? arr(b.ignored) : null, arr(local.ignored), arr(remote.ignored), keepLocal);
