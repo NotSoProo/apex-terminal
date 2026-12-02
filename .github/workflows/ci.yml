@@ -6,6 +6,7 @@ on:
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch: # re-run by hand, e.g. to deploy NSF² Learn again after its Blob store is connected
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -34,3 +35,67 @@ jobs:
       - run: pip install playwright==1.63.0
       - run: python -m playwright install --with-deps chromium
       - run: npm run test:e2e
+
+  # NSF² Learn, the students' app (issue #84): once the tests pass on main, the student build goes to its own Vercel
+  # project on Nikhil's account. Skipped (with a note) until the secrets exist; README → "NSF² Learn" has the setup.
+  # The token is only on the steps that call Vercel (not on npm installs), and the CLI version is pinned.
+  deploy-learn:
+    needs: test
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      PROJECT: nsf-learn
+    steps:
+      - name: Secrets set, and not Atul's own Vercel account?
+        id: ready
+        env:
+          HAS_TOKEN: ${{ secrets.LEARN_VERCEL_TOKEN != '' }}
+          ORG: ${{ secrets.LEARN_VERCEL_ORG_ID }}
+          OWNER_ORG: ${{ vars.OWNER_VERCEL_ORG_ID }}
+        run: |
+          if [ "$HAS_TOKEN" != "true" ] || [ -z "$ORG" ]; then
+            echo "::notice title=NSF² Learn not deployed::Add LEARN_VERCEL_TOKEN and LEARN_VERCEL_ORG_ID (README, NSF² Learn)"; exit 0; fi
+          # The students must never land on Atul's account: they'd use up his free cloud allowance
+          if [ -n "$OWNER_ORG" ] && [ "$ORG" = "$OWNER_ORG" ]; then echo "::error::LEARN_VERCEL_ORG_ID is Atul's own account"; exit 1; fi
+          echo "go=1" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v5
+        if: steps.ready.outputs.go
+      - uses: actions/setup-node@v5
+        if: steps.ready.outputs.go
+        with:
+          node-version: 22
+          cache: npm
+      - if: steps.ready.outputs.go
+        run: npm ci && npm install --global vercel@68.2.0
+      - name: The project and its settings (created on the first run)
+        if: steps.ready.outputs.go
+        env:
+          VERCEL_TOKEN: ${{ secrets.LEARN_VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.LEARN_VERCEL_ORG_ID }}
+          ADMIN_PASSCODE: ${{ secrets.LEARN_ADMIN_PASSCODE }}
+        run: |
+          vercel project add "$PROJECT" --token "$VERCEL_TOKEN" || echo "project $PROJECT already there"
+          printf student | vercel env add NSF_EDITION production --force --project "$PROJECT" --token "$VERCEL_TOKEN"
+          printf student | vercel env add VITE_EDITION production --force --project "$PROJECT" --token "$VERCEL_TOKEN"
+          if [ -n "$ADMIN_PASSCODE" ]; then printf '%s' "$ADMIN_PASSCODE" | vercel env add APP_PASSCODE production --force --project "$PROJECT" --token "$VERCEL_TOKEN"; fi
+      - name: Build the student edition
+        if: steps.ready.outputs.go
+        env:
+          VITE_EDITION: student
+          VERCEL_TOKEN: ${{ secrets.LEARN_VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.LEARN_VERCEL_ORG_ID }}
+        run: |
+          vercel pull --yes --environment=production --project "$PROJECT" --token "$VERCEL_TOKEN"
+          # The project was made from the command line, so say it's a Vite app (Atul's own project is already set)
+          node -e "const f='.vercel/project.json',j=JSON.parse(require('fs').readFileSync(f));j.settings={...(j.settings||{}),framework:'vite',buildCommand:'npm run build',outputDirectory:'dist',installCommand:null};require('fs').writeFileSync(f,JSON.stringify(j))"
+          vercel build --prod --project "$PROJECT" --token "$VERCEL_TOKEN"
+          # Never send the owner's build to the students: the page is rewritten only when this same build ran as the
+          # student edition (vite.config.js learnEdition, from the same VITE_EDITION the app code reads)
+          grep -q "<title>NSF² Learn</title>" .vercel/output/static/index.html
+      - name: Deploy
+        if: steps.ready.outputs.go
+        env:
+          VERCEL_TOKEN: ${{ secrets.LEARN_VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.LEARN_VERCEL_ORG_ID }}
+        run: vercel deploy --prebuilt --prod --project "$PROJECT" --token "$VERCEL_TOKEN"

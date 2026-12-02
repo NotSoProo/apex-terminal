@@ -1,5 +1,6 @@
 import { store } from "./storage.js";
 import { today } from "./dates.js";
+import { EDITION, STUDENT } from "./edition.js";
 
 // Talks to /api/data (Vercel function → private Blob store). Every device keeps a full local copy. The cloud copy has
 // a version id; when this device and the cloud both changed since they last matched, the two are merged (merge.js).
@@ -23,7 +24,7 @@ const readJson = async (r) => {
 };
 
 export const cloudCall = async (method, passcode, body, path = "/api/data", { etag } = {}) => {
-  const headers = { "x-nsf-passcode": passcode };
+  const headers = { "x-nsf-passcode": passcode, "x-nsf-edition": EDITION }; // the server checks it's the same edition
   let payload;
   if (body != null) {
     const text = JSON.stringify(body);
@@ -62,7 +63,11 @@ export const deviceName = () => /iPhone|iPad|Android|Mobi/i.test(navigator.userA
 // So: upload only when your data really changed, after a pause in editing (or straight away when you leave the app);
 // check the cloud when the app opens and then at most every few minutes; and cap automatic checks per day.
 // The server counts writes over 30 days and asks devices to slow down well before the limit.
-const TIMING = { push: 10_000, pushSlow: 120_000, pull: 5 * 60_000, pullSlow: 15 * 60_000, kite: 5 * 60_000, kiteLogin: 15 * 60_000, autoPerDay: 40 };
+// NSF² Learn (several students on one free allowance) uploads less often: 2 minutes after the last edit (5 once the
+// server asks to slow down), and still straight away when you leave the app. Pulls stay as they are (reads are cheap).
+export const timingFor = (student) => ({ push: student ? 120_000 : 10_000, pushSlow: student ? 300_000 : 120_000, pull: 5 * 60_000, pullSlow: 15 * 60_000,
+  kite: 5 * 60_000, kiteLogin: 15 * 60_000, autoPerDay: 40 });
+const TIMING = timingFor(STUDENT);
 // Debug/testing knob: localStorage nsf_sync_timing = {"push":500,…} (milliseconds) overrides the defaults
 export const SYNC_TIMING = { ...TIMING, ...(store.get("nsf_sync_timing", null) || {}) };
 export const PUSH_DEBOUNCE_MS = SYNC_TIMING.push;
