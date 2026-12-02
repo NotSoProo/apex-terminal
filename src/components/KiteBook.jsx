@@ -58,16 +58,28 @@ export function ChargesSheet({ trades, settings, book, money, pName, onClose }) 
 
 /** The top card's "Deposits · Withdrawals ›": the period's money in and out of Kite */
 export function FlowsSheet({ book, money, pName, onClose }) {
-  const list = [...(book?.flows || []), ...(book?.investing || [])].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+  // trading money into investments and back, a line a day
+  const moves = [];
+  for (const f of book?.transfers || []) {
+    // an investing withdrawal beyond the investing money left: that part was trading money, a line of its own
+    if (f.kind === "out") { moves.push({ id: `invout_${f.date}_${moves.length}`, date: f.date, v: f.v, type: "transfer", out: true }); continue; }
+    const last = moves.filter(m => !m.out).pop();
+    if (last && last.date === f.date) last.v += f.v; else moves.push({ id: `inv_${f.date}`, date: f.date, v: f.v, type: "transfer" });
+  }
+  const list = [...(book?.flows || []), ...(book?.investing || []), ...moves.filter(m => Math.abs(m.v) >= 1)].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
   return (
     <Modal title="Money in and out · Kite" eyebrow={pName} onClose={onClose} width={460}>
       <div data-flows-sheet>
-        {list.map(e => (
+        {list.map(e => e.type === "transfer" ? (
+          <Row key={e.id} data-flow={e.out ? "investing-over" : "investments"} label={e.out ? "Withdrawn from trading money" : e.v < 0 ? "Into investments" : "Back from investments"}
+            sub={e.out ? `${day(e.date)} · an investing withdrawal beyond the investing money in Kite` : `${day(e.date)} · stocks or MTF, paid from trading money`}
+            value={money(e.v, { signed: true })} color={C.textM} />
+        ) : (
           <Row key={e.id} data-flow={e.type} label={`${e.type === "deposit" ? "Deposit" : "Withdrawal"}${e.book === "investing" ? " · investing" : ""}`}
             sub={`${day(e.date)}${e.src === "statement" ? " · from the statement" : e.stmt ? " · matched to the statement" : ""}${e.book === "investing" ? " · not trading capital" : ""}`}
             value={money(e.type === "deposit" ? e.amount : -e.amount, { signed: true })} color={e.book === "investing" ? C.textD : e.type === "deposit" ? C.green : C.red} />
         ))}
-        <p className="nsf-hint" style={{ marginTop: 10 }}>Trading money moves your capital from its day; the return (time-weighted) never counts it.</p>
+        <p className="nsf-hint" style={{ marginTop: 10 }}>Trading money moves your capital from its day; the return (time-weighted) never counts it. Money a stock or MTF buy takes from trading leaves it that day, and a sale brings it back.</p>
       </div>
     </Modal>
   );

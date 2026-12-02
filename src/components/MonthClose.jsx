@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { addDays, fmtDay, isTradingDay, shiftMonth, today } from "../lib/dates.js";
 import { ledgerOf } from "../lib/capital.js";
-import { parseStatement, suggestCapital } from "../lib/kiteBook.js";
+import { fmt } from "../lib/money.js";
+import { openingOffer, parseStatement, suggestCapital } from "../lib/kiteBook.js";
 import { CapitalPanel, NotSorted } from "./KiteBook.jsx";
 import { parseKiteCsv } from "../lib/kite.js";
 import { checkMonth, kiteMonths, monthBounds, monthNeeds, monthStatus } from "../lib/monthClose.js";
@@ -185,7 +186,7 @@ function Statement({ month, settings, trades, book, notify }) {
       }
       const plan = book.onImportStatement(parsed);
       const fresh = plan.add.length + plan.match.length;
-      const toSort = plan.add.filter(([, e]) => e.type === "unsorted" || ((e.type === "deposit" || e.type === "withdrawal") && !e.book)).length;
+      const toSort = plan.add.filter(([, e]) => e.type === "unsorted").length;
       const text = !fresh ? `Statement read: all ${plan.lines} line${plan.lines !== 1 ? "s" : ""} already here.`
         : `${fresh} new line${fresh !== 1 ? "s" : ""}${plan.match.length ? ` · ${plan.match.length} matched to your own entries` : ""}${toSort ? ` · ${toSort} to sort below` : ""}${plan.settlements ? ` · ${plan.settlements} settlement${plan.settlements !== 1 ? "s" : ""} left out (the trades already count them)` : ""}.`;
       setMsg(text); notify?.(fresh ? `${fresh} statement line${fresh !== 1 ? "s" : ""} in` : "Statement read: nothing new");
@@ -194,6 +195,7 @@ function Statement({ month, settings, trades, book, notify }) {
       setShort(plan.last && plan.last >= monthBounds(month)[0] && reach < lastTradingDayOf(to) ? plan.last : null);
     } catch (e) { setErr("Couldn't read these files: " + e.message); }
   };
+  const offer = openingOffer(settings, ledger, trades || []);
   const sug = latest && !set ? suggestCapital({ settings, ledger, trades: trades || [], kiteLive: book.kiteLive, model: book.capital, month, setDate: next }) : null;
   return (
     <div className="stack" style={{ gap: 10, marginTop: 4, paddingTop: 12, borderTop: "1px solid var(--border)" }} data-statement={done ? "done" : "due"}>
@@ -214,6 +216,16 @@ function Statement({ month, settings, trades, book, notify }) {
           <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
             <Btn size="sm" variant="accent" onClick={() => { book.onStatementThrough(to); setShort(null); }}>Yes, all of {LONG(month).split(" ")[0]}</Btn>
             <Btn size="sm" variant="ghost" onClick={() => setShort(null)}>No, I'll download it</Btn>
+          </div>
+        </div>
+      )}
+      {offer && (
+        <div className="inset stack" style={{ gap: 8 }} data-opening-offer={offer.date}>
+          <span>Kite held <b className="tnum">{book.hidden ? "•••" : fmt(offer.amount)}</b> when this statement starts (its first line: {fmtDay(offer.first)}). Start Kite's trading capital from it on {fmtDay(offer.date, { day: "numeric", month: "short", year: "numeric" })}?</span>
+          <span className="nsf-hint" style={{ margin: 0 }}>From then on: that, plus deposits less withdrawals (trading unless you mark one Investing), less what stocks and MTF take from trading money, plus P&amp;L, less charges. Trades before {fmtDay(offer.date)} keep theirs.</span>
+          <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+            <Btn size="sm" variant="accent" onClick={() => book.onSetCapital(offer.date, offer.amount, null)} data-opening-yes>Yes, from {fmtDay(offer.date)}</Btn>
+            <Btn size="sm" variant="ghost" onClick={book.onDeclineOpening} data-opening-no>No</Btn>
           </div>
         </div>
       )}

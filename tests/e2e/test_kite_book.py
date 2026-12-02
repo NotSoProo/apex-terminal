@@ -100,7 +100,7 @@ with sync_playwright() as p:
     check("1 Apr" in txt(pg.locator("[data-statement-what]")), "the first one reaches back to the FY's start")
     pg.locator("[data-statement-files]").set_input_files([stmt, mtf]); pg.wait_for_timeout(700)
     res = txt(pg.locator("[data-statement-result]"))
-    check("1 matched to your own entries" in res and "2 to sort" in res, f"the hand deposit matched, two to sort ({res!r})")
+    check("1 matched to your own entries" in res and "1 to sort" in res, f"the hand deposit matched, one line to sort ({res!r})")
     L = lambda: nsf(pg, "settings")["ledger"]
     led = L()
     deps = [e for e in led.values() if e["type"] == "deposit"]
@@ -114,17 +114,29 @@ with sync_playwright() as p:
     check(short.count() == 1 and short.get_attribute("data-statement-short") == d(17), "its lines stop before the month's end: asked, not assumed")
     short.get_by_role("button", name=re.compile("^Yes")).click(); pg.wait_for_timeout(300)
     check(pg.locator("[data-statement-through]").count() == 1 and nsf(pg, "settings")["kiteStatementThrough"] == LM_END.isoformat(), "✓ through the month's end")
+    # what Kite held when the statement starts: offered once as the capital from that month's 1st
+    off = pg.locator("[data-opening-offer]")
+    first = nsf(pg, "settings")["kiteOpening"]["first"]
+    # a Kite trade closed before the statement's first line that month: the statement may start after it, so from that line's day
+    check(off.count() == 1 and off.get_attribute("data-opening-offer") == first and first > LM.isoformat() and "₹10.00L" in txt(off), f"the opening balance offered from its first line, {first} ({txt(off)[:80]!r})")
+    off.locator("[data-opening-no]").click(); pg.wait_for_timeout(300)
+    check(pg.locator("[data-opening-offer]").count() == 0 and nsf(pg, "settings")["kiteOpening"].get("declined") == first, "No: not asked again for this statement")
     # what NSF² won't guess
     ns = pg.locator("[data-not-sorted]")
-    check(ns.get_attribute("data-not-sorted") == "2", "two lines to sort")
-    dep = pg.locator("[data-sort-line]").filter(has_text="reference number 222")
-    dep.get_by_role("button", name="Investing").click(); pg.wait_for_timeout(300)
-    inv = [e for e in L().values() if e.get("book") == "investing"]
-    check(len(inv) == 1 and inv[0]["amount"] == 25000, "sorted as investing")
+    check(ns.get_attribute("data-not-sorted") == "1", "statement money is trading by default: only the renamed line to sort")
+    check(all(e.get("book") == "trading" for e in L().values() if e["type"] == "deposit" and e.get("src") == "statement"), "the deposit nobody typed: trading")
     odd = pg.locator("[data-sort-line]").filter(has_text="renamed")
     odd.get_by_role("button", name="Trading charge").click(); pg.wait_for_timeout(300)
     check(pg.locator("[data-not-sorted]").count() == 0, "nothing left to sort")
     axe(pg, "month close with the funds statement")
+    # that ₹25K was for investing: one tap in Accounts & capital
+    pg.locator("nav.sidebar").get_by_role("button", name="Accounts & capital").click(); pg.wait_for_timeout(500)
+    row = pg.get_by_role("dialog").locator(".list-row").filter(has_text="reference number 222")
+    row.locator("[data-book-toggle]").click(); pg.wait_for_timeout(300)
+    inv = [e for e in L().values() if e.get("book") == "investing"]
+    check(len(inv) == 1 and inv[0]["amount"] == 25000 and row.locator("[data-book-toggle]").get_attribute("data-book-toggle") == "investing", "marked investing")
+    pg.keyboard.press("Escape"); pg.wait_for_timeout(300)
+    nav("Import"); pg.wait_for_timeout(400)
 
     # ── Setting next month's trading capital at the end of the close ──
     panel = pg.locator("[data-statement] [data-capital-panel]")

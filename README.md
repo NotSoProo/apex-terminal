@@ -113,14 +113,19 @@ actual interest replacing the estimate through the statement's last date), cash 
 (`type: "investment"`: delivery settlements, MTF margin) and anything not recognised (`unsorted`, one tap to sort or
 ignore). Settlements and the margin Kite blocks and gives back each day aren't imported; each month's closing balance
 is kept (`settings.kiteCash`, with the margin still blocked added back). A DP charge on a stock a journal trade sold that
-day goes on the trade (`dpCharge`). Statement money that matches no hand entry waits under *Not sorted* for
-[Trading] [Investing]; investing money never moves trading capital or the return. *Trading capital* is a figure you set
+day goes on the trade (`dpCharge`). Statement money that matches no hand entry is trading money unless you mark it Investing
+(Accounts & capital, one tap on the entry); investing money never moves trading capital or the return. *Trading money
+into investments and back* (`investmentFlows`): money a delivery or MTF buy, MTF margin or their DP, pledge and interest
+take from Kite's cash comes from investing money first, then leaves trading capital that day; what a sale brings back
+returns to it, up to what trading put in. An investment's loss is never trading P&L, and the return never sees any of it. *Trading capital* is a figure you set
 once a month (`type: "capital-set"`, `{ amount, date }`): from its day Kite's capital is that amount + trading money in
 and out + P&L − account charges, and the jump is money in or out, never a return. The sheet says *Kite total ₹A −
 investments ₹B = ₹Z* (A: Kite's cash, from the statement's closing balance or the sync, + trades closed but not settled
-+ open F&O / MCX positions; B: investing money still in Kite's cash), then *NSF² has ₹W · Kite has ₹Z · difference ₹D*
++ what open F&O / MCX positions took from the cash; B: investing money still in Kite's cash), then *NSF² has ₹W · Kite has ₹Z · difference ₹D*
 with what explains it and what doesn't, and [Use ₹Z] [Keep ₹W] [Other…]. It's the month close's last step, Recalculate
-in Accounts & capital, and the bell on each 1st once you've set one; the bell also says when trading capital is more
+in Accounts & capital, and the bell on each 1st once you've set one. The statement's opening balance (what Kite held when
+its earliest file starts, `settings.kiteOpening`) is offered once as the capital from the 1st of that month (1 Apr for a
+statement from the year's start), as a set like any other, so trades before it keep theirs; the bell also says when trading capital is more
 than Kite holds. No automatic transfers.
 
 **Accounts & capital** shows the world you're in. Personal: your capital, then a tab per ₹ account (Kite, Offline…)
