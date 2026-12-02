@@ -124,15 +124,15 @@ with sync_playwright() as p:
     K = lambda i, **k: {"id": i, "source": "manual", "platform": "Kite", "direction": "Long", "status": "Open", "market": "MCX", "stockName": "CRUDEOIL26DECFUT", "segment": "COM",
                         "entry": "6000", "qty": "1", "multiplier": 100, "date": D.isoformat(), "entryTime": "10:00", "exitPrice": "", "exitDate": "", **k}
     seed(ph, [K("k1", stopLoss="5980"), K("k2", stopLoss="6010"), K("k3")], {"totalCapital": 1000000, "reviewSince": "2000-01-01"}, world="personal")
-    st = txt(ph.locator("[data-strip-risk]"))
+    st = ph.locator("[data-strip-risk]").text_content()
     check(re.search(r"(At risk|Risk)\s*₹2\.0K", st), f"At risk in ₹ when ₹ is picked, capital hidden or not ({st!r})")
     for mode, want in [("R", r"(At risk|Risk)\s*0\.\d+R"), ("hidden", r"(At risk|Risk)\s*0\.\d+R")]:
         ph.evaluate(f"localStorage.setItem('nsf_hide', JSON.stringify('{mode}'))"); ph.reload(); ready(ph); ph.wait_for_timeout(500)
-        s2 = txt(ph.locator("[data-strip-risk]"))
+        s2 = ph.locator("[data-strip-risk]").text_content()
         check(re.search(want, s2) and "+1" in s2, f"At risk in R when {mode} is picked ({s2!r})")
     ph.evaluate("localStorage.setItem('nsf_hide', JSON.stringify('numbers'))"); ph.reload(); ready(ph); ph.wait_for_timeout(500)
     ph.locator('[data-risk="strip"]').get_by_role("button", name="Show capital").click(); ph.wait_for_timeout(200)
-    st = txt(ph.locator("[data-strip-risk]"))
+    st = ph.locator("[data-strip-risk]").text_content()
     check(re.search(r"(At risk|Risk)\s*₹2\.0K", st) and "+1" in st, f"At risk: the stop that can still hit, the breakeven one out, the one without a stop said ({st!r})")
     ph.close()
     b.close()
