@@ -168,7 +168,13 @@ export function CapitalPanel({ sug, title, onSet, busy = false, hidden = false }
             : <p style={{ margin: 0 }}>NSF² has <b className="tnum">{fmt(W)}</b> · Kite has <b className="tnum">{fmt(Z)}</b> · {Math.abs(D) < 1 ? <span style={{ color: C.green }}>they agree ✓</span> : <>difference <b className="tnum">{signed(D)}</b></>}</p>}
           {explainedBy.length > 0 && <p className="nsf-hint" style={{ margin: 0 }} data-capital-explained>Explained: {explainedBy.map(x => `${x.label} ${fmt(Math.abs(x.amount))}`).join(", ")}.</p>}
           {openFut > 0 && Math.abs(D) >= 1 && <p className="nsf-hint" style={{ margin: 0 }} data-capital-futures>{openFut} future{openFut !== 1 ? "s" : ""} open at the month's end: {openFut !== 1 ? "their" : "its"} daily settlements are in Kite's cash but not P&amp;L until {openFut !== 1 ? "they close" : "it closes"}, so some of the difference is expected.</p>}
-          {mtfSkipped.length > 0 && <p className="nsf-hint" style={{ margin: 0 }} data-capital-mtf-skipped>{mtfSkipped.join(", ")}: no closing price from Kite yet, so what it holds back for {mtfSkipped.length > 1 ? "their" : "its"} MTF loss isn't counted. Sync again after the market opens.</p>}
+          {mtfSkipped.length > 0 && (() => {
+            const noClose = mtfSkipped.filter(x => x.why === "close").map(x => x.sym), noAvg = mtfSkipped.filter(x => x.why === "avg").map(x => x.sym);
+            return <p className="nsf-hint" style={{ margin: 0 }} data-capital-mtf-skipped>
+              {noClose.length > 0 ? `${noClose.join(", ")}: no closing price from Kite yet, so what Kite holds back for ${noClose.length > 1 ? "their" : "its"} MTF loss isn't counted. Sync again after the market opens. ` : ""}
+              {noAvg.length > 0 ? `${noAvg.join(", ")}: Kite didn't send ${noAvg.length > 1 ? "their" : "its"} MTF average, so what it holds back for ${noAvg.length > 1 ? "them" : "it"} isn't counted.` : ""}
+            </p>;
+          })()}
           {mtfApprox.length > 0 && unexplained !== 0 && <p className="nsf-hint" style={{ margin: 0 }} data-capital-mtf-approx>Bought on MTF over several days ({mtfApprox.join(", ")})? Zerodha counts each day's buy apart, so part of the gap may be that.</p>}
           {unexplained !== 0 && <p style={{ margin: 0, color: C.amber }} data-capital-unexplained>{openFut > 0 ? "Up to " : ""}{fmt(Math.abs(unexplained))} not explained: a missing trade, deposit, withdrawal or charge?{lead ? " Worth a look before you keep NSF²'s." : ""}</p>}
         </div>

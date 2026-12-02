@@ -363,31 +363,55 @@ const isFo = (t) => /(FUT|CE|PE)$/i.test(String(t.stockName || "")) || /MCX|NFO|
  * W: the trading capital NSF² has at that start; D = W − Z, with what explains it and what doesn't.
  */
 /** What Kite holds back from the cash for MTF holdings' losses, as of the cash's day `asOf`:
- *  { amount, approx: [sym] (Kite's one average used, bought over several days maybe), skipped: [sym] (no close / average) } */
+ *  { amount, approx: [sym] (Kite's one average used: maybe bought over several days), skipped: [{ sym, why: "close" | "avg" }] }
+ *  The cash on day D is D's opening balance: the block taken on D−1's evening, at D−1's close (Kite's `close`), for what
+ *  was held then. So the buys are rebuilt from your synced MTF fills before D (first in, first out), and used only when
+ *  they're what Kite holds: the same quantity, or with what was sold on D itself added back (Kite may already show it
+ *  sold), and the same average (by the buys still held, or by every buy since it last held none). Else Kite's average. */
 export const mtfHeldBack = (kiteLive, fills = [], asOf) => {
   let amount = 0;
   const approx = [], skipped = [];
   const mtfFills = (Array.isArray(fills) ? fills : []).filter(f => f && f.source === "kite" && String(f.product || "").toUpperCase() === "MTF" && isDay(f.date))
     .sort((x, y) => cmp(x.date, y.date) || cmp(x.time || "", y.time || ""));
+  const near = (x, y) => y > 0 && Math.abs(x - y) <= Math.max(0.5, y * 0.002);
   for (const h of Array.isArray(kiteLive?.holdings) ? kiteLive.holdings : []) {
     const q = +h?.mtf || 0;
     if (!(q > 0)) continue;
     const close = +h.close || 0, avg = +h.mtfAvg || 0;
-    if (!(close > 0) || !(avg > 0)) { skipped.push(h.sym); continue; }
-    // Each buy still held, first in first out: a sell takes the earliest buys
+    if (!(close > 0)) { skipped.push({ sym: h.sym, why: "close" }); continue; }
+    if (!(avg > 0)) { skipped.push({ sym: h.sym, why: "avg" }); continue; }
+    const mine = mtfFills.filter(f => String(f.sym || "").toUpperCase() === String(h.sym).toUpperCase());
+    // Held at D−1's close: every fill before the cash's day
     const lots = [];
-    for (const f of mtfFills) {
-      if (String(f.sym || "").toUpperCase() !== String(h.sym).toUpperCase()) continue;
+    let runQty = 0, runBuyQty = 0, runBuyVal = 0;
+    for (const f of mine) {
+      if (asOf && f.date >= asOf) continue;
       let n = +f.qty || 0;
-      if (f.side === "buy") lots.push({ date: f.date, qty: n, price: +f.price || 0 });
-      else while (n > 0 && lots.length) { const take = Math.min(n, lots[0].qty); lots[0].qty -= take; n -= take; if (lots[0].qty <= 0) lots.shift(); }
+      if (f.side === "buy") {
+        if (runQty <= 0) { runBuyQty = 0; runBuyVal = 0; }
+        lots.push({ qty: n, price: +f.price || 0 }); runQty += n; runBuyQty += n; runBuyVal += n * (+f.price || 0);
+      } else {
+        runQty -= n;
+        while (n > 0 && lots.length) { const take = Math.min(n, lots[0].qty); lots[0].qty -= take; n -= take; if (lots[0].qty <= 0) lots.shift(); }
+      }
     }
     const held = lots.filter(l => l.qty > 0), heldQty = held.reduce((x, l) => x + l.qty, 0);
-    if (held.length && Math.abs(heldQty - q) < 1e-9 && held.every(l => l.price > 0)) {
-      for (const l of held) if (!asOf || l.date < asOf) amount += Math.max(0, l.qty * (l.price - close));
+    const heldAvg = heldQty > 0 ? held.reduce((x, l) => x + l.qty * l.price, 0) / heldQty : 0;
+    // The cash's own day: Kite may already show its buys and sells; nothing is held back for its buys yet
+    const todays = asOf ? mine.filter(f => f.date === asOf) : [];
+    const soldToday = todays.filter(f => f.side === "sell").reduce((x, f) => x + (+f.qty || 0), 0);
+    const boughtToday = todays.filter(f => f.side === "buy"), bQty = boughtToday.reduce((x, f) => x + (+f.qty || 0), 0);
+    const bVal = boughtToday.reduce((x, f) => x + (+f.qty || 0) * (+f.price || 0), 0);
+    const same = (x, y) => Math.abs(x - y) < 1e-9;
+    const qtyOk = [q, q + soldToday, q - bQty, q - bQty + soldToday].some(t => t >= 0 && same(heldQty, t)) && heldQty + bQty > 0;
+    const withToday = heldQty + bQty > 0 ? (heldAvg * heldQty + bVal) / (heldQty + bQty) : 0;
+    const avgOk = (heldQty > 0 && near(heldAvg, avg)) || (runBuyQty > 0 && near(runBuyVal / runBuyQty, avg)) || (bQty > 0 && near(withToday, avg));
+    if (qtyOk && avgOk && held.every(l => l.price > 0)) {
+      for (const l of held) amount += Math.max(0, l.qty * (l.price - close));
     } else {
+      // Kite's one average: short when bought over several days (each buy's loss counts apart), so said
       amount += Math.max(0, q * (avg - close));
-      if (held.length !== 1) approx.push(h.sym);
+      approx.push(h.sym);
     }
   }
   return { amount: Math.round(amount), approx, skipped };
