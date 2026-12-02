@@ -1016,7 +1016,7 @@ export default function App({ big }) {
   const kiteBookOn = world === "personal" && !viewing && !propOnly && accountsOf(settings).some(a => a.id === "Kite" && !a.archived)
     && (!!kiteLive || tview.some(t => platformOf(t) === "Kite"));
   const kiteLedger = kiteBookOn ? ledgerOf(settings) : null;
-  const kiteNow = kiteBookOn ? suggestCapital({ settings, ledger: kiteLedger, trades: tview, kiteLive, model: capital.account("Kite"), setDate: today() }) : null;
+  const kiteNow = kiteBookOn ? suggestCapital({ settings, ledger: kiteLedger, trades: tview, fills, kiteLive, model: capital.account("Kite"), setDate: today() }) : null;
   const overBy = kiteBookOn ? overKite({ capitalNow: capital.account("Kite").now(), suggestion: kiteNow, pledged: pledgedMarginOf(kiteLive) }) : 0;
   const unsortedN = kiteBookOn ? notSorted(kiteLedger).length : 0;
   const monthLong = (ym) => new Date(`${ym}-15T00:00:00Z`).toLocaleString("en-IN", { month: "long", timeZone: "UTC" });
@@ -1134,7 +1134,7 @@ export default function App({ big }) {
     setSettings(prev => setCapital(prev, { date, amount, z: sug?.Z ?? null, w: sug?.W ?? null }));
     notify(`Trading capital set from ${fmtDay(date)}`);
   };
-  const capSug = capSheet ? suggestCapital({ settings, ledger: ledgerOf(settings), trades: tview, kiteLive, model: capital.account("Kite"), month: capSheet.month, setDate: capSheet.date }) : null;
+  const capSug = capSheet ? suggestCapital({ settings, ledger: ledgerOf(settings), trades: tview, fills, kiteLive, model: capital.account("Kite"), month: capSheet.month, setDate: capSheet.date }) : null;
   const setCapFromSheet = (v) => setTradingCapital(capSheet.date, v, capSug);
   // ── MT5 reports (lib/mt5.js) ──
   // plan: { report, account (id, or null for a new one), patch (fields for the account), tz }

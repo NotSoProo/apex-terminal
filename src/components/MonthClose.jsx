@@ -151,7 +151,7 @@ export function MonthClose({ due, trades = null, fills, ignored, settings, onImp
             {res.unchecked && <p className="nsf-hint" style={{ margin: 0 }}>No Kite record of {fmtDay(res.unchecked)}'s open (no sync that day), so what you held at the month's end couldn't be checked.</p>}
           </div>
         )}
-        {kiteBook && <Statement month={month} settings={settings} trades={trades} book={kiteBook} notify={notify} />}
+        {kiteBook && <Statement month={month} settings={settings} trades={trades} fills={fills} book={kiteBook} notify={notify} />}
       </div>
     </Card>
   );
@@ -159,7 +159,7 @@ export function MonthClose({ due, trades = null, fills, ignored, settings, onImp
 
 // ── The funds statement (#77): the second drop of the month close. Console's ledger, equity and commodity, each line
 // kept once. Then what NSF² couldn't sort, and the month's trading capital. ──
-function Statement({ month, settings, trades, book, notify }) {
+function Statement({ month, settings, trades, fills = [], book, notify }) {
   const [msg, setMsg] = useState(null);
   const [err, setErr] = useState(null);
   const [short, setShort] = useState(null); // the file's lines stop before the month's last trading day: asked
@@ -196,7 +196,7 @@ function Statement({ month, settings, trades, book, notify }) {
     } catch (e) { setErr("Couldn't read these files: " + e.message); }
   };
   const offer = openingOffer(settings, ledger, trades || []);
-  const sug = latest && !set ? suggestCapital({ settings, ledger, trades: trades || [], kiteLive: book.kiteLive, model: book.capital, month, setDate: next }) : null;
+  const sug = latest && !set ? suggestCapital({ settings, ledger, trades: trades || [], fills, kiteLive: book.kiteLive, model: book.capital, month, setDate: next }) : null;
   return (
     <div className="stack" style={{ gap: 10, marginTop: 4, paddingTop: 12, borderTop: "1px solid var(--border)" }} data-statement={done ? "done" : "due"}>
       <div className="between" style={{ gap: 10 }}>

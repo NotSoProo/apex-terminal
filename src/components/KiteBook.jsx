@@ -135,7 +135,7 @@ export function CapitalPanel({ sug, title, onSet, busy = false, hidden = false }
   const full = (n) => hidden ? "•••" : `₹${Math.round(n).toLocaleString("en-IN")}`; // the buttons: to the rupee
   const signed = (n) => hidden ? "•••" : `${n >= 0 ? "+" : "−"}${fmtMoney(Math.abs(n))}`;
   if (!sug) return <p className="nsf-hint" style={{ margin: 0 }} data-capital-panel="none">Nothing from Kite to set it from yet: sync Kite (or close a month with its funds statement), then try again.</p>;
-  const { B, Z, W, D, cash, unsettled, open, openFut, mtfBlock = 0, fromStatement, explainedBy, unexplained, after, wLeads, lastSet } = sug;
+  const { B, Z, W, D, cash, unsettled, open, openFut, mtfBlock = 0, mtfApprox = [], mtfSkipped = [], fromStatement, explainedBy, unexplained, after, wLeads, lastSet } = sug;
   // Kite's total as of the capital's day (the day's own trades and money moved back out or in), so the line adds up
   const total = Z + B;
   const lead = W != null && W > 0 && !!wLeads, canKeep = W != null && W > 0;
@@ -168,6 +168,8 @@ export function CapitalPanel({ sug, title, onSet, busy = false, hidden = false }
             : <p style={{ margin: 0 }}>NSF² has <b className="tnum">{fmt(W)}</b> · Kite has <b className="tnum">{fmt(Z)}</b> · {Math.abs(D) < 1 ? <span style={{ color: C.green }}>they agree ✓</span> : <>difference <b className="tnum">{signed(D)}</b></>}</p>}
           {explainedBy.length > 0 && <p className="nsf-hint" style={{ margin: 0 }} data-capital-explained>Explained: {explainedBy.map(x => `${x.label} ${fmt(Math.abs(x.amount))}`).join(", ")}.</p>}
           {openFut > 0 && Math.abs(D) >= 1 && <p className="nsf-hint" style={{ margin: 0 }} data-capital-futures>{openFut} future{openFut !== 1 ? "s" : ""} open at the month's end: {openFut !== 1 ? "their" : "its"} daily settlements are in Kite's cash but not P&amp;L until {openFut !== 1 ? "they close" : "it closes"}, so some of the difference is expected.</p>}
+          {mtfSkipped.length > 0 && <p className="nsf-hint" style={{ margin: 0 }} data-capital-mtf-skipped>{mtfSkipped.join(", ")}: no closing price from Kite yet, so what it holds back for {mtfSkipped.length > 1 ? "their" : "its"} MTF loss isn't counted. Sync again after the market opens.</p>}
+          {mtfApprox.length > 0 && unexplained !== 0 && <p className="nsf-hint" style={{ margin: 0 }} data-capital-mtf-approx>Bought on MTF over several days ({mtfApprox.join(", ")})? Zerodha counts each day's buy apart, so part of the gap may be that.</p>}
           {unexplained !== 0 && <p style={{ margin: 0, color: C.amber }} data-capital-unexplained>{openFut > 0 ? "Up to " : ""}{fmt(Math.abs(unexplained))} not explained: a missing trade, deposit, withdrawal or charge?{lead ? " Worth a look before you keep NSF²'s." : ""}</p>}
         </div>
       )}

@@ -2,7 +2,7 @@
 // Made-up lines in Console's ledger format; no real amounts. No browser.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyStatement, kiteBookOf, notSorted, parseStatement, planStatement, setCapital, sortEntry, sortLine, suggestCapital, twrOf, capitalDue, overKite, investmentCharges } from "../../src/lib/kiteBook.js";
+import { applyStatement, mtfHeldBack, kiteBookOf, notSorted, parseStatement, planStatement, setCapital, sortEntry, sortLine, suggestCapital, twrOf, capitalDue, overKite, investmentCharges } from "../../src/lib/kiteBook.js";
 import { capitalModel, ledgerOf } from "../../src/lib/capital.js";
 import { chargesOf, netOf } from "../../src/lib/trades.js";
 
@@ -424,5 +424,28 @@ test("Recalculate from the sync: MTF holdings' mark-to-market that Kite holds ba
   // the statement's month-end cash already has its blocked margin put back: nothing added twice
   const st = { ...s, kiteCash: { "2026-11": { EQ: 1000000 } }, kiteStatementThrough: "2026-11-30" };
   const close = suggestCapital({ settings: st, ledger: ledgerOf(st), trades: [], kiteLive: live, model: capitalModel([], st).account("Kite"), month: "2026-11", setDate: "2026-12-01", now: "2026-12-02" });
-  assert.equal(close.mtfBlock, 0);
+  assert.equal(close.fromStatement, true); assert.equal(close.mtfBlock, 0);
+  assert.equal(close.Z, 1000000, "the statement's cash as it is: its blocked margin is already back in it");
+  // a month set but its statement not in yet: the sync's cash, with the block put back
+  const part = { ...s, kiteCash: { "2026-11": { EQ: 1000000 } }, kiteStatementThrough: "2026-11-20" };
+  const p2 = suggestCapital({ settings: part, ledger: ledgerOf(part), trades: [], kiteLive: live, model: capitalModel([], part).account("Kite"), month: "2026-11", setDate: "2026-12-01", now: "2026-12-02" });
+  assert.equal(p2.fromStatement, false); assert.equal(p2.mtfBlock, 10000); assert.equal(p2.unexplained, 0);
+});
+
+test("MTF held back: each day's buy apart, today's buy not yet, no close or MTF average left out and said", () => {
+  const f = (id, date, side, qty, price) => ({ key: id, source: "kite", product: "MTF", sym: "AAA", side, qty, price, date, time: "10:00" });
+  // Made-up: 100 @ ₹1,000 and 100 @ ₹800 on two days; Kite shows 200 @ ₹900; close ₹900. Zerodha holds back 100 × ₹100
+  const two = { holdings: [{ sym: "AAA", mtf: 200, mtfAvg: 900, close: 900, last: 900 }] };
+  const fills = [f("a", "2026-11-03", "buy", 100, 1000), f("b", "2026-11-25", "buy", 100, 800)];
+  assert.deepEqual(mtfHeldBack(two, fills, "2026-12-02"), { amount: 10000, approx: [], skipped: [] });
+  // without the fills: Kite's one average (short, said)
+  assert.deepEqual(mtfHeldBack(two, [], "2026-12-02"), { amount: 0, approx: ["AAA"], skipped: [] });
+  // a sell takes the earliest buy first
+  const sold = [...fills, f("c", "2026-11-28", "sell", 50, 950)];
+  assert.equal(mtfHeldBack({ holdings: [{ sym: "AAA", mtf: 150, mtfAvg: 866.67, close: 900 }] }, sold, "2026-12-02").amount, 5000);
+  // bought on the cash's own day: nothing held back for it yet
+  assert.equal(mtfHeldBack({ holdings: [{ sym: "AAA", mtf: 100, mtfAvg: 1000, close: 900 }] }, [f("t", "2026-12-02", "buy", 100, 1000)], "2026-12-02").amount, 0);
+  // no close yet, or no MTF average: left out, never the live price or the delivery average
+  assert.deepEqual(mtfHeldBack({ holdings: [{ sym: "AAA", mtf: 100, mtfAvg: 1000, close: 0, last: 950 }] }, [], "2026-12-02"), { amount: 0, approx: [], skipped: ["AAA"] });
+  assert.deepEqual(mtfHeldBack({ holdings: [{ sym: "AAA", mtf: 100, avg: 600, close: 900 }] }, [], "2026-12-02"), { amount: 0, approx: [], skipped: ["AAA"] });
 });

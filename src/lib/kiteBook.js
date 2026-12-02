@@ -362,7 +362,38 @@ const isFo = (t) => /(FUT|CE|PE)$/i.test(String(t.stockName || "")) || /MCX|NFO|
  * rolled to `setDate`'s start; the set day's own money in or out comes on top of what's set, as any day's does.
  * W: the trading capital NSF² has at that start; D = W − Z, with what explains it and what doesn't.
  */
-export const suggestCapital = ({ settings, ledger = [], trades = [], kiteLive = null, model, month = null, setDate = null, now = today() }) => {
+/** What Kite holds back from the cash for MTF holdings' losses, as of the cash's day `asOf`:
+ *  { amount, approx: [sym] (Kite's one average used, bought over several days maybe), skipped: [sym] (no close / average) } */
+export const mtfHeldBack = (kiteLive, fills = [], asOf) => {
+  let amount = 0;
+  const approx = [], skipped = [];
+  const mtfFills = (Array.isArray(fills) ? fills : []).filter(f => f && f.source === "kite" && String(f.product || "").toUpperCase() === "MTF" && isDay(f.date))
+    .sort((x, y) => cmp(x.date, y.date) || cmp(x.time || "", y.time || ""));
+  for (const h of Array.isArray(kiteLive?.holdings) ? kiteLive.holdings : []) {
+    const q = +h?.mtf || 0;
+    if (!(q > 0)) continue;
+    const close = +h.close || 0, avg = +h.mtfAvg || 0;
+    if (!(close > 0) || !(avg > 0)) { skipped.push(h.sym); continue; }
+    // Each buy still held, first in first out: a sell takes the earliest buys
+    const lots = [];
+    for (const f of mtfFills) {
+      if (String(f.sym || "").toUpperCase() !== String(h.sym).toUpperCase()) continue;
+      let n = +f.qty || 0;
+      if (f.side === "buy") lots.push({ date: f.date, qty: n, price: +f.price || 0 });
+      else while (n > 0 && lots.length) { const take = Math.min(n, lots[0].qty); lots[0].qty -= take; n -= take; if (lots[0].qty <= 0) lots.shift(); }
+    }
+    const held = lots.filter(l => l.qty > 0), heldQty = held.reduce((x, l) => x + l.qty, 0);
+    if (held.length && Math.abs(heldQty - q) < 1e-9 && held.every(l => l.price > 0)) {
+      for (const l of held) if (!asOf || l.date < asOf) amount += Math.max(0, l.qty * (l.price - close));
+    } else {
+      amount += Math.max(0, q * (avg - close));
+      if (held.length !== 1) approx.push(h.sym);
+    }
+  }
+  return { amount: Math.round(amount), approx, skipped };
+};
+
+export const suggestCapital = ({ settings, ledger = [], trades = [], fills = [], kiteLive = null, model, month = null, setDate = null, now = today() }) => {
   const ym = month || shiftMonth(now.slice(0, 7), -1);
   const monthEnd = addDays(`${shiftMonth(ym, 1)}-01`, -1);
   const stmt = settings?.kiteCash?.[ym];
@@ -397,14 +428,13 @@ export const suggestCapital = ({ settings, ledger = [], trades = [], kiteLive = 
     }
   }
   // MTF holdings' mark-to-market loss: Zerodha holds it back from the cash every evening ("MTM obligation blocked for
-  // MTF" in the statement), each holding's loss at the last close against what you paid; a gain isn't added. It's your
-  // holdings' paper loss, not trading money, so it goes back in, as the statement's month-end cash does with blocked margin
-  let mtfBlock = 0;
-  if (!fromStatement) for (const h of Array.isArray(kiteLive?.holdings) ? kiteLive.holdings : []) {
-    const q = +h?.mtf || 0, px = +h?.close || +h?.last || 0, avg = +h?.mtfAvg || +h?.avg || 0;
-    if (q > 0 && px > 0 && avg > 0) mtfBlock += Math.max(0, q * (avg - px));
-  }
-  mtfBlock = Math.round(mtfBlock);
+  // MTF" in the statement), each day's buy apart, at the last close against what that buy cost; a gain isn't set off
+  // against a loss. It's your holdings' paper loss, not trading money, so it goes back in, as the statement's month-end
+  // cash does with blocked margin. Each buy from your synced MTF fills when they add up to what Kite holds (a buy on the
+  // cash's own day has nothing held back yet); else Kite's one average, which can only come out short when you bought
+  // over several days (said). No close (before Kite has one) or no MTF average: left out and said, never the live price.
+  const mtf = fromStatement ? null : mtfHeldBack(kiteLive, fills, asOf);
+  const mtfBlock = mtf ? mtf.amount : 0;
   const kite = ledger.filter(e => (e.account || "Kite") === "Kite");
   // Investing money still in Kite's cash; trading money's own moves into and out of investments are already in W
   const inv = investmentFlows(ledger);
@@ -432,7 +462,7 @@ export const suggestCapital = ({ settings, ledger = [], trades = [], kiteLive = 
   const D = W == null ? null : W - Z;
   const tol = Math.max(1000, Math.abs(Z) * 0.002);
   const unexplained = D == null ? 0 : D - explained;
-  return { month: ym, recalc, wLeads, lastSet: lastSet ? { date: lastSet.date, amount: lastSet.amount } : null, asOf, at, after: after - gap, fromStatement, syncDay, cash, unsettled, unsettledN: unsettledList.length, open, openFut, mtfBlock, A, B, Z, W, D, explained,
+  return { month: ym, recalc, wLeads, lastSet: lastSet ? { date: lastSet.date, amount: lastSet.amount } : null, asOf, at, after: after - gap, fromStatement, syncDay, cash, unsettled, unsettledN: unsettledList.length, open, openFut, mtfBlock, mtfApprox: mtf?.approx || [], mtfSkipped: mtf?.skipped || [], A, B, Z, W, D, explained,
     explainedBy: [],
     unexplained: Math.abs(unexplained) > tol ? unexplained : 0 };
 };
