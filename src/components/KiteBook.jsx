@@ -126,7 +126,7 @@ export function NotSorted({ ledger, onSort, hidden = false }) {
 }
 
 // ── Setting the month's trading capital ──
-/** The step itself: Kite total − investments = ₹Z beside what NSF² has (₹W), the difference and why, then the buttons.
+/** The step itself: Kite total (− money for investing, when there is any) = ₹Z beside what NSF² has (₹W), the difference and why, then the buttons.
  *  At a month close once a capital you set came before: NSF²'s figure leads ([Keep ₹W] [Use Kite's ₹Z]); the first
  *  time, or Recalculate (asked because it's off from Kite): Kite's does ([Use ₹Z] [Keep ₹W]). [Other…] either way. */
 export function CapitalPanel({ sug, title, onSet, busy = false, hidden = false }) {
@@ -135,14 +135,16 @@ export function CapitalPanel({ sug, title, onSet, busy = false, hidden = false }
   const full = (n) => hidden ? "•••" : `₹${Math.round(n).toLocaleString("en-IN")}`; // the buttons: to the rupee
   const signed = (n) => hidden ? "•••" : `${n >= 0 ? "+" : "−"}${fmtMoney(Math.abs(n))}`;
   if (!sug) return <p className="nsf-hint" style={{ margin: 0 }} data-capital-panel="none">Nothing from Kite to set it from yet: sync Kite (or close a month with its funds statement), then try again.</p>;
-  const { A, B, Z, W, D, cash, unsettled, open, openFut, fromStatement, explainedBy, unexplained, after, wLeads, lastSet } = sug;
+  const { B, Z, W, D, cash, unsettled, open, openFut, mtfBlock = 0, mtfApprox = [], mtfSkipped = [], fromStatement, explainedBy, unexplained, after, wLeads, lastSet } = sug;
+  // Kite's total as of the capital's day (the day's own trades and money moved back out or in), so the line adds up
+  const total = Z + B;
   const lead = W != null && W > 0 && !!wLeads, canKeep = W != null && W > 0;
   const keepBtn = canKeep && <Btn key="k" variant={lead ? "primary" : "ghost"} disabled={busy} onClick={() => onSet(W)} data-capital-keep
     aria-label={`Keep NSF²'s figure${hidden ? "" : `, ${full(W)}`}`}>Keep {full(W)}</Btn>;
   const useBtn = <Btn key="u" variant={lead ? "ghost" : "primary"} disabled={busy} onClick={() => onSet(Z)} data-capital-use
     aria-label={`Use Kite's figure${hidden ? "" : `, ${full(Z)}`}`}>{lead ? `Use Kite's ${full(Z)}` : `Use ${full(Z)}`}</Btn>;
   const kiteSum = (check) => (
-    <p style={{ margin: 0, fontSize: check ? 14 : 15 }} data-capital-sum>{check ? "Check: " : ""}Kite total <b className="tnum">{fmt(A)}</b> − investments <b className="tnum">{fmt(B)}</b> = <b className="tnum" style={check ? undefined : { color: C.accent }}>{fmt(Z)}</b></p>
+    <p style={{ margin: 0, fontSize: check ? 14 : 15 }} data-capital-sum>{check ? "Check: " : ""}Kite total <b className="tnum" style={check || Math.abs(B) >= 1 ? undefined : { color: C.accent }}>{fmt(total)}</b>{Math.abs(B) >= 1 ? <> − money for investing <b className="tnum">{fmt(B)}</b> = <b className="tnum" style={check ? undefined : { color: C.accent }}>{fmt(Z)}</b></> : null}</p>
   );
   const since = lastSet ? `Since the ${fmt(lastSet.amount)} set from ${fmtDay(lastSet.date)}: plus` : "Your starting capital, plus";
   return (
@@ -157,6 +159,7 @@ export function CapitalPanel({ sug, title, onSet, busy = false, hidden = false }
         Cash {fmt(cash)} ({fromStatement ? `the statement's closing balance, ${fmtDay(sug.asOf)}` : `the Kite sync of ${fmtDay(sug.syncDay || sug.asOf)}`})
         {Math.abs(unsettled) >= 1 ? ` · ${signed(unsettled)} closed that day, not in the cash yet` : ""}
         {Math.abs(open) >= 1 ? ` · ${signed(open)} for open F&O / MCX positions (what they took from the cash, put back)` : ""}
+        {mtfBlock >= 1 ? ` · ${signed(mtfBlock)} MTF mark-to-market Kite holds back (your holdings' paper loss, not trading)` : ""}
         {Math.abs(after) >= 1 ? ` · ${signed(-after)} ${after > 0 ? "since" : "before"} ${fmtDay(sug.at)}, counted on its own day` : ""}
       </p>
       {W != null && (
@@ -165,6 +168,14 @@ export function CapitalPanel({ sug, title, onSet, busy = false, hidden = false }
             : <p style={{ margin: 0 }}>NSF² has <b className="tnum">{fmt(W)}</b> · Kite has <b className="tnum">{fmt(Z)}</b> · {Math.abs(D) < 1 ? <span style={{ color: C.green }}>they agree ✓</span> : <>difference <b className="tnum">{signed(D)}</b></>}</p>}
           {explainedBy.length > 0 && <p className="nsf-hint" style={{ margin: 0 }} data-capital-explained>Explained: {explainedBy.map(x => `${x.label} ${fmt(Math.abs(x.amount))}`).join(", ")}.</p>}
           {openFut > 0 && Math.abs(D) >= 1 && <p className="nsf-hint" style={{ margin: 0 }} data-capital-futures>{openFut} future{openFut !== 1 ? "s" : ""} open at the month's end: {openFut !== 1 ? "their" : "its"} daily settlements are in Kite's cash but not P&amp;L until {openFut !== 1 ? "they close" : "it closes"}, so some of the difference is expected.</p>}
+          {mtfSkipped.length > 0 && (() => {
+            const noClose = mtfSkipped.filter(x => x.why === "close").map(x => x.sym), noAvg = mtfSkipped.filter(x => x.why === "avg").map(x => x.sym);
+            return <p className="nsf-hint" style={{ margin: 0 }} data-capital-mtf-skipped>
+              {noClose.length > 0 ? `${noClose.join(", ")}: no closing price from Kite yet, so what Kite holds back for ${noClose.length > 1 ? "their" : "its"} MTF loss isn't counted. Sync again after the market opens. ` : ""}
+              {noAvg.length > 0 ? `${noAvg.join(", ")}: Kite didn't send ${noAvg.length > 1 ? "their" : "its"} MTF average, so what it holds back for ${noAvg.length > 1 ? "them" : "it"} isn't counted.` : ""}
+            </p>;
+          })()}
+          {mtfApprox.length > 0 && unexplained !== 0 && <p className="nsf-hint" style={{ margin: 0 }} data-capital-mtf-approx>Bought on MTF over several days ({mtfApprox.join(", ")})? Zerodha counts each day's buy apart, so part of the gap may be that.</p>}
           {unexplained !== 0 && <p style={{ margin: 0, color: C.amber }} data-capital-unexplained>{openFut > 0 ? "Up to " : ""}{fmt(Math.abs(unexplained))} not explained: a missing trade, deposit, withdrawal or charge?{lead ? " Worth a look before you keep NSF²'s." : ""}</p>}
         </div>
       )}
