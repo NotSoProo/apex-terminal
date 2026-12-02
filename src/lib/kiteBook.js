@@ -396,10 +396,19 @@ export const suggestCapital = ({ settings, ledger = [], trades = [], kiteLive = 
       else open -= (+p.pnl || 0) - (p.m2m != null ? +p.m2m || 0 : +p.overnight ? 0 : +p.pnl || 0);
     }
   }
+  // MTF holdings' mark-to-market loss: Zerodha holds it back from the cash every evening ("MTM obligation blocked for
+  // MTF" in the statement), each holding's loss at the last close against what you paid; a gain isn't added. It's your
+  // holdings' paper loss, not trading money, so it goes back in, as the statement's month-end cash does with blocked margin
+  let mtfBlock = 0;
+  if (!fromStatement) for (const h of Array.isArray(kiteLive?.holdings) ? kiteLive.holdings : []) {
+    const q = +h?.mtf || 0, px = +h?.close || +h?.last || 0, avg = +h?.mtfAvg || +h?.avg || 0;
+    if (q > 0 && px > 0 && avg > 0) mtfBlock += Math.max(0, q * (avg - px));
+  }
+  mtfBlock = Math.round(mtfBlock);
   const kite = ledger.filter(e => (e.account || "Kite") === "Kite");
   // Investing money still in Kite's cash; trading money's own moves into and out of investments are already in W
   const inv = investmentFlows(ledger);
-  const A = cash + unsettled + open, B = inv.pool(asOf);
+  const A = cash + unsettled + open + mtfBlock, B = inv.pool(asOf);
   // From the cash figure's day to the start of `at`: back out what came after `at` began, roll in what came before it
   const at = setDate || addDays(asOf, 1);
   const tradesIn = (lo, hi) => kiteT.filter(t => isClosed(t) && closedDate(t) >= lo && closedDate(t) <= hi).reduce((x, t) => x + netOf(t), 0);
@@ -423,7 +432,7 @@ export const suggestCapital = ({ settings, ledger = [], trades = [], kiteLive = 
   const D = W == null ? null : W - Z;
   const tol = Math.max(1000, Math.abs(Z) * 0.002);
   const unexplained = D == null ? 0 : D - explained;
-  return { month: ym, recalc, wLeads, lastSet: lastSet ? { date: lastSet.date, amount: lastSet.amount } : null, asOf, at, after: after - gap, fromStatement, syncDay, cash, unsettled, unsettledN: unsettledList.length, open, openFut, A, B, Z, W, D, explained,
+  return { month: ym, recalc, wLeads, lastSet: lastSet ? { date: lastSet.date, amount: lastSet.amount } : null, asOf, at, after: after - gap, fromStatement, syncDay, cash, unsettled, unsettledN: unsettledList.length, open, openFut, mtfBlock, A, B, Z, W, D, explained,
     explainedBy: [],
     unexplained: Math.abs(unexplained) > tol ? unexplained : 0 };
 };

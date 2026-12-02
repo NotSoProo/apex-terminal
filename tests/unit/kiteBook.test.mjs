@@ -405,3 +405,24 @@ test("the capital step: NSF²'s figure leads at a close once a set came before; 
   const n = sug({ ...neg, ledger: { ...neg.ledger, w: { type: "withdrawal", account: "Kite", date: "2026-11-10", amount: 5000 } } }, { month: "2026-11", setDate: "2026-12-01" });
   assert.ok(n.W <= 0 && n.wLeads === false);
 });
+
+test("Recalculate from the sync: MTF holdings' mark-to-market that Kite holds back goes back in, never as unexplained", () => {
+  // Made-up: Kite's cash is short of a ₹10,000 paper loss on an MTF holding; a gain on another isn't added; a delivery
+  // holding's loss isn't Kite's to hold back
+  const holdings = [
+    { sym: "AAA", qty: 100, avg: 1000, close: 900, last: 905, mtf: 100, mtfAvg: 1000, mtfMargin: 30000 },
+    { sym: "BBB", qty: 10, avg: 100, close: 150, last: 150, mtf: 10, mtfAvg: 100, mtfMargin: 300 },
+    { sym: "CCC", qty: 50, avg: 500, close: 400, last: 400 },
+  ];
+  const base = { totalCapital: 1000000, ledger: {} };
+  const s = setCapital(base, { date: "2026-11-01", amount: 1000000 });
+  const live = { margins: { cash: 990000 }, holdings, syncedAt: Date.parse("2026-12-02T06:00:00Z") };
+  const sug = suggestCapital({ settings: s, ledger: ledgerOf(s), trades: [], kiteLive: live, model: capitalModel([], s).account("Kite"), month: null, setDate: "2026-12-02", now: "2026-12-02" });
+  assert.equal(sug.mtfBlock, 10000);
+  assert.equal(sug.Z, 1000000, "Kite's figure with the block put back");
+  assert.equal(sug.unexplained, 0);
+  // the statement's month-end cash already has its blocked margin put back: nothing added twice
+  const st = { ...s, kiteCash: { "2026-11": { EQ: 1000000 } }, kiteStatementThrough: "2026-11-30" };
+  const close = suggestCapital({ settings: st, ledger: ledgerOf(st), trades: [], kiteLive: live, model: capitalModel([], st).account("Kite"), month: "2026-11", setDate: "2026-12-01", now: "2026-12-02" });
+  assert.equal(close.mtfBlock, 0);
+});

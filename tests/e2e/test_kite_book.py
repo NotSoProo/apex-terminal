@@ -140,7 +140,7 @@ with sync_playwright() as p:
 
     # ── Setting next month's trading capital at the end of the close ──
     panel = pg.locator("[data-statement] [data-capital-panel]")
-    check(panel.count() == 1 and "Kite total" in txt(panel) and "investments" in txt(panel), f"the step at the end of the close ({txt(panel)[:90]!r})")
+    check(panel.count() == 1 and "Kite total" in txt(panel), f"the step at the end of the close ({txt(panel)[:90]!r})")
     check(pg.locator("[data-capital-diff]").count() == 1 and "NSF² has" in txt(panel), "with what NSF² has and the difference")
     keep, use = panel.locator("[data-capital-keep]"), panel.locator("[data-capital-use]")
     check(panel.get_attribute("data-capital-lead") == "kite" and "v-primary" in (use.get_attribute("class") or "") and "v-primary" not in (keep.get_attribute("class") or ""),

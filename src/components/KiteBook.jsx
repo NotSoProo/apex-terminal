@@ -126,7 +126,7 @@ export function NotSorted({ ledger, onSort, hidden = false }) {
 }
 
 // ── Setting the month's trading capital ──
-/** The step itself: Kite total − investments = ₹Z beside what NSF² has (₹W), the difference and why, then the buttons.
+/** The step itself: Kite total (− money for investing, when there is any) = ₹Z beside what NSF² has (₹W), the difference and why, then the buttons.
  *  At a month close once a capital you set came before: NSF²'s figure leads ([Keep ₹W] [Use Kite's ₹Z]); the first
  *  time, or Recalculate (asked because it's off from Kite): Kite's does ([Use ₹Z] [Keep ₹W]). [Other…] either way. */
 export function CapitalPanel({ sug, title, onSet, busy = false, hidden = false }) {
@@ -135,14 +135,16 @@ export function CapitalPanel({ sug, title, onSet, busy = false, hidden = false }
   const full = (n) => hidden ? "•••" : `₹${Math.round(n).toLocaleString("en-IN")}`; // the buttons: to the rupee
   const signed = (n) => hidden ? "•••" : `${n >= 0 ? "+" : "−"}${fmtMoney(Math.abs(n))}`;
   if (!sug) return <p className="nsf-hint" style={{ margin: 0 }} data-capital-panel="none">Nothing from Kite to set it from yet: sync Kite (or close a month with its funds statement), then try again.</p>;
-  const { A, B, Z, W, D, cash, unsettled, open, openFut, fromStatement, explainedBy, unexplained, after, wLeads, lastSet } = sug;
+  const { B, Z, W, D, cash, unsettled, open, openFut, mtfBlock = 0, fromStatement, explainedBy, unexplained, after, wLeads, lastSet } = sug;
+  // Kite's total as of the capital's day (the day's own trades and money moved back out or in), so the line adds up
+  const total = Z + B;
   const lead = W != null && W > 0 && !!wLeads, canKeep = W != null && W > 0;
   const keepBtn = canKeep && <Btn key="k" variant={lead ? "primary" : "ghost"} disabled={busy} onClick={() => onSet(W)} data-capital-keep
     aria-label={`Keep NSF²'s figure${hidden ? "" : `, ${full(W)}`}`}>Keep {full(W)}</Btn>;
   const useBtn = <Btn key="u" variant={lead ? "ghost" : "primary"} disabled={busy} onClick={() => onSet(Z)} data-capital-use
     aria-label={`Use Kite's figure${hidden ? "" : `, ${full(Z)}`}`}>{lead ? `Use Kite's ${full(Z)}` : `Use ${full(Z)}`}</Btn>;
   const kiteSum = (check) => (
-    <p style={{ margin: 0, fontSize: check ? 14 : 15 }} data-capital-sum>{check ? "Check: " : ""}Kite total <b className="tnum">{fmt(A)}</b> − investments <b className="tnum">{fmt(B)}</b> = <b className="tnum" style={check ? undefined : { color: C.accent }}>{fmt(Z)}</b></p>
+    <p style={{ margin: 0, fontSize: check ? 14 : 15 }} data-capital-sum>{check ? "Check: " : ""}Kite total <b className="tnum" style={check || Math.abs(B) >= 1 ? undefined : { color: C.accent }}>{fmt(total)}</b>{Math.abs(B) >= 1 ? <> − money for investing <b className="tnum">{fmt(B)}</b> = <b className="tnum" style={check ? undefined : { color: C.accent }}>{fmt(Z)}</b></> : null}</p>
   );
   const since = lastSet ? `Since the ${fmt(lastSet.amount)} set from ${fmtDay(lastSet.date)}: plus` : "Your starting capital, plus";
   return (
@@ -157,6 +159,7 @@ export function CapitalPanel({ sug, title, onSet, busy = false, hidden = false }
         Cash {fmt(cash)} ({fromStatement ? `the statement's closing balance, ${fmtDay(sug.asOf)}` : `the Kite sync of ${fmtDay(sug.syncDay || sug.asOf)}`})
         {Math.abs(unsettled) >= 1 ? ` · ${signed(unsettled)} closed that day, not in the cash yet` : ""}
         {Math.abs(open) >= 1 ? ` · ${signed(open)} for open F&O / MCX positions (what they took from the cash, put back)` : ""}
+        {mtfBlock >= 1 ? ` · ${signed(mtfBlock)} MTF mark-to-market Kite holds back (your holdings' paper loss, not trading)` : ""}
         {Math.abs(after) >= 1 ? ` · ${signed(-after)} ${after > 0 ? "since" : "before"} ${fmtDay(sug.at)}, counted on its own day` : ""}
       </p>
       {W != null && (
