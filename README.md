@@ -298,7 +298,21 @@ firms say so), and the cockpit says what room that leaves. A trading day is a da
 counts once); BrightFunded counts trades held a minute or more. Each account rolls to its new day on its own firm's
 clock, even with nothing else changing on screen. Trades are taken in the order they closed on the firm's clock,
 hand-logged ones converted from India time. A payout saved without the $ it took out counts as all the profit then
-(less any cushion the firm keeps). Days are the firm's: MT5 servers run on UTC+2, +3 during
+(less any cushion the firm keeps). **FundedNext's funded accounts settle by cycle** (#78; Stellar 2-Step, 1-Step and
+Lite, not Instant, whose rewards are asked for and lower the balance): the first cycle runs from the first funded trade
+(21 days; 1-Step 5 business days; Lite bought from 12 Oct 2026, 10), then 14 (or the same business days). A cycle that
+ends in profit is settled by NSF² itself: the profit is paid and the account is back at its size, the next cycle starting
+the day after, its limits, consistency and payout clock from there. One that doesn't end in profit runs on by its own
+length, the balance carried. A payout on a cycle account never moves the balance by itself: it's the firm's record
+of a settlement, never a second one. Dated in the cycle right after a settlement, it's that settlement's however late
+(its $ the firm's figure); dated inside a cycle with none before it (saved before cycles were worked out, or a reset on
+a day NSF² didn't expect) the cycle settled on it. After a settlement the cockpit and the 🔔 ask for the ₹ once it
+reaches your bank: **Payout received** (every firm's funded accounts, on the cockpit) takes the ₹ and an optional $;
+on a cycle account it's `received: true` (your share's $; `settles`: the settlement's day, from the prompt) and never
+moves the balance; elsewhere its $ left the account as any payout's. Either way, an MT5 payout still waiting for its ₹
+(3 days after to 10 before, the same $ where it's what left) gets the rupees instead of a second payout. An MT5 report's balance operation that's money already recorded is matched, not added: a payout you
+typed (±3 days, its $ within a dollar, or typed without one: the report's fills it in, linked by `mt5`), or a cycle's
+settlement. Days are the firm's: MT5 servers run on UTC+2, +3 during
 US daylight saving, so the daily limit resets at 2:30 / 3:30 AM IST; BrightFunded's day rolls over at midnight CET
 (UTC+1, +2 in EU summer: 4:30 / 3:30 AM IST), its own clock setting. FundingPips' daily limit is a % of the day's
 starting balance; FundedNext's and BrightFunded's a % of the account size, from the day's start. BrightFunded's rules

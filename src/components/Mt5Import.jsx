@@ -105,7 +105,7 @@ export function Mt5Import({ settings, trades, ignored, onImport, onImportPaste, 
     }
     const res = onImport({ report: r, account: target ? target.id : null, patch });
     const parts = [res.added && `${res.added} new`, res.updated && `${res.updated} updated`, res.matched && `${res.matched} matched to trades you added`, res.unchanged && `${res.unchanged} already in`].filter(Boolean);
-    setStatus({ tone: "ok", text: `Imported: ${parts.join(", ") || "nothing new"}.${personal ? ` On ${target?.name || "Exness"}, in Personal.` : ""}${res.payouts ? ` ${res.payouts} payout${res.payouts !== 1 ? "s" : ""} added to Accounts & capital — add the ₹ that reached you.` : ""}` });
+    setStatus({ tone: "ok", text: `Imported: ${parts.join(", ") || "nothing new"}.${personal ? ` On ${target?.name || "Exness"}, in Personal.` : ""}${res.payouts ? ` ${res.payouts} payout${res.payouts !== 1 ? "s" : ""} added to Accounts & capital — add the ₹ that reached you.` : ""}${res.payoutsMatched ? ` ${res.payoutsMatched} payout${res.payoutsMatched !== 1 ? "s were" : " was"} already recorded, so not added again.` : ""}` });
     notify(`MT5 report imported · ${res.added + res.updated + res.matched} trade${res.added + res.updated + res.matched !== 1 ? "s" : ""}`);
     setRep(null); setForm(null);
   };

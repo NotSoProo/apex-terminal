@@ -183,11 +183,14 @@ export const PROGRAMS = {
   // trailing line doesn't reset after a payout (FundingPips' Zero page, Nov 2026)
   "fp-zero": { firm: "FundingPips", name: "Zero", phases: ["funded"], target: {}, daily: 3, dailyBase: "dayStart", max: 5, trailing: true, minDays: 0, consistency: 15, weekend: "always", payoutDays: 14, split: 95,
     cushion: 3, profitDays: { need: 7, minPct: 0.25, of: "balance", window: 30 }, lossWin: true, noReset: true },
-  "fn-2step": { firm: "FundedNext", name: "Stellar 2-Step", phases: ["p1", "p2", "funded"], target: { p1: 8, p2: 5 }, daily: 5, dailyBase: "initial", max: 10, minDays: 5, quickStrike: true, payoutFirst: 21, payoutDays: 14, split: 80 },
+  // FundedNext's funded accounts settle by cycle (#78; its help page "What happens when the trading cycle ends"): a
+  // cycle that ends in profit pays it as the reward and resets the account to its size; one that doesn't is extended
+  // by its length, the balance carried. Instant isn't one: a reward there is asked for and lowers the balance.
+  "fn-2step": { firm: "FundedNext", name: "Stellar 2-Step", phases: ["p1", "p2", "funded"], target: { p1: 8, p2: 5 }, daily: 5, dailyBase: "initial", max: 10, minDays: 5, quickStrike: true, payoutFirst: 21, payoutDays: 14, split: 80, settle: "cycle" },
   // 1-Step: a payout every 5 business days from the first funded trade (FundedNext's 1-Step page, Sep 2026)
-  "fn-1step": { firm: "FundedNext", name: "Stellar 1-Step", phases: ["p1", "funded"], target: { p1: 10 }, daily: 3, dailyBase: "initial", max: 6, minDays: 2, quickStrike: true, payoutFirst: 5, payoutDays: 5, payoutBiz: true, split: 80 },
+  "fn-1step": { firm: "FundedNext", name: "Stellar 1-Step", phases: ["p1", "funded"], target: { p1: 10 }, daily: 3, dailyBase: "initial", max: 6, minDays: 2, quickStrike: true, payoutFirst: 5, payoutDays: 5, payoutBiz: true, split: 80, settle: "cycle" },
   // Lite bought or reset from 12 Oct 2026: 2 trading days a phase and a payout every 10 business days (10-Day Cycle)
-  "fn-lite": { firm: "FundedNext", name: "Stellar Lite", phases: ["p1", "p2", "funded"], target: { p1: 8, p2: 4 }, daily: 4, dailyBase: "initial", max: 8, minDays: 5, quickStrike: true, payoutFirst: 21, payoutDays: 14, split: 80,
+  "fn-lite": { firm: "FundedNext", name: "Stellar Lite", phases: ["p1", "p2", "funded"], target: { p1: 8, p2: 4 }, daily: 4, dailyBase: "initial", max: 8, minDays: 5, quickStrike: true, payoutFirst: 21, payoutDays: 14, split: 80, settle: "cycle",
     changes: [{ from: "2026-10-12", minDays: 2, payoutFirst: 10, payoutDays: 10, payoutBiz: true }] },
   "fn-instant": { firm: "FundedNext", name: "Stellar Instant", phases: ["funded"], target: {}, daily: 0, dailyBase: "initial", max: 6, trailing: true, minDays: 0, quickStrike: true, payoutDays: 14, split: 70, noReset: true },
   // BrightFunded (its rules from April 2026; older accounts keep theirs: set them on the account). Holding over the
@@ -230,7 +233,8 @@ export const rulesOf = (acct) => {
   const planId = p.plans ? (p.plans.includes(acct?.payoutPlan) ? acct.payoutPlan : p.plan) : null;
   const plan = planId ? PAYOUT_PLANS[planId] : null;
   const planOn = plan && (!plan.from || (bought && bought >= plan.from));
-  const payoutDays = num(o.payoutDays) ?? (plan ? plan.days : p.payoutDays);
+  const own = num(o.payoutDays) > 0 ? num(o.payoutDays) : null; // a payout gap of yours: a day or more, else the program's
+  const payoutDays = own ?? (plan ? plan.days : p.payoutDays);
   return {
     program: p0, plan: planId, target: funded ? null : num(o.target) ?? p.target?.[acct?.phase] ?? null,
     daily: num(o.daily) ?? p.daily, dailyBase: p.dailyBase, max: num(o.max) ?? p.max, trailing: !!p.trailing,
@@ -238,12 +242,14 @@ export const rulesOf = (acct) => {
     consistency: funded ? (plan ? (planOn && plan.consistency) || null : p.consistency || null) : null,
     weekend: p.weekend === "always" || (p.weekend === "funded" && funded),
     quickStrike: !!p.quickStrike,
-    payoutFirst: num(o.payoutDays) ?? (plan ? plan.days : p.payoutFirst ?? p.payoutDays), payoutDays,
+    payoutFirst: own ?? (plan ? plan.days : p.payoutFirst ?? p.payoutDays), payoutDays,
     payoutBiz: !!p.payoutBiz, onDemand: !!plan && !plan.days, onDemandPct: plan?.minPct ?? null,
     split: plan ? plan.split : p.split,
     cushion: funded ? p.cushion || 0 : 0,
     profitDays: funded ? (plan ? (planOn && plan.profitDays) || null : p.profitDays || null) : null,
     lossWin: funded && !!p.lossWin, noReset: !!p.noReset, minHold: p.minHold || 0,
+    // funded accounts the firm settles at each cycle's end (FundedNext), not when you ask
+    settle: funded && p.settle === "cycle" ? "cycle" : null,
   };
 };
 /** Your own daily stop, as % of the account size: half the firm's limit unless you set one */
@@ -286,18 +292,56 @@ export const accountState = (acct, trades, ledger, settings, now = Date.now()) =
     .map(t => ({ t, day: firmCloseDay(t, tz), open: firmOpenDay(t, tz), net: netOf(t), key: closeKey(t) }))
     .filter(x => !since || x.day >= since)
     .sort((a, b) => cmp(a.key, b.key) || cmp(a.t.id, b.t.id));
-  // A payout saved without the $ it took out counts as taking out all the profit there was then
-  const outs = ledger.filter(e => e.account === acct.id && e.type === "payout" && (e.usd > 0 || e.amount > 0) && (!since || e.date >= since))
-    .map(e => ({ day: e.date, usd: e.usd > 0 ? e.usd : null }));
+  // A payout saved without the $ it took out counts as taking out all the profit there was then. "Payout received" on
+  // an account the firm settles by cycle is the money reaching your bank: the settlement moved the balance already.
+  const outs = ledger.filter(e => e.account === acct.id && e.type === "payout" && !e.received && (e.usd > 0 || e.amount > 0) && (!since || e.date >= since))
+    .map(e => ({ id: e.id, day: e.date, usd: e.usd > 0 ? e.usd : null }));
   const today = srvToday(tz, now);
+  const firstTrade = mine.map(x => x.open).filter(Boolean).sort(cmp)[0] || null;
 
   // Walk the account's history: balance after each trade, the floor under it, and each day's result
-  const events = [...mine.map(x => ({ day: x.day, key: x.key, v: x.net, trade: true })), ...outs.map(o => ({ day: o.day, key: o.day + " 99", out: o }))]
+  const events = [...mine.map(x => ({ day: x.day, key: x.key, v: x.net, trade: true })), ...outs.map(o => ({ day: o.day, key: o.day + " 99:99:99", out: o }))]
     .sort((a, b) => cmp(a.key, b.key));
   let bal = size, peak = size, closest = null, paidOut = 0;
   const days = new Map(); // day → { start, pnl, low (the day's worst point so far, from its closed trades), n, amt }
   const floorAt = (pk) => r.trailing ? Math.min(size, pk - r.max / 100 * size) : size * (1 - r.max / 100);
+  // Cycles (FundedNext funded): the first from the first funded trade, payoutFirst long (else payoutDays), then
+  // payoutDays; business days where the firm counts those. A cycle ends after its last day, on the firm's clock.
+  const lenOf = (n) => Math.max(1, Math.round(+(n === 0 ? (r.payoutFirst || r.payoutDays) : r.payoutDays) || 0));
+  const endOf = (start, len) => r.payoutBiz ? nthBizDay(start, len) : addDay(start, len - 1);
+  let cyc = r.settle === "cycle" && acct.status !== "failed" && firstTrade && r.payoutDays > 0 ? { n: 0, start: firstTrade, len: lenOf(0), extended: 0 } : null;
+  if (cyc) cyc.end = endOf(cyc.start, cyc.len);
+  const settlements = [];
+  const nextCycle = (from) => { const n = cyc.n + 1, len = lenOf(n); cyc = { n, start: from, len, extended: 0, end: endOf(from, len) }; };
+  // The cycle ending: in profit, the firm pays the profit and the account is back at its size; not in profit, it runs on
+  // for another cycle's length, the balance carried
+  const closeCycle = () => {
+    const L = cyc.end, profit = bal - size;
+    if (profit > 0.005) { bal = size; paidOut += profit; settlements.push({ day: L, usd: profit, n: cyc.n }); nextCycle(addDay(L, 1)); return; }
+    cyc.extended++;
+    const next = endOf(addDay(L, 1), cyc.len);
+    cyc.end = next > L ? next : addDay(L, 1);
+  };
+  // A payout on a cycle account never moves the balance by itself: it's the firm's record of a settlement (MT5's reset,
+  // or one typed). In the cycle right after a settlement it's that settlement's, however late it was dated (its $ the
+  // firm's figure). Inside a cycle with none before it (saved before cycles were worked out, or a reset on a day NSF²
+  // didn't expect), the cycle settled on it: the account back at its size, the next cycle from the day after.
+  const onPayout = (o) => {
+    const last = settlements[settlements.length - 1];
+    if (last && cyc.n === last.n + 1 && o.day > last.day) {
+      if (!last.by) { last.by = o.id; if (o.usd != null) last.usd = o.usd; }
+      return;
+    }
+    const profit = bal - size;
+    if (o.day < cyc.start || profit <= 0.005) return;
+    bal = size; paidOut += profit;
+    settlements.push({ day: o.day, usd: o.usd ?? profit, n: cyc.n, by: o.id });
+    nextCycle(addDay(o.day, 1));
+  };
+  let guard = 0; // a cycle always moves on; this only stops a bad rule from hanging the app
   for (const e of events) {
+    while (cyc && cyc.end < e.day && guard++ < 20000) closeCycle();
+    if (e.out && cyc) { onPayout(e.out); continue; }
     let d = days.get(e.day);
     if (!d) days.set(e.day, d = { day: e.day, start: bal, pnl: 0, low: 0, n: 0 });
     // a payout without its $: all the profit there was then, less any cushion the firm keeps in the account
@@ -310,6 +354,7 @@ export const accountState = (acct, trades, ledger, settings, now = Date.now()) =
     }
     peak = Math.max(peak, bal);
   }
+  while (cyc && cyc.end < today && guard++ < 20000) closeCycle();
   const dailyAmtFor = (start) => r.daily ? r.daily / 100 * (r.dailyBase === "initial" ? size : start) : null;
   const dayList = [...days.values()].sort((a, b) => cmp(a.day, b.day));
   dayList.forEach(d => { d.amt = dailyAmtFor(d.start); });
@@ -357,11 +402,11 @@ export const accountState = (acct, trades, ledger, settings, now = Date.now()) =
   // Funded: profit waiting for a payout, the next payout date, consistency. The firms count the payout clock from your
   // first funded trade (not the day the account was set up), and again from each payout.
   const funded = acct.phase === "funded";
-  const lastPayout = outs.length ? outs.map(o => o.day).sort(cmp).slice(-1)[0] : null;
-  const firstTrade = mine.map(x => x.open).filter(Boolean).sort(cmp)[0] || null;
-  const cycleStart = lastPayout || firstTrade || null;
+  // A cycle account: its own cycle (the settlement at its end is the payout; nothing to ask for)
+  const lastPayout = cyc ? settlements.map(x => x.day).slice(-1)[0] || null : outs.length ? outs.map(o => o.day).sort(cmp).slice(-1)[0] : null;
+  const cycleStart = cyc ? cyc.start : lastPayout || firstTrade || null;
   let nextPayout = null;
-  if (funded && r.payoutDays && cycleStart) {
+  if (funded && r.payoutDays && cycleStart && !cyc) {
     const n = lastPayout ? r.payoutDays : r.payoutFirst || r.payoutDays;
     nextPayout = r.payoutBiz ? nthBizDay(lastPayout ? addDay(lastPayout, 1) : cycleStart, n) : addDay(cycleStart, n);
   }
@@ -369,10 +414,10 @@ export const accountState = (acct, trades, ledger, settings, now = Date.now()) =
   const cushionAmt = r.cushion ? r.cushion / 100 * size : 0;
   const payable = Math.max(0, unpaid - cushionAmt);
   const split = +acct.split > 0 ? +acct.split : r.split || r.program.split || 80;
-  const cyc = cycleStart ? dayList.filter(d => d.day >= cycleStart && d.n > 0) : [];
+  const cycDays = cycleStart ? dayList.filter(d => d.day >= cycleStart && d.n > 0) : [];
   let consistency = null;
   if (r.consistency) {
-    const total = cyc.reduce((s, d) => s + d.pnl, 0), best = cyc.reduce((m, d) => d.pnl > (m?.pnl ?? 0) ? d : m, null);
+    const total = cycDays.reduce((s, d) => s + d.pnl, 0), best = cycDays.reduce((m, d) => d.pnl > (m?.pnl ?? 0) ? d : m, null);
     consistency = { limit: r.consistency, best: best ? { day: best.day, pnl: best.pnl } : null, total, score: total > 0 && best ? best.pnl / total * 100 : null };
   }
   // Profitable days a payout needs, in the current window (it starts at the first trade or the last payout and rolls
@@ -406,6 +451,19 @@ export const accountState = (acct, trades, ledger, settings, now = Date.now()) =
     lossesToday: count(roomNow), lossesMine: count(myRoomNow), lossesMax: count(roomMax),
     tgtAmt, progress, tradingDays, daysLeft, ready,
     worstDay, closest, dailyBreach, maxBreach, breached,
+    cycle: cyc ? { n: cyc.n, start: cyc.start, end: cyc.end, extended: cyc.extended, len: cyc.len, biz: r.payoutBiz } : null, settlements,
+    // the last settlement, until rupees for it are in. One with the firm's record (a payout) has its ₹ on that, or asks
+    // for it there. Else a "Payout received" stands for the settlement it was saved for (from the prompt), or the
+    // latest one on or before its date that has none yet.
+    awaiting: (() => {
+      const s = settlements[settlements.length - 1];
+      if (!s || s.by) return null;
+      const open = settlements.filter(x => !x.by).map(x => x.day), got = new Set();
+      const rec = ledger.filter(e => e.account === acct.id && e.type === "payout" && e.received && e.amount > 0).sort((a, b) => cmp(a.date, b.date));
+      for (const e of rec) if (e.settles && open.includes(e.settles)) got.add(e.settles);
+      for (const e of rec) if (!e.settles || !open.includes(e.settles)) { const d = open.filter(x => x <= e.date && !got.has(x)).pop(); if (d) got.add(d); }
+      return got.has(s.day) ? null : s;
+    })(),
     funded, unpaid, payable, cushion: cushionAmt, share: payable * split / 100, split, lastPayout, nextPayout, firstTrade, consistency, profitDays, lossWin,
     onDemand: r.onDemand, onDemandAmt: r.onDemand && r.onDemandPct ? r.onDemandPct / 100 * size : null, paidOut,
     // trailing line already at the starting size after a payout, which the firm doesn't reset: the room is what's left
@@ -427,7 +485,7 @@ export const runsOf = (accounts, ledger) => {
     const mine = ledger.filter(e => ids.has(e.account));
     const fees = mine.filter(e => e.type === "fee").reduce((s, e) => s + e.amount, 0);
     const payouts = mine.filter(e => e.type === "payout").reduce((s, e) => s + e.amount, 0);
-    const payoutsUsd = mine.filter(e => e.type === "payout").reduce((s, e) => s + e.usd, 0);
+    const payoutsUsd = mine.filter(e => e.type === "payout" && !e.received).reduce((s, e) => s + e.usd, 0);
     const last = list[list.length - 1];
     const failed = list.some(a => a.status === "failed");
     const funded = list.some(a => a.phase === "funded");

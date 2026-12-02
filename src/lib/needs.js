@@ -125,6 +125,8 @@ export const needsYouItems = ({ trades, kiteLive, reviews, propStates = [], ledg
     // with what's open (when you've given it): one more loss at your size breaks the firm's daily limit
     else if (st.roomNow != null && st.roomNow < st.riskAmt) items.push({ kind: "view", account: acct.id, text: `${acct.name}: one more loss breaks the daily limit${st.floating && st.floating.v < 0 ? ", with what's open" : ""}`, action: "View", level: "red" });
     else if (st.ready) items.push({ kind: "view", account: acct.id, text: `${acct.name} reached its target`, action: "Pass it", level: "green" });
+    // a FundedNext cycle settled (#78): the rupees, once they reach you
+    if (st.awaiting) items.push({ kind: "view", account: acct.id, text: `${acct.name} cycle settled: add the ₹ when it reaches your bank`, action: "Add ₹" });
   }
   // Open trades past your limits on one idea, and prop accounts every open stop would take past the daily limit
   // (thesis.js ideasOver): the Exposure card on the Dashboard

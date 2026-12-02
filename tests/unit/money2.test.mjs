@@ -55,7 +55,8 @@ test("payouts count from the first funded trade, not the day the account was set
   let st = accountState(acct, [], [], {}, at("2026-09-20T12:00:00Z"));
   assert.equal(st.nextPayout, null, "no trade yet: no date (it read 22 Sep)");
   st = accountState(acct, [trade("a", "2026-09-10", 100)], [], {}, at("2026-09-20T12:00:00Z"));
-  assert.equal(st.nextPayout, "2026-10-01", "21 days after the first trade on 10 Sep");
+  // a FundedNext funded account settles by cycle (#78): its first cycle is the 21 days from the first trade on 10 Sep
+  assert.equal(st.nextPayout, null); assert.equal(st.cycle.end, "2026-09-30", "10–30 Sep; the reward from 1 Oct");
 });
 
 test("FundedNext 1-Step pays every 5 business days, counting the first trade's day (M10)", () => {
@@ -63,9 +64,9 @@ test("FundedNext 1-Step pays every 5 business days, counting the first trade's d
   assert.equal(nthBizDay("2026-08-01", 5), "2026-08-07", "a Saturday start: Mon–Fri");
   const acct = P({ firm: "FundedNext", program: "fn-1step", phase: "funded" });
   const st = accountState(acct, [trade("a", "2026-11-06", 100)], [], {}, at("2026-11-07T12:00:00Z"));
-  assert.equal(st.nextPayout, "2026-11-12");
+  assert.equal(st.cycle.end, "2026-11-12", "a cycle account (#78): its cycle ends on the 5th business day");
   const after = accountState(acct, [trade("a", "2026-11-06", 100)], ledgerOf({ ledger: { p: { type: "payout", account: "acc", date: "2026-11-12", amount: 8000, usd: 100 } } }), {}, at("2026-11-13T12:00:00Z"));
-  assert.equal(after.nextPayout, "2026-11-19", "then 5 business days from the day after the payout");
+  assert.equal(after.cycle.end, "2026-11-19", "then 5 business days from the day after the payout");
 });
 
 test("Stellar Lite bought from 12 Oct 2026: 2 trading days a phase, 10-business-day payouts (M9)", () => {

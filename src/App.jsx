@@ -10,10 +10,10 @@ import { BiasReminder, Bell, NotificationsModal, ReviewBar } from "./components/
 import { SettingsModal } from "./components/Settings.jsx";
 import { autoAllowance, cloudCall, cloudError, coreOf, deviceName, otherJournalMsg, PUSH_DEBOUNCE_MS, PULL_MIN_GAP_MS, sameCore, startKiteLogin, syncCore, SYNC_LABELS, SYNC_TIMING, whoOf, whoseLabel, WHOSE_KEY } from "./lib/cloud.js";
 import { accountById, accountFees, accountShares, accountsOf, isOwnUsd, newAccountId, ownUsdIds, PERSONAL, PROP, setMemberApp, viewOf, worldAccounts, worldOfTrade, WORLDS } from "./lib/accounts.js";
-import { capitalModel, ledgerOf, pledgedOn, rUnits, withPledgedLog } from "./lib/capital.js";
+import { capitalModel, ledgerOf, newLedgerId, pledgedOn, rUnits, withPledgedLog } from "./lib/capital.js";
 import { riskOn } from "./lib/risk.js";
 import { DISPLAY_MODES, DISPLAY_NAMES, DEFAULT_SETTINGS } from "./lib/constants.js";
-import { addDays, cmp, isDay, today, weekStart, monthStart, shiftMonth, fmtClock, fmtDay, fmtToday, istDayOfMonth, istWeekday } from "./lib/dates.js";
+import { addDays, cmp, daysBetween, isDay, today, weekStart, monthStart, shiftMonth, fmtClock, fmtDay, fmtToday, istDayOfMonth, istWeekday } from "./lib/dates.js";
 import { reflagAll } from "./lib/flags.js";
 import { carryFills, ENGINE_VERSION, hasKiteFills, kiteConflicts, rebuildKite, normalizeKiteData } from "./lib/kite.js";
 import { addCoverage } from "./lib/coverage.js";
@@ -29,8 +29,8 @@ import { exposureOpts, fundedTogether, ideasOver, stopLocked } from "./lib/thesi
 import { foldTwin, loggedTwins } from "./lib/twins.js";
 import { reviewOn, reviewSinceOf, toReview } from "./lib/review.js";
 import { mergeData } from "./lib/merge.js";
-import { buildTrades, goneKeys, ignoreKey, isPropKey, mergeMt5, pasteIgnoreKey, payoutsFrom } from "./lib/mt5.js";
-import { accountState, commissionPerLot, firmDaysKey, reportMs, srvToday, startToInclude, usdMove } from "./lib/prop.js";
+import { buildTrades, goneKeys, ignoreKey, isPropKey, matchPayouts, mergeMt5, pasteIgnoreKey } from "./lib/mt5.js";
+import { accountState, commissionPerLot, firmDaysKey, reportMs, rulesOf, srvToday, startToInclude, usdMove } from "./lib/prop.js";
 import { amt, fmt, pct } from "./lib/money.js";
 import { autoLinkPlans, cancelPlan, editPlan, isPlan, linkPlan, newPlan, reopenPlan, unlinkPlan, withStop } from "./lib/plans.js";
 import { store, saveBig, saveSyncBase, storageMode, SYNC_BASE_KEY, viewingMember } from "./lib/storage.js";
@@ -1146,7 +1146,12 @@ export default function App({ big }) {
     const built = buildTrades(report, { account: id, tz });
     const res = mergeMt5(cur.trades, built, { account: id, ignored: cur.ignored });
     const own = isOwnUsd(accountById(cur.settings, id)); // Exness: your own money, Personal; no prop payouts
-    const payouts = own ? {} : payoutsFrom(report, id, cur.settings, tz);
+    // Payouts: matched to money already recorded (#78), a FundedNext cycle's settlement included (worked out with the
+    // report's trades in), else added
+    const acctNow = { ...(accountById(cur.settings, id) || {}), ...patch, id };
+    const settled = own ? [] : (safeAccountState(acctNow, res.trades, ledgerOf(cur.settings), cur.settings)?.settlements || []);
+    const pm = own ? { add: {}, patch: {}, matched: 0 } : matchPayouts(report, id, cur.settings, tz, settled);
+    const payouts = { ...pm.add, ...pm.patch };
     // what's open at the report's time (nothing open is $0): today's, and newer than what you typed, or it's left alone
     const at = report.floating != null && report.generated ? reportMs(report.generated, tz) : null;
     const was = cur.settings.floating?.[id];
@@ -1160,7 +1165,7 @@ export default function App({ big }) {
     if (res.trades !== cur.trades) reflag(res.trades);
     setViews(v => ({ ...(v && typeof v === "object" ? v : {}), [own ? "personal" : "prop"]: id }));
     setWorld(own ? "personal" : "prop");
-    return { ...res, payouts: Object.keys(payouts).length, account: id };
+    return { ...res, payouts: Object.keys(pm.add).length, payoutsMatched: pm.matched, account: id };
   };
   // Trades pasted from the firm's dashboard (lib/paste.js), already built for their account
   const importPaste = ({ account: id, built }) => {
@@ -1197,7 +1202,25 @@ export default function App({ big }) {
     if (account === a.id) setAccount(PROP);
     notify(`${a.name} marked failed and archived — its trades stay`);
   };
-  const propActions = { pass: passAccount, fail: failAccount, open: openAccounts, view: setAccount, floating: setFloating };
+  // "Payout received" (#78): the ₹ that reached your bank. On a FundedNext cycle account it never moves the balance (the
+  // cycle's settlement did); elsewhere its $ is what left the account, as any payout's
+  // A payout an MT5 report brought in, still waiting for its ₹ (from 3 days after to 10 before, its $ the same where it's
+  // what left the account): the rupees go on it, never a second payout.
+  const addPayout = (acct, { date, amount, usd, settles }) => {
+    const cycle = rulesOf(acct).settle === "cycle";
+    const raw = latest.current.data.settings.ledger || {};
+    const twin = Object.entries(raw).filter(([, e]) => e && e.type === "payout" && e.account === acct.id && !(+e.amount > 0) && +e.usd > 0 && isDay(e.date)
+      && daysBetween(e.date, date) >= -3 && daysBetween(e.date, date) <= 10 && (cycle || !(+usd > 0) || Math.abs(+e.usd - +usd) <= 1))
+      .sort((a, b) => Math.abs(daysBetween(a[1].date, date)) - Math.abs(daysBetween(b[1].date, date)))[0];
+    if (twin) {
+      setSettings(prev => ({ ...prev, ledger: { ...(prev.ledger || {}), [twin[0]]: { ...twin[1], amount: +amount } } }));
+      notify(`${fmt(+amount)} added to the $${(+twin[1].usd).toLocaleString("en-US")} payout from the MT5 report`);
+      return;
+    }
+    setSettings(prev => ({ ...prev, ledger: { ...(prev.ledger || {}), [newLedgerId()]: { type: "payout", account: acct.id, date, amount: +amount, ...(+usd > 0 ? { usd: +usd } : {}), ...(cycle ? { received: true } : {}), ...(cycle && settles ? { settles } : {}) } } }));
+    notify(`Payout of ${fmt(+amount)} saved`);
+  };
+  const propActions = { pass: passAccount, fail: failAccount, open: openAccounts, view: setAccount, floating: setFloating, payout: addPayout };
   const dateLabel = fmtToday();
   const editingPlan = planEditing ? trades.find(x => x.id === planEditing && isPlan(x)) || null : null;
   const savePlanEdit = (patch) => {

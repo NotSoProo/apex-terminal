@@ -12,7 +12,7 @@
 // The ledger lives in settings.ledger as { [id]: { date, type, account, amount, usd?, note? } } so each entry merges
 // on its own between devices.
 import { accountsOf, isOwnUsd } from "./accounts.js";
-import { rulesOf } from "./prop.js";
+import { accountState, rulesOf } from "./prop.js";
 import { riskOn } from "./risk.js";
 import { cmp, daysBetween, today } from "./dates.js";
 import { closedDate, isClosed, isOwnUsdTrade, isUsd, netOf, personalCapital, platformOf } from "./trades.js";
@@ -40,7 +40,9 @@ export const ledgerOf = (settings) => {
       // #77: where it came from and what it is (kiteBook.js)
       ...(e.src ? { src: e.src } : {}), ...(e.stmt ? { stmt: String(e.stmt) } : {}), ...(e.book ? { book: e.book } : {}), ...(e.kind ? { kind: e.kind } : {}),
       ...(e.sym ? { sym: e.sym } : {}), ...(e.tradeId ? { tradeId: e.tradeId } : {}), ...(e.dir ? { dir: e.dir } : {}), ...(Array.isArray(e.cands) ? { cands: e.cands } : {}), ...(e.refund ? { refund: true } : {}),
-      ...(+e.z ? { z: +e.z } : {}), ...(+e.w ? { w: +e.w } : {}) }))
+      ...(+e.z ? { z: +e.z } : {}), ...(+e.w ? { w: +e.w } : {}),
+      // #78: a cycle account's reward reaching your bank (never moves the balance); the MT5 deal a typed payout is
+      ...(e.received ? { received: true } : {}), ...(e.mt5 ? { mt5: String(e.mt5) } : {}), ...(e.settles ? { settles: String(e.settles) } : {}) }))
     .sort((a, b) => cmp(a.date, b.date) || cmp(a.id, b.id));
 };
 export const newLedgerId = () => "l_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
@@ -252,7 +254,7 @@ export const accountCapital = (settings, model, id) => {
  *  payouts / fees / net — ₹, inside [from, to]
  *  accounts: [{ id, name, phase, split, pnl ($, all time), withdrawn ($), unpaid ($), share ($ your split of unpaid less any cushion) }]
  */
-export const propMoney = (settings, trades, { ids = null, from = "0000", to = "9999" } = {}) => {
+export const propMoney = (settings, trades, { ids = null, from = "0000", to = "9999", now = Date.now() } = {}) => {
   const props = accountsOf(settings).filter(a => a.kind === "prop" && (!ids || ids.includes(a.id)));
   const pid = new Set(props.map(a => a.id));
   const entries = ledgerOf(settings).filter(e => pid.has(e.account));
@@ -262,7 +264,12 @@ export const propMoney = (settings, trades, { ids = null, from = "0000", to = "9
   const closedBy = new Map();
   for (const t of trades) if (isClosed(t) && isUsd(t) && pid.has(platformOf(t))) { const k = platformOf(t); if (!closedBy.has(k)) closedBy.set(k, []); closedBy.get(k).push(t); }
   const accounts = props.map(a => {
-    const list = closedBy.get(a.id) || [], outs = entries.filter(e => e.account === a.id && e.type === "payout");
+    const list = closedBy.get(a.id) || [], outs = entries.filter(e => e.account === a.id && e.type === "payout" && !e.received);
+    // An account the firm settles by cycle (FundedNext): what's waiting is this cycle's, as the cockpit works it out
+    if (rulesOf(a).settle === "cycle" && a.size > 0) {
+      const st = accountState(a, trades, entries, settings, now);
+      if (st) return { id: a.id, name: a.name, phase: a.phase, split: a.split, size: a.size, archived: a.archived, pnl: st.pnl, withdrawn: st.paidOut, unpaid: st.unpaid, share: st.share };
+    }
     const pnl = list.reduce((s, t) => s + netOf(t), 0);
     const withdrawn = outs.reduce((s, e) => s + (+e.usd || 0), 0);
     // A payout saved without its $ took out all the profit there was then, less the cushion a firm keeps in the
@@ -291,7 +298,8 @@ export const payoutRate = (settings, ids = null) => {
   for (const e of ledgerOf(settings)) {
     const a = accts.get(e.account);
     if (e.type !== "payout" || !(e.amount > 0) || !(+e.usd > 0) || !a || a.kind !== "prop" || (ids && !ids.includes(a.id))) continue;
-    inr += e.amount; usd += +e.usd * (a.split || 80) / 100;
+    // a cycle account's "Payout received": its $ is what you got; else it's what left the account, your split of it
+    inr += e.amount; usd += e.received ? +e.usd : +e.usd * (a.split || 80) / 100;
   }
   const r = usd > 0 ? inr / usd : 0;
   return r >= 50 && r <= 150 ? r : PAYOUT_INR_DEFAULT; // a typo'd entry doesn't skew it

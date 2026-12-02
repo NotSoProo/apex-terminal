@@ -12,7 +12,7 @@
 // Positions become trades the way Kite fills do: from flat to flat on one instrument and direction. Orders opened
 // together (10 + 5 + 20 lots in the same second) are one entry; an add while the first is still open is a scale-in.
 import { canonSymbol, istOf, pointValue, srvOfUtc, utcOfSrv } from "./prop.js";
-import { cmp } from "./dates.js";
+import { cmp, daysBetween, isDay } from "./dates.js";
 import { fillReview } from "./trades.js";
 
 // ── Reading the file into rows of cells ──
@@ -483,15 +483,37 @@ export const mergeMt5 = (trades, built, { account, ignored = [] }) => {
   return { trades: additions.length || replace.size ? [...additions, ...out] : trades, added, updated, matched, unchanged, skipped: skipped + goneSkipped, known };
 };
 
-/** Money taken out of the account (payouts), as ledger entries keyed by the deal, so re-imports never repeat them.
- *  The ₹ that reached your bank isn't in the report: the entry waits for you to add it. */
-export const payoutsFrom = (report, account, settings, tz = "ny") => {
+/**
+ * Money taken out of the account (payouts), as ledger entries keyed by the deal, so re-imports never repeat them. The ₹
+ * that reached your bank isn't in the report: the entry waits for you to add it. One that's money already recorded is
+ * matched, not added (#78): a payout you typed for the account (±3 days, its $ within a dollar, or typed without one:
+ * the report's fills it in; it's linked so a re-import skips it), or, on an account the firm settles by cycle
+ * (FundedNext), the settlement NSF² worked out at the cycle's end (prop.js accountState settlements). A "Payout
+ * received" on a cycle account is the reward reaching your bank, never this.
+ * → { add: { id: entry }, patch: { id: entry } (your own, linked), matched }
+ */
+export const matchPayouts = (report, account, settings, tz = "ny", settlements = []) => {
   const have = settings?.ledger || {};
-  const out = {};
-  for (const w of report.withdrawals) {
+  const linked = new Set(Object.values(have).filter(e => e && e.mt5).map(e => String(e.mt5)));
+  const add = {}, patch = {}, taken = new Set(), usedS = new Set();
+  let matched = 0;
+  const near = (a, b) => isDay(a) && isDay(b) && Math.abs(daysBetween(a, b)) <= 3;
+  for (const w of report.withdrawals || []) {
     const id = `l_mt5_${report.login}_${w.id}`;
-    if (have[id]) continue;
-    out[id] = { type: "payout", account, date: istOf(utcOfSrv(w.t, tz)).date, amount: 0, usd: Math.round(-w.amount * 100) / 100, note: w.comment || "From the MT5 report" };
+    if (have[id] || linked.has(id)) continue;
+    const date = istOf(utcOfSrv(w.t, tz)).date, usd = Math.round(-w.amount * 100) / 100;
+    const s = settlements.find(x => !usedS.has(x) && near(x.day, date) && Math.abs(x.usd - usd) <= 1);
+    if (s) { usedS.add(s); matched++; continue; }
+    const cands = Object.entries(have).filter(([k, e]) => e && e.type === "payout" && e.account === account && !e.received && !e.mt5 && !k.startsWith("l_mt5_")
+      && !taken.has(k) && near(e.date, date) && (!(+e.usd > 0) || Math.abs(+e.usd - usd) <= 1));
+    // the one with its $ (the nearest in date), else the only one typed without
+    const by = (a, b) => Math.abs(daysBetween(a[1].date, date)) - Math.abs(daysBetween(b[1].date, date));
+    const exact = cands.filter(([, e]) => +e.usd > 0).sort(by);
+    const pick = exact.length ? exact[0] : cands.length === 1 ? cands[0] : null;
+    if (pick) { taken.add(pick[0]); patch[pick[0]] = { ...pick[1], usd: +pick[1].usd > 0 ? +pick[1].usd : usd, mt5: id }; matched++; continue; }
+    add[id] = { type: "payout", account, date, amount: 0, usd, note: w.comment || "From the MT5 report" };
   }
-  return out;
+  return { add, patch, matched };
 };
+/** The new payout entries alone (matchPayouts' add) */
+export const payoutsFrom = (report, account, settings, tz = "ny", settlements = []) => matchPayouts(report, account, settings, tz, settlements).add;
