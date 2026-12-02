@@ -245,6 +245,7 @@ function LedgerSection({ accounts, ledger, setEntry, notify, world, focus, accou
   const choices = fixed ? accounts.filter(a => a.id === fixed) : accounts.filter(a => isProp ? a.kind === "prop" : a.cur === "₹" && a.kind === "broker").filter(a => !a.archived || isProp).filter(a => !a.unclaimed || ledger.some(e => e.account === a.id));
   const acct = choices.some(a => a.id === f.account) ? f.account : choices[0]?.id || "";
   const up = (patch) => { setF(prev => ({ ...prev, ...patch })); setErr(""); };
+  const cycleAcct = isProp && rulesOf(accounts.find(a => a.id === acct) || {}).settle === "cycle";
   const add = (e) => {
     e?.preventDefault();
     if (!(+f.amount > 0)) { setErr(`Enter the amount in ${cur}.`); return false; }
@@ -253,7 +254,9 @@ function LedgerSection({ accounts, ledger, setEntry, notify, world, focus, accou
     const id = newLedgerId();
     // the same money already in from Kite's funds statement: this entry is that line (#77)
     const stmt = !isProp ? statementTwin(ledger, { type: f.type, account: acct, date: f.date, amount: +f.amount }) : null;
-    setEntry(id, { type: f.type, account: acct, date: f.date, amount: +f.amount, ...(f.type === "payout" && +f.usd > 0 ? { usd: +f.usd } : {}), ...(f.note.trim() ? { note: f.note.trim() } : {}), ...(stmt ? { stmt } : {}) });
+    // a payout on a FundedNext cycle account is the reward reaching your bank: the cycle's settlement moved the balance (#78)
+    const received = f.type === "payout" && cycleAcct;
+    setEntry(id, { type: f.type, account: acct, date: f.date, amount: +f.amount, ...(f.type === "payout" && +f.usd > 0 ? { usd: +f.usd } : {}), ...(received ? { received: true } : {}), ...(f.note.trim() ? { note: f.note.trim() } : {}), ...(stmt ? { stmt } : {}) });
     notify(`${LEDGER_LABEL[f.type]} of ${fmt(+f.amount)} added`);
     setF({ ...emptyEntry(), type: f.type, account: acct });
     return true;
@@ -275,7 +278,7 @@ function LedgerSection({ accounts, ledger, setEntry, notify, world, focus, accou
               <div style={{ minWidth: 0 }}>
                 <div className="row" style={{ gap: 6, flexWrap: "wrap" }}><span className="row-title">{LEDGER_LABEL[e.type]}</span><Badge color={C.textM}>{nameOf(e.account) || "Personal"}</Badge>
                   {e.book === "investing" && <Badge color={C.textM}>Investing</Badge>}{(e.src === "statement" || e.stmt) && <Badge color={C.green}>{e.src === "statement" ? "Statement" : "✓ Statement"}</Badge>}</div>
-                <div className="row-meta">{fmtDay(e.date, { day: "numeric", month: "short", year: "numeric" })}{e.usd ? ` · $${e.usd.toLocaleString("en-US")} out of the account` : ""}{e.note ? ` · ${e.note}` : ""}</div>
+                <div className="row-meta">{fmtDay(e.date, { day: "numeric", month: "short", year: "numeric" })}{e.usd ? ` · $${e.usd.toLocaleString("en-US")} ${e.received ? "paid to you" : "out of the account"}` : ""}{e.note ? ` · ${e.note}` : ""}</div>
               </div>
               <div className="row" style={{ gap: 6 }}>
                 {e.type === "payout" && !e.amount ? <RupeesFor e={e} setEntry={setEntry} notify={notify} /> :
@@ -311,7 +314,8 @@ function LedgerSection({ accounts, ledger, setEntry, notify, world, focus, accou
           <Input label="Date" type="date" value={f.date} max={today()} onChange={e => up({ date: e.target.value })} />
           <Input label={f.type === "payout" ? "Received (₹)" : f.type === "fee" ? "Paid (₹)" : `Amount (${cur})`} type="number" value={f.amount} onChange={e => up({ amount: e.target.value })} placeholder="0"
             hint={isProp ? "What actually reached or left your bank, in rupees" : null} />
-          {f.type === "payout" && <Input label={<>Taken out of the account ($) <span className="opt">· optional</span></>} type="number" value={f.usd} onChange={e => up({ usd: e.target.value })} placeholder="e.g. 2500" hint="The gross profit withdrawn, before the split. Keeps the account's unpaid profit right." />}
+          {f.type === "payout" && <Input label={<>{cycleAcct ? "Your share ($, after the split)" : "Taken out of the account ($)"} <span className="opt">· optional</span></>} type="number" value={f.usd} onChange={e => up({ usd: e.target.value })} placeholder="e.g. 2500"
+            hint={cycleAcct ? "FundedNext settles each cycle itself and resets the account: this never moves it." : "The gross profit withdrawn, before the split. Keeps the account's unpaid profit right."} />}
           <Input label={<>Note <span className="opt">· optional</span></>} className="text" value={f.note} onChange={e => up({ note: e.target.value })} placeholder={f.type === "fee" ? "e.g. 100K challenge" : ""} />
         </div>
         {err && <Alert color={C.red} role="alert">{err}</Alert>}
@@ -528,7 +532,7 @@ function AccountForm({ initial, lockKind, nameTaken, onSave, onCancel, riskHisto
             <Input label="Firm's daily loss limit (%)" type="number" value={v.rules?.daily ?? ""} onChange={e => upRule("daily", e.target.value)} placeholder={String(preset.daily ?? "")} />
             <Input label="Firm's max loss (%)" type="number" value={v.rules?.max ?? ""} onChange={e => upRule("max", e.target.value)} placeholder={String(preset.max ?? "")} />
             {v.phase !== "funded" && <Input label="Minimum trading days" type="number" value={v.rules?.minDays ?? ""} onChange={e => upRule("minDays", e.target.value)} placeholder={String(preset.minDays ?? 0)} />}
-            {v.phase === "funded" && <Input label="Payout every (days)" type="number" value={v.rules?.payoutDays ?? ""} onChange={e => upRule("payoutDays", e.target.value)} placeholder={String(preset.payoutDays ?? "")} />}
+            {v.phase === "funded" && <Input label="Payout every (days)" type="number" min={1} step={1} value={v.rules?.payoutDays ?? ""} onChange={e => upRule("payoutDays", e.target.value)} placeholder={String(preset.payoutDays ?? "")} />}
             <Input label="Commission per lot ($)" type="number" value={v.commission} onChange={e => up({ commission: e.target.value })} placeholder="5" hint="Forex and metals, round trip. Oil and indices: none." />
             <Select label="Server clock" value={v.tz} onChange={e => { setTzPicked(true); up({ tz: e.target.value }); }} options={SERVER_TZ.map(([value, label]) => ({ value, label }))} hint="When the firm's day (and its daily limit) resets" />
           </div>

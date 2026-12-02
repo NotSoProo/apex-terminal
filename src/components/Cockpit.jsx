@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { payoutRate, propMoney } from "../lib/capital.js";
-import { fmtDay } from "../lib/dates.js";
+import { fmtDay, today } from "../lib/dates.js";
 import { amt, fmt } from "../lib/money.js";
 import { nextPhase, phaseName, PHASE_LABEL, programOf, runsOf, srvOffset } from "../lib/prop.js";
-import { Alert, Badge, Btn, Card, Meter } from "../ui/kit.jsx";
+import { Alert, Badge, Btn, Card, Input, Meter } from "../ui/kit.jsx";
 import { platformOf } from "../lib/trades.js";
 import { C, cx, tone } from "../ui/theme.js";
 
@@ -86,7 +86,36 @@ function RoomNow({ acct, st, m, onSet }) {
   );
 }
 
+// "Payout received" (#78): the ₹ that reached your bank, the $ optional. On a cycle account the $ is what the firm paid
+// you (the settlement already moved the balance); elsewhere it's what left the account.
+function PayoutForm({ acct, cycle, settles = null, onSave, onCancel }) {
+  const [f, setF] = useState({ date: today(), amount: "", usd: "" });
+  const [err, setErr] = useState("");
+  const save = (e) => {
+    e.preventDefault();
+    if (!(+f.amount > 0)) { setErr("Enter the rupees that reached your bank."); return; }
+    onSave(acct, { ...f, ...(settles ? { settles } : {}) });
+  };
+  return (
+    <form className="inset stack" style={{ gap: 10, marginTop: 12 }} onSubmit={save} aria-label={`Payout received on ${acct.name}`} noValidate data-payout-form>
+      <div className="g2" style={{ gap: 10 }}>
+        <Input label="Received (₹)" type="number" value={f.amount} onChange={e => setF({ ...f, amount: e.target.value })} placeholder="0" autoFocus aria-invalid={!!err || undefined} />
+        <Input label="Date" type="date" value={f.date} max={today()} onChange={e => setF({ ...f, date: e.target.value })} />
+        <Input label={<>{cycle ? "Your share ($, after the split)" : "Taken out of the account ($)"} <span className="opt">· optional</span></>} type="number" value={f.usd} onChange={e => setF({ ...f, usd: e.target.value })} placeholder="e.g. 2400"
+          hint={cycle ? "The cycle's settlement already reset the account: this never moves it." : "The gross profit withdrawn, before the split."} />
+      {settles && <p className="nsf-hint" style={{ margin: 0 }}>For the cycle settled on {day(settles)}.</p>}
+      </div>
+      {err && <Alert color={C.red} role="alert">{err}</Alert>}
+      <div className="row" style={{ gap: 8 }}>
+        <Btn size="sm" type="submit" variant="accent" data-payout-save>Save</Btn>
+        <Btn size="sm" type="button" variant="quiet" onClick={onCancel}>Cancel</Btn>
+      </div>
+    </form>
+  );
+}
+
 export function Cockpit({ acct, st, disp, actions, stops = null }) {
+  const [paying, setPaying] = useState(false); // false, true, or the settlement's day it's for (from the prompt)
   const program = programOf(acct);
   const r = st?.rules;
   const d = { ...disp, cur: "$", cap: acct.size };
@@ -111,6 +140,10 @@ export function Cockpit({ acct, st, disp, actions, stops = null }) {
         {st.maxBreach && <Alert color={C.red} role="alert"><b>Closed trades alone took this account below its max-loss line</b> ({m(st.maxFloor)}) on {day(st.maxBreach.day)}. If {acct.firm || "the firm"} hasn't failed it, check the rules below match your account.</Alert>}
         {!st.maxBreach && st.dailyBreach && <Alert color={C.red} role="alert"><b>Closed trades broke the daily limit on {day(st.dailyBreach.day)}</b> (down {m(-st.dailyBreach.low)} at its lowest, against {m(st.dailyBreach.amt)}). If the account is still live, check the rules below match it.</Alert>}
         {!st.breached && st.myRoomNow != null && st.myRoomNow <= 0 && <Alert color={C.amber}><b>Your daily stop is hit</b> ({m(st.todayPnl + Math.min(0, st.floating?.v || 0), { signed: true })} today{st.floating?.v < 0 ? ", with what's open" : ""}). Done for today; the firm's limit is {m(Math.max(0, st.roomNow))} away.</Alert>}
+        {st.awaiting && !paying && (
+          <Alert color={C.green} icon="check"><b>Cycle settled on {day(st.awaiting.day)}</b>: {m(st.awaiting.usd)} profit (your {st.split}% ≈ {m(st.awaiting.usd * st.split / 100)}), and the account is back at {m(st.size)}. Add the ₹ when it reaches your bank.{" "}
+            {actions.payout && <button type="button" className="link-btn" onClick={() => setPaying(st.awaiting.day)} data-awaiting>Payout received</button>}</Alert>
+        )}
         {st.ready && <Alert color={C.green} icon="check"><b>Target reached{r.minDays ? ` and ${r.minDays} trading days done` : ""}.</b> {next ? `Mark it passed to start ${PHASE_LABEL[next.phase]}.` : "Mark it passed."}</Alert>}
       </div>
 
@@ -151,7 +184,18 @@ export function Cockpit({ acct, st, disp, actions, stops = null }) {
         </div>
       )}
 
-      {st.funded && (
+      {st.funded && st.cycle && (
+        <div className="cockpit-row" data-row="payout" data-cycle-end={st.cycle.end}>
+          <span className="k">Profit this cycle</span>
+          <span className="v" style={{ color: st.unpaid > 0 ? C.green : C.textD }}>{m(st.unpaid)}</span>
+          <span className="s">
+            Your {st.split}% ≈ {m(st.share)} · cycle ends {day(st.cycle.end)}{st.cycle.extended ? ` (extended: not in profit when it was due)` : ""}, then {st.unpaid > 0 ? `${acct.firm || "the firm"} pays the profit and resets the account to ${m(st.size)}` : `if it's still not in profit, it runs on another ${st.cycle.len} ${st.cycle.biz ? "business " : ""}days`}
+            {st.lastPayout && !st.awaiting ? ` · last settled ${day(st.lastPayout)}` : ""}
+            {st.consistency?.score != null ? ` · best day is ${Math.round(st.consistency.score)}% of this cycle's profit (${st.consistency.score <= st.consistency.limit ? "within" : "over"} the ${st.consistency.limit}% rule)` : ""}
+          </span>
+        </div>
+      )}
+      {st.funded && !st.cycle && (
         <div className="cockpit-row" data-row="payout">
           <span className="k">Profit waiting for a payout</span>
           <span className="v" style={{ color: st.unpaid > 0 ? C.green : C.textD }}>{m(st.unpaid)}</span>
@@ -187,9 +231,11 @@ export function Cockpit({ acct, st, disp, actions, stops = null }) {
 
       <div className="row" style={{ gap: 8, flexWrap: "wrap", marginTop: 14 }}>
         {acct.status === "active" && acct.phase !== "funded" && <Btn size="sm" variant={st.ready ? "accent" : "ghost"} icon="check" onClick={() => actions.pass(acct, next)}>{next ? `Passed → ${PHASE_LABEL[next.phase]}` : "Mark passed"}</Btn>}
+        {st.funded && actions.payout && <Btn size="sm" variant="ghost" icon="plus" onClick={() => setPaying(v => !v)} aria-expanded={paying} data-payout-received>Payout received</Btn>}
         <Btn size="sm" variant="ghost" icon="sliders" onClick={() => actions.open(acct.id)}>Rules &amp; limits</Btn>
         {acct.status === "active" && <Btn size="sm" variant="quiet" onClick={() => actions.fail(acct)}>Failed</Btn>}
       </div>
+      {paying && actions.payout && <PayoutForm acct={acct} cycle={!!st.cycle} settles={typeof paying === "string" ? paying : null} onSave={(a, f) => { actions.payout(a, f); setPaying(false); }} onCancel={() => setPaying(false)} />}
       {st.dailyAmt != null && !st.floating && !st.floatingStale && <p className="nsf-hint" style={{ marginTop: 10 }}>{acct.firm || "The firm"} counts open trades too: tap the room to add what's open now (MT5's Profit). Today's MT5 report adds it for you.</p>}
     </Card>
     </div>
@@ -280,7 +326,7 @@ export function PropSide({ settings, trades, view, propStates, disp, onView, adh
     if (!a.size || !st) return { left: "Account size not set", right: "", bar: null };
     if (a.phase === "funded") {
       const share = shareOf(a);
-      const when = st.nextPayout ? (st.nextPayout <= st.today ? "payout open now" : `payout from ${day(st.nextPayout)}`) : "";
+      const when = st.cycle ? `cycle ends ${day(st.cycle.end)}` : st.nextPayout ? (st.nextPayout <= st.today ? "payout open now" : `payout from ${day(st.nextPayout)}`) : "";
       return { left: share > 0 ? `≈ ${r(share * rate)} pending` : "Nothing to pay out yet", right: when, bar: null };
     }
     const p = st.tgtAmt ? Math.max(0, st.progress) : null;
