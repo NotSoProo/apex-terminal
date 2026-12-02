@@ -1,7 +1,7 @@
 """End-to-end checks against the built app (vite preview on :4173)."""
 import os, re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, FIXTURES, axe, check, finish, launch, read_tradebook, round_trips, reset
+from _nsf import BASE, FIXTURES, axe, check, finish, launch, open_offline, open_settings, read_tradebook, round_trips, reset
 CSV = os.path.join(FIXTURES, "mcx_tradebook.csv")
 EXPECTED = sorted(round(t["pnl"]) for t in round_trips(read_tradebook(CSV)))
 errors = []
@@ -92,7 +92,7 @@ with sync_playwright() as p:
         t = pg.evaluate("window.__nsf.data().trades.find(t => t.source === 'manual')")
         check(t and t["platform"] == "Offline" and t["pnl"] == 4000 and t["entryTime"] == "00:00", f"[{tag}] manual trade saved correctly")
         # account filter: Offline shows it
-        pg.get_by_role("button", name="Offline", exact=True).click(); pg.wait_for_timeout(150)
+        open_offline(pg)  # under More since #84; it keeps you on the journal
         check(pg.locator("[data-trade-row]").count() == 1, f"[{tag}] Offline filter shows exactly the Offline trade")
         # edit it: fix the exit; the review work on it stays
         row = pg.locator("[data-trade-row]").first
@@ -144,9 +144,7 @@ with sync_playwright() as p:
         if not mobile: axe(pg, "options calc")
 
         # ── Modals: settings, weekly; Esc closes ──
-        if mobile: pg.get_by_role("button", name="Settings").click()
-        else: pg.locator("nav").get_by_role("button", name="Settings").click()
-        pg.wait_for_timeout(150)
+        open_settings(pg)
         check(pg.get_by_role("dialog").count() == 1, f"[{tag}] settings dialog opens")
         if not mobile: axe(pg, "settings")
         pg.get_by_label("Weekly loss ceiling (%) · optional").fill("2")

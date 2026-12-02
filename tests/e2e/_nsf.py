@@ -102,6 +102,21 @@ def open_trade(row, more=True, wait=250):
     if more and m.count() and m.get_attribute("aria-expanded") != "true": m.click(); row.page.wait_for_timeout(150)
     return row
 
+def open_offline(pg):
+    """Offline lives under More (#84): the rail on a computer, the header's ⋯ on a phone"""
+    rail = pg.locator("nav.sidebar [data-nav-offline]")
+    if rail.count(): rail.click()
+    else: pg.locator("header").get_by_role("button", name="More").click(); pg.wait_for_timeout(250); pg.locator('[data-more="offline"]').click()
+    pg.wait_for_timeout(400)
+
+def open_settings(pg):
+    """Settings: the rail on a computer; on a phone the header's ⋯ (More) when it has Offline, else its Settings button"""
+    rail = pg.locator("nav.sidebar")
+    if rail.count(): rail.get_by_role("button", name="Settings").click()
+    elif pg.locator("header").get_by_role("button", name="More").count(): pg.locator("header").get_by_role("button", name="More").click(); pg.wait_for_timeout(250); pg.locator('[data-more="settings"]').click()
+    else: pg.locator("header").get_by_role("button", name="Settings").click()
+    pg.wait_for_timeout(250)
+
 def nsf(pg, key):
     """The app's live data (trades, fills, ignored, settings, reviews) via its read-only test hook."""
     return pg.evaluate("k => { const d = window.__nsf && window.__nsf.data(); return d ? d[k] : null; }", key)

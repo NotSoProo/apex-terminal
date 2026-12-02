@@ -4,7 +4,7 @@ JR1 one name per market · JR2 Finish first, the rest under More · JR3 / BI1 re
 JR4 Next at hand · JR5 the trades start near the top · PH2 Review in the phone's tab bar · AX1 keys."""
 import datetime as dt, re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, check, finish, launch, nsf, open_trade, ready, reset
+from _nsf import BASE, check, finish, launch, nsf, open_settings, open_trade, ready, reset
 from _seed import future_contract
 
 T = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=5, minutes=30)).date()   # the app's day is India's
@@ -251,7 +251,7 @@ with sync_playwright() as p:
     check(nxt and 0 <= pos <= 20 and ph.locator("[data-trade-id='k1'].open").count() == 0, f"#52: the trade tapped below an open one starts at the top, {pos}px under the top bar (was its bottom)")
     ph.evaluate(f"document.querySelector(\"[data-trade-id='{nxt}'] .trade-toggle\").click()"); ph.wait_for_timeout(200)
     ph.locator("nav.tabbar").get_by_role("button", name="Dashboard").click(); ph.wait_for_timeout(300)
-    ph.locator("header").get_by_role("button", name="Settings").click(); ph.wait_for_timeout(400)
+    open_settings(ph); ph.wait_for_timeout(150)  # the header's ⋯ → Settings since #84
     ph.locator("[data-to-import]").click(); ph.wait_for_timeout(400)
     check(ph.locator("main").get_by_text("Kite tradebook").count() >= 1, "PH2: Import from Settings → Your data")
     ph.locator(".tabbar").get_by_role("button", name="Add a trade").click(); ph.wait_for_timeout(300)

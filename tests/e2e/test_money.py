@@ -2,7 +2,7 @@
 Cloud sync and Kite are mocked (see _nsf.Cloud); a TradingView snapshot is served as a tiny PNG."""
 import base64, datetime as dt, json, re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, PASSCODE as PASS, Cloud, check, finish, launch, ready, reset, fast_sync_js, open_trade
+from _nsf import BASE, PASSCODE as PASS, Cloud, check, finish, launch, ready, reset, fast_sync_js, open_offline, open_trade
 from _seed import future_contract
 
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
@@ -37,6 +37,7 @@ def nav(pg, name): pg.locator("nav.sidebar").get_by_role("button", name=re.compi
 def world(pg, name): pg.locator('[aria-label="World"]').get_by_role("button", name=name, exact=True).click(); pg.wait_for_timeout(400)
 def chip(pg, name):
     if name == "Personal": world(pg, "Personal"); name = "All"
+    if name == "Offline": open_offline(pg); pg.wait_for_timeout(300); return  # under More since #84
     pg.locator('[aria-label="Account filter"]').get_by_role("button", name=name, exact=True).click(); pg.wait_for_timeout(700)
 def card(pg, title): return pg.locator("section.nsf-card").filter(has=pg.get_by_role("heading", name=title, exact=True)).first
 
