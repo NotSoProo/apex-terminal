@@ -90,23 +90,46 @@ test("±3 days only; the same amount but too far apart isn't a match; two hand e
   assert.equal(ledgerOf(s).filter(e => e.type === "deposit" && e.date === "2026-04-04").length, 1);
 });
 
-test("unmatched money waits for trading or investing; it moves capital only as trading", () => {
+test("statement money is trading unless you mark it investing; investing money never moves trading capital", () => {
   const { settings, p } = plan({});
   let s = applyStatement({ ...settings, totalCapital: 100000 }, p);
-  const waiting = notSorted(ledgerOf(s));
-  assert.deepEqual(waiting.map(e => e.type).sort(), ["deposit", "deposit", "unsorted", "withdrawal"]);
-  const before = capitalModel([], s).now();
-  assert.equal(before, 100000 - 88.5 - 590, "nothing sorted yet: only Kite's account charges count");
-  const dep = waiting.find(e => e.type === "deposit" && e.date === "2026-04-03");
+  assert.deepEqual(notSorted(ledgerOf(s)).map(e => e.type), ["unsorted"], "only the line NSF² can't name waits");
+  const dep = ledgerOf(s).find(e => e.type === "deposit" && e.date === "2026-04-03");
+  assert.equal(dep.book, "trading", "trading by default");
+  // DP and MTF interest with no investing money in Kite: trading money paid them, so it left trading capital
+  const trading = 100000 + 50000 + 30000 - 20000 - 88.5 - 590 - 15.93 - 40;
+  assert.ok(Math.abs(capitalModel([], s).now() - trading) < 1e-6);
+  assert.equal(capitalModel([], s).on("2026-04-03"), 150000, "from its day");
+  // marked investing: out of trading capital, and the investments' costs come out of it instead
   const inv = sortEntry(s, dep.id, "investing");
-  assert.equal(capitalModel([], inv).now(), before, "investing money never moves trading capital");
-  const tr = sortEntry(s, dep.id, "trading");
-  assert.equal(capitalModel([], tr).now(), before + 50000);
-  assert.equal(capitalModel([], tr).on("2026-04-03"), 100000 + 50000, "from its day");
-  const odd = waiting.find(e => e.type === "unsorted");
+  assert.ok(Math.abs(capitalModel([], inv).now() - (trading - 50000 + 15.93 + 40)) < 1e-6);
+  const odd = notSorted(ledgerOf(s))[0];
   assert.equal(sortEntry(s, odd.id, "charge-trading").ledger[odd.id].book, "trading");
   assert.equal(sortEntry(s, odd.id, "ignore").ledger[odd.id].type, "ignored");
-  assert.equal(notSorted(ledgerOf(sortEntry(s, odd.id, "ignore"))).length, 3);
+  assert.equal(notSorted(ledgerOf(sortEntry(s, odd.id, "ignore"))).length, 0);
+});
+
+test("trading money into investments and back: a flow each way, an investment's loss never trading P&L", async () => {
+  const { investmentFlows } = await import("../../src/lib/kiteBook.js");
+  const E = (id, o) => [id, { account: "Kite", src: "statement", stmt: id, ...o }];
+  // ₹18L in; ₹3L of stocks bought, sold for ₹2.7L; later ₹5L marked investing pays for an MTF buy of ₹6L
+  const raw = Object.fromEntries([
+    E("d1", { type: "deposit", book: "trading", date: "2026-06-10", amount: 1800000 }),
+    E("b1", { type: "investment", dir: "out", date: "2026-06-15", amount: 300000 }),
+    E("s1", { type: "investment", dir: "in", date: "2026-07-02", amount: 270000 }),
+    E("d2", { type: "deposit", book: "investing", date: "2026-09-08", amount: 500000 }),
+    E("m1", { type: "investment", dir: "out", date: "2026-09-14", amount: 600000 }),
+    E("i1", { type: "charge", book: "investments", kind: "mtf", date: "2026-09-15", amount: 400 }),
+  ]);
+  const L = ledgerOf({ ledger: raw });
+  const f = investmentFlows(L);
+  assert.deepEqual(f.flows.map(x => [x.date, x.v, x.kind]), [["2026-06-15", -300000, "to"], ["2026-07-02", 270000, "from"], ["2026-09-14", -100000, "to"], ["2026-09-15", -400, "to"]]);
+  assert.equal(f.funded("2026-07-31"), 30000, "the stock trade's ₹30K loss: trading money that never came back");
+  assert.equal(f.pool("2026-09-14"), 0, "the investing ₹5L went first");
+  const m = capitalModel([], { totalCapital: 0, ledger: raw });
+  assert.equal(m.now(), 1800000 - 30000 - 100000 - 400);
+  // the time-weighted return never sees it: no trades, nothing to chain
+  assert.equal(twrOf(m, new Map(), "2026-04-01", "2026-12-31"), null);
 });
 
 test("charges: account charges are trading costs off the period's net; investment charges only for Investments; DP on the trade that sold", () => {
@@ -174,7 +197,7 @@ test("setting the month's capital: the jump is a flow, and capital is the amount
 test("the suggestion: Kite cash − investing money; open positions at what's already left the cash; the difference explained", () => {
   const { settings, p } = plan({});
   let s = applyStatement({ ...settings, totalCapital: 100000 }, p);
-  const dep = notSorted(ledgerOf(s)).find(e => e.type === "deposit" && e.date === "2026-04-03");
+  const dep = ledgerOf(s).find(e => e.type === "deposit" && e.date === "2026-04-03");
   s = sortEntry(s, dep.id, "investing");
   const L = ledgerOf(s);
   const closedLast = { id: "x", platform: "Kite", source: "kite_import", market: "MCX", stockName: "CRUDEOIL26MAYFUT", direction: "Long", status: "Closed", entry: "6000", exitPrice: "6010", qty: "1", multiplier: 100, date: "2026-04-30", exitDate: "2026-04-30", segment: "COM", exactCharges: { total: 0 } };
@@ -254,17 +277,18 @@ test("Console's real layout: one ledger for both, blocks never flows, the MTF lo
   assert.equal(p.cash["2026-05"].KITE.balance, 127836.7 + 25000);
   assert.equal(p.cash["2026-04"].KITE.balance, 0);
   // the MTF buy took trading money: the difference says so
-  let s = applyStatement({ totalCapital: 1000 }, p);
-  for (const e of notSorted(ledgerOf(s))) s = sortEntry(s, e.id, "trading");
+  const s = applyStatement({ totalCapital: 1000 }, p);
+  assert.equal(notSorted(ledgerOf(s)).length, 0, "all trading by default; nothing to sort");
   const sug = suggestCapital({ settings: s, ledger: ledgerOf(s), trades: [], kiteLive: null, model: capitalModel([], s), month: "2026-05", setDate: "2026-06-01", now: "2026-06-01" });
   assert.equal(sug.cash, 152836.7);
   assert.equal(sug.unsettled, 0);
   assert.equal(sug.B, 0);
-  assert.equal(sug.explained, 40000 + 48 + 15, "investments paid with trading money: the MTF margin and its costs");
-  assert.equal(sug.W, Math.round(1000 - 1000 + 200000 - 10000 - 11.8 - 88.5), "NSF²: start, money in and out, account charges");
+  // the MTF margin and its interest and pledge left trading capital as they were paid
+  assert.equal(sug.W, Math.round(1000 - 1000 + 200000 - 10000 - 11.8 - 88.5 - 40000 - 48 - 15), "NSF²: start, money in and out, account charges, money into investments");
   // Kite's cash, less nothing set aside for investing, against NSF²: the gap is the MTF buy and its costs, nothing else
   assert.equal(sug.Z, Math.round(152836.7));
-  // its F&O and MCX settlements (+₹5,000 − ₹2,000) have no trades in this journal: said, never swallowed
+  // all that's left: its F&O and MCX settlements (+₹5,000 − ₹2,000) have no trades in this journal; said, never swallowed
+  assert.equal(sug.D, -3000);
   assert.equal(sug.unexplained, -3000);
 });
 
@@ -305,4 +329,79 @@ test("blocks in a file that starts mid-way: a reversal of a block from before it
   const a = planStatement({ files: [full] }).cash["2026-11"].KITE.balance, b = planStatement({ files: [nov] }).cash["2026-11"].KITE.balance;
   assert.equal(a, 10000); assert.equal(b, 10000, "a November-only file gives November the same cash");
   assert.deepEqual(full.lines.slice(1).map(l => l.id), nov.lines.map(l => l.id), "and its lines the same ids");
+});
+
+test("what Kite held when the statement starts: offered once as the capital from that month's 1st", async () => {
+  const { openingOffer } = await import("../../src/lib/kiteBook.js");
+  const file = parseStatement(REAL); // opens at ₹1,000; first line 17 Apr
+  const s = applyStatement({ totalCapital: 500000 }, planStatement({ files: [file] }));
+  assert.deepEqual(s.kiteOpening, { balance: 1000, first: "2026-04-17" });
+  assert.deepEqual(openingOffer(s, ledgerOf(s)), { date: "2026-04-01", amount: 1000, first: "2026-04-17" });
+  // Yes: capital from 1 Apr is ₹1,000; earlier history keeps the old capital
+  const y = setCapital(s, { date: "2026-04-01", amount: 1000 });
+  assert.equal(capitalModel([], y).on("2026-03-31"), 500000, "before it: as it was");
+  assert.equal(capitalModel([], y).on("2026-04-01"), 1000, "from 1 Apr: what Kite held");
+  assert.equal(openingOffer(y, ledgerOf(y)), null, "asked once");
+  assert.equal(openingOffer({ ...s, kiteOpening: { ...s.kiteOpening, declined: true } }, ledgerOf(s)), null, "No: never again");
+  // a later statement doesn't replace an earlier opening; an earlier one does
+  const later = parseStatement(CSV(["Opening Balance,,,,,,99.000000", "Funds added using UPI,2026-11-03,NSE-EQ - Z,Bank Receipts,0,10,109"]));
+  assert.deepEqual(applyStatement(s, planStatement({ files: [later] })).kiteOpening.first, "2026-04-17");
+  assert.equal(applyStatement({}, planStatement({ files: [later] })).kiteOpening.first, "2026-11-03");
+});
+
+test("the opening offer: from the first line's day if Kite moved before it that month; never ₹0; margin held at the start counts", async () => {
+  const { openingOffer } = await import("../../src/lib/kiteBook.js");
+  const s = applyStatement({ totalCapital: 500000 }, planStatement({ files: [parseStatement(REAL)] })); // first line 17 Apr
+  // an MCX trade closed 7 Apr: the statement may start after it, so its P&L may be in the opening already
+  const t = { id: "t1", platform: "Kite", stockName: "SILVERM", exchange: "MCX", status: "Closed", direction: "Long", date: "2026-04-07", exitDate: "2026-04-07", entryPrice: 1, exitPrice: 2, quantity: 1 };
+  assert.equal(openingOffer(s, ledgerOf(s), [t]).date, "2026-04-17");
+  // your own Kite deposit on 9 Apr, the same
+  const h = { ...s, ledger: { ...s.ledger, l_h: { type: "deposit", account: "Kite", date: "2026-04-09", amount: 5000 } } };
+  assert.equal(openingOffer(h, ledgerOf(h)).date, "2026-04-17");
+  assert.equal(openingOffer(s, ledgerOf(s), []).date, "2026-04-01", "nothing before it: the 1st");
+  // ₹0 or less: nothing to offer
+  assert.equal(openingOffer({ ...s, kiteOpening: { ...s.kiteOpening, balance: -2500 } }, ledgerOf(s)), null);
+  // No to one statement's opening; an earlier statement's arrives later: asked again
+  const no = { ...s, kiteOpening: { ...s.kiteOpening, declined: "2026-04-17" } };
+  assert.equal(openingOffer(no, ledgerOf(no)), null);
+  assert.ok(openingOffer({ ...no, kiteOpening: { ...no.kiteOpening, first: "2026-04-02" } }, ledgerOf(no)));
+  // margin blocked before the file starts and given back in it: the opening balance was short of it
+  const mid = parseStatement(CSV(["Opening Balance,,,,,,9500", "Span margin reversed for NSE F&O,2026-11-02,NSE-F&O - Z,Delivery Voucher,0,500,10000"]));
+  assert.equal(planStatement({ files: [mid] }).opening.balance, 10000);
+});
+
+test("same day: what investments took before an investing withdrawal, whatever the sizes; old statement money is trading", async () => {
+  const { investmentFlows, isTradingFlow } = await import("../../src/lib/kiteBook.js");
+  const E = (id, o) => [id, { account: "Kite", src: "statement", stmt: id, ...o }];
+  for (const w of [1200000, 300000]) {
+    const L = ledgerOf({ ledger: Object.fromEntries([
+      E("d", { type: "deposit", book: "investing", date: "2026-10-01", amount: 800000 }),
+      E("m", { type: "investment", dir: "out", date: "2026-10-05", amount: 800000 }),
+      E("w", { type: "withdrawal", book: "investing", date: "2026-10-05", amount: w }),
+    ]) });
+    assert.equal(investmentFlows(L).funded("2026-10-05"), 0, `the buy took the investing money first (withdrawal ${w})`);
+  }
+  // imported before statement money carried a book: trading, and nothing waits for it
+  const old = { type: "deposit", src: "statement", stmt: "x", account: "Kite", date: "2026-06-01", amount: 1 };
+  assert.equal(isTradingFlow(old), true);
+  assert.equal(notSorted([old]).length, 0);
+});
+
+test("the capital step: NSF²'s figure leads at a close once a set came before; Kite's the first time and for Recalculate", () => {
+  const live = { margins: { cash: 1100000 }, syncedAt: Date.parse("2026-11-28T10:00:00Z") };
+  const base = { totalCapital: 1000000, ledger: {} };
+  const sug = (s, o) => suggestCapital({ settings: s, ledger: ledgerOf(s), trades: [], kiteLive: live, model: capitalModel([], s).account("Kite"), now: "2026-12-02", ...o });
+  const first = sug(base, { month: "2026-11", setDate: "2026-12-01" });
+  assert.equal(first.wLeads, false, "never checked against Kite: Kite's leads");
+  const set = setCapital(base, { date: "2026-11-01", amount: 1050000 });
+  const close = sug(set, { month: "2026-11", setDate: "2026-12-01" });
+  assert.equal(close.wLeads, true); assert.equal(close.W, 1050000); assert.deepEqual(close.lastSet, { date: "2026-11-01", amount: 1050000 });
+  assert.equal(sug(set, { month: null, setDate: "2026-12-02" }).wLeads, false, "Recalculate: Kite's leads");
+  // a capital set on the day itself: that's what NSF² has from it, not the figure before it
+  const today = setCapital(set, { date: "2026-12-02", amount: 1100000 });
+  assert.equal(sug(today, { month: null, setDate: "2026-12-02" }).W, 1100000);
+  // nothing to keep at ₹0 or less
+  const neg = setCapital(base, { date: "2026-11-01", amount: 1 });
+  const n = sug({ ...neg, ledger: { ...neg.ledger, w: { type: "withdrawal", account: "Kite", date: "2026-11-10", amount: 5000 } } }, { month: "2026-11", setDate: "2026-12-01" });
+  assert.ok(n.W <= 0 && n.wLeads === false);
 });

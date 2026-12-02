@@ -16,7 +16,7 @@ import { rulesOf } from "./prop.js";
 import { riskOn } from "./risk.js";
 import { cmp, daysBetween, today } from "./dates.js";
 import { closedDate, isClosed, isOwnUsdTrade, isUsd, netOf, personalCapital, platformOf } from "./trades.js";
-import { isTradingFlow } from "./kiteBook.js";
+import { chargeAmt, investmentFlows, isTradingFlow } from "./kiteBook.js";
 
 // The kinds you add by hand (Accounts & capital), and every kind the ledger holds: since #77 also Kite's statement
 // lines (kiteBook.js): charges, money not sorted yet, lines you ignored, and each month's trading capital you set
@@ -98,7 +98,9 @@ export const capitalModel = (trades, settings) => {
   // neither); Kite's account charges (AMC, Kite Connect, account fees, delayed-payment interest) come off its P&L
   const entries = all.filter(e => FLOW[e.type] && isTradingFlow(e) && !(e.account in usdStarts));
   const usdEntries = all.filter(e => FLOW[e.type] && isTradingFlow(e) && e.account in usdStarts);
-  const charges = all.filter(e => e.type === "charge" && e.book === "trading" && !e.tradeId && flowAccount(e) in starts).map(e => ({ date: e.date, v: -e.amount, account: flowAccount(e) }));
+  const charges = all.filter(e => e.type === "charge" && e.book === "trading" && !e.tradeId && flowAccount(e) in starts).map(e => ({ date: e.date, v: -chargeAmt(e), account: flowAccount(e) }));
+  // Trading money into investments and back (#77): money out of or into Kite's trading capital, never P&L
+  if ("Kite" in starts) for (const f of investmentFlows(all).flows) entries.push({ date: f.date, type: "deposit", amount: 0, v: f.v, account: "Kite" });
   // Trading capital you set (#77): from its day Kite's capital is that amount; the jump is money in or out, never a
   // return. Each is measured against Kite's own capital as it stood, sets before it included.
   const jumps = [];

@@ -281,6 +281,18 @@ function LedgerSection({ accounts, ledger, setEntry, notify, world, focus, accou
                 {e.type === "payout" && !e.amount ? <RupeesFor e={e} setEntry={setEntry} notify={notify} /> :
                 e.type === "capital-set" ? <span className="tnum" style={{ fontWeight: 650 }}>{fmt(e.amount)}</span> :
                 <span className="tnum" style={{ fontWeight: 650, color: e.book === "investing" ? C.textD : sign(e.type) > 0 ? C.green : C.red }}>{sign(e.type) > 0 ? "+" : "−"}{fmt(e.amount)}</span>}
+                {/* Kite's money: trading unless you say it was for investing (#77) */}
+                {(e.type === "deposit" || e.type === "withdrawal") && (e.account || "Kite") === "Kite" && !isProp && (
+                  <Btn size="sm" variant="ghost" data-book-toggle={e.book === "investing" ? "investing" : "trading"} aria-label={`${LEDGER_LABEL[e.type]} of ${fmt(e.amount)} on ${fmtDay(e.date)}: ${e.book === "investing" ? "investing. Make it trading" : "trading. Make it investing"}`}
+                    onClick={() => {
+                      const { id, ...entry } = e; setEntry(id, { ...Object.fromEntries(Object.entries(entry).filter(([, v]) => v !== "" && v !== 0)), book: e.book === "investing" ? "trading" : "investing" });
+                      // a capital you set after it took the money as it then stood: it changes only when you set it again
+                      const set = ledger.filter(x => x.type === "capital-set" && (x.account || "Kite") === "Kite" && x.date > e.date).pop();
+                      if (set) notify?.(`Kite's capital from ${fmtDay(set.date)} already counts this. Recalculate it at the month close to pick it up.`);
+                    }}>
+                    {e.book === "investing" ? "Investing" : "Trading"}
+                  </Btn>
+                )}
                 <IconBtn icon="trash" className="sm" label={`Delete ${LEDGER_LABEL[e.type].toLowerCase()} of ${fmt(e.amount)} on ${fmtDay(e.date)}`} onClick={() => {
                   const { id, ...entry } = e;
                   setEntry(id, null);

@@ -3,9 +3,12 @@
 //
 // The statement is uploaded with the month close (MonthClose.jsx). Each of its lines is kept once, by an id made from
 // what the line is, so an upload repeated or overlapping never doubles anything. A line becomes (settings.ledger):
-//   deposit / withdrawal   money in or out of Kite. Typed by hand, it's trading money. From the statement it's matched
-//                          to a hand entry (same type and amount, within ±3 days) rather than doubled; one that matches
-//                          none waits under "Not sorted" for [Trading] [Investing]; two that could match are asked.
+//   deposit / withdrawal   money in or out of Kite: trading money, typed by hand or from the statement (you can mark one
+//                          Investing). From the statement it's matched to a hand entry (same type and amount, within
+//                          ±3 days) rather than doubled; two that could match are asked.
+//   investment             cash into investments (a delivery or MTF buy settling, MTF margin) or back from them (a
+//                          sale). Trading money moves with it (investmentFlows): what investments take leaves trading
+//                          capital that day, what a sale brings back returns to it, never as P&L.
 //   charge                 book "trading" (AMC, Kite Connect, account fees, delayed-payment interest: a trading cost,
 //                          off the period's net and capital) or "investments" (DP, pledge, MTF interest: only on the
 //                          Investments card, never trading capital). A DP charge on a stock a journal trade sold that day
@@ -131,9 +134,11 @@ export const sortLine = (l) => {
 // ── The ledger's new kinds ──
 export const isStatementEntry = (e) => e?.src === "statement";
 /** A deposit or withdrawal that moves trading capital: typed by hand, or sorted as trading */
-export const isTradingFlow = (e) => (e.type === "deposit" || e.type === "withdrawal") && (e.book ? e.book === "trading" : !isStatementEntry(e));
-/** Waiting for you: statement lines nobody sorted, and statement money not yet called trading or investing */
-export const notSorted = (ledger) => ledger.filter(e => e.type === "unsorted" || (isStatementEntry(e) && (e.type === "deposit" || e.type === "withdrawal") && !e.book));
+// Trading money unless you marked it investing: your own entries, and the statement's too (one imported before it
+// carried a book has none: trading as well)
+export const isTradingFlow = (e) => (e.type === "deposit" || e.type === "withdrawal") && e.book !== "investing";
+/** Waiting for you: statement lines nobody sorted */
+export const notSorted = (ledger) => ledger.filter(e => e.type === "unsorted");
 
 /**
  * What a statement upload would do (nothing changes until applyStatement):
@@ -158,14 +163,22 @@ export const planStatement = ({ ledger = [], trades = [], files = [] }) => {
   for (const t of trades) if (isClosed(t) && platformOf(t) === "Kite" && t.direction === "Long" && !/(FUT|CE|PE)$/i.test(t.stockName || "")) sells.set(`${String(t.stockName || "").toUpperCase()}|${closedDate(t)}`, t);
   // In date order, and within a day in the file's own order (its running balance is the last line's)
   const mtfLines = files.filter(f => f.ledger === "MTF").reduce((n, f) => n + f.lines.length, 0);
-  const lines = files.filter(f => f.ledger !== "MTF").flatMap((f, fi) => f.lines.map(l => ({ ...l, fi }))).sort((a, b) => cmp(a.date, b.date) || a.fi - b.fi || (a.seq ?? 0) - (b.seq ?? 0));
+  // What Kite held when the earliest file starts (its opening balance), for the capital to start from
+  const startFile = files.filter(f => f.ledger !== "MTF" && f.opening && f.lines.length).sort((a, b) => cmp(a.lines[0].date, b.lines[0].date))[0];
+  const mainFiles = files.filter(f => f.ledger !== "MTF"), startFi = mainFiles.indexOf(startFile);
+  let heldAtStart = 0; // margin given back in the first file with no block before it: held when it starts
+  const lines = mainFiles.flatMap((f, fi) => f.lines.map(l => ({ ...l, fi }))).sort((a, b) => cmp(a.date, b.date) || a.fi - b.fi || (a.seq ?? 0) - (b.seq ?? 0));
   const uniq = new Map();
   for (const l of lines) if (!uniq.has(l.id)) uniq.set(l.id, l);
   for (const l of uniq.values()) {
     if (!first || l.date < first) first = l.date;
     if (!last || l.date > last) last = l.date;
     const s = sortLine(l);
-    if (s.as === "block") held.set(blockKind(l), Math.max(0, (held.get(blockKind(l)) || 0) + l.debit - l.credit));
+    if (s.as === "block") {
+      const next = (held.get(blockKind(l)) || 0) + l.debit - l.credit;
+      if (next < 0 && l.fi === startFi) heldAtStart -= next;
+      held.set(blockKind(l), Math.max(0, next));
+    }
     if (l.balance != null) { const ym = l.date.slice(0, 7); cash[ym] = { ...(cash[ym] || {}), [l.ledger]: { balance: r2(l.balance + heldOf(l.ledger)), date: l.date } }; }
     if (s.as === "block") { blocks++; continue; }
     if (known.has(l.id)) { skipped++; continue; }
@@ -182,7 +195,8 @@ export const planStatement = ({ ledger = [], trades = [], files = [] }) => {
     if (s.as === "deposit" || s.as === "withdrawal") {
       const cands = hand.filter(e => e.type === s.as && !taken.has(e.id) && Math.abs(e.amount - amount) < 0.5 && Math.abs(daysBetween(e.date, l.date)) <= 3);
       if (cands.length === 1) { taken.add(cands[0].id); match.push([cands[0].id, l.id]); continue; }
-      add.push([`ks_${l.id}`, cands.length > 1 ? { ...base, type: "unsorted", dir: s.as === "deposit" ? "in" : "out", cands: cands.map(e => e.id) } : { ...base, type: s.as }]);
+      // Trading unless you say otherwise (Accounts & capital: Investing); two of your own entries that could be it: asked
+      add.push([`ks_${l.id}`, cands.length > 1 ? { ...base, type: "unsorted", dir: s.as === "deposit" ? "in" : "out", cands: cands.map(e => e.id) } : { ...base, type: s.as, book: "trading" }]);
       continue;
     }
     if (s.as === "charge") {
@@ -201,7 +215,8 @@ export const planStatement = ({ ledger = [], trades = [], files = [] }) => {
       if (cash[ym]?.[led]) prev = cash[ym][led]; else if (prev) cash[ym] = { ...(cash[ym] || {}), [led]: prev };
     }
   }
-  return { add, match, dp, skipped, settlements, blocks, mtfLines, cash, first, last, lines: uniq.size };
+  const opening = startFile ? { balance: r2((+startFile.opening.balance || 0) + heldAtStart), first: [...startFile.lines].map(l => l.date).sort()[0] } : null;
+  return { add, match, dp, skipped, settlements, blocks, mtfLines, cash, first, last, opening, lines: uniq.size };
 };
 
 /** settings with a planned statement applied (and the trades a DP charge belongs to, via setTradeDp) */
@@ -212,7 +227,10 @@ export const applyStatement = (settings, plan) => {
   const kiteCash = { ...(settings.kiteCash || {}) };
   for (const [ym, byLedger] of Object.entries(plan.cash)) kiteCash[ym] = { ...(kiteCash[ym] || {}), ...Object.fromEntries(Object.entries(byLedger).map(([k, v]) => [k, v.balance])) };
   const thru = [settings.kiteStatementThrough, plan.last].filter(isDay).sort().pop();
-  return { ...settings, ledger, kiteCash, ...(thru ? { kiteStatementThrough: thru } : {}) };
+  // The earliest opening balance seen: an earlier statement replaces a later one (and asks again)
+  const was = settings.kiteOpening;
+  const kiteOpening = plan.opening && isDay(plan.opening.first) && (!was?.first || plan.opening.first < was.first) ? { balance: plan.opening.balance, first: plan.opening.first } : was;
+  return { ...settings, ledger, kiteCash, ...(thru ? { kiteStatementThrough: thru } : {}), ...(kiteOpening ? { kiteOpening } : {}) };
 };
 
 /** settings with a "Not sorted" line decided. choice: "trading" | "investing" (money in / out), "charge-trading",
@@ -246,6 +264,47 @@ export const statementTwin = (ledger, entry) => {
   return c.length === 1 ? c[0].stmt : null;
 };
 
+// ── Trading money into and out of investments (#77) ──
+/**
+ * Kite's cash pays for investments, and a sale pays back into it. Day by day (what came in first, then what went out):
+ *  - Money for investments (a buy, MTF margin, and their DP, pledge and interest) comes from investing money in Kite
+ *    first (deposits you marked Investing), then from trading money: that part leaves trading capital that day.
+ *  - Money back from them (a sale) returns to trading, up to what trading money put in and hasn't had back; the rest
+ *    is investing money in Kite. An investment's loss is what trading never gets back: never trading P&L.
+ * → { flows: [{ date, v, kind: "to" | "from" }] (trading capital's side), pool(d): investing money in Kite's cash at the
+ *   end of day d, funded(d): trading money still in investments }
+ */
+export const investmentFlows = (ledger) => {
+  const kite = ledger.filter(e => (e.account || "Kite") === "Kite");
+  const ev = [];
+  for (const e of kite) {
+    if ((e.type === "deposit" || e.type === "withdrawal") && e.book === "investing") ev.push({ date: e.date, v: e.type === "deposit" ? e.amount : -e.amount, pool: true });
+    else if (e.type === "investment") ev.push({ date: e.date, v: e.dir === "in" ? e.amount : -e.amount });
+    else if (e.type === "charge" && e.book === "investments") ev.push({ date: e.date, v: -chargeAmt(e) });
+  }
+  const rank = (x) => x.v > 0 ? 0 : x.pool ? 2 : 1; // a day's money in, then what investments took, then investing withdrawals
+  ev.sort((a, b) => cmp(a.date, b.date) || rank(a) - rank(b));
+  let pool = 0, funded = 0;
+  const flows = [], marks = [];
+  for (const x of ev) {
+    if (x.pool && x.v > 0) pool += x.v;
+    else if (x.v < 0) {
+      // out: investing money first, the rest from trading (an investing withdrawal beyond it, the same)
+      const fromPool = Math.min(pool, -x.v), rest = -x.v - fromPool;
+      pool -= fromPool;
+      if (rest > 0.005) { if (!x.pool) funded += rest; flows.push({ date: x.date, v: -rest, kind: x.pool ? "out" : "to" }); }
+    } else {
+      // back from investments: to trading up to what it put in, the rest stays investing money
+      const back = Math.min(funded, x.v);
+      funded -= back; pool += x.v - back;
+      if (back > 0.005) flows.push({ date: x.date, v: back, kind: "from" });
+    }
+    marks.push({ date: x.date, pool, funded });
+  }
+  const at = (d, k) => { let v = 0; for (const m of marks) { if (m.date > d) break; v = m[k]; } return v; };
+  return { flows, pool: (d) => at(d, "pool"), funded: (d) => at(d, "funded") };
+};
+
 // ── Charges and flows for a period ──
 /** Account charges (trading book, not on a trade) and money in and out, for Kite, inside [from, to] */
 export const kiteBookOf = (ledger, from = "0000", to = "9999") => {
@@ -259,6 +318,8 @@ export const kiteBookOf = (ledger, from = "0000", to = "9999") => {
     deposits: flows.filter(e => e.type === "deposit").reduce((s, e) => s + e.amount, 0),
     withdrawals: flows.filter(e => e.type === "withdrawal").reduce((s, e) => s + e.amount, 0),
     flows, investing: kite.filter(e => (e.type === "deposit" || e.type === "withdrawal") && e.book === "investing"),
+    // trading money into investments and back, by day (investmentFlows)
+    transfers: investmentFlows(ledger).flows.filter(f => f.date >= from && f.date <= to),
   };
 };
 /** Investment charges (DP, pledge, MTF interest) from the statement: { total, mtf, dp, pledge, through, byMonth } */
@@ -295,9 +356,8 @@ const isFo = (t) => /(FUT|CE|PE)$/i.test(String(t.stockName || "")) || /MCX|NFO|
  *      + what open F&O / MCX positions already moved through the cash, put back, so a position's P&L counts once, when
  *      the journal closes it: an option's premium paid (or less its premium received, for one sold); a future's daily
  *      settlement since its entry
- *  B = investing money still in Kite's cash: what you sorted as investing, less what investments took from the cash
- *      (delivery and MTF buys, DP, pledge, interest), plus what their sales gave back; never below nothing. Below it,
- *      trading money paid for investments: a move out of trading, said as the reason for the difference.
+ *  B = investing money still in Kite's cash (deposits you marked Investing, less what investments took, plus sales
+ *      beyond what trading money put in: investmentFlows). Trading money's own moves into investments are flows in W.
  * Everything between the cash figure's day and `setDate` (trades closed, trading money in or out, account charges) is
  * rolled to `setDate`'s start; the set day's own money in or out comes on top of what's set, as any day's does.
  * W: the trading capital NSF² has at that start; D = W − Z, with what explains it and what doesn't.
@@ -337,34 +397,54 @@ export const suggestCapital = ({ settings, ledger = [], trades = [], kiteLive = 
     }
   }
   const kite = ledger.filter(e => (e.account || "Kite") === "Kite");
-  const invUpTo = (d) => kite.filter(e => e.date <= d).reduce((x, e) =>
-    e.book === "investing" && (e.type === "deposit" || e.type === "withdrawal") ? x + (e.type === "deposit" ? e.amount : -e.amount)
-    : e.type === "charge" && e.book === "investments" ? x - chargeAmt(e)
-    : e.type === "investment" ? x + (e.dir === "in" ? e.amount : -e.amount) : x, 0);
-  const invRaw = invUpTo(asOf);
-  const A = cash + unsettled + open, B = Math.max(0, invRaw);
+  // Investing money still in Kite's cash; trading money's own moves into and out of investments are already in W
+  const inv = investmentFlows(ledger);
+  const A = cash + unsettled + open, B = inv.pool(asOf);
   // From the cash figure's day to the start of `at`: back out what came after `at` began, roll in what came before it
   const at = setDate || addDays(asOf, 1);
   const tradesIn = (lo, hi) => kiteT.filter(t => isClosed(t) && closedDate(t) >= lo && closedDate(t) <= hi).reduce((x, t) => x + netOf(t), 0);
-  const flowsIn = (lo, hi) => kite.filter(e => isTradingFlow(e) && e.date >= lo && e.date <= hi).reduce((x, e) => x + (e.type === "deposit" ? e.amount : -e.amount), 0);
+  const flowsIn = (lo, hi) => kite.filter(e => isTradingFlow(e) && e.date >= lo && e.date <= hi).reduce((x, e) => x + (e.type === "deposit" ? e.amount : -e.amount), 0)
+    + inv.flows.filter(f => f.date >= lo && f.date <= hi).reduce((x, f) => x + f.v, 0);
   const chargesIn = (lo, hi) => kite.filter(e => e.type === "charge" && e.book === "trading" && !e.tradeId && e.date >= lo && e.date <= hi).reduce((x, e) => x + chargeAmt(e), 0);
   let after = 0, gap = 0;
   if (at <= asOf) after = tradesIn(at, asOf) + flowsIn(at, asOf) - chargesIn(at, asOf);
   else if (addDays(asOf, 1) < at) { const lo = addDays(asOf, 1), hi = addDays(at, -1); gap = tradesIn(lo, hi) + flowsIn(lo, hi) - chargesIn(lo, hi); }
   const Z = Math.round(A - B - after + gap);
-  const W = model ? Math.round(model.startOf ? model.startOf(at) : model.on(at)) : null;
-  const lastSet = kite.filter(e => e.type === "capital-set" && e.date <= asOf).map(e => e.date).sort().pop() || null;
-  // What explains the difference: trading money that went into investments since the last set (their costs included),
-  // or came back from them (a sale)
-  const explained = Math.max(0, -invRaw) - (lastSet ? Math.max(0, -invUpTo(addDays(lastSet, -1))) : 0);
-  const costs = kite.filter(e => e.date > (lastSet || "0000") && e.date <= asOf && e.type === "charge" && e.book === "investments");
+  // A capital you set on `at` itself is what NSF² has from it (startOf leaves that day's own set out)
+  const sets = kite.filter(e => e.type === "capital-set").sort((a, b) => cmp(a.date, b.date));
+  const setOnAt = sets.filter(e => e.date === at).pop(), prior = sets.filter(e => e.date < at).pop();
+  const W = !model ? null : setOnAt ? Math.round(setOnAt.amount) : Math.round(model.startOf ? model.startOf(at) : model.on(at));
+  // NSF²'s figure leads at a month close once a capital you set came before it (checked against Kite once already);
+  // the first time, or Recalculate (you asked because it's off from Kite), Kite's does
+  const lastSet = setOnAt || prior;
+  const recalc = month == null, wLeads = !recalc && !!lastSet && W > 0;
+  // Investments' own money moves with trading capital (investmentFlows), so nothing of theirs is left to explain
+  const explained = 0;
   const D = W == null ? null : W - Z;
   const tol = Math.max(1000, Math.abs(Z) * 0.002);
   const unexplained = D == null ? 0 : D - explained;
-  return { month: ym, asOf, at, after: after - gap, fromStatement, syncDay, cash, unsettled, unsettledN: unsettledList.length, open, openFut, A, B, Z, W, D, explained,
-    explainedBy: Math.abs(explained) >= 1 ? [{ kind: "invest", label: explained > 0 ? "investments paid with trading money" : "investments sold back into trading money", amount: explained },
-      ...(explained > 0 ? Object.entries(costs.reduce((o, e) => ({ ...o, [e.kind]: (o[e.kind] || 0) + chargeAmt(e) }), {})).map(([k, v]) => ({ kind: k, label: `of which ${(CHARGE_KINDS[k] || k).replace(/^[A-Z](?![A-Z])/, c => c.toLowerCase())}`, amount: v })) : [])] : [],
+  return { month: ym, recalc, wLeads, lastSet: lastSet ? { date: lastSet.date, amount: lastSet.amount } : null, asOf, at, after: after - gap, fromStatement, syncDay, cash, unsettled, unsettledN: unsettledList.length, open, openFut, A, B, Z, W, D, explained,
+    explainedBy: [],
     unexplained: Math.abs(unexplained) > tol ? unexplained : 0 };
+};
+
+/**
+ * Kite's trading capital from what it held when your statement starts (its opening balance, with margin then blocked), to
+ * offer once: from the 1st of the month its first line is in (1 Apr for a statement from the year's start) when nothing
+ * of Kite's happened between the two (no trade closed, no money of yours), else from the first line's day, as the
+ * statement may start after the 1st and that would count it twice. Trades before it keep theirs.
+ * null once a capital you set covers that day already, you said no to this statement's, or it held nothing.
+ */
+export const openingOffer = (settings, ledger, trades = []) => {
+  const o = settings?.kiteOpening;
+  if (!o || !isDay(o.first) || o.declined === true || o.declined === o.first) return null;
+  const amount = Math.round(+o.balance || 0);
+  if (amount <= 0) return null;
+  if (ledger.some(e => e.type === "capital-set" && (e.account || "Kite") === "Kite" && e.date <= o.first)) return null;
+  const first1 = `${o.first.slice(0, 7)}-01`, between = (d) => d >= first1 && d < o.first;
+  const busy = ledger.some(e => e.type !== "capital-set" && (e.account || "Kite") === "Kite" && between(e.date))
+    || trades.some(t => isClosed(t) && platformOf(t) === "Kite" && between(closedDate(t)));
+  return { date: busy ? o.first : first1, amount, first: o.first };
 };
 
 /** settings with trading capital set: amount from `date` (the 1st of the month it's for, or today for Recalculate) */

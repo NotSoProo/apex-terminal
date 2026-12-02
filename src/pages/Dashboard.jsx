@@ -661,6 +661,9 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
   const withKite = !usdView && view.world !== "prop" && view.accounts.some(a => a.id === "Kite");
   const book = withKite ? kiteBookOf(ledgerOf(settings), rFrom, rTo) : null;
   const acctCharges = book?.charges || 0;
+  const toInv = (book?.transfers || []).filter(f => f.kind !== "out").reduce((x, f) => x + f.v, 0); // trading money into investments (−) or back (+)
+  // an investing withdrawal beyond the investing money left in Kite: the rest was trading money withdrawn
+  const wdAll = (book?.withdrawals || 0) - (book?.transfers || []).filter(f => f.kind === "out").reduce((x, f) => x + f.v, 0);
   const bookNet = totalNet - acctCharges;
   // Return: time-weighted (TWR). Each day's net on that day's capital after its money in or out, the days chained, so
   // deposits and withdrawals (and a capital you set) never move it. Prop: of the account size, as before.
@@ -724,9 +727,12 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
               {/* TWR beside rupees gives your capital away while it's hidden (ST4) */}
               {retPct != null && disp.mode !== "hidden" && !disp.capHidden && <span className="tnum" data-hero-return={usdView ? "capital" : "twr"} title={usdView ? undefined : "Time-weighted: deposits and withdrawals don't move it"} style={{ color: tone(retPct) }}>{retPct >= 0 ? "+" : "−"}{Math.abs(retPct).toFixed(2)}%{usdView ? ` of ${view.world === "prop" ? "account size" : "capital"}` : ""}</span>}
             </> : <span>No closed trades {pName}</span>}
-            {book && (book.deposits > 0 || book.withdrawals > 0) && (
+            {book && (book.deposits > 0 || wdAll >= 1 || Math.abs(toInv) >= 1) && (
               <button type="button" className="link-btn hero-link" onClick={() => setSheet("flows")} data-hero-flows>
-                {book.deposits > 0 && <>Deposits <span className="tnum">{money(book.deposits, { signed: true })}</span></>}{book.deposits > 0 && book.withdrawals > 0 ? " · " : ""}{book.withdrawals > 0 && <>Withdrawals <span className="tnum">{money(-book.withdrawals)}</span></>} ›
+                {[book.deposits > 0 && <span key="d">Deposits <span className="tnum">{money(book.deposits, { signed: true })}</span></span>,
+                  wdAll >= 1 && <span key="w">Withdrawals <span className="tnum">{money(-wdAll)}</span></span>,
+                  Math.abs(toInv) >= 1 && <span key="i" data-hero-invest>Investments <span className="tnum">{money(toInv, { signed: true })}</span></span>]
+                  .filter(Boolean).reduce((a, x, i) => i ? [...a, " · ", x] : [x], [])} ›
               </button>
             )}
           </div>
