@@ -126,7 +126,8 @@ export function NotSorted({ ledger, onSort, hidden = false }) {
 }
 
 // ── Setting the month's trading capital ──
-/** The step itself: Kite's figure, what NSF² has, the difference and why, then [Use ₹Z] [Keep ₹W] [Other…] */
+/** The step itself: what NSF² has (last month's capital, trading money in and out, P&L, charges), Kite's figure as the
+ *  check, the difference and why, then [Keep ₹W] [Use Kite's ₹Z] [Other…]. With nothing of NSF²'s yet: Kite's first. */
 export function CapitalPanel({ sug, title, onSet, busy = false, hidden = false }) {
   const [other, setOther] = useState(null);
   const fmt = (n) => hidden ? "•••" : fmtMoney(n); // Hide mode: no amounts, even here
@@ -136,7 +137,9 @@ export function CapitalPanel({ sug, title, onSet, busy = false, hidden = false }
   return (
     <div className="stack" style={{ gap: 10 }} data-capital-panel={Z}>
       {title && <h3 className="sub-head" style={{ margin: 0 }}>{title}</h3>}
-      <p style={{ margin: 0, fontSize: 15 }} data-capital-sum>Kite total <b className="tnum">{fmt(A)}</b> − investments <b className="tnum">{fmt(B)}</b> = <b className="tnum" style={{ color: C.accent }}>{fmt(Z)}</b></p>
+      {W != null && <p style={{ margin: 0, fontSize: 15 }} data-capital-w={W}>NSF² has <b className="tnum" style={{ color: C.accent }}>{fmt(W)}</b></p>}
+      {W != null && <p className="nsf-hint" style={{ margin: 0 }}>Last month's capital, plus trading money in, less out (stocks and MTF included), plus P&amp;L, less charges.</p>}
+      <p style={{ margin: 0, fontSize: W != null ? 14 : 15 }} data-capital-sum>{W != null ? "Check: " : ""}Kite total <b className="tnum">{fmt(A)}</b> − investments <b className="tnum">{fmt(B)}</b> = <b className="tnum" style={W == null ? { color: C.accent } : undefined}>{fmt(Z)}</b></p>
       <p className="nsf-hint" style={{ margin: 0 }}>
         Cash {fmt(cash)} ({fromStatement ? `the statement's closing balance, ${fmtDay(sug.asOf)}` : `the Kite sync of ${fmtDay(sug.syncDay || sug.asOf)}`})
         {Math.abs(unsettled) >= 1 ? ` · ${signed(unsettled)} closed that day, not in the cash yet` : ""}
@@ -145,15 +148,15 @@ export function CapitalPanel({ sug, title, onSet, busy = false, hidden = false }
       </p>
       {W != null && (
         <div className="stack" style={{ gap: 4 }} data-capital-diff={Math.round(D)}>
-          <p style={{ margin: 0 }}>NSF² has <b className="tnum">{fmt(W)}</b> · Kite has <b className="tnum">{fmt(Z)}</b> · difference <b className="tnum">{signed(D)}</b></p>
+          <p style={{ margin: 0 }}>{Math.abs(D) < 1 ? <span style={{ color: C.green }}>Kite agrees ✓</span> : <>Difference <b className="tnum">{signed(D)}</b> (NSF² − Kite)</>}</p>
           {explainedBy.length > 0 && <p className="nsf-hint" style={{ margin: 0 }} data-capital-explained>Explained: {explainedBy.map(x => `${x.label} ${fmt(Math.abs(x.amount))}`).join(", ")}.</p>}
-          {openFut > 0 && <p className="nsf-hint" style={{ margin: 0 }} data-capital-futures>{openFut} future{openFut !== 1 ? "s" : ""} open at the month's end: {openFut !== 1 ? "their" : "its"} daily settlements are in the cash and the difference.</p>}
-          {unexplained !== 0 && <p style={{ margin: 0, color: C.amber }} data-capital-unexplained>{fmt(Math.abs(unexplained))} not explained: a missing deposit, withdrawal or charge?</p>}
+          {openFut > 0 && Math.abs(D) >= 1 && <p className="nsf-hint" style={{ margin: 0 }} data-capital-futures>{openFut} future{openFut !== 1 ? "s" : ""} open at the month's end: {openFut !== 1 ? "their" : "its"} daily settlements are in Kite's cash but not P&amp;L until {openFut !== 1 ? "they close" : "it closes"}: that much of the difference is expected.</p>}
+          {unexplained !== 0 && <p style={{ margin: 0, color: C.amber }} data-capital-unexplained>{fmt(Math.abs(unexplained))} not explained{openFut > 0 ? " (beyond the open futures, if more)" : ""}: a missing trade, deposit, withdrawal or charge? Worth a look before you keep NSF²'s.</p>}
         </div>
       )}
       <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-        <Btn variant="primary" disabled={busy} onClick={() => onSet(Z)} data-capital-use>Use {fmt(Z)}</Btn>
-        {W != null && <Btn variant="ghost" disabled={busy} onClick={() => onSet(W)} data-capital-keep>Keep {fmt(W)}</Btn>}
+        {W != null && <Btn variant="primary" disabled={busy} onClick={() => onSet(W)} data-capital-keep>Keep {fmt(W)}</Btn>}
+        <Btn variant={W != null ? "ghost" : "primary"} disabled={busy} onClick={() => onSet(Z)} data-capital-use>{W != null ? `Use Kite's ${fmt(Z)}` : `Use ${fmt(Z)}`}</Btn>
         {other == null ? <Btn variant="ghost" onClick={() => setOther("")} data-capital-other>Other…</Btn> : (
           <form className="row" style={{ gap: 6 }} onSubmit={(e) => { e.preventDefault(); if (+other > 0) onSet(+other); }} noValidate>
             <Input aria-label="Trading capital" type="number" className="compact" style={{ width: 140 }} value={other} onChange={e => setOther(e.target.value)} placeholder="₹" autoFocus />
@@ -161,7 +164,7 @@ export function CapitalPanel({ sug, title, onSet, busy = false, hidden = false }
           </form>
         )}
       </div>
-      <p className="nsf-hint" style={{ margin: 0 }}>The difference counts as money in or out, never as return.</p>
+      <p className="nsf-hint" style={{ margin: 0 }}>{W != null ? "Keep: nothing moves. Kite's or your own: the difference" : "It"} counts as money in or out, never as return.</p>
     </div>
   );
 }
