@@ -92,6 +92,33 @@ def main():
     try:
         with sync_playwright() as p:
             b = launch(p)
+            # ── The admin, in Settings: add a student, give a new passcode, remove (two taps); no passcode warning ──
+            ctx, pg = device(b, PASSCODE)
+            pg.wait_for_timeout(300)
+            panel = pg.locator("[data-members]")
+            check(panel.count() == 1 and panel.locator("[data-member=bhai]").count() == 1 and "Bhai" in panel.locator("[data-member=bhai]").inner_text(), "Settings list the students, by name")
+            check(panel.get_by_role("button", name="View").count() == 0, "with no View: nobody opens another's journal")
+            form = panel.locator("[data-member-add]")
+            form.get_by_label("Name").fill("riya"); form.get_by_role("button", name="Suggest one").click()
+            sugg = form.get_by_label("Their passcode").input_value()
+            check(re.fullmatch(r"[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}", sugg) is not None, f"a passcode is suggested ({sugg})")
+            form.get_by_role("button", name="Add student").click(); pg.wait_for_timeout(500)
+            check(registry.get("riya") == sugg and "Riya can sign in now" in panel.inner_text() and sugg in panel.inner_text(), "added: what to send them, with the link and passcode")
+            panel.locator("[data-member=riya]").get_by_role("button", name="New passcode").click()
+            new = form.get_by_label("Their passcode").input_value()
+            form.get_by_role("button", name="Set passcode").click(); pg.wait_for_timeout(500)
+            check(registry.get("riya") == new and new != sugg and "new passcode" in panel.inner_text(), "a new passcode replaces the old one")
+            panel.locator("[data-member=riya]").get_by_role("button", name="Remove").click()
+            check("Remove Riya? Their data stays." in panel.inner_text() and "riya" in registry, "Remove asks first")
+            panel.locator("[data-member=riya]").get_by_role("button", name="Remove").click(); pg.wait_for_timeout(500)
+            check("riya" not in registry and panel.locator("[data-member=riya]").count() == 0 and "data is kept" in panel.inner_text(), "removed after a second tap; their data kept")
+            pg.evaluate("() => { const i = JSON.parse(localStorage.getItem('nsf_cloud_info')); localStorage.setItem('nsf_cloud_info', JSON.stringify({ ...i, weakPasscode: true })); }")
+            pg.keyboard.press("Escape"); pg.reload(); ready(pg); pg.wait_for_timeout(800)
+            pg.locator("nav").get_by_role("button", name="Settings").click(); pg.wait_for_timeout(300)
+            st = pg.get_by_role("dialog").first.inner_text()
+            check("passcode is short" not in st.lower() and "passphrase of 12" not in st, "no short-passcode warning (even with an old 'weak' flag on this device)")
+            ctx.close()
+
             # ── Whose journal: another person's passcode never mixes journals ──
             ctx, pg = context(b, accept_downloads=True)
             pg.reload(); ready(pg); pg.wait_for_timeout(300)

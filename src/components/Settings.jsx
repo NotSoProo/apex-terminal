@@ -128,7 +128,6 @@ export function SettingsModal({ at = null, member = false, cloudCtl, settings, c
         </Group>
 
         <h3 className="sub-head">Cloud sync</h3>
-        {/* looking at a member leaves Settings: what you changed here is saved first, as for Accounts & capital */}
         <CloudSection ctl={cloudCtl} backup={backup} />
 
         <h3 className="sub-head">Display</h3>
@@ -137,7 +136,7 @@ export function SettingsModal({ at = null, member = false, cloudCtl, settings, c
         </Group>
 
         <h3 className="sub-head" id="your-data">Your data</h3>
-        {data ? <DataTools {...data} onExport={onExport} backup={backup} notify={notify} readOnly={!!cloudCtl?.viewing} member={member} /> : <>
+        {data ? <DataTools {...data} onExport={onExport} backup={backup} notify={notify} member={member} /> : <>
           <div className="row" style={{ flexWrap: "wrap" }}>
             <Btn icon="download" onClick={onExport} style={{ flex: "1 1 160px" }}>Export backup</Btn>
             <RestoreBackup backup={backup} notify={notify} style={{ flex: "1 1 160px" }} />

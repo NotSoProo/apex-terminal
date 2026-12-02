@@ -1,5 +1,5 @@
 // GET/PUT /api/data — passcode-protected cloud copy of your NSF² data, stored in a private Vercel Blob store.
-// POST/DELETE ?members: your members (added in the app; see README "Members").
+// POST/DELETE ?members: NSF² Learn's students, added by its admin (see README "NSF² Learn"); the owner's app answers 410.
 import { handle } from "./_lib/sync.js";
 import { blobStore } from "./_lib/blob.js";
 

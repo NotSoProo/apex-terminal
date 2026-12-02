@@ -362,6 +362,8 @@ test("NSF² Learn's students: added by the admin, their own passcode and data; n
   assert.deepEqual([j.role, j.data.trades[0].id, j.members], ["owner", "t1", ["bhai", "gf"]], "the admin's own data, and who the students are");
   const [, same] = await call("GET", { etag: j.etag });
   assert.deepEqual([same.unchanged, same.role, same.members], [true, "owner", ["bhai", "gf"]], "an unchanged check still says whose passcode it is");
+  const [, theirs] = await call("GET", as("brother-passphrase-1", { etag: "x" }));
+  assert.deepEqual([theirs.role, theirs.member], ["member", "bhai"], "a student's unchanged-or-not check says whose passcode it is");
   assert.equal((await call("GET", as(PASS, { query: "?member=bhai" })))[0], 403, "the admin can't open a student's journal");
   assert.equal((await call("GET", as("girlfriend-passphrase", { query: "?members" })))[0], 403);
   assert.equal((await add("bhai", "brother-passphrase-2"))[0], 200);
@@ -370,4 +372,5 @@ test("NSF² Learn's students: added by the admin, their own passcode and data; n
   [s, j] = await call("DELETE", as(PASS, { query: "?members=gf" }));
   assert.deepEqual(j.members.map(m => m.id), ["bhai"]);
   assert.equal((await call("GET", as("girlfriend-passphrase")))[0], 401, "removed: can't get in");
+  assert.equal((await call("GET", as("wrong-passphrase-x")))[0], 401);
 });

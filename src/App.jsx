@@ -151,7 +151,7 @@ export default function App({ big }) {
   const [worldRaw, setWorld] = usePersisted("nsf_world", "personal");
   // NSF² Learn (lib/edition.js) is Prop only for everyone on it, its admin too. In your app, a device that was a member's
   // before the students moved to NSF² Learn (#84) stays Prop only, with a note saying where to go (Members.jsx MovedNotice)
-  const movedMember = !STUDENT && cloudInfo?.role === "member";
+  const movedMember = !STUDENT && (cloudInfo?.role === "member" || String(store.get(WHOSE_KEY, "") || "").startsWith("member:"));
   const propOnly = STUDENT || movedMember;
   setMemberApp(propOnly); // before anything lists accounts: your built-in prop firms aren't a member's (lib/accounts.js)
   const world = propOnly || worldRaw === "prop" ? "prop" : "personal";
@@ -552,7 +552,7 @@ export default function App({ big }) {
   };
   // A former member's device (#84): its passcode no longer opens anything here, so it stops asking (every wrong passcode
   // counts against its address, and a member may share yours). Whose it was stays known, so the moved note stays.
-  useEffect(() => { if (movedMember && cloud.enabled) setCloud(c => ({ ...c, enabled: false })); }, [movedMember, cloud.enabled]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (movedMember && cloud.enabled) { setCloud(c => ({ ...c, enabled: false })); Promise.resolve().then(() => setSync({ state: "off" })); } }, [movedMember, cloud.enabled]); // eslint-disable-line react-hooks/exhaustive-deps
   const resolveConflict = (which) => {
     if (!conflict) return;
     if (which === "cloud") { applyRemote(conflict.data, conflict.version, conflict.etag); notify("Loaded the cloud version"); }
@@ -672,8 +672,6 @@ export default function App({ big }) {
   const editTrade = useCallback((t) => setQuickAdd({ prefill: null, editing: t }), []);
   // ── Plans (lib/plans.js): made in the calculator, kept with your trades, every change timestamped ──
   const [planEditing, setPlanEditing] = useState(null); // plan id
-  // One object for the life of the app (its functions use setters and refs only); the compiler's check can't see that
-  // eslint-disable-next-line react-hooks/preserve-manual-memoization
   const plans = useMemo(() => ({
     lock: (fields) => {
       const p = newPlan(fields);
@@ -690,7 +688,7 @@ export default function App({ big }) {
       direction: p.direction, entry: p.entry, stopLoss: p.stopLoss, target: p.target, qty: p.qty, isOption: !!p.isOption, entryTime: new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(11, 16) } }),
     link: (planId, tradeId) => reflag(prev => linkPlan(prev, planId, tradeId)),
     unlink: (tradeId) => reflag(prev => unlinkPlan(prev, tradeId)),
-  }), [reflag]);
+  }), [reflag, setPlanEditing]);
   // Kite positions find their plan by themselves (whichever way they arrived: sync, CSV, another device)
   useEffect(() => {
     const linked = autoLinkPlans(trades);

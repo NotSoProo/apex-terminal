@@ -58,8 +58,8 @@ const listBackups = async (store, prefix = BACKUP_PREFIX) => {
   try { return (await store.list(prefix)).map(p => p.slice(prefix.length).replace(/\.json$/, "")).filter(isDay).sort(); }
   catch { return []; }
 };
-// The member list, kept in memory so it costs few reads: your own requests look again at most every six hours (for
-// how many members share the allowance), a member's every 30 minutes, and while managing members every minute. A
+// NSF² Learn's student list, kept in memory so it costs few reads: the admin's requests look again at most every six
+// hours (for how many share the allowance), a student's every 30 minutes, and while managing them every minute. A
 // request with no passcode never reads it. A passcode it doesn't know (a wrong guess, or a member just added on
 // another instance) is first checked against the copy in memory, and the list is read again for one at most once an
 // hour, so wrong guesses can't run up reads however they're paced. The instance that adds or removes a member knows

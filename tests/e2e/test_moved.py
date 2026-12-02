@@ -61,10 +61,12 @@ with sync_playwright() as p:
     check(pg.locator(".world-switch").count() == 0, "still Prop only: nothing of your Personal side")
     check(ids(pg) == ["b1"], "their trades on this device are kept")
     check(pg.evaluate("JSON.parse(localStorage.getItem('nsf_cloud')).enabled") is False, "sync turned off on this device")
+    check("off" in pg.locator("[data-sync-row]").inner_text().lower(), "and the sidebar says so")
     pg.wait_for_timeout(1500)
     n = len(log["calls"])
     pg.evaluate("() => window.__nsf.sync()"); pg.wait_for_timeout(800)
-    pg.evaluate("() => window.dispatchEvent(new Event('focus'))"); pg.wait_for_timeout(800)
+    pg.evaluate("() => document.dispatchEvent(new Event('visibilitychange'))"); pg.wait_for_timeout(800)
+    pg.evaluate("() => window.dispatchEvent(new Event('online'))"); pg.wait_for_timeout(800)
     check(len(log["calls"]) == n and n <= 1, f"no more calls with a passcode that opens nothing ({n} before it stopped)")
     with pg.expect_download() as dl:
         note.get_by_role("button", name="Export backup").click()
@@ -73,6 +75,14 @@ with sync_playwright() as p:
     axe(pg, "moved note")
     pg.reload(); ready(pg); pg.wait_for_timeout(800)
     check(pg.locator("[data-moved-notice]").count() == 1, "the note stays after a reload")
+    ctx.close()
+
+    # A former member's device whose sync was already off (its role forgotten, whose journal it holds still known)
+    off = {**theirs, "nsf_cloud": {"enabled": False, "passcode": "", "version": None, "syncedAt": None, "etag": None}, "nsf_cloud_info": None}
+    ctx, pg = page(b, off)
+    check(pg.locator("[data-moved-notice]").count() == 1 and pg.locator(".world-switch").count() == 0 and ids(pg) == ["b1"], "sync already off: the note too, still Prop only, trades kept")
+    sync_row = pg.locator("[data-sync-row]").inner_text()
+    check("off" in sync_row.lower(), f"the sidebar says sync is off ({sync_row!r})")
     ctx.close()
 
     # Phone: the note fits

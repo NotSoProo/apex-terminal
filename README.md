@@ -494,7 +494,7 @@ They now journal in NSF² Learn, below, and this app is yours alone:
 
 - **The server** answers `?members` and `?member=` with 410 and never reads `nsf/members.json`, so a former member's
   passcode opens nothing (401) and the whole free allowance (1,800 writes in 30 days) is yours again. Any old
-  `nsf/members.json` and `nsf/members/` in your Blob store are unused and can be deleted from the Vercel dashboard.
+  `nsf/members.json` and `nsf/members/` in your Blob store are unused and harmless; deleting them is optional.
 - **The app** has Personal · Prop only. An old `/?view=` link opens your own journal.
 - **A former member's device** (its saved cloud role is `member`) stays Prop only, keeps its trades, turns its sync off
   so it stops sending a passcode that opens nothing, and says to use NSF² Learn, with **Export backup** to bring the
