@@ -104,10 +104,10 @@ with sync_playwright() as p:
       localStorage.setItem('nsf_settings', JSON.stringify({ totalCapital: 1000000, accounts: { ExnessUSD: { startCapital: 1000 } }, reviewSince: '2099-01-01' })); }""", [SEED])
     ph.reload(); ph.wait_for_timeout(900)
     chip(ph, "Exness")
-    strip = ph.locator("[data-risk=strip]").inner_text()
+    strip = ph.locator("[data-risk=strip]").text_content()
     check(re.search(r"(At risk|Risk)\s*—", strip) and "$" not in re.split(r"At risk|Risk", strip)[1].split("\n")[0], f"[phone] Exness: nothing open at risk, capital hidden ({strip!r})")
     ph.locator("[data-risk=strip]").get_by_role("button", name="Show capital").click(); ph.wait_for_timeout(150)
-    strip = ph.locator("[data-risk=strip]").inner_text()
+    strip = ph.locator("[data-risk=strip]").text_content()
     check("$1.0K" in strip and "₹" not in strip, f"[phone] Exness: its own $ capital on the strip ({strip!r})")
     for label in ["Dashboard", "Trades"]:
         nav(ph, label, True)
