@@ -5,7 +5,11 @@ import datetime as dt, re, time
 from playwright.sync_api import sync_playwright
 from _nsf import BASE, NO_NUDGES, axe, check, finish, launch, ready, reset, tmp_path
 
-D = dt.date.today()
+# Today in India, as the app counts it (CI runs on UTC); today's gold sell at 10:17, or a few minutes ago when the run is
+# earlier in the morning: a fill later than the sync would be in the future, and this failed when CI ran before 10:17 IST
+NOW = dt.datetime.now(dt.timezone(dt.timedelta(hours=5, minutes=30)))
+D = NOW.date()
+G2_AT = min("10:17", (NOW - dt.timedelta(minutes=5)).strftime("%H:%M")) if NOW.hour or NOW.minute >= 6 else "00:00"
 day = lambda n: (D - dt.timedelta(days=n)).isoformat()
 fmt_day = lambda iso: f"{int(iso[8:10])} {dt.date.fromisoformat(iso).strftime('%b')}"
 CRUDE, GOLD, SILVER = "CRUDEOIL27DECFUT", "GOLDM27DECFUT", "SILVERM27DECFUT"
@@ -21,7 +25,7 @@ FILLS = [
     fill("c1", CRUDE, "buy", 500, 7983, day(2), "20:15"), carry(CRUDE, "buy", 500, 7983, day(1)),
     # gold: a long sold on a missed day; today's new short synced and closed the old long instead
     fill("g1", GOLD, "buy", 50, 147315, day(30), "18:18"), carry(GOLD, "buy", 50, 147315, day(20)), carry(GOLD, "buy", 50, 147315, day(10)),
-    fill("g2", GOLD, "sell", 50, 140849, D.isoformat(), "10:17"),
+    fill("g2", GOLD, "sell", 50, 140849, D.isoformat(), G2_AT),
     # silver: open, and Kite agrees
     fill("s1", SILVER, "sell", 25, 187533, day(1), "19:00"),
 ]
