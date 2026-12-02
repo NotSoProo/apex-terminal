@@ -32,8 +32,9 @@ const mkStore = () => {
   };
 };
 
-let store, clock;
-const opts = () => ({ store, passcode: PASS, denyDelayMs: 0, now: () => clock });
+let store, clock, edition;
+// Members (students) live only in NSF² Learn since #84 phase 2: the tests about them set edition = "student"
+const opts = () => ({ store, passcode: PASS, denyDelayMs: 0, now: () => clock, edition });
 const req = (method, { body, pass = PASS, gzip = false, etag, query = "" } = {}) => {
   const headers = { "x-nsf-passcode": pass };
   if (etag) headers["x-nsf-etag"] = etag;
@@ -45,7 +46,7 @@ const call = async (method, o = {}) => { const r = await handle(req(method, o), 
 const put = (data, baseVersion, extra = {}) => call("PUT", { body: { data, baseVersion, ...extra }, ...(extra.req || {}) });
 const stored = () => JSON.parse(bytesToText(store.mem.get(STATE_PATH).bytes));
 
-beforeEach(() => { store = mkStore(); clock = Date.parse("2026-10-13T04:00:00Z"); resetPasscodeLimiter(); _resetForTests(); });
+beforeEach(() => { edition = "owner"; store = mkStore(); clock = Date.parse("2026-10-13T04:00:00Z"); resetPasscodeLimiter(); _resetForTests(); });
 
 test("passcode: wrong → 401, missing config → 503, and guessing is rate limited", async () => {
   assert.equal((await call("GET", { pass: "nope" }))[0], 401);
@@ -75,7 +76,7 @@ test("empty cloud, first upload, then a cheap 'unchanged' check", async () => {
   [s, j] = await call("GET");
   assert.deepEqual(j.data, { trades: [1] }); assert.equal(j.version, version); assert.equal(j.etag, etag);
   [s, j] = await call("GET", { etag });
-  assert.deepEqual(j, { unchanged: true, etag, role: "owner", members: [] }, "same etag → nothing downloaded (just whose passcode it is)");
+  assert.deepEqual(j, { unchanged: true, etag, role: "owner" }, "same etag → nothing downloaded (just whose passcode it is)");
   assert.equal((await handle(req("GET"), { ...opts(), passcode: "123456" })).status, 401);
   const [, short] = await call("GET", { pass: "123456", opts: { passcode: "123456" } });
   assert.equal(short.weakPasscode, undefined, "a short passcode is the owner's choice: nothing is flagged");
@@ -158,8 +159,8 @@ test("reads are tallied and recorded with the next write", async () => {
   let [, j] = await put({ trades: [1] }, null);
   for (let i = 0; i < 3; i++) await call("GET");
   [, j] = await put({ trades: [2] }, j.version);
-  assert.equal(j.usage.reads30, 6, "the member list once (kept for hours) + first upload's read + 3 checks + this upload's read");
-  assert.equal(stored().usage["2026-10-13"].r, 6);
+  assert.equal(j.usage.reads30, 5, "first upload's read + 3 checks + this upload's read (your app reads no member list)");
+  assert.equal(stored().usage["2026-10-13"].r, 5);
   assert.equal(stored().usage["2026-10-13"].w, 2);
 });
 
@@ -248,7 +249,7 @@ test("bad requests", async () => {
 
 test("wrong or missing passcodes can't run up storage reads", async () => {
   const { MISS_RELOAD_MS } = await import("../../api/_lib/sync.js");
-  // a member exists, so the member list is a real file to read
+  edition = "student"; // NSF² Learn: a student exists, so the student list is a real file to read
   assert.equal((await call("POST", { query: "?members", body: { id: "bhai", passcode: "brother-passphrase-1" } }))[0], 200);
   _resetForTests(); store.ops.reads = 0;
   // no passcode at all: never reads anything
@@ -263,7 +264,8 @@ test("wrong or missing passcodes can't run up storage reads", async () => {
   assert.equal((await call("GET", { pass: "brother-passphrase-1" }))[0], 200);
 });
 
-test("a burst of wrong passcodes at a fresh instance reads the member list once", async () => {
+test("a burst of wrong passcodes at a fresh instance reads the student list once (NSF² Learn)", async () => {
+  edition = "student";
   assert.equal((await call("POST", { query: "?members", body: { id: "bhai", passcode: "brother-passphrase-1" } }))[0], 200);
   _resetForTests(); resetPasscodeLimiter(); // a new instance: nothing in memory
   const before = store.ops.reads;
@@ -275,19 +277,22 @@ test("a burst of wrong passcodes at a fresh instance reads the member list once"
   assert.equal(s, 200, "and the member still gets in");
 });
 
-test("a member's upload can't unpack into a huge copy", async () => {
+test("a student's upload can't unpack into a huge copy; your own copy has more room", async () => {
   const { MAX_DATA } = await import("../../api/_lib/sync.js");
+  edition = "student";
   assert.equal((await call("POST", { query: "?members", body: { id: "bhai", passcode: "brother-passphrase-1" } }))[0], 200);
   const filler = "x".repeat(MAX_DATA.member + 1000);
   const body = gzipSync(JSON.stringify({ data: { trades: [], fills: [], ignored: [], settings: { pad: filler } }, baseVersion: null }));
   assert.ok(body.length < 200_000, "a small upload");
   let r = await handle(new Request("http://x/api/data", { method: "PUT", headers: { "x-nsf-passcode": "brother-passphrase-1" }, body }), opts());
-  assert.equal(r.status, 413, "a member's copy: over 16 MB unpacked is refused");
+  assert.equal(r.status, 413, "a student's copy: over 16 MB unpacked is refused");
+  edition = "owner";
   r = await handle(new Request("http://x/api/data", { method: "PUT", headers: { "x-nsf-passcode": PASS }, body }), opts());
   assert.equal(r.status, 200, "your own copy has more room");
 });
 
-test("an upload names whose journal it carries, and lands nowhere else", async () => {
+test("an upload names whose journal it carries, and lands nowhere else (NSF² Learn: the admin and a student)", async () => {
+  edition = "student";
   assert.equal((await call("POST", { query: "?members", body: { id: "bhai", passcode: "brother-passphrase-1" } }))[0], 200);
   const D = (n) => ({ trades: [{ id: "t" + n }], fills: [], ignored: [], settings: {}, reviews: {} });
   const asBhai = (body) => call("PUT", { pass: "brother-passphrase-1", body });
@@ -296,7 +301,7 @@ test("an upload names whose journal it carries, and lands nowhere else", async (
   let [s, j] = await asBhai({ data: D(1), baseVersion: null, expect: "owner" });
   assert.deepEqual([s, j.role, j.member], [412, "member", "bhai"], "says whose journal the passcode opens");
   assert.equal(store.ops.writes, before, "nothing written");
-  assert.ok(!store.mem.has("nsf/members/bhai/state.json"));
+  assert.ok(![...store.mem.keys()].some(k => k.startsWith("nsf/members/bhai")));
   // checked before the version: a stale or forced upload is refused the same way, and the reply carries no data
   [s, j] = await asBhai({ data: D(1), baseVersion: "stale", force: true, expect: "member:gf" });
   assert.deepEqual([s, j.data], [412, undefined]);
@@ -307,52 +312,62 @@ test("an upload names whose journal it carries, and lands nowhere else", async (
   assert.equal((await put(D(5), null, { force: true }))[0], 200, "no expect: an older app");
 });
 
-test("members: added in the app, their own passcode and data (Prop only); the owner can look, read-only", async () => {
-  const { limitsFor, MEMBER_LIMITS, MEMBERS_PATH, MAX_MEMBERS } = await import("../../api/_lib/sync.js");
+test("your app has no members (#84): their routes answer 410, the list is never read, the allowance is all yours", async () => {
+  const { MEMBERS_PATH } = await import("../../api/_lib/sync.js");
+  const D = { trades: [{ id: "t1" }], fills: [], ignored: [], settings: {}, reviews: {} };
+  assert.equal((await put(D, null))[0], 200);
+  // a members file left from before (made-up passcode hash): ignored, its passcode opens nothing
+  const old = await (async () => { edition = "student"; const r = await call("POST", { query: "?members", body: { id: "bhai", passcode: "brother-passphrase-1" } }); edition = "owner"; return r; })();
+  assert.equal(old[0], 200);
+  assert.ok(store.mem.has(MEMBERS_PATH));
+  _resetForTests(); store.ops.reads = 0;
+  for (const q of ["?members", "?member=bhai"]) {
+    const [s, j] = await call("GET", { query: q });
+    assert.deepEqual([s, j.error], [410, "Members have moved to NSF² Learn"], q);
+  }
+  assert.equal((await call("POST", { query: "?members", body: { id: "gf", passcode: "girlfriend-passphrase" } }))[0], 410, "no adding one");
+  assert.equal((await call("DELETE", { query: "?members=bhai" }))[0], 410);
+  assert.equal((await call("GET", { pass: "brother-passphrase-1" }))[0], 401, "a former member's passcode opens nothing");
+  const [s, j] = await call("GET");
+  assert.equal(s, 200);
+  assert.ok(!("members" in j) && !("member" in j), "your replies don't list members");
+  assert.equal(j.usage.allowance, WRITES_STOP, "the whole free allowance is yours again");
+  const reads = store.ops.reads;
+  await call("GET", { pass: "wrong-guess-xyz" });
+  assert.equal(store.ops.reads, reads, "a wrong passcode reads nothing (no member list to check)");
+});
+
+test("NSF² Learn's students: added by the admin, their own passcode and data; nobody opens another's", async () => {
+  const { MEMBERS_PATH } = await import("../../api/_lib/sync.js");
+  edition = "student";
   const as = (pass, extra = {}) => ({ pass, ...extra });
   const add = (id, passcode, pass = PASS) => call("POST", as(pass, { query: "?members", body: { id, passcode } }));
   const D = (n) => ({ trades: [{ id: "t" + n }], fills: [], ignored: [], settings: {}, reviews: {} });
-  // only the owner adds members; bad names and passcodes are refused
   assert.deepEqual((await add("Bhai", "brother-passphrase-1"))[1].members.map(m => m.id), ["bhai"]);
   assert.deepEqual((await add("gf", "girlfriend-passphrase"))[1].members.map(m => m.id), ["bhai", "gf"]);
   assert.equal((await add("x y", "a-long-passphrase-x"))[0], 400, "a name with a space");
   assert.equal((await add("short", "123"))[0], 400, "a short passcode");
-  assert.equal((await add("me", PASS))[0], 400, "your own passcode");
-  assert.equal((await add("twin", "girlfriend-passphrase"))[0], 400, "another member's passcode");
-  assert.equal((await add("evil", "evil-passphrase-xx", "girlfriend-passphrase"))[0], 403, "a member can't add members");
+  assert.equal((await add("me", PASS))[0], 400, "the admin's own passcode");
+  assert.equal((await add("twin", "girlfriend-passphrase"))[0], 400, "another student's passcode");
+  assert.equal((await add("evil", "evil-passphrase-xx", "girlfriend-passphrase"))[0], 403, "a student can't add students");
   const reg = JSON.parse(bytesToText(store.mem.get(MEMBERS_PATH).bytes));
   assert.ok(!JSON.stringify(reg).includes("brother-passphrase-1") && reg.members.bhai.hash && reg.members.bhai.salt, "passcodes kept only as hashes");
-  // owner and members each upload; their copies are apart
   assert.equal((await put(D(1), null))[0], 200);
   let [s, j] = await call("PUT", as("brother-passphrase-1", { body: { data: D(2), baseVersion: null } }));
   assert.equal(s, 200);
-  assert.ok(store.mem.has("nsf/members/bhai/state.json"), "the member's copy lives apart");
+  assert.ok([...store.mem.keys()].some(k => /^nsf\/members\/bhai-[0-9a-f]{8}\/state\.json$/.test(k)), "the student's copy lives apart");
   [s, j] = await call("GET", as("brother-passphrase-1"));
-  assert.deepEqual([j.role, j.member, j.data.trades[0].id], ["member", "bhai", "t2"], "a member sees only their own data");
-  assert.equal(j.usage.allowance, MEMBER_LIMITS.stop, "and a small share of the free-plan writes");
+  assert.deepEqual([j.role, j.member, j.data.trades[0].id], ["member", "bhai", "t2"], "a student sees only their own data");
   [s, j] = await call("GET");
-  assert.deepEqual([j.role, j.data.trades[0].id, j.members], ["owner", "t1", ["bhai", "gf"]], "the owner's own data, and who the members are");
+  assert.deepEqual([j.role, j.data.trades[0].id, j.members], ["owner", "t1", ["bhai", "gf"]], "the admin's own data, and who the students are");
   const [, same] = await call("GET", { etag: j.etag });
   assert.deepEqual([same.unchanged, same.role, same.members], [true, "owner", ["bhai", "gf"]], "an unchanged check still says whose passcode it is");
-  const [, mine] = await call("GET", as("brother-passphrase-1", { etag: "x" }));
-  assert.equal(mine.role, "member");
-  assert.equal(j.usage.allowance, limitsFor({ role: "owner" }, 2).stop, "the owner's limit leaves room for the members");
-  assert.ok(limitsFor({ role: "owner" }, MAX_MEMBERS).stop + MAX_MEMBERS * MEMBER_LIMITS.stop <= 2000, "even with the most members, together inside Vercel's 2,000 writes");
-  // the owner looks at a member: read-only
-  [s, j] = await call("GET", as(PASS, { query: "?member=bhai" }));
-  assert.deepEqual([s, j.data.trades[0].id, j.readOnly], [200, "t2", true]);
-  assert.equal((await call("GET", as(PASS, { query: "?member=nobody" })))[0], 404);
-  assert.equal((await call("PUT", as(PASS, { query: "?member=bhai", body: { data: D(9), baseVersion: null, force: true } })))[0], 403, "the owner can't change a member's data");
-  // members can't look at anyone else
-  [s, j] = await call("GET", as("girlfriend-passphrase", { query: "?member=bhai" }));
-  assert.equal(j.data, null, "a member asking for someone else gets only their own (empty) copy");
+  assert.equal((await call("GET", as(PASS, { query: "?member=bhai" })))[0], 403, "the admin can't open a student's journal");
   assert.equal((await call("GET", as("girlfriend-passphrase", { query: "?members" })))[0], 403);
-  // a new passcode for a member; removing one keeps their data but closes their door
   assert.equal((await add("bhai", "brother-passphrase-2"))[0], 200);
   assert.equal((await call("GET", as("brother-passphrase-1")))[0], 401, "the old passcode stops working");
   assert.equal((await call("GET", as("brother-passphrase-2")))[1].data.trades[0].id, "t2", "the new one opens the same data");
   [s, j] = await call("DELETE", as(PASS, { query: "?members=gf" }));
   assert.deepEqual(j.members.map(m => m.id), ["bhai"]);
   assert.equal((await call("GET", as("girlfriend-passphrase")))[0], 401, "removed: can't get in");
-  assert.equal((await call("GET", as("wrong-passphrase-x")))[0], 401);
 });

@@ -129,7 +129,7 @@ export function SettingsModal({ at = null, member = false, cloudCtl, settings, c
 
         <h3 className="sub-head">Cloud sync</h3>
         {/* looking at a member leaves Settings: what you changed here is saved first, as for Accounts & capital */}
-        <CloudSection ctl={cloudCtl} backup={backup} beforeView={() => { if (riskBad) { showFirstError(); return false; } save(); return true; }} />
+        <CloudSection ctl={cloudCtl} backup={backup} />
 
         <h3 className="sub-head">Display</h3>
         <Group label="Show amounts as" hint={member ? "Switches instantly. R is your unit, 1% of the account's size: +$2,500 on a $100K account reads +2.5R." : "Switches instantly. R is your unit, 1% of the selected account's capital: +₹25K on ₹10L reads +2.5R."}>
@@ -151,16 +151,12 @@ export function SettingsModal({ at = null, member = false, cloudCtl, settings, c
 }
 
 const nTrades = (n) => `${n} trade${n !== 1 ? "s" : ""}`;
-function CloudSection({ ctl, backup, beforeView }) {
+function CloudSection({ ctl, backup }) {
   const [pass, setPass] = useState("");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null); // { ok, error?, msg?, choice? }
-  const { cloud, sync, info, viewing } = ctl;
+  const { cloud, sync, info } = ctl;
   const run = async (fn) => { setBusy(true); const r = await fn(); setBusy(false); setResult(r); if (r?.ok && !r.choice) setPass(""); };
-  // The owner looking at a member's journal: nothing here may connect, upload or switch, so say why instead
-  if (viewing) {
-    return <p className="nsf-hint" style={{ fontSize: 13, margin: 0 }} data-viewing-note>You're looking at <b>{memberName(viewing)}</b>'s journal, read-only. Cloud sync is for your own journal: go back to yours to change it.</p>;
-  }
   // The passcode opens a different person's journal from the one on this device: never combined, only swapped
   if (result?.choice?.other) {
     const ch = result.choice;
@@ -206,7 +202,7 @@ function CloudSection({ ctl, backup, beforeView }) {
           </div>
         )}
         {info?.role === "member" && <p className="nsf-hint" style={{ margin: 0 }} data-member-of>Signed in as <b>{memberName(info.member)}</b>: your own journal, Prop only.</p>}
-        {info?.role === "owner" && <MembersPanel ctl={ctl} onView={STUDENT ? null : (id) => { if (beforeView?.() === false) return; ctl.members.view(id); }} />}
+        {STUDENT && info?.role === "owner" && ctl.members && <MembersPanel ctl={ctl} />}
         {sync.state === "auth" && <UpdatePasscode ctl={ctl} onDone={setResult} />}
         {result && <Alert color={result.ok ? C.green : C.red} icon={result.ok ? "check" : "alert"} role="status">{result.msg || result.error}</Alert>}
         <div className="row" style={{ flexWrap: "wrap" }}>

@@ -34,9 +34,8 @@ import { buildTrades, goneKeys, ignoreKey, isPropKey, matchPayouts, mergeMt5, pa
 import { accountState, commissionPerLot, firmDaysKey, reportMs, rulesOf, srvToday, startToInclude, usdMove } from "./lib/prop.js";
 import { amt, fmt, pct } from "./lib/money.js";
 import { autoLinkPlans, cancelPlan, editPlan, isPlan, linkPlan, newPlan, reopenPlan, unlinkPlan, withStop } from "./lib/plans.js";
-import { store, saveBig, saveSyncBase, storageMode, SYNC_BASE_KEY, viewingMember } from "./lib/storage.js";
-import { lastMember, leaveMembers, memberName, openMember } from "./lib/members.js";
-import { MemberBar } from "./components/Members.jsx";
+import { store, saveBig, saveSyncBase, storageMode, SYNC_BASE_KEY } from "./lib/storage.js";
+import { MovedNotice } from "./components/Members.jsx";
 import { MoreMenu } from "./components/MoreMenu.jsx";
 import { isUsd, multOf, netOf, yourRiskNowOf, closedDate, isClosed, isOpen, activeFlagsOf, platformOf, cleanStreakOf, closedAt, readableTrades, resultRunOf, setAccountFees, setAccountShares, setOwnUsdAccounts, setRUnit, tradeDatesOk } from "./lib/trades.js";
 import { Calculator } from "./pages/Calculator.jsx";
@@ -150,10 +149,10 @@ export default function App({ big }) {
   // looking at; the dashboard, the journal, the calculator and the import screen all follow the world you're in.
   const [cloudInfo, setCloudInfo] = usePersisted("nsf_cloud_info", null); // { usage: { writes30, allowance, slow, stopped }, role, member, members }
   const [worldRaw, setWorld] = usePersisted("nsf_world", "personal");
-  // Prop only: a member's own app, or you looking at a member's (read-only)
-  const viewing = viewingMember();
-  // NSF² Learn (lib/edition.js) is Prop only for everyone on it, its admin too
-  const propOnly = STUDENT || !!viewing || (cloudInfo?.role === "member");
+  // NSF² Learn (lib/edition.js) is Prop only for everyone on it, its admin too. In your app, a device that was a member's
+  // before the students moved to NSF² Learn (#84) stays Prop only, with a note saying where to go (Members.jsx MovedNotice)
+  const movedMember = !STUDENT && cloudInfo?.role === "member";
+  const propOnly = STUDENT || movedMember;
   setMemberApp(propOnly); // before anything lists accounts: your built-in prop firms aren't a member's (lib/accounts.js)
   const world = propOnly || worldRaw === "prop" ? "prop" : "personal";
   const [views, setViews] = usePersisted("nsf_views", { personal: PERSONAL, prop: PROP });
@@ -262,7 +261,7 @@ export default function App({ big }) {
     if (res.usage || res.role) setCloudInfo(i => ({ ...(i || {}), ...(res.usage ? { usage: res.usage } : {}),
       ...(res.role ? { role: res.role, member: res.member || null, members: Array.isArray(res.members) ? res.members : [] } : {}) }));
     const w = whoOf(res);
-    if (w && !viewing) store.set(WHOSE_KEY, w);
+    if (w) store.set(WHOSE_KEY, w);
   };
   // Bumped whenever this device's sync point moves (an upload, a download, a merge): a cloud check that started before
   // and answers after mustn't set an older one back (D9)
@@ -448,7 +447,7 @@ export default function App({ big }) {
     setSync({ state: "ok" });
     return up;
   };
-  // Your members (owner only): list, add or give a new passcode, remove (server: api/_lib/sync.js)
+  // NSF² Learn's students (its admin only): list, add or give a new passcode, remove (server: api/_lib/sync.js)
   const membersCall = async (method, query, body) => {
     const res = await cloudCall(method, cloud.passcode, body, `/api/data?members${query}`);
     if (res.status !== 200) return { ok: false, error: cloudError(res) };
@@ -458,18 +457,15 @@ export default function App({ big }) {
   // Something here only the owner's journal has: Personal trades, Kite fills, your capital or your own money in/out
   const ownerDataHere = () => fills.length > 0 || trades.some(t => !isPlan(t) && worldOfTrade(t) === "personal")
     || +settings.totalCapital !== DEFAULT_SETTINGS.totalCapital || Object.values(settings.ledger || {}).some(e => e?.type === "deposit" || e?.type === "withdrawal");
-  const notHere = { ok: false, error: "You're looking at a member's journal. Go back to yours to change cloud sync." };
   const cloudCtl = {
-    cloud, sync, info: cloudInfo, viewing: viewing?.id ?? null, // the member being looked at (read-only): no cloud actions
-    members: {
+    cloud, sync, info: cloudInfo,
+    members: STUDENT ? {
       list: () => membersCall("GET", ""),
       add: (id, passcode) => membersCall("POST", "", { id, passcode }),
       remove: (id) => membersCall("DELETE", `=${encodeURIComponent(id)}`),
-      view: (id) => goMember(id),
-    },
+    } : null,
     // Returns { ok, error?, msg?, choice? } — choice means both sides have data and the person picks how to combine
     connect: async (passcode) => {
-      if (viewing) return notHere;
       const res = await cloudCall("GET", passcode);
       if (res.status !== 200) return { ok: false, error: cloudError(res) };
       // Whose journal the passcode opens, and whose is here: known from this device's earlier syncs. On one that never
@@ -503,7 +499,6 @@ export default function App({ big }) {
       return { ok: true, choice: { passcode, whose: theirs, res, data: res.data, version: res.version, etag: res.etag, updatedAt: res.updatedAt, cloudCount: res.data.trades.length, localCount: trades.length } };
     },
     choose: async (choice, which) => {
-      if (viewing) return notHere;
       if (choice.other) {
         if (which !== "swap") return { ok: false, error: "Not combined: they're different people's journals." };
         // This device switches to their journal: yours downloads first (it's also in your own cloud copy)
@@ -539,7 +534,6 @@ export default function App({ big }) {
     syncNow: () => pull(),
     // After APP_PASSCODE changes in Vercel: keep this device connected (and its sync history) with the new passcode
     updatePasscode: async (passcode) => {
-      if (viewing) return notHere;
       const res = await cloudCall("GET", passcode, null, "/api/data", { etag: cloud.etag });
       if (res.status !== 200) return { ok: false, error: cloudError(res) };
       const theirs = whoOf(res), mine = whoseNow();
@@ -556,6 +550,9 @@ export default function App({ big }) {
     loadBackups: () => cloudCall("GET", cloud.passcode, null, "/api/data?backups"),
     readBackup: (day) => cloudCall("GET", cloud.passcode, null, `/api/data?backup=${encodeURIComponent(day)}`),
   };
+  // A former member's device (#84): its passcode no longer opens anything here, so it stops asking (every wrong passcode
+  // counts against its address, and a member may share yours). Whose it was stays known, so the moved note stays.
+  useEffect(() => { if (movedMember && cloud.enabled) setCloud(c => ({ ...c, enabled: false })); }, [movedMember, cloud.enabled]); // eslint-disable-line react-hooks/exhaustive-deps
   const resolveConflict = (which) => {
     if (!conflict) return;
     if (which === "cloud") { applyRemote(conflict.data, conflict.version, conflict.etag); notify("Loaded the cloud version"); }
@@ -582,12 +579,10 @@ export default function App({ big }) {
     return () => document.removeEventListener("keydown", onKey);
   }, []);
 
-  // While a member's journal is on screen nothing is kept, so no message may sound like it was
   const notify = (msg, action) => {
     clearTimeout(toastTimer.current);
-    if (viewing) msg = `${String(msg).replace(/[.!]$/, "")}. Not kept: this is ${memberName(viewing.id)}'s journal, read-only.`;
     setToast({ msg, action, key: Date.now() });
-    toastTimer.current = setTimeout(() => setToast(null), action || viewing ? 6000 : 2800);
+    toastTimer.current = setTimeout(() => setToast(null), action ? 6000 : 2800);
   };
   const closeQuickAdd = () => {
     setQuickAdd(null);
@@ -677,6 +672,8 @@ export default function App({ big }) {
   const editTrade = useCallback((t) => setQuickAdd({ prefill: null, editing: t }), []);
   // ── Plans (lib/plans.js): made in the calculator, kept with your trades, every change timestamped ──
   const [planEditing, setPlanEditing] = useState(null); // plan id
+  // One object for the life of the app (its functions use setters and refs only); the compiler's check can't see that
+  // eslint-disable-next-line react-hooks/preserve-manual-memoization
   const plans = useMemo(() => ({
     lock: (fields) => {
       const p = newPlan(fields);
@@ -1004,8 +1001,7 @@ export default function App({ big }) {
   // ── What needs you (lib/needs.js): the dashboard card, the 🔔 and the daily review all read this ──
   const reviewing = reviewOn(settings), reviewSince = reviewSinceOf(settings);
   // The bias for the week or the month not set on every market (#75): a slim bar on the Dashboard, a dot on Review.
-  // Not while looking at a member's journal: theirs to set.
-  const biasDue = viewing ? null : biasReminder(settings, today(), istWeekday());
+  const biasDue = biasReminder(settings, today(), istWeekday());
   // Ideas past your limits right now (#54): risk if every stop hits, leverage, trades today on one idea (on prop, the
   // funded accounts together, as the Dashboard's card), and each prop account's daily limit if every stop hits
   const ideasDay = today(); // a new day: capital at the new day's open
@@ -1024,7 +1020,7 @@ export default function App({ big }) {
   const needs = useMemo(() => needsYouItems({ trades: tview.filter(t => !isPlan(t) && worldOfTrade(t) === world), kiteLive: world === "prop" ? null : kiteLive, reviews: world === "prop" ? null : reviews,
     propStates: world === "prop" ? propStates : [], ledger: world === "prop" ? ledgerOf(settings) : [], reviewSince: reviewing ? reviewSince : null, ideas, missed: world === "prop" ? null : missed, questions: world === "prop" ? [] : kiteQuestions, monthDue: world === "prop" ? null : monthDue }), [tview, world, kiteLive, reviews, propStates, settings, reviewing, reviewSince, ideas, missed, kiteQuestions, monthDue]);
   // ── Kite's own book (#77): the month's trading capital to set, a capital Kite can't cover, statement lines to sort ──
-  const kiteBookOn = world === "personal" && !viewing && !propOnly && accountsOf(settings).some(a => a.id === "Kite" && !a.archived)
+  const kiteBookOn = world === "personal" && !propOnly && accountsOf(settings).some(a => a.id === "Kite" && !a.archived)
     && (!!kiteLive || tview.some(t => platformOf(t) === "Kite"));
   const kiteLedger = kiteBookOn ? ledgerOf(settings) : null;
   const kiteNow = kiteBookOn ? suggestCapital({ settings, ledger: kiteLedger, trades: tview, fills, kiteLive, model: capital.account("Kite"), setDate: today() }) : null;
@@ -1253,29 +1249,12 @@ export default function App({ big }) {
     notify("Plan updated");
   };
 
-  // The World switch: Personal · Prop, and Members once you (the owner) have any: each member's journal, read-only,
-  // opened in this tab (a reload, about a second) on the one you looked at last. Your pending edits are saved first.
-  // Members' own apps are Prop only, with no switch.
-  const memberIds = viewing ? (viewing.owner ? viewing.members : []) : cloud.enabled && cloudInfo?.role === "owner" && Array.isArray(cloudInfo.members) ? cloudInfo.members : [];
-  const worldTabs = viewing ? (viewing.owner ? [...WORLDS, ["members", "Members"]] : null) : propOnly ? null : memberIds.length ? [...WORLDS, ["members", "Members"]] : WORLDS;
-  const leaving = useRef(false);
-  const goMember = async (id) => {
-    if (leaving.current) return;
-    leaving.current = true;
-    // Your trades on this device first (settings and reviews are saved as they change; the cloud upload still pending
-    // goes up when you're back). If that save fails, stay: leaving now would lose those edits.
-    const saved = viewing ? true : await saveNow.current().catch(() => false);
-    if (!saved) { leaving.current = false; notify("Couldn't save your latest changes on this device, so you're staying here. Try again in a moment."); return; }
-    openMember(id);
-  };
-  const pickWorld = (w) => {
-    if (w === "members") return viewing ? undefined : goMember(lastMember(memberIds));
-    if (viewing) return leaveMembers(w);
-    setWorld(w);
-  };
+  // The World switch: Personal · Prop. Prop-only apps (NSF² Learn, a former member's device) have no switch.
+  const worldTabs = propOnly ? null : WORLDS;
+  const pickWorld = (w) => setWorld(w);
 
   return (
-    <div className={cx("shell", world === "prop" && "prop", !!viewing && "viewing")} data-world={world}>
+    <div className={cx("shell", world === "prop" && "prop")} data-world={world}>
       <a href="#main" className="skip">Skip to content</a>
 
       {!isMobile && (
@@ -1284,8 +1263,7 @@ export default function App({ big }) {
             <Logo size={34} />
             <div><div className="brand-name">NSF<sup>2</sup></div><div className="brand-sub">{STUDENT ? "Learn" : "NotSoFolio Alpha"}</div></div>
           </div>
-          {worldTabs && <Segmented label="World" variant="accent" className={cx("world-switch", worldTabs.length > 2 && "three")} options={worldTabs} value={viewing ? "members" : world} onChange={pickWorld} />}
-          {viewing && <MemberBar viewing={viewing} onOpen={goMember} />}
+          {worldTabs && <Segmented label="World" variant="accent" className="world-switch" options={worldTabs} value={world} onChange={pickWorld} />}
           <Btn variant="primary" icon="plus" block onClick={() => setQuickAdd({ prefill: null })} style={{ marginBottom: 14, justifyContent: "flex-start" }}>
             New trade <kbd style={{ marginLeft: "auto" }}>N</kbd>
           </Btn>
@@ -1319,14 +1297,12 @@ export default function App({ big }) {
                 )}
               </>}
             </div>
-            {!viewing && ( // a member's journal isn't synced from here (their sync time is in the Members box up top)
-              <button type="button" className="nav-item" data-sync-row onClick={() => setModal("settings")} title={sync.msg || undefined}>
-                <span style={{ position: "relative", display: "flex" }}><Icon name={sync.state === "off" ? "cloudOff" : "cloud"} />{sync.state !== "off" && <span aria-hidden="true" style={{ position: "absolute", right: -2, bottom: -1, width: 8, height: 8, borderRadius: 8, background: syncColor(sync.state), boxShadow: `0 0 0 2px ${C.surface}` }} />}</span>
-                <span style={{ fontSize: 13, lineHeight: 1.3 }}>{SYNC_LABELS[sync.state]}{sync.state === "ok" && cloud.syncedAt ? ` · ${fmtClock(cloud.syncedAt)}` : ""}
-                  {kiteLive?.syncedAt && <span className="nav-sub">{kiteNeedsLogin ? "Kite · login needed" : `Kite synced ${fmtClock(kiteLive.syncedAt)}`}</span>}
-                </span>
-              </button>
-            )}
+            <button type="button" className="nav-item" data-sync-row onClick={() => setModal("settings")} title={sync.msg || undefined}>
+              <span style={{ position: "relative", display: "flex" }}><Icon name={sync.state === "off" ? "cloudOff" : "cloud"} />{sync.state !== "off" && <span aria-hidden="true" style={{ position: "absolute", right: -2, bottom: -1, width: 8, height: 8, borderRadius: 8, background: syncColor(sync.state), boxShadow: `0 0 0 2px ${C.surface}` }} />}</span>
+              <span style={{ fontSize: 13, lineHeight: 1.3 }}>{SYNC_LABELS[sync.state]}{sync.state === "ok" && cloud.syncedAt ? ` · ${fmtClock(cloud.syncedAt)}` : ""}
+                {kiteLive?.syncedAt && <span className="nav-sub">{kiteNeedsLogin ? "Kite · login needed" : `Kite synced ${fmtClock(kiteLive.syncedAt)}`}</span>}
+              </span>
+            </button>
             {/* Two short rows side by side, so the sidebar fits a laptop screen; the amounts switch is in the header (ST2) */}
             <div className="nav-pair">
               <button type="button" className="nav-item" onClick={() => openAccounts()} aria-label="Accounts & capital" title="Accounts & capital"><Icon name="layers" />Accounts</button>
@@ -1342,10 +1318,10 @@ export default function App({ big }) {
             <div className="row" style={{ gap: 10, minWidth: 0 }}>
               <Logo size={28} />
               <h1 className="sr-only">{pageInfo.label}</h1>
-              {worldTabs && <Segmented label="World" variant="accent" className={cx("world-switch", worldTabs.length > 2 && "three")} options={worldTabs} value={viewing ? "members" : world} onChange={pickWorld} />}
+              {worldTabs && <Segmented label="World" variant="accent" className="world-switch" options={worldTabs} value={world} onChange={pickWorld} />}
             </div>
           ) : (
-            <div><h1 className="page-title">{pageInfo.label}</h1><div className={cx("page-date", !!viewing && "viewing")}>{viewing ? `${memberName(viewing.id)}'s journal · ${viewing.error ? "couldn't load" : "read-only"}` : dateLabel}</div></div>
+            <div><h1 className="page-title">{pageInfo.label}</h1><div className="page-date">{dateLabel}</div></div>
           )}
           {isMobile ? (
             <div className="row" style={{ gap: 2 }}>
@@ -1387,6 +1363,7 @@ export default function App({ big }) {
 
         <main id="main" tabIndex={-1} className={cx("content", page === "import" && "narrow")}>
           <div key={page} className="page-enter">
+          {movedMember && <div style={{ marginBottom: 16 }}><MovedNotice onExport={() => exportData()} /></div>}
           {degraded && (
             <Alert color={C.red} role="alert" style={{ marginBottom: 16 }}>
               <b>This device couldn't open its saved trades.</b> Nothing has been changed or synced. Reload to try again; if it keeps happening, restart the browser.
@@ -1448,7 +1425,7 @@ export default function App({ big }) {
         </nav>
       )}
 
-      {quickAdd && <QuickAdd key={quickAdd.editing?.id || "new"} world={world} trades={trades} settings={settings} prefill={quickAdd.prefill} editing={quickAdd.editing} fromPlan={!!quickAdd.planId} isMobile={isMobile} onClose={closeQuickAdd} onImport={viewing ? null : () => { closeQuickAdd(); go("import"); }} onSave={(t) => {
+      {quickAdd && <QuickAdd key={quickAdd.editing?.id || "new"} world={world} trades={trades} settings={settings} prefill={quickAdd.prefill} editing={quickAdd.editing} fromPlan={!!quickAdd.planId} isMobile={isMobile} onClose={closeQuickAdd} onImport={() => { closeQuickAdd(); go("import"); }} onSave={(t) => {
         if (quickAdd.editing) reflag(prev => prev.map(x => x.id === t.id ? { ...x, ...t } : x));
         else if (quickAdd.planId) reflag(prev => linkPlan([t, ...prev], quickAdd.planId, t.id));
         else reflag(prev => [t, ...prev]);
@@ -1474,7 +1451,6 @@ export default function App({ big }) {
       {modal === "more" && <MoreMenu items={moreItems} onClose={() => setModal(null)} />}
       {modal === "notifications" && <NotificationsModal items={bellItems} onAction={onNeed} onClose={() => setModal(null)} onOpen={(m) => setModal(m)} />}
       {modal === "weekly" && <WeeklyReviewModal trades={tview} settings={settings} setSettings={setSettings} disp={pdisp} capital={capital} reviews={reviews} onSave={(key, form) => { setReviews(r => ({ ...r, [key]: { ...form, completedAt: new Date().toISOString() } })); notify("Weekly review saved"); }} onClose={() => { store.set("nsf_weekly_snooze", today()); setModal(null); }} onOpenTrades={() => { setModal(null); go("trades"); }} />}
-      {isMobile && viewing && <MemberBar viewing={viewing} mobile onOpen={goMember} />}
       {update.ready && (
         <div className="update-bar" role="status" data-update>
           <span>A new version is ready</span>

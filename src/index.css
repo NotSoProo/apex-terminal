@@ -392,44 +392,6 @@ input[type=number] { -moz-appearance: textfield; }
 .mtf-fig-v { font-size: 15px; font-weight: 650; margin-top: 2px; white-space: nowrap; }
 .mtf-fig-sub { margin-top: 1px; font-size: 12px; }
 /* A newer version is live: offered from a tab left open (App.jsx) */
-/* Your members on the Prop dashboard: each row opens their journal */
-/* Looking at a member's journal (read-only): a bar across the top that says whose it is */
-/* Looking at a member's journal (the Members tab). Phone: a bar above the tab bar. Computer: a box under the World switch. */
-.view-bar, .view-side { --vb: var(--blue, #5b8def);
-  background: color-mix(in srgb, var(--vb) 16%, var(--surface-3)); border: 1px solid color-mix(in srgb, var(--vb) 45%, transparent); font-size: 13px; font-weight: 500; }
-.view-bar.err, .view-side.err { --vb: var(--red); }
-.view-bar > svg, .view-side > svg { flex: none; color: var(--vb); }
-.view-bar { position: fixed; left: 50%; transform: translateX(-50%); z-index: 305; bottom: calc(var(--tabbar-h) + 10px + env(safe-area-inset-bottom, 0px));
-  display: flex; align-items: center; gap: 8px; width: calc(100vw - 24px); padding: 6px 10px 6px 12px; border-radius: 12px; box-shadow: 0 10px 28px rgba(0,0,0,.45); }
-.view-bar > .view-note { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.view-bar.err { flex-wrap: wrap; }
-.view-bar.err > .view-note { white-space: normal; flex: 1 1 calc(100% - 40px); }
-.view-bar.err > .view-actions { margin-left: auto; }
-@media (min-width: 600px) { .view-bar { width: auto; max-width: calc(100vw - 24px); } }
-.view-side { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "chips chips" "icon note" "act act";
-  gap: 8px; align-items: center; margin: -4px 0 14px; padding: 10px; border-radius: 12px; }
-.view-side > svg { grid-area: icon; }
-.view-side > .view-chips, .view-side > .view-name { grid-area: chips; }
-.view-side > .view-note { grid-area: note; line-height: 1.35; }
-.view-side > .view-actions { grid-area: act; }
-.view-side .view-chips { flex-wrap: wrap; }
-.view-side .view-chip { flex: 1 1 auto; }
-/* Your members, one tap each: the one you're looking at is filled */
-.view-chips { display: flex; gap: 4px; flex: none; min-width: 0; }
-.view-chip { min-height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--vb) 40%, transparent);
-  background: transparent; color: var(--text-2); font: inherit; font-weight: 600; cursor: pointer; white-space: nowrap; }
-.view-chip:hover { color: var(--text); background: color-mix(in srgb, var(--vb) 12%, transparent); }
-.view-chip.on { background: var(--vb); border-color: transparent; color: #0b1220; cursor: default; }
-.view-chip:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
-.view-name { flex: none; }
-.view-note { color: var(--text-2); }
-.view-actions { display: flex; gap: 6px; flex: none; }
-.page-date.viewing { color: var(--blue, #5b8def); font-weight: 600; }
-/* Room for the bar: the page scrolls clear of it, and toasts and the calculator's dock sit above it */
-@media (max-width: 899px) {
-  .shell.viewing .content { padding-bottom: calc(var(--tabbar-h) + 88px + env(safe-area-inset-bottom, 0px)); }
-  .shell.viewing .toast, .shell.viewing .calc-dock { bottom: calc(var(--tabbar-h) + 66px + env(safe-area-inset-bottom, 0px)); }
-}
 .update-bar { position: fixed; top: calc(12px + env(safe-area-inset-top, 0px)); left: 50%; transform: translateX(-50%); z-index: 310;
   display: flex; align-items: center; gap: 10px; max-width: calc(100vw - 32px); padding: 8px 8px 8px 14px; border-radius: 12px;
   background: var(--surface-3); border: 1px solid var(--border-strong); box-shadow: 0 12px 32px rgba(0,0,0,.5); font-size: 14px; font-weight: 500; }
@@ -744,9 +706,6 @@ kbd { font-family: var(--font-mono); font-size: 11px; padding: 1px 6px; border-r
 .topbar .world-switch { margin: 0; min-width: 0; }
 .topbar .world-switch > button { min-height: 32px; padding: 0 12px; font-size: 13.5px; }
 /* Personal · Prop · Members: three to fit beside the logo on a phone */
-.world-switch.three > button { padding: 0 6px; }
-.topbar .world-switch.three > button { padding: 0 9px; font-size: 13px; }
-@media (max-width: 380px) { .topbar .world-switch.three > button { padding: 0 7px; font-size: 12.5px; } }
 
 /* Prop cockpit */
 .cockpit-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 12px; }

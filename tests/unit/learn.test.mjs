@@ -2,7 +2,7 @@
 // four of them, nobody opening another's journal, and no Kite.
 import assert from "node:assert/strict";
 import { test, beforeEach } from "node:test";
-import { evenShare, handle, limitsFor, MAX_MEMBERS, MAX_STUDENTS, WRITES_SLOW, WRITES_STOP, _resetForTests } from "../../api/_lib/sync.js";
+import { evenShare, handle, limitsFor, MAX_STUDENTS, WRITES_SLOW, WRITES_STOP, _resetForTests } from "../../api/_lib/sync.js";
 import { handleCallback, handleStart, kiteOff, makeSyncHandler } from "../../api/_lib/kite-handlers.js";
 import { resetPasscodeLimiter } from "../../api/_lib/http.js";
 import { timingFor } from "../../src/lib/cloud.js";
@@ -62,21 +62,17 @@ test("each of n students gets 1/n of the allowance, the admin included; the owne
   // five students: the admin plus four
   assert.deepEqual(limitsFor({ role: "owner" }, 4, "student"), evenShare(5));
   assert.deepEqual(limitsFor({ role: "member", id: "a" }, 4, "student"), evenShare(5), "a student gets the same share as the admin");
-  assert.equal(limitsFor({ role: "owner" }, 2).stop, 1300, "the owner's edition keeps its own rule");
-  assert.equal(limitsFor({ role: "member", id: "a" }, 2).stop, 250);
+  assert.equal(limitsFor({ role: "owner" }, 2).stop, WRITES_STOP, "your app: the whole allowance, no members (#84)");
 });
 
-test("NSF² Learn takes up to ten students besides the admin; the owner's app still stops at four members", async () => {
+test("NSF² Learn takes up to ten students besides the admin; your app takes none", async () => {
   for (let i = 0; i < MAX_STUDENTS; i++) assert.equal((await addStudent(learn(), `s${i}`, i)).status, 200, `student ${i + 1}`);
   const over = await addStudent(learn(), "s99", 99);
   assert.equal(over.status, 400);
   assert.match((await over.json()).error, /Up to 10 students/);
 
   store = mkStore(); _resetForTests();
-  for (let i = 0; i < MAX_MEMBERS; i++) assert.equal((await addStudent(owner(), `m${i}`, i)).status, 200);
-  const r = await addStudent(owner(), "m99", 99);
-  assert.equal(r.status, 400);
-  assert.match((await r.json()).error, /Up to 4 members/);
+  assert.equal((await addStudent(owner(), "m0", 0)).status, 410, "members moved to NSF² Learn (#84)");
 });
 
 test("in NSF² Learn the allowance shown is everyone's share, and nobody opens another's journal", async () => {
@@ -92,13 +88,9 @@ test("in NSF² Learn the allowance shown is everyone's share, and nobody opens a
   const theirs = await call(learn(), "GET", { pass: "student-passcode-1-made-up", query: "?member=s0" });
   assert.equal(theirs.status, 403);
 
-  // the owner's app still lets you look at a member, read-only
+  // your app has no looking at members any more either (#84)
   store = mkStore(); _resetForTests();
-  await addStudent(owner(), "bhai", 1);
-  await call(owner(), "PUT", { pass: "student-passcode-1-made-up", body: { data, baseVersion: null } });
-  const view = await call(owner(), "GET", { query: "?member=bhai" });
-  assert.equal(view.status, 200);
-  assert.equal((await view.json()).readOnly, true);
+  assert.equal((await call(owner(), "GET", { query: "?member=bhai" })).status, 410);
 });
 
 test("Kite isn't part of NSF² Learn: its endpoints answer 404 there, before any passcode or storage work", async () => {
