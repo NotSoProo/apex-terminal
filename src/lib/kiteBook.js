@@ -403,11 +403,18 @@ export const mtfHeldBack = (kiteLive, fills = [], asOf) => {
     const boughtToday = todays.filter(f => f.side === "buy"), bQty = boughtToday.reduce((x, f) => x + (+f.qty || 0), 0);
     const bVal = boughtToday.reduce((x, f) => x + (+f.qty || 0) * (+f.price || 0), 0);
     const same = (x, y) => Math.abs(x - y) < 1e-9;
-    const qtyOk = [q, q + soldToday, q - bQty, q - bQty + soldToday].some(t => t >= 0 && same(heldQty, t)) && heldQty + bQty > 0;
     const withToday = heldQty + bQty > 0 ? (heldAvg * heldQty + bVal) / (heldQty + bQty) : 0;
-    const avgOk = (heldQty > 0 && near(heldAvg, avg)) || (runBuyQty > 0 && near(runBuyVal / runBuyQty, avg)) || (bQty > 0 && near(withToday, avg));
-    if (qtyOk && avgOk && held.every(l => l.price > 0)) {
+    // Quantity and average read Kite the same way: without today's buys listed, or with them
+    const without = heldQty > 0 && (same(heldQty, q) || (soldToday > 0 && same(heldQty, q + soldToday)))
+      && (near(heldAvg, avg) || (runBuyQty > 0 && near(runBuyVal / runBuyQty, avg)));
+    const withBuys = bQty > 0 && (same(heldQty, q - bQty) || (soldToday > 0 && same(heldQty, q - bQty + soldToday))) && near(withToday, avg);
+    // Not seen by any check: a whole sale and buy back on a day that wasn't synced, at the same quantity and about the
+    // same average (it would need the days missed, e.g. mtfLog's gaps)
+    if ((without || withBuys) && held.every(l => l.price > 0)) {
       for (const l of held) amount += Math.max(0, l.qty * (l.price - close));
+      // matched on today's buys alone: an older buy at the same price may not have been synced, so said (the hint
+      // shows only beside a gap)
+      if (!heldQty) approx.push(h.sym);
     } else {
       // Kite's one average: short when bought over several days (each buy's loss counts apart), so said
       amount += Math.max(0, q * (avg - close));

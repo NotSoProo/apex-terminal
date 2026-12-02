@@ -452,7 +452,10 @@ test("MTF held back: each day's buy apart, today's buy not yet, no close or MTF 
   const sold = [...fills, f("c", "2026-11-28", "sell", 50, 950)];
   assert.equal(mtfHeldBack({ holdings: [{ sym: "AAA", mtf: 150, mtfAvg: 866.67, close: 900 }] }, sold, "2026-12-02").amount, 5000);
   // bought on the cash's own day: nothing held back for it yet
-  assert.equal(mtfHeldBack({ holdings: [{ sym: "AAA", mtf: 100, mtfAvg: 1000, close: 900 }] }, [f("t", "2026-12-02", "buy", 100, 1000)], "2026-12-02").amount, 0);
+  assert.deepEqual(mtfHeldBack({ holdings: [{ sym: "AAA", mtf: 100, mtfAvg: 1000, close: 900 }] }, [f("t", "2026-12-02", "buy", 100, 1000)], "2026-12-02"), { amount: 0, approx: ["AAA"], skipped: [] });
+  // quantity read without today's buy, average with it: two different Kites, never matched (a day not synced changed it)
+  const mixed = [f("a", "2026-11-03", "buy", 100, 1000), f("t", "2026-12-02", "buy", 100, 800)];
+  assert.deepEqual(mtfHeldBack({ holdings: [{ sym: "AAA", mtf: 100, mtfAvg: 900, close: 850 }] }, mixed, "2026-12-02"), { amount: 5000, approx: ["AAA"], skipped: [] });
   // no close yet, or no MTF average: left out, never the live price or the delivery average
   assert.deepEqual(mtfHeldBack({ holdings: [{ sym: "AAA", mtf: 100, mtfAvg: 1000, close: 0, last: 950 }] }, [], "2026-12-02"), { amount: 0, approx: [], skipped: [{ sym: "AAA", why: "close" }] });
   assert.deepEqual(mtfHeldBack({ holdings: [{ sym: "AAA", mtf: 100, avg: 600, close: 900 }] }, [], "2026-12-02"), { amount: 0, approx: [], skipped: [{ sym: "AAA", why: "avg" }] });
