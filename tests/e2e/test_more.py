@@ -60,7 +60,7 @@ with sync_playwright() as p:
     check(ph.get_by_role("dialog", name="More").count() == 0, "picking one closes More")
     check(pressed(ph) == "Offline", "Offline opens on the phone too")
     hdr.get_by_role("button", name="More").click(); ph.wait_for_timeout(300)
-    check(ph.locator('[data-more="offline"]').get_attribute("aria-current") == "page", "More marks Offline while you're on it")
+    check(ph.locator('[data-more="offline"]').get_attribute("aria-current") == "true", "More marks Offline while you're on it")
     ph.locator('[data-more="settings"]').click(); ph.wait_for_timeout(400)
     check(ph.get_by_role("dialog", name="Settings").count() == 1, "More → Settings opens Settings")
     ph.keyboard.press("Escape"); ph.wait_for_timeout(300)

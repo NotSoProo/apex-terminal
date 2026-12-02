@@ -158,12 +158,14 @@ export default function App({ big }) {
   const world = propOnly || worldRaw === "prop" ? "prop" : "personal";
   const [views, setViews] = usePersisted("nsf_views", { personal: PERSONAL, prop: PROP });
   // Exness while it's archived (#84, lib/accounts.js hiddenAccountIds): its trades are kept but nothing on screen sees
-  // them, and a view left on it opens the world's overview instead
-  const hidden = useMemo(() => new Set(hiddenAccountIds(settings)), [settings]);
+  // them, and a view left on it opens the world's overview instead. Keyed on the ids, not settings, so other settings
+  // changes don't rebuild every trade list. Prop-only apps (NSF² Learn, members) have no Restore, so nothing is hidden.
+  const hiddenKey = propOnly ? "" : hiddenAccountIds(settings).join(",");
+  const hidden = useMemo(() => new Set(hiddenKey ? hiddenKey.split(",") : []), [hiddenKey]);
   const savedView = views?.[world];
   const account = savedView && !hidden.has(savedView) ? savedView : (world === "prop" ? PROP : PERSONAL);
   const setAccount = useCallback((id) => setViews(v => ({ ...(v && typeof v === "object" ? v : {}), [world]: id })), [world, setViews]);
-  const [modal, setModal] = useState(init.modal); // null | "settings" | "weekly" | "monthly" | "accounts" | "notifications"
+  const [modal, setModal] = useState(init.modal); // null | "settings" | "weekly" | "monthly" | "accounts" | "notifications" | "more"
   const [quickAdd, setQuickAdd] = useState(() => window.location.hash === "#add" ? { prefill: null } : null);
   const [toast, setToast] = useState(null);
   const update = useNewVersion();
@@ -1355,7 +1357,7 @@ export default function App({ big }) {
               )}
               <Bell count={bellItems.length} onOpen={() => setModal("notifications")} />
               {/* More holds Offline and Settings; NSF² Learn (no Offline) keeps the plain Settings button */}
-              {moreItems.length > 1 ? <IconBtn icon="more" label="More" onClick={() => setModal("more")} data-more-btn /> : <IconBtn icon="sliders" label="Settings" onClick={() => setModal("settings")} />}
+              {moreItems.length > 1 ? <IconBtn icon="more" label="More" onClick={() => setModal("more")} aria-haspopup="dialog" data-more-btn /> : <IconBtn icon="sliders" label="Settings" onClick={() => setModal("settings")} />}
             </div>
           ) : null}
           {world === "personal" && <RiskStrip risk={risk} capital={risk.capital} shown={capShown} setShown={setCapShown} hideMode={hideMode} atRisk={atRisk}

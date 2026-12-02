@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { hiddenAccountIds } from "../lib/accounts.js";
 import { SYNC_LABELS, cloudError, whoseLabel } from "../lib/cloud.js";
 import { presetsOf } from "../lib/trades.js";
 import { THESES, THESIS_IDS, thesisLimits } from "../lib/thesis.js";
@@ -18,6 +19,7 @@ import { CapitalToggle } from "./RiskBar.jsx";
 
 export function SettingsModal({ at = null, member = false, cloudCtl, settings, capitalNow, oneR = null, data = null, weekCapital, onSave, hideMode, setHideMode, onClose, onExport, backup, notify, openAccounts, capShown, setCapShown }) {
   const str = (v) => v == null || v === 0 ? "" : String(v);
+  const exnessOn = !hiddenAccountIds(settings).length; // archived Exness isn't mentioned (#84)
   const [init] = useState(() => ({
     weeklyCeilingPct: str(settings.weeklyCeilingPct),
     defaultRiskPct: String(settings.defaultRiskPct ?? 1), maxRiskPct: String(settings.maxRiskPct ?? 2.5), addRiskPct: str(settings.addRiskPct),
@@ -103,7 +105,7 @@ export function SettingsModal({ at = null, member = false, cloudCtl, settings, c
         <Input label="Quick-stop presets (% of capital risked)" value={s.stopPresets} onChange={up("stopPresets")} placeholder="0.25, 0.5, 1, 2" hint={`One-tap buttons when reviewing a trade: each sets the stop that risked that much of the account. Up to 4 · now: ${presets.length ? presets.map(p => p + "%").join(" · ") : "default"}`} />
 
         <h3 className="sub-head">Trades a day</h3>
-        <p className="nsf-hint" style={{ marginTop: -6 }}>Past this many in a day, a trade is flagged as overtrading (only the ones past it, in the order you took them). {member ? "All your prop accounts count together." : "Each world has its own day: Kite and Offline count together, prop accounts together. Exness counts on its own."}</p>
+        <p className="nsf-hint" style={{ marginTop: -6 }}>Past this many in a day, a trade is flagged as overtrading (only the ones past it, in the order you took them). {member ? "All your prop accounts count together." : `Each world has its own day: Kite and Offline count together, prop accounts together.${exnessOn ? " Exness counts on its own." : ""}`}</p>
         <div className="g2-fixed" style={{ gap: 14 }}>
           {!member && <Input label="Personal: Kite & Offline" type="number" inputMode="numeric" min="1" step="1" value={s.maxTradesDay} onChange={up("maxTradesDay")} placeholder="3" />}
           <Input label={member ? "Trades a day" : "Prop: all prop accounts"} type="number" inputMode="numeric" min="1" step="1" value={s.propMaxTradesDay} onChange={up("propMaxTradesDay")} placeholder="3" />

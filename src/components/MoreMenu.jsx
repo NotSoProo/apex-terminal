@@ -8,7 +8,7 @@ export function MoreMenu({ items, onClose }) {
     <Modal title="More" onClose={onClose} width={420}>
       <div className="more-list" data-more-menu>
         {items.map(it => (
-          <button key={it.id} type="button" className="nav-item more-item" data-more={it.id} aria-current={it.current ? "page" : undefined}
+          <button key={it.id} type="button" className="nav-item more-item" data-more={it.id} aria-current={it.current ? "true" : undefined}
             onClick={() => { onClose(); it.onPick(); }}>
             <Icon name={it.icon} />
             <span className="more-text">{it.label}{it.sub && <span className="nav-sub">{it.sub}</span>}</span>
