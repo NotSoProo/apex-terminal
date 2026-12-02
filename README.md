@@ -520,6 +520,41 @@ change it.
   nobody reloads it at most once an hour per server instance; requests with no passcode never read it, and a burst
   at a fresh instance shares one read.
 
+### NSF² Learn (the students' app, issue #84)
+
+The same code built as a second app for the students: `VITE_EDITION=student` when building (`src/lib/edition.js`) and
+`NSF_EDITION=student` on its server. It lives on **its own Vercel account (Nikhil's)**, so the students never share
+this app's free cloud allowance, and the Members above move there (#84, phase 2).
+
+- **What's different:** Prop only for everyone on it, the admin too: no World switch, no Personal, no Kite (its
+  endpoints answer 404), no investments. Named NSF² Learn (page, home-screen icon, sidebar). Nobody opens another
+  student's journal: Settings → Cloud sync lists **Students** without View, and the server refuses `?member=` there.
+- **Students:** the admin passcode (`APP_PASSCODE` on that project) adds them in Settings → Cloud sync, like Members:
+  up to 10 besides the admin. The free allowance is split evenly between everyone on it (`evenShare`: five people get
+  360 writes each per 30 days), and uploads go 2 minutes after the last edit (still at once when you leave the app).
+- **Each student's folder** is their own random name (`nsf/members/<name>-<random>/`), made when they're added: a
+  student added later under a removed student's name starts empty. The admin can still give anyone a new passcode,
+  so the admin is someone the students trust (Nikhil).
+- **Same edition on both ends:** the app sends `x-nsf-edition`, and a server that isn't the same edition answers 422
+  and syncs nothing (NSF² Learn's app on a project without `NSF_EDITION=student`, or this app on NSF² Learn's server).
+- **Deploys:** CI's `deploy-learn` job builds the student edition and deploys it after the tests pass on `main`
+  (also by hand: Actions → CI → Run workflow). Nikhil needs no access to this repo. It does nothing until these
+  repository secrets exist:
+
+| Secret | What |
+| --- | --- |
+| `LEARN_VERCEL_TOKEN` | A token from Nikhil's Vercel account (Account Settings → Tokens) |
+| `LEARN_VERCEL_ORG_ID` | His account's ID (Settings → General → Team ID / Vercel ID) |
+| `LEARN_ADMIN_PASSCODE` | The admin passcode for NSF² Learn (12+ characters; Nikhil's) |
+
+  Optional repository *variable* `OWNER_VERCEL_ORG_ID` (Atul's own account ID): the job then refuses to deploy the
+  students onto Atul's account by mistake, where they'd use up his free allowance.
+
+  **Setting it up once:** Nikhil makes a free Vercel account and a token; Atul adds the three secrets; run CI by hand
+  (it creates the `nsf-learn` project and deploys); Nikhil opens the project → Storage → Create → Blob (private) →
+  connect it; run CI by hand once more so the deployment sees the store. Then the admin connects in Settings → Cloud
+  sync and adds the students. Nobody should browse the Blob store in the dashboard (it counts against the allowance).
+
 ### Environment variables (Vercel)
 
 | Name | Required | Purpose |

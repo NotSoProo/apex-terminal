@@ -9,6 +9,7 @@ import { MonthlyReviewModal, WeeklyReviewModal } from "./components/Reviews.jsx"
 import { BiasReminder, Bell, NotificationsModal, ReviewBar } from "./components/Notify.jsx";
 import { SettingsModal } from "./components/Settings.jsx";
 import { autoAllowance, cloudCall, cloudError, coreOf, deviceName, otherJournalMsg, PUSH_DEBOUNCE_MS, PULL_MIN_GAP_MS, sameCore, startKiteLogin, syncCore, SYNC_LABELS, SYNC_TIMING, whoOf, whoseLabel, WHOSE_KEY } from "./lib/cloud.js";
+import { STUDENT } from "./lib/edition.js";
 import { accountById, accountFees, accountShares, accountsOf, isOwnUsd, newAccountId, ownUsdIds, PERSONAL, PROP, setMemberApp, viewOf, worldAccounts, worldOfTrade, WORLDS } from "./lib/accounts.js";
 import { capitalModel, ledgerOf, newLedgerId, pledgedOn, rUnits, withPledgedLog } from "./lib/capital.js";
 import { riskOn } from "./lib/risk.js";
@@ -150,7 +151,8 @@ export default function App({ big }) {
   const [worldRaw, setWorld] = usePersisted("nsf_world", "personal");
   // Prop only: a member's own app, or you looking at a member's (read-only)
   const viewing = viewingMember();
-  const propOnly = !!viewing || (cloudInfo?.role === "member");
+  // NSF² Learn (lib/edition.js) is Prop only for everyone on it, its admin too
+  const propOnly = STUDENT || !!viewing || (cloudInfo?.role === "member");
   setMemberApp(propOnly); // before anything lists accounts: your built-in prop firms aren't a member's (lib/accounts.js)
   const world = propOnly || worldRaw === "prop" ? "prop" : "personal";
   const [views, setViews] = usePersisted("nsf_views", { personal: PERSONAL, prop: PROP });
@@ -611,6 +613,7 @@ export default function App({ big }) {
   };
   // ── Kite daily sync (today's fills + open positions, via /api/kite/sync) ──
   const kiteLogin = async () => {
+    if (STUDENT) return; // NSF² Learn has no Kite (an old #kite=start link lands here too)
     const cur = latest.current;
     if (!cur?.cloud.enabled) { notify("Turn on cloud sync first — Kite login uses the same passcode"); setModal("settings"); return; }
     const err = await startKiteLogin(cur.cloud.passcode);
@@ -1259,7 +1262,7 @@ export default function App({ big }) {
         <nav className="sidebar" aria-label="Main">
           <div className="brand">
             <Logo size={34} />
-            <div><div className="brand-name">NSF<sup>2</sup></div><div className="brand-sub">NotSoFolio Alpha</div></div>
+            <div><div className="brand-name">NSF<sup>2</sup></div><div className="brand-sub">{STUDENT ? "Learn" : "NotSoFolio Alpha"}</div></div>
           </div>
           {worldTabs && <Segmented label="World" variant="accent" className={cx("world-switch", worldTabs.length > 2 && "three")} options={worldTabs} value={viewing ? "members" : world} onChange={pickWorld} />}
           {viewing && <MemberBar viewing={viewing} onOpen={goMember} />}
@@ -1431,7 +1434,7 @@ export default function App({ big }) {
         onClose={() => setReviewMode(null)} onWeekly={reviewMode.world === "prop" ? null : () => { setReviewMode(null); setModal("weekly"); }} />}
       {modal === "keys" && <KeysModal onClose={() => setModal(null)} />}
       {capSheet && <CapitalSheet sug={capSug} title={capSheet.title} eyebrow="Kite" onSet={setCapFromSheet} onClose={() => setCapSheet(null)} hidden={hideMode === "hidden"} />}
-      {modal === "settings" && <SettingsModal at={settingsAt} member={cloudInfo?.role === "member"} capShown={capShown} setCapShown={setCapShown} cloudCtl={cloudCtl} settings={settings} capitalNow={capital.now()} oneR={world === "personal" && risk.cur !== "$" ? { amount: risk.oneR, name: risk.name } : null} weekCapital={capital.on(weekStart())} onSave={(patch) => {
+      {modal === "settings" && <SettingsModal at={settingsAt} member={STUDENT || cloudInfo?.role === "member"} capShown={capShown} setCapShown={setCapShown} cloudCtl={cloudCtl} settings={settings} capitalNow={capital.now()} oneR={world === "personal" && risk.cur !== "$" ? { amount: risk.oneR, name: risk.name } : null} weekCapital={capital.on(weekStart())} onSave={(patch) => {
         if (!Object.keys(patch).length) return;
         setSettings(prev => ({ ...prev, ...patch }));
         // a new daily limit: the overtrading flags follow it now, not at the next load

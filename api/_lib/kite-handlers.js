@@ -12,10 +12,13 @@ const readSession = async (store) => { try { return JSON.parse(await store.readT
 // so nobody can turn the callback into a stream of storage reads or Zerodha calls.
 let linkedSeen = { id: "", at: -Infinity };
 const noState = { n: 0, since: 0 };
+// NSF² Learn (NSF_EDITION=student, issue #84) is Prop only: there's no Kite there, so these endpoints aren't either
+export const kiteOff = (env) => env?.NSF_EDITION === "student" ? json({ error: "Kite isn't part of NSF² Learn" }, 404) : null;
 export const _resetCallbackForTests = () => { linkedSeen = { id: "", at: -Infinity }; noState.n = 0; noState.since = 0; };
 
 // GET /api/kite/start (passcode) → { url }: the Zerodha login page for this app, carrying a signed state
 export async function handleStart(request, { env, now = Date.now, denyDelayMs }) {
+  const off = kiteOff(env); if (off) return off;
   const denied = await checkPasscode(request, env.APP_PASSCODE, { denyDelayMs, now });
   if (denied) return denied;
   if (!env.KITE_API_KEY || !env.KITE_API_SECRET) return json({ error: "Kite isn't set up yet", notConfigured: true }, 503);
@@ -28,6 +31,7 @@ export async function handleStart(request, { env, now = Date.now, denyDelayMs })
 // signed state from /api/kite/start; the one exception is a login with no state at all for the linked account (in
 // case Zerodha ever stops passing it back), since the account check alone already keeps other accounts out.
 export async function handleCallback(request, { store, env, now = Date.now, fetchImpl = fetch }) {
+  const off = kiteOff(env); if (off) return off;
   const url = new URL(request.url);
   const requestToken = url.searchParams.get("request_token");
   const key = env.KITE_API_KEY, secret = env.KITE_API_SECRET;
@@ -76,6 +80,7 @@ export async function handleCallback(request, { store, env, now = Date.now, fetc
 export function makeSyncHandler() {
   let cached = null;
   return async function handleSync(request, { store, env, now = Date.now, fetchImpl = fetch, denyDelayMs }) {
+    const off = kiteOff(env); if (off) return off;
     const denied = await checkPasscode(request, env.APP_PASSCODE, { denyDelayMs, now });
     if (denied) return denied;
     const key = env.KITE_API_KEY;

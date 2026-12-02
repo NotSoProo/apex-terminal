@@ -3,7 +3,8 @@
 import { handle } from "./_lib/sync.js";
 import { blobStore } from "./_lib/blob.js";
 
-const run = (request) => handle(request, { store: blobStore, passcode: process.env.APP_PASSCODE });
+// NSF_EDITION=student on NSF² Learn's own Vercel project (issue #84): students share its allowance evenly
+const run = (request) => handle(request, { store: blobStore, passcode: process.env.APP_PASSCODE, edition: process.env.NSF_EDITION });
 export const GET = run;
 export const PUT = run;
 export const POST = run;

@@ -7,6 +7,7 @@ import App from './App.jsx'
 import { ErrorBoundary } from './components/ErrorBoundary.jsx'
 import { loadBig, startViewing } from './lib/storage.js'
 import { cloudCall, cloudError } from './lib/cloud.js'
+import { STUDENT } from './lib/edition.js'
 
 // Trades and fills live in IndexedDB, which is read asynchronously; the splash in index.html stays up meanwhile.
 const root = createRoot(document.getElementById('root'))
@@ -20,7 +21,8 @@ const start = (big) => root.render(
 // /?view=<member>: the owner looking at a member's data, read-only (the Members tab), with the passcode this device
 // syncs with. Only the owner's passcode gets a read-only copy back: a member's own passcode just gets their own data,
 // which must not show as someone else's.
-const viewId = (new URLSearchParams(window.location.search).get('view') || '').trim().toLowerCase()
+// NSF² Learn has no looking at someone else's journal: there the parameter is ignored.
+const viewId = STUDENT ? '' : (new URLSearchParams(window.location.search).get('view') || '').trim().toLowerCase()
 if (viewId) {
   let pass = ''
   try { const c = JSON.parse(localStorage.getItem('nsf_cloud') || '{}'); pass = c.enabled ? c.passcode || '' : '' } catch { /* no passcode */ }

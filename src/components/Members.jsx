@@ -5,8 +5,11 @@ import { C, cx } from "../ui/theme.js";
 
 // Members: people using your app for their own prop trading (Prop only, their own data). You add them here, give one
 // a new passcode or remove one, and look at their journals from the Members tab (next to Personal and Prop).
+// In NSF² Learn (onView null) they're the students and the admin only adds, re-keys and removes them: nobody there
+// looks at another student's journal.
 /** Settings → Cloud sync (you): your members, add one, give one a new passcode, remove one, look at one */
 export function MembersPanel({ ctl, onView }) {
+  const learn = !onView, who = learn ? "Student" : "Member";
   const ids = ctl.info?.members || [];
   const [name, setName] = useState("");
   const [pass, setPass] = useState("");
@@ -22,7 +25,7 @@ export function MembersPanel({ ctl, onView }) {
     const r = await ctl.members.add(id, pass);
     setBusy(false);
     if (!r.ok) return setMsg({ ok: false, text: r.error });
-    setMsg({ ok: true, text: <>{had ? `${memberName(id)} has a new passcode: the old one no longer works.` : `${memberName(id)} can sign in now, and shows in your Members tab.`} Send them the link <b>{window.location.origin}</b> and their passcode <b className="tnum">{pass}</b>. They enter it in Settings → Cloud sync.</> });
+    setMsg({ ok: true, text: <>{had ? `${memberName(id)} has a new passcode: the old one no longer works.` : learn ? `${memberName(id)} can sign in now.` : `${memberName(id)} can sign in now, and shows in your Members tab.`} Send them the link <b>{window.location.origin}</b> and their passcode <b className="tnum">{pass}</b>. They enter it in Settings → Cloud sync.</> });
     setName(""); setPass("");
   };
   const remove = async (id) => {
@@ -34,8 +37,8 @@ export function MembersPanel({ ctl, onView }) {
   return (
     <div className="inset stack" style={{ gap: 10 }} data-members>
       <div>
-        <div className="nsf-stat-label">Members · Prop only, each with their own data</div>
-        <div className="nsf-hint" style={{ marginTop: 2 }}>People who journal their own prop trading here. Look at theirs from the Members tab, next to Personal and Prop: read-only, and they never see yours.</div>
+        <div className="nsf-stat-label">{learn ? "Students · each with their own journal" : "Members · Prop only, each with their own data"}</div>
+        <div className="nsf-hint" style={{ marginTop: 2 }}>{learn ? "Everyone who journals their prop trading in NSF² Learn. Each student sees only their own journal." : "People who journal their own prop trading here. Look at theirs from the Members tab, next to Personal and Prop: read-only, and they never see yours."}</div>
       </div>
       {ids.map(id => (
         <div key={id} className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }} data-member={id}>
@@ -45,7 +48,7 @@ export function MembersPanel({ ctl, onView }) {
             <Btn size="sm" variant="danger" onClick={() => remove(id)} disabled={busy}>Remove</Btn>
             <Btn size="sm" variant="quiet" onClick={() => setRemoving(null)}>Keep</Btn>
           </> : <>
-            <Btn size="sm" variant="ghost" icon="eye" onClick={() => onView(id)}>View</Btn>
+            {onView && <Btn size="sm" variant="ghost" icon="eye" onClick={() => onView(id)}>View</Btn>}
             <Btn size="sm" variant="quiet" onClick={() => { setName(id); setPass(suggestPasscode()); setMsg(null); }}>New passcode</Btn>
             <Btn size="sm" variant="quiet" onClick={() => setRemoving(id)}>Remove</Btn>
           </>}
@@ -56,7 +59,7 @@ export function MembersPanel({ ctl, onView }) {
         <Input label="Name" value={name} onChange={e => setName(e.target.value)} placeholder="e.g. bhai" wrapStyle={{ flex: "1 1 120px" }} hint="Letters, numbers, - or _" />
         <Input label="Their passcode" value={pass} onChange={e => setPass(e.target.value)} placeholder="12+ characters" wrapStyle={{ flex: "2 1 180px" }}
           hint={<button type="button" className="link-btn" onClick={() => setPass(suggestPasscode())}>Suggest one</button>} />
-        <Btn variant="accent" onClick={add} disabled={busy || !name.trim() || pass.length < 12}>{ids.includes(name.trim().toLowerCase()) ? "Set passcode" : "Add member"}</Btn>
+        <Btn variant="accent" onClick={add} disabled={busy || !name.trim() || pass.length < 12}>{ids.includes(name.trim().toLowerCase()) ? "Set passcode" : `Add ${who.toLowerCase()}`}</Btn>
       </div>
       {msg && <Alert color={msg.ok ? C.green : C.red} icon={msg.ok ? "check" : "alert"} role="status">{msg.text}</Alert>}
     </div>

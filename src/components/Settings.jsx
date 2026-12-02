@@ -12,6 +12,7 @@ import { RestoreBackup } from "./RestoreBackup.jsx";
 import { DataTools } from "./DataTools.jsx";
 import { showFirstError } from "../ui/focus.js";
 import { MembersPanel } from "./Members.jsx";
+import { STUDENT } from "../lib/edition.js";
 import { memberName } from "../lib/members.js";
 import { CapitalToggle } from "./RiskBar.jsx";
 
@@ -203,7 +204,7 @@ function CloudSection({ ctl, backup, beforeView }) {
           </div>
         )}
         {info?.role === "member" && <p className="nsf-hint" style={{ margin: 0 }} data-member-of>Signed in as <b>{memberName(info.member)}</b>: your own journal, Prop only.</p>}
-        {info?.role === "owner" && <MembersPanel ctl={ctl} onView={(id) => { if (beforeView?.() === false) return; ctl.members.view(id); }} />}
+        {info?.role === "owner" && <MembersPanel ctl={ctl} onView={STUDENT ? null : (id) => { if (beforeView?.() === false) return; ctl.members.view(id); }} />}
         {sync.state === "auth" && <UpdatePasscode ctl={ctl} onDone={setResult} />}
         {result && <Alert color={result.ok ? C.green : C.red} icon={result.ok ? "check" : "alert"} role="status">{result.msg || result.error}</Alert>}
         <div className="row" style={{ flexWrap: "wrap" }}>
