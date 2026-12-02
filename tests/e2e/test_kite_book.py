@@ -143,8 +143,8 @@ with sync_playwright() as p:
     check(panel.count() == 1 and "Kite total" in txt(panel) and "investments" in txt(panel), f"the step at the end of the close ({txt(panel)[:90]!r})")
     check(pg.locator("[data-capital-diff]").count() == 1 and "NSF² has" in txt(panel), "with what NSF² has and the difference")
     keep, use = panel.locator("[data-capital-keep]"), panel.locator("[data-capital-use]")
-    check(panel.locator("[data-capital-w]").count() == 1 and "primary" in (keep.get_attribute("class") or "") and "primary" not in (use.get_attribute("class") or "")
-          and "Kite's" in txt(use), f"NSF²'s figure first, Kite's the check ({txt(keep)!r} / {txt(use)!r})")
+    check(panel.get_attribute("data-capital-lead") == "kite" and "v-primary" in (use.get_attribute("class") or "") and "v-primary" not in (keep.get_attribute("class") or ""),
+          f"the first time (no capital set before, never checked against Kite): Kite's figure leads ({txt(use)!r} / {txt(keep)!r})")
     z = int(panel.get_attribute("data-capital-panel"))
     check(z == round(1089849.7 - 25000 + 40), f"Kite's cash less investing money (its MTF interest paid from it): {z}")
     pg.locator("[data-capital-use]").click(); pg.wait_for_timeout(400)
@@ -180,10 +180,18 @@ with sync_playwright() as p:
     pg.get_by_role("dialog").locator("button", has_text="Set").first.click(); pg.wait_for_timeout(400)
     sheet = pg.get_by_role("dialog", name=re.compile("Trading capital for"))
     check(sheet.count() == 1 and "Kite sync" in txt(sheet), "the sheet works from the sync alone")
+    sp = sheet.locator("[data-capital-panel]")
+    check(sp.get_attribute("data-capital-lead") == "nsf" and "v-primary" in (sheet.locator("[data-capital-keep]").get_attribute("class") or "")
+          and "Use Kite's" in txt(sheet.locator("[data-capital-use]")) and "Since the" in txt(sp), f"a capital set last month: NSF²'s figure leads, Kite's the check ({txt(sp)[:100]!r})")
     sheet.locator("[data-capital-other]").click(); sheet.get_by_label("Trading capital").fill("900000"); sheet.get_by_role("button", name="Set", exact=True).click(); pg.wait_for_timeout(400)
     sets = [e for e in nsf(pg, "settings")["ledger"].values() if e["type"] == "capital-set"]
     sets = [e for e in sets if e["date"] == M0.isoformat()]
     check(len(sets) == 1 and sets[0]["amount"] == 900000, "Other…: your own figure, from the 1st")
+    pg.locator("nav.sidebar").get_by_role("button", name="Accounts & capital").click(); pg.wait_for_timeout(500)
+    pg.locator("[data-recalculate]").click(); pg.wait_for_timeout(400)
+    rp = pg.get_by_role("dialog", name=re.compile("Recalculate")).locator("[data-capital-panel]")
+    check(rp.get_attribute("data-capital-lead") == "kite" and "v-primary" in (rp.locator("[data-capital-use]").get_attribute("class") or ""),
+          f"Recalculate (asked because it's off from Kite): Kite's figure leads ({rp.get_attribute('data-capital-lead')!r})")
     pg.close()
 
     # ── Personal's money card: the prop line only ──

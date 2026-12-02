@@ -386,3 +386,22 @@ test("same day: what investments took before an investing withdrawal, whatever t
   assert.equal(isTradingFlow(old), true);
   assert.equal(notSorted([old]).length, 0);
 });
+
+test("the capital step: NSF²'s figure leads at a close once a set came before; Kite's the first time and for Recalculate", () => {
+  const live = { margins: { cash: 1100000 }, syncedAt: Date.parse("2026-11-28T10:00:00Z") };
+  const base = { totalCapital: 1000000, ledger: {} };
+  const sug = (s, o) => suggestCapital({ settings: s, ledger: ledgerOf(s), trades: [], kiteLive: live, model: capitalModel([], s).account("Kite"), now: "2026-12-02", ...o });
+  const first = sug(base, { month: "2026-11", setDate: "2026-12-01" });
+  assert.equal(first.wLeads, false, "never checked against Kite: Kite's leads");
+  const set = setCapital(base, { date: "2026-11-01", amount: 1050000 });
+  const close = sug(set, { month: "2026-11", setDate: "2026-12-01" });
+  assert.equal(close.wLeads, true); assert.equal(close.W, 1050000); assert.deepEqual(close.lastSet, { date: "2026-11-01", amount: 1050000 });
+  assert.equal(sug(set, { month: null, setDate: "2026-12-02" }).wLeads, false, "Recalculate: Kite's leads");
+  // a capital set on the day itself: that's what NSF² has from it, not the figure before it
+  const today = setCapital(set, { date: "2026-12-02", amount: 1100000 });
+  assert.equal(sug(today, { month: null, setDate: "2026-12-02" }).W, 1100000);
+  // nothing to keep at ₹0 or less
+  const neg = setCapital(base, { date: "2026-11-01", amount: 1 });
+  const n = sug({ ...neg, ledger: { ...neg.ledger, w: { type: "withdrawal", account: "Kite", date: "2026-11-10", amount: 5000 } } }, { month: "2026-11", setDate: "2026-12-01" });
+  assert.ok(n.W <= 0 && n.wLeads === false);
+});

@@ -410,13 +410,20 @@ export const suggestCapital = ({ settings, ledger = [], trades = [], kiteLive = 
   if (at <= asOf) after = tradesIn(at, asOf) + flowsIn(at, asOf) - chargesIn(at, asOf);
   else if (addDays(asOf, 1) < at) { const lo = addDays(asOf, 1), hi = addDays(at, -1); gap = tradesIn(lo, hi) + flowsIn(lo, hi) - chargesIn(lo, hi); }
   const Z = Math.round(A - B - after + gap);
-  const W = model ? Math.round(model.startOf ? model.startOf(at) : model.on(at)) : null;
+  // A capital you set on `at` itself is what NSF² has from it (startOf leaves that day's own set out)
+  const sets = kite.filter(e => e.type === "capital-set").sort((a, b) => cmp(a.date, b.date));
+  const setOnAt = sets.filter(e => e.date === at).pop(), prior = sets.filter(e => e.date < at).pop();
+  const W = !model ? null : setOnAt ? Math.round(setOnAt.amount) : Math.round(model.startOf ? model.startOf(at) : model.on(at));
+  // NSF²'s figure leads at a month close once a capital you set came before it (checked against Kite once already);
+  // the first time, or Recalculate (you asked because it's off from Kite), Kite's does
+  const lastSet = setOnAt || prior;
+  const recalc = month == null, wLeads = !recalc && !!lastSet && W > 0;
   // Investments' own money moves with trading capital (investmentFlows), so nothing of theirs is left to explain
   const explained = 0;
   const D = W == null ? null : W - Z;
   const tol = Math.max(1000, Math.abs(Z) * 0.002);
   const unexplained = D == null ? 0 : D - explained;
-  return { month: ym, asOf, at, after: after - gap, fromStatement, syncDay, cash, unsettled, unsettledN: unsettledList.length, open, openFut, A, B, Z, W, D, explained,
+  return { month: ym, recalc, wLeads, lastSet: lastSet ? { date: lastSet.date, amount: lastSet.amount } : null, asOf, at, after: after - gap, fromStatement, syncDay, cash, unsettled, unsettledN: unsettledList.length, open, openFut, A, B, Z, W, D, explained,
     explainedBy: [],
     unexplained: Math.abs(unexplained) > tol ? unexplained : 0 };
 };
