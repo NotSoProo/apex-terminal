@@ -70,6 +70,10 @@ export const openPositions = (positions) => (positions?.net || []).filter(p => +
     pnl: p.unrealised != null ? +p.unrealised : +p.pnl, overnight: +p.overnight_quantity * f,
     // the move since the last close: a future's part not yet settled into the cash (setting trading capital, #77)
     ...(p.m2m != null ? { m2m: +p.m2m } : {}),
+    // yesterday's close and whether it traded today (#84 3d): today's move on what's still open, apart from what was
+    // closed today (which Kite's m2m also holds)
+    ...(+p.close_price > 0 ? { close: +p.close_price } : {}),
+    tradedToday: (+p.day_buy_quantity || 0) + (+p.day_sell_quantity || 0) > 0,
   };
 });
 

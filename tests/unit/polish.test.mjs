@@ -26,8 +26,9 @@ test("pledged margin: recorded by day, and counted in Kite's risk base from 16 O
   let s = { totalCapital: 800000 };
   assert.equal(withPledgedLog(s, "2026-10-29", 0), s, "nothing pledged, nothing recorded");
   s = withPledgedLog(s, "2026-10-29", 900000);
-  assert.deepEqual(s.pledgedLog, { [PLEDGED_FROM]: 900000 }, "the first record counts from the day pledged margin started counting");
-  assert.equal(withPledgedLog(s, "2026-10-30", 900000), s, "unchanged: the same settings, no write");
+  assert.deepEqual(s.pledgedLog, { [PLEDGED_FROM]: 900000, "2026-10-29": 900000 }, "the first record counts from the day pledged margin started counting");
+  assert.equal(withPledgedLog(s, "2026-10-29", 950000), s, "a later sync the same day: the day's figure stays (#84 3d)");
+  assert.equal(withPledgedLog(s, "2026-10-30", 900000).pledgedLog["2026-10-30"], 900000, "the next day's first sync is written, even unchanged, so the day is set");
   s = withPledgedLog(s, "2026-11-03", 600000);
   assert.equal(pledgedOn(s, "2026-10-10"), 0, "before it counted: nothing");
   assert.equal(pledgedOn(s, "2026-10-20"), 900000);

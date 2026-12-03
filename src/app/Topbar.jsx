@@ -9,7 +9,7 @@ import { C, cx, tone, syncColor } from "../ui/theme.js";
 
 // The header: the page's name (a computer) or the World switch (a phone), the amounts switch, the bell, the strip (from App.jsx, #84 3a)
 export function Topbar({ a }) {
-  const { hideMode, setHideMode, sync, capShown, setCapShown, view, ownUsdView, pdisp, cycleDisplay, shell, atRisk, ownToday, risk, propShell, propDisp, setModal, pageInfo, moreItems, openDay, worldTabs, pickWorld, bellItems, propOnly, world, isMobile, dateLabel } = a;
+  const { hideMode, setHideMode, sync, capShown, setCapShown, view, ownUsdView, pdisp, cycleDisplay, shell, atRisk, ownToday, risk, room, kiteFresh, propShell, propDisp, setModal, pageInfo, moreItems, openDay, worldTabs, pickWorld, bellItems, propOnly, world, isMobile, dateLabel } = a;
   return (
     <header className={cx("topbar", world === "personal" && "has-strip")}>
       {isMobile ? (
@@ -35,7 +35,7 @@ export function Topbar({ a }) {
         </div>
       ) : null}
       {world === "personal" && <RiskStrip risk={risk} capital={risk.capital} shown={capShown} setShown={setCapShown} hideMode={hideMode} atRisk={atRisk}
-        today={ownUsdView ? ownToday : { net: shell.todayNet, count: shell.todayCount }} room={ownUsdView ? null : shell.roomToday} rCap={ownUsdView ? null : pdisp.cap} onOpenDay={openDay} />}
+        today={ownUsdView ? ownToday : { net: shell.todayNet, count: shell.todayCount }} room={ownUsdView ? null : room} fresh={ownUsdView ? null : kiteFresh} rCap={ownUsdView ? null : pdisp.cap} onOpenDay={openDay} />}
       {isMobile ? null : (
         <div className="row" style={{ gap: 28 }}>
           {shell.resultRun && (

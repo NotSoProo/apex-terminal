@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo, useRef } from "react";
 import { autoAllowance, cloudCall, cloudError, startKiteLogin, SYNC_TIMING } from "../lib/cloud.js";
 import { STUDENT } from "../lib/edition.js";
 import { withPledgedLog } from "../lib/capital.js";
+import { kiteSyncedToday } from "../lib/needs.js";
 import { today } from "../lib/dates.js";
 import { carryFills, rebuildKite } from "../lib/kite.js";
 import { pledgedMarginOf } from "../lib/investments.js";
@@ -71,7 +72,9 @@ export function useKite({ latest, degraded, propOnly, notify, setModal, pushPoli
     // Holdings and funds ride along with the snapshot; if Kite didn't send them this time, the last ones stay
     const prev = latest.current?.data.kiteLive || {};
     setKiteLive({ syncedAt: Date.parse(res.syncedAt) || Date.now(), positions: res.positions || [], missing,
-      ...(res.holdings || prev.holdings ? { holdings: res.holdings || prev.holdings } : {}), ...(res.margins || prev.margins ? { margins: res.margins || prev.margins } : {}) });
+      ...(res.holdings || prev.holdings ? { holdings: res.holdings || prev.holdings } : {}), ...(res.margins || prev.margins ? { margins: res.margins || prev.margins } : {}),
+      // when the margins were read (#84 3d): a sync that couldn't read them keeps the last ones, but never as today's
+      ...(res.margins ? { marginsAt: Date.parse(res.syncedAt) || Date.now() } : prev.marginsAt ? { marginsAt: prev.marginsAt } : {}) });
     if (!auto || added) notify(added ? `Kite synced · ${added} new fill${added !== 1 ? "s" : ""}` : "Kite synced · nothing new");
   };
   useEffect(() => { setSyncFns({ push, pull, kiteSync, kiteLogin, notify }); });
@@ -85,7 +88,8 @@ export function useKite({ latest, degraded, propOnly, notify, setModal, pushPoli
     if (!margins && !holdings) return;
     // a persisted record that follows an outside snapshot; unchanged amounts return the same settings (no re-render)
     setSettings(s => {
-      const p = margins ? withPledgedLog(s, today(), pledgedMarginOf(kiteLive)) : s;
+      // only from today's sync (#84 3d): yesterday's snapshot, still on the device, must never become today's figure
+      const p = margins && kiteSyncedToday({ syncedAt: kiteLive.marginsAt ?? kiteLive.syncedAt }) ? withPledgedLog(s, today(), pledgedMarginOf(kiteLive)) : s;
       return holdings ? withMtfLog(p, today(), mtfHoldings(kiteLive, p)) : p;
     });
   }, [kiteLive, mtfSet, setSettings]);

@@ -72,11 +72,13 @@ function MtfHolding({ x, settings, onMtf, m }) {
           <Fig label="P&L" color={tone(x.pnl)} sub={`${pctText(x.pnlPct)} on your money`}>{signed(x.pnl, m)}</Fig>
           <Fig label="Interest paid" sub={`${m(x.perDay)} a day`}>{m(x.paid)}</Fig>
           <Fig label="Breakeven" sub="with the interest so far">{p2(x.breakeven)}</Fig>
+          <Fig label="Call at" sub={x.shortfall > 0 ? `short by ${m(x.shortfall)}: add cash or it may be squared off` : `${pctText(x.callFromHere)} from here · ${Math.round((x.toCall || 0) * 100)}% of the way`} color={x.toCall == null ? undefined : x.toCall >= 0.8 ? C.red : x.toCall >= 0.5 ? C.amber : undefined} data-mtf="call">{p2(x.callAt)}</Fig>
           <Fig label="Margin gone at" sub={`${pctText(x.goneFromHere)} from here`} data-mtf="gone">{p2(x.goneAt)}</Fig>
         </div>
       ) : <p className="nsf-hint" style={{ margin: "8px 0 0" }}>Kite hasn't said the margin you put up yet: set its leverage, or wait for the next sync.</p>}
       <div className="mtf-row">
         <Input label="Bought on" type="date" value={since} max={new Date().toISOString().slice(0, 10)} onChange={e => onMtf?.(x.sym, { since: e.target.value || undefined })} wrapStyle={{ width: 150 }} />
+        <Input label="Broker's margin %" type="number" step="1" min="1" max="99" value={settings?.mtf?.[x.sym]?.callPct || ""} placeholder={x.callPct != null && !x.callPctSet ? String(Math.round(x.callPct)) : "25"} onChange={e => onMtf?.(x.sym, { callPct: +e.target.value > 0 && +e.target.value < 100 ? +e.target.value : undefined })} wrapStyle={{ width: 130 }} />
         {!x.fromKite && <Input label="Leverage ×" type="number" step="0.1" min="1" value={settings?.mtf?.[x.sym]?.lev || ""} placeholder="4.4" onChange={e => onMtf?.(x.sym, { lev: +e.target.value > 1 ? +e.target.value : undefined })} wrapStyle={{ width: 100 }} />}
         <span className="nsf-hint" style={{ flex: "1 1 180px", alignSelf: "center" }}>{since ? <>Interest from {fmtDay(x.from || since)}, the day after you bought.</> : <span style={{ color: C.amber }}>Set when you bought it to count the interest before it was first synced.</span>}</span>
       </div>

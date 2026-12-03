@@ -4,7 +4,7 @@
 import { accountsOf, isOwnUsd, PERSONAL } from "./accounts.js";
 import { ledgerOf } from "./capital.js";
 import { riskOn } from "./risk.js";
-import { today, monthStart, weekStart } from "./dates.js";
+import { cmp, today, weekStart, addDays, istYmd, isTradingDay } from "./dates.js";
 import { pledgedMarginOf } from "./investments.js";
 import { stopLocked } from "./thesis.js";
 import { accountState } from "./prop.js";
@@ -37,6 +37,53 @@ export const viewCapOf = ({ view, viewCapital, ownUsdView, pledgedToday }) =>
   ownUsdView ? viewCapital.on(today()) : view.cur === "₹" ? viewCapital.on(today()) + (view.id === PERSONAL || view.id === "Kite" ? pledgedToday : 0)
     : view.accounts.filter(a => a.kind === "prop" && (!a.archived || view.accounts.length === 1)).reduce((s, a) => s + (a.size || 0), 0);
 
+/** The day's base (#84 3d): capital at the start of the day, less any money taken out that day; money put in that day
+ *  counts from the next */
+export const dayBaseOf = (capital, d) => { const start = capital.startOf(d); return start + Math.min(0, capital.on(d) - start); };
+/** The week's base (#84 3d): capital at Monday's start, less any money taken out since; money put in counts from next
+ *  Monday */
+export const weekBaseOf = (capital, ws, d = today()) => {
+  const start = capital.startOf(ws), flows = (capital.on(d) - capital.pnlBefore(d)) - (start - capital.pnlBefore(ws));
+  return start + Math.min(0, flows);
+};
+
+/** The month's drawdown cut (#84 3d): this month's loss on your ₹ books against capital on the 1st (no pledged margin).
+ *  Past 40% of the monthly limit, risk per trade halves; past 70%, it quarters. Once cut it holds until the month's
+ *  loss is back under 25% of the limit (from half) or 55% (from a quarter), or the month ends. A month that closed
+ *  past 70% starts the next at half, held until the new month is up 25% of the limit. Worked out day by day from the
+ *  1st, so it's the same on every device and never flips back and forth on one trade. */
+export const drawdownOf = ({ closed, capital, settings, day = today() }) => {
+  const L = +settings.monthlyDDLimit || 10, m0 = `${day.slice(0, 7)}-01`;
+  const monthPctOf = (from, to) => {
+    const cap = capital.on(from);
+    const net = closed.filter(x => { const d = closedDate(x); return d >= from && d <= to; }).reduce((a, x) => a + netOf(x), 0);
+    return { pct: cap > 0 ? net / cap * 100 : 0, cap };
+  };
+  const p0 = addDays(m0, -1), pm0 = `${p0.slice(0, 7)}-01`;
+  const carried = monthPctOf(pm0, p0).pct <= -(L * 0.7);
+  let scale = carried ? 0.5 : 1, carry = carried;
+  const cap = capital.on(m0);
+  // Trade by trade in the order they closed, so a loss past the line and a win back the same day still cut
+  const month = closed.filter(x => { const d = closedDate(x); return d >= m0 && d <= day; })
+    .sort((a, b) => cmp(closedDate(a), closedDate(b)) || cmp(a.exitTime || "99:99", b.exitTime || "99:99") || cmp(String(a.id), String(b.id)));
+  let net = 0;
+  for (const x of month) {
+    net += netOf(x);
+    const pct = cap > 0 ? net / cap * 100 : 0;
+    if (carry && pct >= L * 0.25) carry = false; // carried from last month: lifted once this month is up 25% of the limit
+    const target = pct <= -(L * 0.7) ? 0.25 : pct <= -(L * 0.4) ? 0.5 : 1;
+    if (target < scale) { scale = target; continue; }
+    let up = scale;
+    if (scale === 0.25) up = pct > -(L * 0.25) ? 1 : pct > -(L * 0.55) ? 0.5 : 0.25;
+    else if (scale === 0.5 && pct > -(L * 0.25)) up = 1;
+    scale = carry ? Math.min(0.5, up) : up;
+  }
+  const monthPct = cap > 0 ? net / cap * 100 : 0;
+  const plain = monthPct <= -(L * 0.7) ? 0.25 : monthPct <= -(L * 0.4) ? 0.5 : 1;
+  // held: cut further than the month's loss alone would cut today (still recovering, or carried from last month)
+  return { scale, monthPct, limit: L, carried, carry, held: scale < plain };
+};
+
 /** The shell's figures (your own money: every ₹ account): today, room today, the month's drawdown scale, and the
  *  discipline of what you're looking at */
 export const personalShellOf = ({ personalTrades, viewTrades, shownTrades, settings, capital, pledgedToday }) => {
@@ -46,21 +93,18 @@ export const personalShellOf = ({ personalTrades, viewTrades, shownTrades, setti
   const todayCount = closed.filter(x => x.exitDate === t).length;
   // Room left today: your daily loss limit less today's losses (PH1), a % of the same base as R (capital at the open
   // plus pledged margin), so a 3% limit is 3R before the day's first loss
-  const dayLimit = settings.dailyDDLimit || 3, dayBase = capital.on(t) + pledgedToday;
+  // The base is the day's start (#84 3d): a withdrawal today lowers it at once, a deposit today counts from tomorrow,
+  // so money put in after a loss never opens room the day didn't have
+  const dayLimit = settings.dailyDDLimit || 3, dayBase = dayBaseOf(capital, t) + pledgedToday;
   const roomToday = dayBase > 0 ? dayBase * dayLimit / 100 + Math.min(0, todayNet) : null;
   const allTimePersonal = closed.reduce((a, x) => a + netOf(x), 0);
-  const m0 = monthStart();
-  const monthNet = closed.filter(x => closedDate(x) >= m0).reduce((a, x) => a + netOf(x), 0);
-  const cap = capital.on(m0);
-  const monthPct = cap > 0 ? monthNet / cap * 100 : 0;
-  const mLimit = settings.monthlyDDLimit || 10;
-  // Drawdown mode scales each account's risk: half after 40% of the monthly limit is gone, a quarter after 70%
-  const ddScale = monthPct <= -(mLimit * 0.7) ? 0.25 : monthPct <= -(mLimit * 0.4) ? 0.5 : 1;
+  const dd = drawdownOf({ closed, capital, settings, day: t });
+  const ddScale = dd.scale;
   const all = viewTrades.filter(isClosed); // discipline, for what you're looking at: its world, firm or account
   const clean = all.filter(x => activeFlagsOf(x).length === 0).length;
   const streak = cleanStreakOf(all); // the same count as the dashboard's Discipline (DB3)
   return {
-    todayNet, todayCount, roomToday, dayLimit, allTimePersonal, ddScale, streak, capitalNow: capital.now(),
+    todayNet, todayCount, roomToday, dayLimit, dayLimitAmt: dayBase > 0 ? dayBase * dayLimit / 100 : null, allTimePersonal, ddScale, dd, streak, capitalNow: capital.now(),
     adherence: all.length ? clean / all.length * 100 : null,
     resultRun: resultRunOf(all),
     openCount: shownTrades.filter(isOpen).length,
@@ -90,8 +134,10 @@ export const todayOf = (viewTrades) => {
  *  capital at the start of the day, the base the journal judges each trade on (Kite: plus the margin your pledged
  *  holdings give), halved or quartered in drawdown mode; an add risks its add % on top. On Personal the sidebar shows
  *  Kite, with any account whose risk differs listed under it. */
-export const riskOf = ({ settings, ddScale, viewCapital, capital, view, ownUsdView, kiteLive }) => {
-  const scale = ddScale, pledgedNow = pledgedMarginOf(kiteLive);
+export const riskOf = ({ settings, ddScale, viewCapital, capital, view, ownUsdView, kiteLive, pledgedToday }) => {
+  // the pledged margin recorded at the day's first Kite sync (#84 3d), the same figure the daily limit uses, so sizing
+  // doesn't move mid-session with your holdings' prices (the live figure only where no day's figure is passed in)
+  const scale = ddScale, pledgedNow = pledgedToday != null ? pledgedToday : pledgedMarginOf(kiteLive);
   const lines = accountsOf(settings).filter(a => a.kind === "broker" && a.cur === "₹" && !a.archived).map(a => {
     const { per, add } = riskOn(settings, a);
     const pledged = a.id === "Kite" ? pledgedNow : 0, cap = capital.of(a.id).on(today()) + pledged;
@@ -122,21 +168,75 @@ export const propShellOf = (propStates, view) => {
 export const weeklyCeilingOf = ({ trades, settings, capital, kiteLive }) => {
   const pctLimit = +settings.weeklyCeilingPct || 0;
   const ws = weekStart();
-  const cap = capital.on(ws);
+  const cap = weekBaseOf(capital, ws);
   if (pctLimit <= 0 || cap <= 0) return null;
   const week = trades.filter(t => isClosed(t) && !isUsd(t) && closedDate(t) >= ws);
   const pnl = week.reduce((s, t) => s + netOf(t), 0);
   const limit = cap * pctLimit / 100;
   const used = Math.max(0, -pnl);
   const usedPct = limit > 0 ? used / limit : 0;
-  const room = limit + pnl; // how much more you can lose this week before the ceiling
-  const live = kiteSyncedToday(kiteLive) ? (kiteLive.positions || []) : [];
+  // how much more you can lose this week before the ceiling: a week in profit keeps the whole limit, never more (#84 3d)
+  const room = limit + Math.min(0, pnl);
+  const live = tradingPositions(kiteLive);
   const floating = live.reduce((s, p) => s + (+p.pnl || 0), 0);
-  const ifClosed = pnl + floating, roomIf = limit + ifClosed;
+  const ifClosed = pnl + floating, roomIf = limit + Math.min(0, ifClosed);
   const usedIf = limit > 0 ? Math.max(0, -ifClosed) / limit : 0;
   const showLive = live.length > 0 && Math.abs(floating) >= 1;
   const worst = Math.max(usedPct, showLive ? usedIf : 0);
   return { pctLimit, cap, pnl, limit, used, usedPct, room, live, floating, ifClosed, roomIf, usedIf, showLive, worst };
+};
+
+// Kite's trading positions at today's last sync: intraday and F&O/commodity carry (MIS, NRML, CO, BO). Delivery and MTF
+// (CNC, MTF) are investments and never count against a trading limit.
+const INVEST_PRODUCTS = new Set(["CNC", "MTF"]);
+export const tradingPositions = (kiteLive) => kiteSyncedToday(kiteLive) ? (kiteLive.positions || []).filter(p => !INVEST_PRODUCTS.has(String(p.product || "").toUpperCase())) : [];
+
+/** Today's move on a Kite position that's still open (#84 3d), apart from anything closed today (in todayNet already).
+ *  Untouched today: Kite's m2m. Opened today: its own P&L. Carried and traded today: Kite's m2m would repeat what was
+ *  closed, so the open quantity against yesterday's close; added to, the worse of that and its own P&L. */
+export const dayMoveOf = (p) => {
+  const qty = +p.qty || 0, on = +p.overnight || 0, pnl = +p.pnl || 0;
+  if (p.tradedToday === undefined) return +(p.m2m != null && on && on === qty ? p.m2m : pnl) || 0; // an older snapshot
+  if (!p.tradedToday) return +(p.m2m ?? pnl) || 0;
+  if (!on || Math.sign(on) !== Math.sign(qty) || !(+p.close > 0) || !(+p.last > 0)) return pnl;
+  const sinceClose = qty * (+p.last - +p.close);
+  return Math.abs(qty) <= Math.abs(on) ? sinceClose : Math.min(sinceClose, pnl);
+};
+
+/** Room (#84 3d): how much more you can lose now. The smaller of today's room and the week's, both counting Kite's open
+ *  trading positions as if closed now (today's: the move since the last close; the week's: since entry). It names
+ *  which one binds and how many full-size losses it covers (risk per trade after any drawdown cut). An open trade with
+ *  no stop means the figure can't be trusted: noStop says how many. null when neither limit is set. */
+export const roomOf = ({ shell, weekly, kiteLive, atRisk, riskAmount }) => {
+  const live = tradingPositions(kiteLive);
+  const dayFloat = live.reduce((s, p) => s + dayMoveOf(p), 0);
+  const day = shell.dayLimitAmt == null ? null : shell.dayLimitAmt + Math.min(0, shell.todayNet + dayFloat);
+  const week = weekly ? weekly.limit + Math.min(0, weekly.pnl + weekly.floating) : null;
+  if (day == null && week == null) return null;
+  const binds = week != null && (day == null || week < day) ? "week" : "day";
+  const amount = binds === "week" ? week : day;
+  return { amount, binds, day, week, losses: riskAmount > 0 ? Math.max(0, amount) / riskAmount : null, noStop: atRisk?.noStop || 0 };
+};
+
+// Market hours in India (IST): NSE 9:15–15:30, MCX 9:00–23:55, or 23:30 while the US is on summer time (2nd Sunday of
+// March to 1st Sunday of November). Outside them a sync can't go stale.
+const usSummer = (ymd) => {
+  const y = +ymd.slice(0, 4), nthSunday = (m, n) => { const d = new Date(Date.UTC(y, m, 1)); const first = (7 - d.getUTCDay()) % 7 + 1; return `${y}-${String(m + 1).padStart(2, "0")}-${String(first + 7 * (n - 1)).padStart(2, "0")}`; };
+  return ymd >= nthSunday(2, 2) && ymd < nthSunday(10, 1);
+};
+export const marketOpenAt = (ms) => {
+  const d = istYmd(ms), ist = new Date(ms + 5.5 * 36e5), mins = ist.getUTCHours() * 60 + ist.getUTCMinutes();
+  if (!isTradingDay(d)) return false;
+  return mins >= 9 * 60 && mins <= (usSummer(d) ? 23 * 60 + 30 : 23 * 60 + 55);
+};
+/** How fresh Kite's figures are (#84 3d): the last sync's time, and stale once 15 minutes pass without one while a market
+ *  is open, so Room and At risk never quietly show an old figure */
+export const STALE_AFTER_MS = 15 * 60e3;
+export const kiteFreshnessOf = (kiteLive, nowMs = Date.now()) => {
+  const at = kiteLive?.syncedAt, ms = typeof at === "number" ? at : Date.parse(at);
+  if (!(ms > 0)) return { asOf: null, stale: false, minutes: null };
+  const minutes = Math.floor((nowMs - ms) / 60e3);
+  return { asOf: ms, minutes, stale: nowMs - ms > STALE_AFTER_MS && marketOpenAt(nowMs) };
 };
 
 /** Kite's own book (#77): whether it shows (Personal, Kite on, and Kite in use), the month's trading capital it

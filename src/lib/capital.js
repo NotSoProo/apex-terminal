@@ -182,12 +182,16 @@ export const pledgedOn = (settings, day) => {
   for (const d of days) { if (d > day) break; v = +settings.pledgedLog[d] || 0; }
   return Math.max(0, v);
 };
-/** settings with today's pledged margin recorded, or the same settings when it hasn't changed */
+/** settings with today's pledged margin recorded, or the same settings when it hasn't changed. One figure a day: the
+ *  first sync of the day records it and later syncs that day leave it (#84 3d), so the daily limit and risk per trade
+ *  don't move mid-session with your holdings' prices. */
 export const withPledgedLog = (settings, day, amount) => {
   const v = Math.max(0, Math.round(+amount || 0)), days = pledgedDays(settings);
-  if (days.length && Math.round(+settings.pledgedLog[days[days.length - 1]] || 0) === v) return settings;
+  if (days.length && days[days.length - 1] >= day) return settings; // the day's figure is set
   if (!days.length && !v) return settings;
-  return { ...settings, pledgedLog: { ...(settings.pledgedLog || {}), [days.length ? day : PLEDGED_FROM]: v } };
+  // Written under the day even when unchanged, so a later sync that day finds it set; the very first record also counts
+  // from 16 Oct, when pledged margin started counting
+  return { ...settings, pledgedLog: { ...(settings.pledgedLog || {}), ...(days.length ? {} : { [PLEDGED_FROM]: v }), [day]: v } };
 };
 
 /** The capital a trade's risk is measured against, in the trade's own currency: personal capital on the day it was

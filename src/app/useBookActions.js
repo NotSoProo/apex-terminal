@@ -90,6 +90,11 @@ export function useBookActions({ latest, settings, setSettings, setTrades, tview
   };
   // What's open on a prop account now, typed in its cockpit (MT5's Profit); null clears it
   const setFloating = (id, v) => setSettings(prev => ({ ...prev, floating: { ...(prev.floating || {}), [id]: v == null ? null : { v, at: Date.now(), src: "typed" } } }));
+  // Equity at the firm's last reset (#84 3d), on that firm's day: the base FundingPips and BrightFunded set the day's line on
+  const setResetEquity = (id, v) => setSettings(prev => {
+    const acct = accountsOf(prev).find(a => a.id === id); // its firm's clock, as the card reads it (built-in accounts have their own)
+    return { ...prev, resetEquity: { ...(prev.resetEquity || {}), [id]: v == null ? null : { v, day: srvToday(acct?.tz || "ny") } } };
+  });
   const failAccount = (a) => {
     setSettings(prev => ({ ...prev, accounts: { ...(prev.accounts || {}), [a.id]: { ...(prev.accounts?.[a.id] || {}), status: "failed", archived: true } } }));
     if (account === a.id) setAccount(PROP);
@@ -113,6 +118,6 @@ export function useBookActions({ latest, settings, setSettings, setTrades, tview
     setSettings(prev => ({ ...prev, ledger: { ...(prev.ledger || {}), [newLedgerId()]: { type: "payout", account: acct.id, date, amount: +amount, ...(+usd > 0 ? { usd: +usd } : {}), ...(cycle ? { received: true } : {}), ...(cycle && settles ? { settles } : {}) } } }));
     notify(`Payout of ${fmt(+amount)} saved`);
   };
-  const propActions = { pass: passAccount, fail: failAccount, open: openAccounts, view: setAccount, floating: setFloating, payout: addPayout };
+  const propActions = { pass: passAccount, fail: failAccount, open: openAccounts, view: setAccount, floating: setFloating, resetEquity: setResetEquity, payout: addPayout };
   return { importStatement, sortLedger, setTradingCapital, capSug, setCapFromSheet, importMt5, importPaste, propActions };
 }

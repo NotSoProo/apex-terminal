@@ -123,6 +123,10 @@ with sync_playwright() as p:
     check("−8.9% on your money" in row and "−₹2.0K" in row, f"P&L on your money: what leverage multiplies ({row[:240]!r})")
     gone = pg.locator("[data-mtf-row=ITC] [data-mtf=gone]").inner_text()
     check("337.50" in gone and "−23.3% from here" in gone, f"where the loss equals your margin: ₹450 − ₹22.5K/200 ({gone!r})")
+    # #84 3d: where the broker calls, before the margin is gone. With no % set, the share put up (25%): the call is at the
+    # ₹450 buy, and at ₹440 the holding is short by 25% × ₹88K − (₹88K − ₹67.5K) = ₹1.5K
+    call = pg.locator("[data-mtf-row=ITC] [data-mtf=call]").inner_text()
+    check("450.00" in call and "1.5K" in call and "squared off" in call, f"call at the buy, and the shortfall said ({call!r})")
     check("set when you bought it" in row.lower(), "asks when it was bought, to count the interest before it was synced")
     log = pg.evaluate("window.__nsf.data().settings.mtfLog") or {}
     check(any(v.get("ITC") == 67500 for v in log.values()), f"the sync recorded what's borrowed ({log})")

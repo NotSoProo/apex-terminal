@@ -52,14 +52,21 @@ export function RiskSummary({ risk, shown, hideMode }) {
  * set in four equal cells, a small label over each figure, so it stays one row at 390px, never wrapping or scrolling sideways. The amounts follow the ₹ / R switch:
  * ₹ when it's on ₹, R when it's on R or amounts are hidden (Capital itself only in money, and never in Hide mode).
  * Today and the room are your own money together, so their R is of the same base the header and R mode use (rCap).
+ * Room (#84 3d) is the smaller of today's room and the week's, open trading positions counted; it says when the week's
+ * binds, shows "—" while an open trade has no stop, and greys out with its time when Kite's sync has gone stale.
  */
-export function RiskStrip({ risk, capital, shown, setShown, hideMode, today, room, rCap, onOpenDay, atRisk = null }) {
+export function RiskStrip({ risk, capital, shown, setShown, hideMode, today, room, rCap, onOpenDay, atRisk = null, fresh = null }) {
   const hidden = hideMode === "hidden", cur = risk.cur || "₹";
   // The whole line follows the ₹ / R switch alone: ₹ when ₹ is picked, R when R is picked or amounts are hidden
   const sd = { mode: hideMode === "numbers" ? "numbers" : "R", cur, cap: rCap || risk.oneR * 100 };
   // No capital to make R of: in Hide mode nothing is shown rather than rupees
   const show = (n, o) => hidden && !(sd.cap > 0) ? "•••" : amt(n, sd, o);
-  const roomCol = room == null ? C.textD : room <= 0 ? C.red : risk.oneR > 0 && room < risk.oneR * 1.5 ? C.amber : C.text;
+  const stale = !!fresh?.stale, amt0 = room?.amount, per = risk.amount || risk.oneR;
+  const roomCol = room == null || stale ? C.textD : amt0 <= 0 ? C.red : per > 0 && amt0 < per * 1.5 ? C.amber : C.text;
+  const roomText = room == null ? null : room.noStop > 0 ? "—" : amt0 <= 0 ? "limit hit" : show(amt0);
+  const roomTip = room == null ? undefined : [room.noStop > 0 ? `${room.noStop} open without a stop: room can't be worked out` : null,
+    room.binds === "week" ? "The week's ceiling binds" : "Today's limit binds", room.losses != null ? `${room.losses.toFixed(1)} full-size losses` : null,
+    stale ? `Kite last synced ${fresh.minutes} min ago` : null].filter(Boolean).join(" · ");
   const open = shown && !hidden;
   const L = (label) => <span className="faint strip-lbl">{label}</span>;
   return (
@@ -68,7 +75,7 @@ export function RiskStrip({ risk, capital, shown, setShown, hideMode, today, roo
         aria-label={hidden ? "Capital hidden (Hide mode)" : open ? `Capital ${fmt(capital, cur)}. Tap to hide.` : "Show capital"}>
         {L("Capital")}<b className="tnum">{open ? fmt(capital, cur) : `${cur}•••••`}</b>
       </button>
-      {room != null && <span data-strip-room>{L("Room")}<b className="tnum" style={{ color: roomCol }}>{room <= 0 ? "limit hit" : show(room)}</b></span>}
+      {room != null && <span data-strip-room data-binds={room.binds} data-stale={stale ? "yes" : "no"} title={roomTip}>{L(room.binds === "week" ? "Room · week" : "Room")}<b className="tnum" style={{ color: roomCol }}>{roomText}</b></span>}
       {/* At risk: every open trade at its stop, your share; breakeven stops out (the per-trade risk is in settings and the sidebar) */}
       <span data-strip-risk title={atRisk?.noStop ? `${atRisk.noStop} open without a stop, not counted` : undefined}>{L("At risk")}<span className="strip-val"><b className="tnum" style={{ color: atRisk?.amount > 0 ? C.text : C.textD }}>{!atRisk || !atRisk.n ? "—" : show(atRisk.amount)}</b>{atRisk?.noStop > 0 && <span className="strip-nostop"> +{atRisk.noStop}<span className="lbl-full"> no stop</span></span>}</span></span>
       <button type="button" className="strip-day" onClick={onOpenDay} data-strip-day

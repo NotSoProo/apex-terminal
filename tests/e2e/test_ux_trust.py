@@ -7,7 +7,7 @@ with payouts · DB8 best and worst, charges by account · DB9 the last result ·
 JR7 one period control · JR8 the bias line · LG4 whose number · LG6 import only imports · ST3 one 1R · VD3 no holes."""
 import datetime as dt, json, re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, check, finish, launch, nsf, ready, reset, open_trade
+from _nsf import BASE, check, finish, launch, nsf, ready, reset, open_trade, unlock_start
 
 T = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=5, minutes=30)).date()   # the app's day is India's
 TODAY = T.isoformat()
@@ -66,7 +66,7 @@ with sync_playwright() as p:
     pg.locator("nav.sidebar").get_by_role("button", name="Accounts & capital").click(); pg.wait_for_timeout(300)
     dlg = pg.get_by_role("dialog", name="Accounts & capital")
     dlg.get_by_label("Kite risk per trade (%)").fill("2")
-    dlg.get_by_label("Kite starting capital (₹)").fill("2100000")
+    unlock_start(dlg); dlg.get_by_label("Kite starting capital (₹)").fill("2100000")
     dlg.get_by_role("button", name="Done").click(); pg.wait_for_timeout(300)
     s = nsf(pg, "settings")
     check(pg.get_by_role("dialog", name="Accounts & capital").count() == 0, "ST1: Done closes Accounts & capital")
@@ -75,7 +75,7 @@ with sync_playwright() as p:
     # Escape with an edit: asked, Keep editing keeps it, a second Escape is keep editing too, Discard drops it
     pg.locator("nav.sidebar").get_by_role("button", name="Accounts & capital").click(); pg.wait_for_timeout(300)
     dlg = pg.get_by_role("dialog", name="Accounts & capital")
-    dlg.get_by_label("Kite starting capital (₹)").fill("1")
+    unlock_start(dlg); dlg.get_by_label("Kite starting capital (₹)").fill("1")
     pg.keyboard.press("Escape"); pg.wait_for_timeout(200)
     check(dlg.locator("[data-unsaved]").is_visible() and "aren't saved" in dlg.inner_text(), "ST1: Escape with an edit asks first")
     pg.keyboard.press("Escape"); pg.wait_for_timeout(200)
@@ -97,7 +97,7 @@ with sync_playwright() as p:
     # never carried over to the next account
     pg.locator("nav.sidebar").get_by_role("button", name="Accounts & capital").click(); pg.wait_for_timeout(300)
     dlg = pg.get_by_role("dialog", name="Accounts & capital")
-    dlg.get_by_label("Kite starting capital (₹)").fill("")
+    unlock_start(dlg); dlg.get_by_label("Kite starting capital (₹)").fill("")
     dlg.get_by_label("Amount (₹)").fill("50000")
     dlg.get_by_role("group", name="Account", exact=True).get_by_role("button", name="Offline").click(); pg.wait_for_timeout(300)
     led = list((nsf(pg, "settings").get("ledger") or {}).values())
@@ -304,14 +304,16 @@ with sync_playwright() as p:
     strip = ph.locator("[data-risk='strip']")
     st = strip.text_content()  # as written; the phone shows the labels in capitals
     check("Today" in st and "Room" in st and re.search(r"At risk|Risk", st) and re.search(r"Cap(ital)?", st), f"PH1: the strip shows today, room and what's at risk ({st!r})")
-    check(re.search(r"Today\s*[−+]₹", st) and re.search(r"Room\s*₹", st), f"PH1: on ₹ the strip reads in ₹, capital hidden or not ({st!r})")
+    check(re.search(r"Today\s*[−+]₹", st), f"PH1: on ₹ the strip reads in ₹, capital hidden or not ({st!r})")
+    # two trades are open with no stop: Room can't be worked out, so it says so rather than show a figure (#84 3d)
+    check(re.search(r"Room(\s*·\s*week)?\s*—", st) and "without a stop" in (strip.locator("[data-strip-room]").get_attribute("title") or ""), f"PH1: Room shows — while open trades have no stop ({st!r})")
     ph.evaluate("localStorage.setItem('nsf_hide', JSON.stringify('R'))"); ph.reload(); ready(ph); ph.wait_for_timeout(500)
     st = strip.text_content()  # as written; the phone shows the labels in capitals
-    check(re.search(r"Today\s*[−+][\d.]+R", st) and re.search(r"Room\s*[\d.]+R", st) and "₹" not in re.split(r"At risk|Risk", st)[0].split("•")[-1].split("Room")[1], f"…and on R, all in R ({st!r})")
+    check(re.search(r"Today\s*[−+][\d.]+R", st) and re.search(r"Room(\s*·\s*week)?\s*—", st) and "₹" not in re.split(r"At risk|Risk", st)[0].split("•")[-1].split("Room")[1], f"…and on R, all in R ({st!r})")
     ph.evaluate("localStorage.setItem('nsf_hide', JSON.stringify('numbers'))"); ph.reload(); ready(ph); ph.wait_for_timeout(500)
     strip.get_by_role("button", name="Show capital").click(); ph.wait_for_timeout(200)
     st = strip.text_content()  # as written; the phone shows the labels in capitals
-    check(re.search(r"Today\s*[−+]₹", st) and re.search(r"Room\s*₹", st) and re.search(r"(At risk|Risk)\s*(₹|—)", st), f"PH1: shown, in rupees ({st!r})")
+    check(re.search(r"Today\s*[−+]₹", st) and re.search(r"Room(\s*·\s*week)?\s*—", st) and re.search(r"(At risk|Risk)\s*(₹|—)", st), f"PH1: shown, in rupees ({st!r})")
     sw_ = ph.locator("[data-strip-day]").bounding_box()
     check(sw_["x"] + sw_["width"] <= 390 and ph.evaluate("document.documentElement.scrollWidth") <= 390, "PH1: the strip fits a 390px phone")
     saved = ph.evaluate("localStorage.getItem('nsf_period')")
