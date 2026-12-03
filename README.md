@@ -20,7 +20,7 @@ Live: <https://apex-terminal-chi.vercel.app> · deploys from `main` on Vercel (H
    ├─ localStorage ..... settings, reviews, UI state, cloud config, and a mirror of the trade data while it fits
    └─ service worker ... the app itself, for offline opens            (src/sw.js)
                          a tab left open checks for a newer deploy when you return to it (and
-                         every half hour) and offers Reload (App.jsx useNewVersion)
+                         every half hour) and offers Reload (src/app/boot.js useNewVersion)
         │  fetch with x-nsf-passcode
         ▼
  Vercel Functions (api/)
@@ -41,6 +41,7 @@ between devices and to keep daily backups.
 | Path | What lives there |
 | --- | --- |
 | `src/lib/` | Pure logic, importable from Node for unit tests: charges (`charges.js`), trade maths (`trades.js`), option pricing and the options calculator (`options.js`, `optcalc.js`), accounts and views (`accounts.js`), capital, ledger and prop money (`capital.js`), trade plans (`plans.js`), Kite CSV/positions engine (`kite.js`), MT5 report reader (`mt5.js`), prop programs, rules, the firm's clock and the cockpit (`prop.js`), your risk per trade per account and its changes (`risk.js`), behaviour flags (`flags.js`), what a review needs and early exits (`review.js`), one name per market (`instruments.js`), the bias and its card (`bias.js`), orders combined into one trade (`groups.js`), the "needs you" list (`needs.js`), sync merge (`merge.js`), cloud client (`cloud.js`), storage, dates, money formatting, periods, chart series |
+| `src/App.jsx`, `src/app/` | The app put together (#84 phase 3a): `App.jsx` runs the parts below in order and lays out the screen. `boot.js` (the first load, the new-version check), `useAppData` (your data and saving it on this device, backup files), `useNavState` (the page, sheet and quick-add form open), `useWorld` (Personal or Prop, the account in view, who the app is for), `useToast`, `useCloudSync` (upload, download, the merge, connecting, conflicts), `useKite` (login, the daily sync, the pledged/MTF log), `useTradeActions` (edits, plans, deletes, Kite fixes, stops, restore), `useFigures` (views, capital and R, the shell's figures, risk, prop states), `useNeeds` (the bell, Needs you, the review bar, Kite's book items), `useNavigation` (moving around, Offline under More, what a nudge opens), `useBookActions` (Kite's statement and capital, MT5 and pasted imports, prop accounts, payouts); then `Sidebar`, `Topbar`, `PageHost`, `TabBar`, `Overlays` |
 | `src/pages/` | Dashboard, Trades (journal), Calculator, Import, Review (the phone's Review tab) |
 | `src/components/` | Quick add, Accounts & capital, plans (card, editor, plan vs actual, planning stats), Settings (cloud, backups), weekly/monthly reviews, the daily review bar and the 🔔 (`Notify.jsx`), a trade's Finish block (`Finish.jsx`), review mode (`ReviewMode.jsx`), keyboard shortcuts (`Keys.jsx`), recovery screen, restore |
 | `src/ui/` | Design kit, theme, hooks (`useDraft` for text fields over big data) |
@@ -421,7 +422,7 @@ there). The app is built around that:
 
 | Guard | Where |
 | --- | --- |
-| Upload only when the synced data really changed; 10 s debounce | `src/App.jsx` push, `src/lib/cloud.js` |
+| Upload only when the synced data really changed; 10 s debounce | `src/app/useCloudSync.js` push, `src/lib/cloud.js` |
 | Server counts its own writes per India day over a rolling 30 days, inside the state (no extra writes), and roughly counts reads too. ≥ 1,200 writes or ≥ 6,000 reads → devices space out uploads (2 min) and automatic checks (15 min); ≥ 1,800 writes → uploads pause (data stays safe on each device) | `api/_lib/sync.js` |
 | One backup write per day, backup list kept in the state (no `list` calls) | `api/_lib/sync.js` |
 | Pull at most every 5 min on return to the app, ≤ 40 automatic pulls and 40 automatic Kite syncs per device per day | `src/lib/cloud.js` |
