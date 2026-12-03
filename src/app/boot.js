@@ -4,7 +4,6 @@ import { DISPLAY_MODES, DEFAULT_SETTINGS } from "../lib/constants.js";
 import { addDays, today, weekStart, shiftMonth, istDayOfMonth, istWeekday } from "../lib/dates.js";
 import { ENGINE_VERSION, hasKiteFills, rebuildKite, normalizeKiteData } from "../lib/kite.js";
 import { BIAS_MARKETS_FROM_KEY, setBiasSettings } from "../lib/bias.js";
-import { accountState } from "../lib/prop.js";
 import { store, storageMode } from "../lib/storage.js";
 import { setAccountFees, setAccountShares, setOwnUsdAccounts } from "../lib/trades.js";
 
@@ -83,7 +82,3 @@ export function useNewVersion() {
   return { ready, later: () => setReady(false) };
 }
 
-// One account's damaged data (a date written some other way) leaves its cockpit empty; it never stops the app
-export const safeAccountState = (a, trades, ledger, settings) => {
-  try { return accountState(a, trades, ledger, settings); } catch (e) { console.warn("nsf: couldn't work out", a?.id, e); return null; }
-};

@@ -1,4 +1,5 @@
 import { useState, useCallback } from "react";
+import { accountIdsOf, bookById } from "../books/index.js";
 import { accountsOf, PERSONAL, PROP, worldOfTrade, WORLDS } from "../lib/accounts.js";
 import { cmp } from "../lib/dates.js";
 import { toReview } from "../lib/review.js";
@@ -15,14 +16,16 @@ export function useNavigation({ page, setPage, setModal, world, setWorld, accoun
   const go = (p) => { setPage(p); setDashStart(null); window.scrollTo({ top: 0 }); };
   // Offline (#84) is reached from More, not Personal's chips: the rail on a computer, the header's ⋯ on a phone. It opens
   // Personal on Offline (its dashboard, or the journal if you're there); Personal's All is still Kite + Offline.
-  const offlineOn = !propOnly && accountsOf(settings).some(a => a.id === "Offline" && !a.archived);
-  const onOffline = world === "personal" && account === "Offline";
+  // What the book is (its account, world, label) comes from its file (src/books/offline, #84 3c)
+  const offline = bookById("offline"), offlineAcct = accountIdsOf(offline)[0];
+  const offlineOn = !propOnly && accountsOf(settings).some(a => a.id === offlineAcct && !a.archived);
+  const onOffline = world === offline.world && account === offlineAcct;
   const openOffline = () => {
-    setWorld("personal"); setViews(v => ({ ...(v && typeof v === "object" ? v : {}), personal: "Offline" }));
+    setWorld(offline.world); setViews(v => ({ ...(v && typeof v === "object" ? v : {}), [offline.world]: offlineAcct }));
     if (page !== "dashboard" && page !== "trades") go("dashboard");
   };
   const moreItems = [
-    offlineOn && { id: "offline", label: "Offline", icon: "book", sub: "Its own trades, capital and risk", current: onOffline, onPick: openOffline },
+    offlineOn && { id: offline.id, label: offline.label, icon: "book", sub: offline.blurb, current: onOffline, onPick: openOffline },
     { id: "settings", label: "Settings", icon: "sliders", onPick: () => setModal("settings") },
   ].filter(Boolean);
   const openDay = () => { go("dashboard"); setDashStart("today"); setDashAt(Date.now()); };

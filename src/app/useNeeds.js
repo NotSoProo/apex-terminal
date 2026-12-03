@@ -1,18 +1,18 @@
 import { useState, useMemo } from "react";
-import { accountsOf, worldAccounts, worldOfTrade } from "../lib/accounts.js";
+import { worldAccounts, worldOfTrade } from "../lib/accounts.js";
 import { ledgerOf } from "../lib/capital.js";
 import { today, shiftMonth, istWeekday } from "../lib/dates.js";
 import { kiteConflicts } from "../lib/kite.js";
 import { monthToClose } from "../lib/monthClose.js";
-import { pledgedMarginOf } from "../lib/investments.js";
 import { kiteMissed, needsYouItems } from "../lib/needs.js";
 import { biasReminder } from "../lib/bias.js";
-import { capitalDue, notSorted, overKite, suggestCapital } from "../lib/kiteBook.js";
+import { capitalDue } from "../lib/kiteBook.js";
 import { exposureOpts, fundedTogether, ideasOver } from "../lib/thesis.js";
 import { reviewOn, reviewSinceOf, toReview } from "../lib/review.js";
 import { fmt } from "../lib/money.js";
 import { isPlan } from "../lib/plans.js";
 import { platformOf } from "../lib/trades.js";
+import { kiteBookStatusOf } from "../lib/figures.js";
 
 // What needs you: the bell, Needs you, the review bar, Kite's book items (from App.jsx, #84 3a)
 export function useNeeds({ settings, setSettings, tview, world, propOnly, capital, kiteLive, propStates, reviews, trades, fills, ignored, hideMode, kiteNeedsLogin, kiteSnooze, setTrades, notify }) {
@@ -38,12 +38,7 @@ export function useNeeds({ settings, setSettings, tview, world, propOnly, capita
   const needs = useMemo(() => needsYouItems({ trades: tview.filter(t => !isPlan(t) && worldOfTrade(t) === world), kiteLive: world === "prop" ? null : kiteLive, reviews: world === "prop" ? null : reviews,
     propStates: world === "prop" ? propStates : [], ledger: world === "prop" ? ledgerOf(settings) : [], reviewSince: reviewing ? reviewSince : null, ideas, missed: world === "prop" ? null : missed, questions: world === "prop" ? [] : kiteQuestions, monthDue: world === "prop" ? null : monthDue }), [tview, world, kiteLive, reviews, propStates, settings, reviewing, reviewSince, ideas, missed, kiteQuestions, monthDue]);
   // ── Kite's own book (#77): the month's trading capital to set, a capital Kite can't cover, statement lines to sort ──
-  const kiteBookOn = world === "personal" && !propOnly && accountsOf(settings).some(a => a.id === "Kite" && !a.archived)
-    && (!!kiteLive || tview.some(t => platformOf(t) === "Kite"));
-  const kiteLedger = kiteBookOn ? ledgerOf(settings) : null;
-  const kiteNow = kiteBookOn ? suggestCapital({ settings, ledger: kiteLedger, trades: tview, fills, kiteLive, model: capital.account("Kite"), setDate: today() }) : null;
-  const overBy = kiteBookOn ? overKite({ capitalNow: capital.account("Kite").now(), suggestion: kiteNow, pledged: pledgedMarginOf(kiteLive) }) : 0;
-  const unsortedN = kiteBookOn ? notSorted(kiteLedger).length : 0;
+  const { on: kiteBookOn, ledger: kiteLedger, overBy, unsorted: unsortedN } = kiteBookStatusOf({ world, propOnly, settings, kiteLive, tview, fills, capital });
   const monthLong = (ym) => new Date(`${ym}-15T00:00:00Z`).toLocaleString("en-IN", { month: "long", timeZone: "UTC" });
   const bookItems = !kiteBookOn ? [] : [
     // Monthly once it's a habit: the first set is at a month close (or Recalculate), then the bell asks each 1st
