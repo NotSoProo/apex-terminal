@@ -10,10 +10,10 @@ from the funded accounts, the daily limit on every account) and its taps. Person
 delta, read in R while your capital is hidden; its delta in one tap. A phone."""
 import datetime as dt, json, re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, axe, check, finish, launch, nsf, ready, reset
+from _nsf import BASE, at_ist_noon, axe, check, finish, launch, ist_today, nsf, ready, reset
 from _seed import future_contract
 
-T = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=5, minutes=30)).date()
+T = ist_today()
 TODAY = T.isoformat()
 def ago(n): return (T - dt.timedelta(days=n)).isoformat()
 PUT = future_contract("NIFTY").replace("FUT", "25000PE")
@@ -64,6 +64,7 @@ with sync_playwright() as p:
     b = launch(p)
     pg = b.new_page(viewport={"width": 1440, "height": 900}); errs = []
     pg.on("pageerror", lambda e: errs.append(str(e)))
+    at_ist_noon(pg)  # today's trades are booked at set IST times, and each firm's day turns at its own hour
     seed(pg, "prop")
 
     # ── all prop: the funded accounts together, $200K ──
@@ -165,6 +166,7 @@ with sync_playwright() as p:
     # a phone
     ph = b.new_page(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
     ph.on("pageerror", lambda e: errs.append(str(e)))
+    at_ist_noon(ph)
     seed(ph, "prop")
     check(ph.locator("[data-exposure]").count() == 1 and ph.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1"), "phone: the card fits, no sideways scroll")
 
