@@ -13,6 +13,11 @@ class Static(http.server.SimpleHTTPRequestHandler):
     extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map, ".js": "text/javascript", ".css": "text/css",
                       ".woff2": "font/woff2", ".svg": "image/svg+xml", ".webmanifest": "application/manifest+json"}
     def log_message(self, *a): pass
+    # as vercel.json's rewrites: each screen's address (/personal/…, /prop/…, #84 phase 3b) is the app's page
+    def translate_path(self, path):
+        clean = path.split("?", 1)[0].split("#", 1)[0]
+        if clean.startswith("/prop/old-deploy"): return super().translate_path("/no-such-file")  # a deploy without the rewrites: 404
+        return super().translate_path("/index.html" if clean.startswith(("/personal/", "/prop/")) else path)
 server = http.server.ThreadingHTTPServer(("localhost", 0), functools.partial(Static, directory=DIST))
 threading.Thread(target=server.serve_forever, daemon=True).start()
 BASE = f"http://localhost:{server.server_address[1]}/"
@@ -43,6 +48,12 @@ with sync_playwright() as p:
         pg.locator("nav").get_by_role("button", name=name).click(); pg.wait_for_timeout(250)
     pg.locator("nav").get_by_role("button", name="Settings").click(); pg.wait_for_timeout(200)
 
+    # A screen's address the server answers 404 (a deploy from before the addresses, rolled back to): the app still opens
+    pg.goto(BASE + "prop/old-deploy"); pg.wait_for_timeout(1200)
+    check(pg.locator("nav").get_by_role("button", name="Dashboard").count() >= 1 and pg.evaluate("!!window.__nsf"), "a 404 at /prop/…: the service worker serves the app instead")
+    pg.goto(BASE); pg.wait_for_timeout(800)
+    pg.locator("nav").get_by_role("button", name="Settings").click(); pg.wait_for_timeout(200)
+
     # Cloud calls pass through the service worker untouched
     pg.get_by_label("Passcode").fill(PASS); pg.get_by_role("button", name="Connect").click(); pg.wait_for_timeout(600)
     check(cloud.state is not None and cloud.state["data"]["trades"][0]["id"] == "off1", "cloud sync works with the service worker in place")
@@ -56,6 +67,11 @@ with sync_playwright() as p:
     check(pg.evaluate("window.__nsf && window.__nsf.data().trades.length") == 1, "with this device's data")
     pg.locator("nav").get_by_role("button", name="Trades").click(); pg.wait_for_timeout(300)
     check("Gold Mini" in pg.inner_text("main"), "trades page works offline")
+    # a screen's own address, opened with no connection: the service worker serves the app, which opens that screen
+    pg.goto(BASE + "prop/import"); pg.wait_for_timeout(1500)
+    check(pg.locator("h1.page-title").inner_text() == "Import" and pg.locator("[data-world=prop]").count() == 1, "/prop/import opens offline, on Prop's Import")
+    pg.goto(BASE + "personal/trades/Offline"); pg.wait_for_timeout(1500)
+    check(pg.locator("h1.page-title").inner_text() == "Trades" and "Gold Mini" in pg.inner_text("main"), "/personal/trades/Offline too, with the trades")
 
     check(pg.evaluate("window.__csp") == [], f"no Content Security Policy violations {pg.evaluate('window.__csp')}")
     check(not outside, f"no requests to other sites {outside[:3]}")

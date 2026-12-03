@@ -13,6 +13,7 @@ import { useFigures } from "./app/useFigures.js";
 import { useNeeds } from "./app/useNeeds.js";
 import { useNavigation } from "./app/useNavigation.js";
 import { useBookActions } from "./app/useBookActions.js";
+import { useRoute } from "./app/routes.js";
 import { Sidebar } from "./app/Sidebar.jsx";
 import { Topbar } from "./app/Topbar.jsx";
 import { PageHost } from "./app/PageHost.jsx";
@@ -33,6 +34,7 @@ export default function App({ big }) {
   const { page, setPage, setModal, setQuickAdd } = navState;
   const worldState = useWorld({ settings });
   const { cloudInfo, setCloudInfo, movedMember, propOnly, world, setWorld, setViews, hidden, account, setAccount } = worldState;
+  useRoute({ page, setPage, world, setWorld, account, setViews, settings }); // the address bar follows the screen, and Back moves between screens
   const toast = useToast();
   const { notify } = toast;
   const update = useNewVersion();

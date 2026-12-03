@@ -25,7 +25,11 @@ self.addEventListener("fetch", (event) => {
     // service worker installed with (cached together with its own scripts, so the two always match)
     event.respondWith((async () => {
       try {
-        return await Promise.race([fetch(req), new Promise((_, reject) => setTimeout(() => reject(new Error("slow network")), NAV_TIMEOUT_MS))]);
+        const res = await Promise.race([fetch(req), new Promise((_, reject) => setTimeout(() => reject(new Error("slow network")), NAV_TIMEOUT_MS))]);
+        // A screen's own address (/personal/…, /prop/…) the server doesn't know (a deploy from before #84 phase 3b, rolled
+        // back to): the app this service worker installed with, which opens that screen
+        if (res.status === 404 && /^\/(personal|prop)\//.test(url.pathname)) return (await caches.match("/", { cacheName: CACHE })) || res;
+        return res;
       } catch {
         return (await caches.match("/", { cacheName: CACHE })) || Response.error();
       }
