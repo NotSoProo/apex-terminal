@@ -1,15 +1,13 @@
 import { useEffect, useState } from "react";
-import { leaveMembers, memberName, suggestPasscode, syncedWord } from "../lib/members.js";
-import { Alert, Btn, Icon, Input } from "../ui/kit.jsx";
-import { C, cx } from "../ui/theme.js";
+import { memberName, suggestPasscode } from "../lib/members.js";
+import { LEARN_URL } from "../lib/edition.js";
+import { Alert, Btn, Input } from "../ui/kit.jsx";
+import { C } from "../ui/theme.js";
 
-// Members: people using your app for their own prop trading (Prop only, their own data). You add them here, give one
-// a new passcode or remove one, and look at their journals from the Members tab (next to Personal and Prop).
-// In NSF² Learn (onView null) they're the students and the admin only adds, re-keys and removes them: nobody there
-// looks at another student's journal.
-/** Settings → Cloud sync (you): your members, add one, give one a new passcode, remove one, look at one */
-export function MembersPanel({ ctl, onView }) {
-  const learn = !onView, who = learn ? "Student" : "Member";
+// NSF² Learn's students. The admin adds them here, gives one a new passcode or removes one; nobody looks at another
+// student's journal. Your own app had members until #84 phase 2: they moved to NSF² Learn.
+/** NSF² Learn, Settings → Cloud sync (the admin): the students, add one, give one a new passcode, remove one */
+export function MembersPanel({ ctl }) {
   const ids = ctl.info?.members || [];
   const [name, setName] = useState("");
   const [pass, setPass] = useState("");
@@ -25,7 +23,7 @@ export function MembersPanel({ ctl, onView }) {
     const r = await ctl.members.add(id, pass);
     setBusy(false);
     if (!r.ok) return setMsg({ ok: false, text: r.error });
-    setMsg({ ok: true, text: <>{had ? `${memberName(id)} has a new passcode: the old one no longer works.` : learn ? `${memberName(id)} can sign in now.` : `${memberName(id)} can sign in now, and shows in your Members tab.`} Send them the link <b>{window.location.origin}</b> and their passcode <b className="tnum">{pass}</b>. They enter it in Settings → Cloud sync.</> });
+    setMsg({ ok: true, text: <>{had ? `${memberName(id)} has a new passcode: the old one no longer works.` : `${memberName(id)} can sign in now.`} Send them the link <b>{window.location.origin}</b> and their passcode <b className="tnum">{pass}</b>. They enter it in Settings → Cloud sync.</> });
     setName(""); setPass("");
   };
   const remove = async (id) => {
@@ -37,8 +35,8 @@ export function MembersPanel({ ctl, onView }) {
   return (
     <div className="inset stack" style={{ gap: 10 }} data-members>
       <div>
-        <div className="nsf-stat-label">{learn ? "Students · each with their own journal" : "Members · Prop only, each with their own data"}</div>
-        <div className="nsf-hint" style={{ marginTop: 2 }}>{learn ? "Everyone who journals their prop trading in NSF² Learn. Each student sees only their own journal." : "People who journal their own prop trading here. Look at theirs from the Members tab, next to Personal and Prop: read-only, and they never see yours."}</div>
+        <div className="nsf-stat-label">Students · each with their own journal</div>
+        <div className="nsf-hint" style={{ marginTop: 2 }}>Everyone who journals their prop trading in NSF² Learn. Each student sees only their own journal.</div>
       </div>
       {ids.map(id => (
         <div key={id} className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }} data-member={id}>
@@ -48,7 +46,6 @@ export function MembersPanel({ ctl, onView }) {
             <Btn size="sm" variant="danger" onClick={() => remove(id)} disabled={busy}>Remove</Btn>
             <Btn size="sm" variant="quiet" onClick={() => setRemoving(null)}>Keep</Btn>
           </> : <>
-            {onView && <Btn size="sm" variant="ghost" icon="eye" onClick={() => onView(id)}>View</Btn>}
             <Btn size="sm" variant="quiet" onClick={() => { setName(id); setPass(suggestPasscode()); setMsg(null); }}>New passcode</Btn>
             <Btn size="sm" variant="quiet" onClick={() => setRemoving(id)}>Remove</Btn>
           </>}
@@ -59,41 +56,24 @@ export function MembersPanel({ ctl, onView }) {
         <Input label="Name" value={name} onChange={e => setName(e.target.value)} placeholder="e.g. bhai" wrapStyle={{ flex: "1 1 120px" }} hint="Letters, numbers, - or _" />
         <Input label="Their passcode" value={pass} onChange={e => setPass(e.target.value)} placeholder="12+ characters" wrapStyle={{ flex: "2 1 180px" }}
           hint={<button type="button" className="link-btn" onClick={() => setPass(suggestPasscode())}>Suggest one</button>} />
-        <Btn variant="accent" onClick={add} disabled={busy || !name.trim() || pass.length < 12}>{ids.includes(name.trim().toLowerCase()) ? "Set passcode" : `Add ${who.toLowerCase()}`}</Btn>
+        <Btn variant="accent" onClick={add} disabled={busy || !name.trim() || pass.length < 12}>{ids.includes(name.trim().toLowerCase()) ? "Set passcode" : "Add student"}</Btn>
       </div>
       {msg && <Alert color={msg.ok ? C.green : C.red} icon={msg.ok ? "check" : "alert"} role="status">{msg.text}</Alert>}
     </div>
   );
 }
 
-/** Looking at a member's journal (the Members tab): each of them one tap away, read-only, and when they last synced.
- *  Under the World switch on a computer; above the tab bar on a phone (mobile). The World switch is the way back, so
- *  Back to mine shows only when it can't be: their journal couldn't load, or this device isn't yours (no switch). */
-export function MemberBar({ viewing, mobile, onOpen }) {
-  const { id: cur, members, error, owner, updatedAt } = viewing;
-  // Chips when there's someone to switch to (or the one asked for isn't a member any more); just the name otherwise
-  const chips = members.length > 1 || (members.length > 0 && !members.includes(cur));
+/** Your app, on a device that was a member's before the students moved to NSF² Learn (#84): where to go now. Their
+ *  journal on this device stays as it was; a backup can come along to NSF² Learn (Settings → Your data). */
+export function MovedNotice({ onExport }) {
   return (
-    <div className={cx(mobile ? "view-bar" : "view-side", error && "err")} data-viewing={cur}>
-      <Icon name={error ? "alert" : "eye"} size={16} />
-      {chips ? (
-        <div className="view-chips" role="group" aria-label="Members">
-          {members.map(id => (
-            <button key={id} type="button" className={cx("view-chip", id === cur && "on")} aria-pressed={id === cur} data-member-chip={id}
-              onClick={() => id !== cur && onOpen(id)}>{memberName(id)}</button>
-          ))}
-        </div>
-      ) : <b className="view-name">{memberName(cur)}</b>}
-      <span className="view-note" role="status" data-view-note>
-        {error ? <>Couldn't load {memberName(cur)}'s journal: {error}</>
-          : <>Read-only · {updatedAt ? `synced ${syncedWord(updatedAt)}` : "hasn't synced anything yet"}</>}
-      </span>
-      {(error || !owner) && (
-        <div className="view-actions">
-          {error && owner && <Btn size="sm" variant="ghost" icon="refresh" onClick={() => window.location.reload()}>Try again</Btn>}
-          <Btn size="sm" variant="ghost" onClick={() => leaveMembers()}>Back to mine</Btn>
-        </div>
-      )}
-    </div>
+    <div data-moved-notice><Alert color={C.blue} icon="info" role="status">
+      <b>Students now journal in NSF² Learn.</b> This app is Atul's own, so it no longer syncs your journal. Open{" "}
+      <a href={LEARN_URL} target="_blank" rel="noopener noreferrer">{LEARN_URL.replace(/^https:\/\//, "")}</a> and sign in with the passcode you get there.
+      Your trades on this device are still here: export a backup and restore it in NSF² Learn to bring them along.
+      <div className="row" style={{ gap: 8, marginTop: 10, flexWrap: "wrap" }}>
+        <Btn size="sm" variant="ghost" icon="download" onClick={onExport}>Export backup</Btn>
+      </div>
+    </Alert></div>
   );
 }

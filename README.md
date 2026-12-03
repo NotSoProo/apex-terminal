@@ -384,8 +384,8 @@ separate rows into the one trade.
   owner's). A passcode that opens someone else's (connecting your phone with your brother's) is never
   combined with or uploaded over: the only choice is to switch the device to theirs, after yours downloads as a file.
   Every upload carries `expect` and the server answers 412 without writing when the passcode opens a different journal;
-  a download from one isn't applied, and a new passcode for the same journal must open the same journal. While you look
-  at a member, Settings has no cloud actions.
+  a download from one isn't applied, and a new passcode for the same journal must open the same journal. (In this app
+  only your journal exists; in NSF² Learn these keep the admin's and each student's apart.)
 - **Versions:** the cloud copy carries a version id. An upload names the version it was based on; if the cloud moved on,
   the server answers 409 with its copy and the app **merges** (`src/lib/merge.js`): a three-way merge against the
   copy both sides last agreed on (kept in IndexedDB). A change on one side wins; the same field changed on both → this
@@ -474,7 +474,7 @@ Open positions row shows both and asks: Merge, or keep only yours.
   Wrong guesses wait 600 ms each; an address gets 20 wrong guesses a minute, and 200 a minute across all
   addresses close the door for everyone for that minute. To change it: set the new value in Vercel, redeploy, then on
   each device Settings → Cloud sync shows "Passcode rejected" with a field for the new one (no reconnecting needed).
-- Uploads are capped twice: 4 MB as sent, and once unpacked 60 MB for yours, 16 MB for a member's (413), so a small
+- Uploads are capped twice: 4 MB as sent, and once unpacked 60 MB for yours, 16 MB for each journal in NSF² Learn (413), so a small
   gzip can't become a huge stored copy.
 - The Zerodha callback checks the login's signed `state` before anything else: a forged or stale one gets "Tap Log in
   again" with no storage read and no call to Zerodha. Callbacks without a state (older links) are allowed only for the
@@ -487,50 +487,30 @@ Open positions row shows both and asks: Merge, or keep only yours.
 - **Never commit** a real tradebook, the passcode, API keys or personal P&L — that includes commit messages and PR text.
   Tests use synthetic fixtures and the dummy passcode `test-passcode-not-real`.
 
-### Members (Prop only, each with their own data)
+### Members moved to NSF² Learn (#84, phase 2)
 
-People who journal their own prop trading in your app, each with their own passcode. You add them in **Settings →
-Cloud sync → Members** (a name and a passcode of 12+ characters; *Suggest one* makes one), give one a new passcode, or
-remove one (their data stays: add the same name again to give it back). Up to 4, as they share the free allowance.
-The list lives in your store (`nsf/members.json`), passcodes only as salted scrypt hashes; only your passcode can
-change it.
+This app used to take members (people journaling their own prop trading here, with a Members tab to look at theirs).
+They now journal in NSF² Learn, below, and this app is yours alone:
 
-- **Their app:** their passcode opens only their own copy (`nsf/members/<id>/`, with its own daily backups). It's Prop
-  only: no Personal world, no Kite, no investments, and Settings without your capital, weekly ceiling or ₹ wording.
-  Their prop accounts are their own: your built-in FundingPips and FundedNext start archived there (`setMemberApp`,
-  hidden unless their trades use one or they set one up), a new account starts on BrightFunded, and an empty
-  dashboard leads with adding it. They can't see yours or each other's.
-- **Your view: the Members tab.** Once you have a member, the World switch reads **Personal · Prop · Members**.
-  Members opens the one you looked at last (the first, the first time), and a bar names each of them: one tap
-  switches. No passcodes to type and nothing to reconnect: it reads with the passcode this device already syncs with.
-  Their whole journal opens in this same tab (`/?view=<id>`, a reload of about a second; an iPhone home-screen app
-  can't share its sign-in with a new tab), read-only: their data loads into memory and nothing there is saved on your
-  device or uploaded (`storage.js startViewing`); the server refuses any write to a member's copy. The bar says when
-  they last synced ("hasn't synced anything yet" until they do). A change made while looking (a grade, an account) is
-  never kept, and its message says so. *Personal* or *Prop* takes you back to yours, on that
-  world (on a computer, *Back to mine* too); your pending edits are saved on this device before you go. *View* in
-  Settings opens one directly (saving what you changed in Settings first). Turning sync off on a member's browser
-  forgets their role, so it's an ordinary app again. A crash while looking backs up your own data, not theirs. If it can't load (offline, cloud sync off on this device, a member since removed) the
-  bar says why, with *Try again*. Each look is one read, so checking daily costs next to nothing.
-- **Free plan:** Vercel Blob's allowance is per account, so members share it: each member's copy stops uploading at 250
-  writes in 30 days and yours 250 earlier for each member (1,300 with two). The member list costs few reads: your
-  requests look at it at most every 6 hours, members' every 30 minutes, and an unknown passcode at most once a minute.
-  A member added or removed on one server instance reaches the others within those times. Wrong passcodes can't run the
-  reads up: a member's passcode reloads the list only when the copy in memory is 30 minutes old, and one that matches
-  nobody reloads it at most once an hour per server instance; requests with no passcode never read it, and a burst
-  at a fresh instance shares one read.
+- **The server** answers `?members` and `?member=` with 410 and never reads `nsf/members.json`, so a former member's
+  passcode opens nothing (401) and the whole free allowance (1,800 writes in 30 days) is yours again. Any old
+  `nsf/members.json` and `nsf/members/` in your Blob store are unused and harmless; deleting them is optional.
+- **The app** has Personal · Prop only. An old `/?view=` link opens your own journal.
+- **A former member's device** (its saved cloud role is `member`) stays Prop only, keeps its trades, turns its sync off
+  so it stops sending a passcode that opens nothing, and says to use NSF² Learn, with **Export backup** to bring the
+  trades along (restore it in NSF² Learn's Settings → Your data).
 
 ### NSF² Learn (the students' app, issue #84)
 
 The same code built as a second app for the students: `VITE_EDITION=student` when building (`src/lib/edition.js`) and
 `NSF_EDITION=student` on its server. It lives on **its own Vercel account (Nikhil's)**, so the students never share
-this app's free cloud allowance, and the Members above move there (#84, phase 2).
+this app's free cloud allowance. The members of this app moved there in #84 phase 2.
 
 - **What's different:** Prop only for everyone on it, the admin too: no World switch, no Personal, no Kite (its
   endpoints answer 404), no investments. Named NSF² Learn (page, home-screen icon, sidebar). Nobody opens another
   student's journal: Settings → Cloud sync lists **Students** without View, and the server refuses `?member=` there.
-- **Students:** the admin passcode (`APP_PASSCODE` on that project) adds them in Settings → Cloud sync, like Members:
-  up to 10 besides the admin. The free allowance is split evenly between everyone on it (`evenShare`: five people get
+- **Students:** the admin passcode (`APP_PASSCODE` on that project) adds them in Settings → Cloud sync (a name and a
+  passcode of 12+ characters; *Suggest one* makes one; passcodes kept only as salted scrypt hashes): up to 10 besides the admin. The free allowance is split evenly between everyone on it (`evenShare`: five people get
   360 writes each per 30 days), and uploads go 2 minutes after the last edit (still at once when you leave the app).
 - **Each student's folder** is their own random name (`nsf/members/<name>-<random>/`), made when they're added: a
   student added later under a removed student's name starts empty. The admin can still give anyone a new passcode,

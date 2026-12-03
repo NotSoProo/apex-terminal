@@ -6,9 +6,10 @@ import { json, dataJson, checkAccess, forgetMembers, hashPasscode, lockedOut, ME
 
 export { json } from "./http.js";
 export const STATE_PATH = "nsf/state.json";
-// Your members (added in the app): { members: { [id]: { salt, hash, addedAt } } }. Passcodes only as hashes.
+// NSF² Learn's students (added in its app by the admin): { members: { [id]: { salt, hash, addedAt, ns } } }. Passcodes
+// only as hashes. Only NSF² Learn has members: the owner's app had them until #84 phase 2, and now refuses them (the
+// students moved to NSF² Learn), so its server never reads this file.
 export const MEMBERS_PATH = "nsf/members.json";
-export const MAX_MEMBERS = 4;
 // NSF² Learn (NSF_EDITION=student, issue #84): its own Vercel account and store, shared only by the students. Its admin
 // (APP_PASSCODE) is a student too, and the free allowance is split evenly between everyone on it.
 export const MAX_STUDENTS = 10;
@@ -38,13 +39,9 @@ const recentUsage = (usage, t) => {
   }
   return out;
 };
-// Members share the one Blob allowance (it's per Vercel account, not per store): each member's copy counts its own
-// writes and stops at a small share; the owner's limits shrink by what the members may use, so together they stay
-// inside it.
-export const MEMBER_LIMITS = { slow: 150, stop: 250, readsSlow: 1000 };
-export const limitsFor = (who, memberCount = 0, edition = "owner") => isStudent(edition) ? evenShare(memberCount + 1) : who?.role === "member" ? MEMBER_LIMITS : {
-  stop: Math.max(800, WRITES_STOP - MEMBER_LIMITS.stop * memberCount), slow: Math.max(500, WRITES_SLOW - MEMBER_LIMITS.stop * memberCount),
-  readsSlow: Math.max(2000, READS_SLOW - MEMBER_LIMITS.readsSlow * memberCount) };
+// The owner's app has the whole allowance (no members share it since #84 phase 2); NSF² Learn splits it evenly.
+const OWNER_LIMITS = { stop: WRITES_STOP, slow: WRITES_SLOW, readsSlow: READS_SLOW };
+export const limitsFor = (who, memberCount = 0, edition = "owner") => isStudent(edition) ? evenShare(memberCount + 1) : OWNER_LIMITS;
 // NSF² Learn: each of n people gets 1/n of the owner's limits (the admin alone has them all)
 export const evenShare = (n) => { const k = Math.max(1, n); return { stop: Math.floor(WRITES_STOP / k), slow: Math.floor(WRITES_SLOW / k), readsSlow: Math.floor(READS_SLOW / k) }; };
 const usageSummary = (usage, t, lim = limitsFor(null)) => {
@@ -61,8 +58,8 @@ const listBackups = async (store, prefix = BACKUP_PREFIX) => {
   try { return (await store.list(prefix)).map(p => p.slice(prefix.length).replace(/\.json$/, "")).filter(isDay).sort(); }
   catch { return []; }
 };
-// The member list, kept in memory so it costs few reads: your own requests look again at most every six hours (for
-// how many members share the allowance), a member's every 30 minutes, and while managing members every minute. A
+// NSF² Learn's student list, kept in memory so it costs few reads: the admin's requests look again at most every six
+// hours (for how many share the allowance), a student's every 30 minutes, and while managing them every minute. A
 // request with no passcode never reads it. A passcode it doesn't know (a wrong guess, or a member just added on
 // another instance) is first checked against the copy in memory, and the list is read again for one at most once an
 // hour, so wrong guesses can't run up reads however they're paced. The instance that adds or removes a member knows
@@ -93,9 +90,9 @@ const saveRegistry = async (store, members, t) => {
 };
 const memberList = (members) => Object.entries(members).map(([id, m]) => ({ id, addedAt: m.addedAt || null })).sort((a, b) => a.id.localeCompare(b.id));
 
-// Where each person's data lives: the owner's where it always was; each member's under nsf/members/<id>/. In NSF²
-// Learn a student's folder is their entry's own random name (ns), made when they're added: someone added later under
-// a removed student's name starts with an empty journal, not theirs.
+// Where each person's data lives: the owner's (the admin's, in NSF² Learn) where it always was; a student's under
+// nsf/members/<ns>/, their entry's own random name made when they're added: someone added later under a removed
+// student's name starts with an empty journal, not theirs.
 const pathsOf = (who, members = {}) => {
   if (who?.role !== "member") return { state: STATE_PATH, backups: BACKUP_PREFIX };
   const dir = members[who.id]?.ns || who.id;
@@ -121,15 +118,20 @@ let conditionalOffUntil = 0;
  *      429 { error, usage } when the 30-day write allowance is nearly used up
  */
 export async function handle(request, { store, passcode, edition = "owner", denyDelayMs = 600, now = Date.now }) {
-  const learn = isStudent(edition), maxMembers = learn ? MAX_STUDENTS : MAX_MEMBERS;
+  const learn = isStudent(edition), maxMembers = MAX_STUDENTS;
   // The app says which edition it is (x-nsf-edition; older apps don't): NSF² Learn's app talking to a server that isn't
   // set up as NSF² Learn (NSF_EDITION missing), or the other way round, syncs nothing rather than run on the wrong rules
   const claimed = request.headers.get("x-nsf-edition");
   if (claimed && claimed !== (learn ? "student" : "owner")) return json({ error: learn ? "This server is NSF² Learn's; this app isn't" : "This server isn't set up as NSF² Learn (NSF_EDITION=student)" }, 422);
   const url = new URL(request.url), got = request.headers.get("x-nsf-passcode") || "", t0 = now();
-  const owner = !!passcode && samePasscode(passcode, got), managing = url.searchParams.has("members") || url.searchParams.has("member");
+  // Nobody opens another's journal (the owner's read-only look at members ended with #84 phase 2; NSF² Learn never had it)
+  if (url.searchParams.has("member")) return json({ error: learn ? "In NSF² Learn each journal is its owner's alone" : "Members have moved to NSF² Learn" }, learn ? 403 : 410);
+  // The owner's app has no members: it never reads the list, and managing them is NSF² Learn's
+  if (!learn && url.searchParams.has("members")) return json({ error: "Members have moved to NSF² Learn" }, 410);
+  const owner = !!passcode && samePasscode(passcode, got), managing = url.searchParams.has("members");
   let members = {};
-  if (passcode && owner) members = await loadRegistry(store, t0, managing ? 60e3 : 6 * 3600e3);
+  if (!learn) { /* no member list to read */ }
+  else if (passcode && owner) members = await loadRegistry(store, t0, managing ? 60e3 : 6 * 3600e3);
   else if (passcode && got && !lockedOut(request, t0)) {
     members = await loadRegistry(store, t0, Infinity); // the copy in memory (a cold instance reads it once)
     if (memberOf(got, members)) {
@@ -143,13 +145,7 @@ export async function handle(request, { store, passcode, edition = "owner", deny
   if (denied) return denied;
   const memberIds = Object.keys(members).sort();
   const lim = limitsFor(who, memberIds.length, edition);
-  // The owner looking at a member's data: read-only
-  const viewing = who.role === "owner" && url.searchParams.has("member") ? String(url.searchParams.get("member")).toLowerCase() : null;
-  // NSF² Learn: every student's journal is their own; nobody opens another's, the admin included
-  if (learn && url.searchParams.has("member")) return json({ error: "In NSF² Learn each journal is its owner's alone" }, 403);
-  if (viewing != null && !memberIds.includes(viewing)) return json({ error: "No such member" }, 404);
-  if (viewing != null && request.method !== "GET") return json({ error: "A member's data is read-only here" }, 403);
-  const { state: STATE, backups: BACKUPS } = pathsOf(viewing != null ? { role: "member", id: viewing } : who, members);
+  const { state: STATE, backups: BACKUPS } = pathsOf(who, members);
 
   const readState = async (ifNoneMatch) => {
     pendingReads++;
@@ -160,8 +156,8 @@ export async function handle(request, { store, passcode, edition = "owner", deny
   const conflict = (cur) => dataJson(request, { error: "conflict", data: cur.obj.data, version: cur.obj.version, updatedAt: cur.obj.updatedAt, etag: cur.etag }, 409);
 
   try {
-    // Your members: list (GET), add or change a passcode (POST { id, passcode }), remove (DELETE ?members=<id>, their
-    // data stays). Only with your passcode.
+    // NSF² Learn's students: list (GET), add or change a passcode (POST { id, passcode }), remove (DELETE ?members=<id>,
+    // their data stays). Only with the admin's passcode.
     if (url.searchParams.has("members")) {
       if (who.role !== "owner") return json({ error: "Only the owner manages members" }, 403);
       if (request.method === "GET") return json({ members: memberList(members) });
@@ -175,10 +171,9 @@ export async function handle(request, { store, passcode, edition = "owner", deny
         if (samePasscode(passcode, p)) return json({ error: "Their passcode can't be yours" }, 400);
         const other = memberOf(p, Object.fromEntries(Object.entries(members).filter(([k]) => k !== id)));
         if (other) return json({ error: "Another member already has that passcode" }, 400);
-        if (!next[id] && Object.keys(next).length >= maxMembers) return json({ error: learn ? `Up to ${maxMembers} students (they share one free cloud allowance)` : `Up to ${maxMembers} members (the free cloud allowance is shared)` }, 400);
+        if (!next[id] && Object.keys(next).length >= maxMembers) return json({ error: `Up to ${maxMembers} students (they share one free cloud allowance)` }, 400);
         const salt = randomBytes(16).toString("hex");
-        next[id] = { salt, hash: hashPasscode(p, salt), addedAt: next[id]?.addedAt || new Date(now()).toISOString(),
-          ...(learn ? { ns: next[id]?.ns || `${id}-${randomUUID().slice(0, 8)}` } : {}) };
+        next[id] = { salt, hash: hashPasscode(p, salt), addedAt: next[id]?.addedAt || new Date(now()).toISOString(), ns: next[id]?.ns || `${id}-${randomUUID().slice(0, 8)}` };
       } else if (request.method === "DELETE") {
         const id = String(url.searchParams.get("members") || "").toLowerCase();
         if (!next[id]) return json({ error: "No such member" }, 404);
@@ -203,10 +198,9 @@ export async function handle(request, { store, passcode, edition = "owner", deny
         return dataJson(request, { data: obj?.data ?? null, updatedAt: obj?.updatedAt ?? null });
       }
       const cur = await readState(request.headers.get("x-nsf-etag") || undefined);
-      const whose = { role: who.role, ...(who.role === "member" ? { member: who.id } : { members: memberIds }) };
-      if (cur?.status === 304) return json({ unchanged: true, etag: cur.etag, ...(viewing != null ? {} : whose) });
+      const whose = { role: who.role, ...(who.role === "member" ? { member: who.id } : learn ? { members: memberIds } : {}) };
+      if (cur?.status === 304) return json({ unchanged: true, etag: cur.etag, ...whose });
       const o = cur?.obj;
-      if (viewing != null) return dataJson(request, { data: o?.data ?? null, updatedAt: o?.updatedAt ?? null, member: viewing, readOnly: true });
       return dataJson(request, { data: o?.data ?? null, version: o?.version ?? null, updatedAt: o?.updatedAt ?? null, etag: cur?.etag ?? null,
         usage: usageSummary(o?.usage, now(), lim), ...whose });
     }
@@ -215,7 +209,7 @@ export async function handle(request, { store, passcode, edition = "owner", deny
       const raw = Buffer.from(await request.arrayBuffer());
       if (raw.length > MAX_BYTES) return json({ error: "Too much data for one sync" }, 413);
       let body, text;
-      try { text = bytesToText(raw, who.role === "member" || learn ? MAX_DATA.member : MAX_DATA.owner); }
+      try { text = bytesToText(raw, learn ? MAX_DATA.member : MAX_DATA.owner); }
       catch { return json({ error: "Too much data for one sync" }, 413); }
       try { body = JSON.parse(text); } catch { return json({ error: "Bad JSON" }, 400); }
       if (!isState(body?.data)) return json({ error: "Missing trades" }, 400);

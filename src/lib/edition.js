@@ -9,5 +9,7 @@ const fromNode = globalThis.process?.env?.NSF_EDITION;
 
 export const EDITION = (fromBuild ?? fromNode) === "student" ? "student" : "owner";
 export const STUDENT = EDITION === "student";
+/** Where NSF² Learn lives (its own Vercel account): your app points a former member's device there */
+export const LEARN_URL = "https://nsf-learn.vercel.app";
 /** The app's name as people see it */
 export const APP_NAME = STUDENT ? "NSF² Learn" : "NSF²";

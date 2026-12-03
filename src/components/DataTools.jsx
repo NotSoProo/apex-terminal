@@ -7,8 +7,8 @@ import { RestoreBackup } from "./RestoreBackup.jsx";
 const SOURCES = [["kite_import", "From Kite"], ["mt5_import", "From MT5"], ["paste", "Pasted from a firm"], ["manual", "Added by hand"]];
 
 /** Settings → Your data: what's on this device, backups, re-checking flags and clearing, all in one place (LG6) */
-// member: a member's own app (Prop only): nothing about Kite
-export function DataTools({ trades, fills, ignored, onExport, backup, notify, onReflag, onRestore, onClearKite, onClearAll, onImport, readOnly = false, member = false }) {
+// member: a Prop-only app (NSF² Learn): nothing about Kite
+export function DataTools({ trades, fills, ignored, onExport, backup, notify, onReflag, onRestore, onClearKite, onClearAll, onImport, member = false }) {
   const [confirming, setConfirming] = useState(null);
   const timer = useRef(null);
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -26,30 +26,28 @@ export function DataTools({ trades, fills, ignored, onExport, backup, notify, on
         <div className="inset"><Stat size="sm" label="Trades" value={real.length} /></div>
         {shown.map(([label, n]) => <div key={label} className="inset"><Stat size="sm" label={label} value={n} /></div>)}
       </div>
-      {onImport && !readOnly && <Btn icon="upload" variant="ghost" onClick={onImport} data-to-import style={{ alignSelf: "flex-start" }}>Import trades{member ? "" : " (Kite, MT5)"}</Btn>}
+      {onImport && <Btn icon="upload" variant="ghost" onClick={onImport} data-to-import style={{ alignSelf: "flex-start" }}>Import trades{member ? "" : " (Kite, MT5)"}</Btn>}
       <div className="row btn-row" style={{ flexWrap: "wrap" }}>
         <Btn icon="download" onClick={onExport} style={{ flex: "1 1 160px" }}>Export backup</Btn>
-        {!readOnly && <RestoreBackup backup={backup} notify={notify} style={{ flex: "1 1 160px" }} />}
+        <RestoreBackup backup={backup} notify={notify} style={{ flex: "1 1 160px" }} />
       </div>
-      {!readOnly && <div className="row btn-row" style={{ flexWrap: "wrap" }}>
+      <div className="row btn-row" style={{ flexWrap: "wrap" }}>
         <Btn icon="refresh" variant="ghost" onClick={onReflag}>Re-check behaviour flags</Btn>
         {hidden > 0 && <Btn icon="undo" variant="accent" onClick={onRestore}>Restore {hidden} deleted Kite trade{hidden !== 1 ? "s" : ""}</Btn>}
-      </div>}
+      </div>
       <p className="nsf-hint" style={{ margin: 0 }}>Stored in this browser on this device. Export a backup before clearing browser data or switching phones. The cloud also keeps a copy of each day.</p>
-      {!readOnly && (
-        <div className="danger-zone" data-danger-zone>
-          <div className="nsf-stat-label">Clear trades</div>
-          <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
-            {!member && <Btn variant="danger" disabled={!kiteTrades && !kiteFills.length} onClick={() => { if (confirming === "kite") { onClearKite(); setConfirming(null); notify("Kite trades cleared"); } else arm("kite"); }}>
-              {confirming === "kite" ? `Tap again to delete ${kiteTrades} Kite trades` : "Clear Kite imports"}
-            </Btn>}
-            <Btn variant="danger" disabled={!trades.length} onClick={() => { if (confirming === "all") { onClearAll(); setConfirming(null); notify("All trades cleared"); } else arm("all"); }}>
-              {confirming === "all" ? `Tap again to delete all ${real.length} trades and your plans` : "Clear everything"}
-            </Btn>
-          </div>
-          <p className="nsf-hint" style={{ margin: 0 }}>Can't be undone. Export a backup first. Settings and reviews are kept.</p>
+      <div className="danger-zone" data-danger-zone>
+        <div className="nsf-stat-label">Clear trades</div>
+        <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
+          {!member && <Btn variant="danger" disabled={!kiteTrades && !kiteFills.length} onClick={() => { if (confirming === "kite") { onClearKite(); setConfirming(null); notify("Kite trades cleared"); } else arm("kite"); }}>
+            {confirming === "kite" ? `Tap again to delete ${kiteTrades} Kite trades` : "Clear Kite imports"}
+          </Btn>}
+          <Btn variant="danger" disabled={!trades.length} onClick={() => { if (confirming === "all") { onClearAll(); setConfirming(null); notify("All trades cleared"); } else arm("all"); }}>
+            {confirming === "all" ? `Tap again to delete all ${real.length} trades and your plans` : "Clear everything"}
+          </Btn>
         </div>
-      )}
+        <p className="nsf-hint" style={{ margin: 0 }}>Can't be undone. Export a backup first. Settings and reviews are kept.</p>
+      </div>
     </div>
   );
 }
