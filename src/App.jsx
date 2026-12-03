@@ -34,7 +34,7 @@ export default function App({ big }) {
   const { page, setPage, setModal, setQuickAdd } = navState;
   const worldState = useWorld({ settings });
   const { cloudInfo, setCloudInfo, movedMember, propOnly, world, setWorld, setViews, hidden, account, setAccount } = worldState;
-  useRoute({ page, setPage, world, setWorld, account, setViews }); // the address bar follows the screen, and Back moves between screens
+  useRoute({ page, setPage, world, setWorld, account, setViews, settings }); // the address bar follows the screen, and Back moves between screens
   const toast = useToast();
   const { notify } = toast;
   const update = useNewVersion();

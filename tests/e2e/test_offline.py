@@ -16,6 +16,7 @@ class Static(http.server.SimpleHTTPRequestHandler):
     # as vercel.json's rewrites: each screen's address (/personal/…, /prop/…, #84 phase 3b) is the app's page
     def translate_path(self, path):
         clean = path.split("?", 1)[0].split("#", 1)[0]
+        if clean.startswith("/prop/old-deploy"): return super().translate_path("/no-such-file")  # a deploy without the rewrites: 404
         return super().translate_path("/index.html" if clean.startswith(("/personal/", "/prop/")) else path)
 server = http.server.ThreadingHTTPServer(("localhost", 0), functools.partial(Static, directory=DIST))
 threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -45,6 +46,12 @@ with sync_playwright() as p:
     # Every page and the settings dialog, under the CSP
     for name in ["Trades", "Calculator", "Import", "Dashboard"]:
         pg.locator("nav").get_by_role("button", name=name).click(); pg.wait_for_timeout(250)
+    pg.locator("nav").get_by_role("button", name="Settings").click(); pg.wait_for_timeout(200)
+
+    # A screen's address the server answers 404 (a deploy from before the addresses, rolled back to): the app still opens
+    pg.goto(BASE + "prop/old-deploy"); pg.wait_for_timeout(1200)
+    check(pg.locator("nav").get_by_role("button", name="Dashboard").count() >= 1 and pg.evaluate("!!window.__nsf"), "a 404 at /prop/…: the service worker serves the app instead")
+    pg.goto(BASE); pg.wait_for_timeout(800)
     pg.locator("nav").get_by_role("button", name="Settings").click(); pg.wait_for_timeout(200)
 
     # Cloud calls pass through the service worker untouched

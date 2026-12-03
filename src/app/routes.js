@@ -1,5 +1,5 @@
-import { useEffect, useRef } from "react";
-import { PERSONAL, PROP } from "../lib/accounts.js";
+import { useEffect, useRef, useState } from "react";
+import { PERSONAL, PROP, viewOf } from "../lib/accounts.js";
 import { store } from "../lib/storage.js";
 
 // Real addresses for each screen (#84 phase 3b): /<world>/<page>, and on the dashboard and journal (the pages with the
@@ -41,28 +41,32 @@ export function applyRouteToStore(pathname = window.location.pathname) {
 }
 
 /** Keeps the address bar and the screen in step, both ways */
-export function useRoute({ page, setPage, world, setWorld, account, setViews }) {
-  const here = pathOf({ world, page, account });
-  const last = useRef(null);      // the screen last written to the address bar
-  const fromBack = useRef(false); // this change came from Back or Forward: the address is already right
+export function useRoute({ page, setPage, world, setWorld, account, setViews, settings }) {
+  // The account the screen really shows (a firm's accounts, or the world's overview when it names none here: archived,
+  // removed, another world's), so the address never names one the screen doesn't
+  const shown = viewOf(settings, account, world).id === account ? account : overview(world);
+  const here = pathOf({ world, page, account: shown });
+  const last = useRef(null);         // the screen last written to the address bar
+  const [backs, setBacks] = useState(0); // Back or Forward: counted, so the address is put right even when the screen didn't move
+  const seen = useRef(0);
   useEffect(() => {
     const prev = last.current;
     last.current = { world, page, path: here };
-    const popped = fromBack.current;
-    fromBack.current = false;
+    const popped = backs !== seen.current;
+    seen.current = backs;
     if (window.location.pathname === here) return;
     try {
-      // The first screen, a chip, or a screen the app moved to by itself (a world with no Personal side): the same step
+      // The first screen, a chip, Back or Forward (the step is already there), or a screen the app moved to by itself
       if (!prev || popped || (prev.world === world && prev.page === page)) history.replaceState(history.state, "", here + window.location.hash);
       else history.pushState(null, "", here);
     } catch { /* a sandboxed frame: the screen still works, the address just doesn't follow */ }
-  }, [here, world, page]);
+  }, [here, world, page, backs]);
   useEffect(() => {
     const onPop = () => {
       const r = parsePath(window.location.pathname);
-      // nothing to change: another screen's address only (a hash, e.g. #add, steps history too)
+      // nothing to change: another screen's address only (a hash, e.g. #main, steps history too)
       if (!r || pathOf(r) === last.current?.path) return;
-      fromBack.current = true;
+      setBacks(n => n + 1);
       setWorld(r.world);
       setPage(r.page);
       if (ACCOUNT_PAGES.includes(r.page)) setViews(v => ({ ...(v && typeof v === "object" ? v : {}), [r.world]: r.account || overview(r.world) }));
