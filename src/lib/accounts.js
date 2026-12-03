@@ -12,6 +12,7 @@
 // The app is two worlds: Personal (your own money) and Prop (the firms' money, $). Every account lives in one. Your
 // own accounts are in ₹, except Exness: your own money in $, a small account for testing ideas (world: "personal").
 // It has its own capital and R, and never counts in your ₹ totals.
+import { accountIdsOf, bookById, MORE_ACCOUNT_IDS, SWITCHED } from "../books/index.js";
 import { cmp } from "./dates.js";
 import { defaultProgram, defaultTz, firmOf, FIRMS, PAYOUT_PLANS, PROGRAMS, TZ_IDS } from "./prop.js";
 import { cleanRiskLog } from "./risk.js";
@@ -107,14 +108,18 @@ export const accountFees = (settings) => Object.fromEntries(accountsOf(settings)
 export const accountShares = (settings) => Object.fromEntries(accountsOf(settings).filter(a => a.kind === "broker" && a.share > 0 && a.share < 100).map(a => [a.id, a.share / 100]));
 export const accountById = (settings, id) => accountsOf(settings).find(a => a.id === id) || null;
 export const accountName = (settings, id) => accountById(settings, id)?.name || id || "Kite";
-// Exness as a book (#84): while your own-$ Exness account is archived, its trades and the old Exness account's are out
-// of every view, chip, stat, queue and alert. App drops them before anything else sees them; they stay in your data,
-// backups and sync, untouched. Restoring Exness in Accounts brings both back as they were.
-export const EXNESS_IDS = ["ExnessUSD", "Exness"];
-/** Accounts whose trades nothing on screen should see: Exness's two while it's archived, else none */
-export const hiddenAccountIds = (settings) => accountsOf(settings).find(a => a.id === "ExnessUSD")?.archived ? EXNESS_IDS : [];
-/** Offline (#84) lives under More, not in Personal's chips: its chip shows only while you're on it */
-export const MORE_ACCOUNTS = ["Offline"];
+// Books switched off (#84, src/books/): while a book's switch account is archived (Exness's own-$ account), its trades
+// and every account it names (the old Exness account too) are out of every view, chip, stat, queue and alert. App drops
+// them before anything else sees them; they stay in your data, backups and sync, untouched. Restoring the account in
+// Accounts brings the book back as it was.
+export const EXNESS_IDS = accountIdsOf(bookById("exness"));
+/** Accounts whose trades nothing on screen should see: those of every book that's switched off, else none */
+export const hiddenAccountIds = (settings) => {
+  const all = accountsOf(settings);
+  return SWITCHED.filter(({ account }) => all.find(a => a.id === account)?.archived).flatMap(({ book }) => accountIdsOf(book));
+};
+/** Accounts kept under More (Offline, #84), not on their world's chips: a chip shows only while you're on it */
+export const MORE_ACCOUNTS = MORE_ACCOUNT_IDS;
 /** Accounts to pick from when adding a trade or a plan. */
 export const activeAccounts = (settings) => accountsOf(settings).filter(a => !a.archived);
 /** Which world an account lives in: Personal (₹, your money) or Prop ($, the firms' money) */

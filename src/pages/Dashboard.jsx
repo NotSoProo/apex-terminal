@@ -22,40 +22,28 @@ import { periodRange, periodName } from "../lib/periods.js";
 import { maxDrawdown, thinSeries } from "../lib/series.js";
 import { isUsd, multOf, shareOf, stopNowOf, platformOf, chargesOf, cleanStreakOf, closedAt, costsOf, grossOf, netOf, rOf, riskedROf, closedDate, isClosed, isOpen, activeFlagsOf, flagLabel } from "../lib/trades.js";
 import { isPlan, istStamp } from "../lib/plans.js";
-import { kiteSyncedToday, staleOf } from "../lib/needs.js";
+import { staleOf } from "../lib/needs.js";
 import { earlyExitStats } from "../lib/review.js";
 import { gradeOf } from "../lib/reviewV2.js";
 import { mistakesOf } from "../lib/reviewFields.js";
-
 import { useIsMobile, usePersisted } from "../ui/hooks.js";
 import { Icon, Btn, IconBtn, Segmented, Badge, Card, Stat, Meter, Empty, Input } from "../ui/kit.jsx";
 import { C, F_MONO, cx, tone } from "../ui/theme.js";
 import { codeOf, instrumentKey, labelOf, marketOf } from "../lib/instruments.js";
+import { weeklyCeilingOf } from "../lib/figures.js";
 
 // Your own money (every ₹ account), against a % of your capital as it stood on Monday
 function WeeklyCeiling({ trades, settings, disp, kiteLive, capital }) {
-  const pctLimit = +settings.weeklyCeilingPct || 0;
-  const ws = weekStart();
-  const cap = capital.on(ws);
-  if (pctLimit <= 0 || cap <= 0) return null;
-  const week = trades.filter(t => isClosed(t) && !isUsd(t) && closedDate(t) >= ws);
-  const pnl = week.reduce((s, t) => s + netOf(t), 0);
-  const limit = cap * pctLimit / 100;
-  const used = Math.max(0, -pnl);
-  const usedPct = limit > 0 ? used / limit : 0;
-  const room = limit + pnl; // how much more you can lose this week before the ceiling
+  // The figures (lib/figures.js weeklyCeilingOf); this card only shows them
+  const w = weeklyCeilingOf({ trades, settings, capital, kiteLive });
+  if (!w) return null;
+  const { pctLimit, cap, pnl, limit, used, usedPct, room, floating, roomIf, usedIf, showLive, worst } = w;
   const col = usedPct >= 1 ? C.red : usedPct >= 0.7 ? C.amber : C.green;
   // A ceiling in rupees beside its % is your capital: with your capital hidden the card reads in R (ST4)
   const d = { ...disp, cur: "₹", cap, ...(disp.capHidden && disp.mode === "numbers" ? { mode: "R" } : {}) };
   // Open Kite positions at today's last sync: the week as it would stand if they were closed now.
   // Shown beside the realised figures, never mixed into them.
-  const live = kiteSyncedToday(kiteLive) ? (kiteLive.positions || []) : [];
-  const floating = live.reduce((s, p) => s + (+p.pnl || 0), 0);
-  const ifClosed = pnl + floating, roomIf = limit + ifClosed;
-  const usedIf = limit > 0 ? Math.max(0, -ifClosed) / limit : 0;
   const colIf = usedIf >= 1 ? C.red : usedIf >= 0.7 ? C.amber : C.green;
-  const showLive = live.length > 0 && Math.abs(floating) >= 1;
-  const worst = Math.max(usedPct, showLive ? usedIf : 0);
   const liveLine = showLive && (
     <div className="ceiling-live" role="note">
       <span>Open positions <span className="tnum" style={{ color: tone(floating) }}>{amt(floating, d, { signed: true })}</span> at {fmtClock(kiteLive.syncedAt)}</span>

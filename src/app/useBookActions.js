@@ -6,7 +6,7 @@ import { applyStatement, planStatement, setCapital, sortEntry, suggestCapital } 
 import { buildTrades, matchPayouts, mergeMt5 } from "../lib/mt5.js";
 import { reportMs, rulesOf, srvToday, startToInclude } from "../lib/prop.js";
 import { fmt } from "../lib/money.js";
-import { safeAccountState } from "./boot.js";
+import { safeAccountState } from "../lib/figures.js";
 
 // Money and accounts: Kite's statement and capital, MT5 and pasted imports, prop accounts and payouts (from App.jsx, #84 3a)
 export function useBookActions({ latest, settings, setSettings, setTrades, tview, fills, kiteLive, capital, capSheet, reflag, setViews, setWorld, setAccount, account, notify, openAccounts }) {
