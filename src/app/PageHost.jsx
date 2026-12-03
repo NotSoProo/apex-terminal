@@ -1,0 +1,71 @@
+import { AccountBar } from "../components/AccountBar.jsx";
+import { BiasReminder, ReviewBar } from "../components/Notify.jsx";
+import { worldOfTrade } from "../lib/accounts.js";
+import { today, fmtClock } from "../lib/dates.js";
+import { pledgedMarginOf } from "../lib/investments.js";
+import { isPlan } from "../lib/plans.js";
+import { MovedNotice } from "../components/Members.jsx";
+import { Calculator } from "../pages/Calculator.jsx";
+import { PropCalc } from "../pages/PropCalc.jsx";
+import { Dashboard } from "../pages/Dashboard.jsx";
+import { Import } from "../pages/Import.jsx";
+import { Journal } from "../pages/Trades.jsx";
+import { Btn, Alert } from "../ui/kit.jsx";
+import { C, cx } from "../ui/theme.js";
+import { ReviewPage } from "../pages/Review.jsx";
+
+// The page in view, with the notes above it: storage, sync, Kite login, the review bar (from App.jsx, #84 3a)
+export function PageHost({ a }) {
+  const { settings, setSettings, fills, ignored, trades, setTrades, reviews, hideMode, kiteLive, saveFailed, degraded, exportData, importStatement, sortLedger, setTradingCapital, importMt5, importPaste, propActions, cloud, conflict, resolveConflict, view, tview, capital, propStates, viewTrades, viewCapital, disp, pdisp, udisp, usdCapOf, tradeDisp, shell, propDisp, kiteBusy, setKiteSnooze, applyKiteFills, kiteLogin, kiteSync, mtfBuys, page, setModal, setQuickAdd, dashAt, dashStart, go, openSettingsAt, journalPreset, journalReviewing, setJournalReviewing, openReview, openAccounts, onNeed, reviewing, reviewSince, biasDue, missed, kiteQuestions, monthDue, needs, otherReview, reviewItem, kiteToday, barShown, offBar, skipReview, turnOffReview, notify, reflag, editTrade, plans, deleteTrade, importTradebook, setKiteIgnored, answerKite, markMonth, settleKitePosition, foldLogged, twins, closeManualTrade, setStop, setDelta, movedMember, world, views, setAccount, isMobile } = a;
+  return (
+    <main id="main" tabIndex={-1} className={cx("content", page === "import" && "narrow")}>
+      <div key={page} className="page-enter">
+      {movedMember && <div style={{ marginBottom: 16 }}><MovedNotice onExport={() => exportData()} /></div>}
+      {degraded && (
+        <Alert color={C.red} role="alert" style={{ marginBottom: 16 }}>
+          <b>This device couldn't open its saved trades.</b> Nothing has been changed or synced. Reload to try again; if it keeps happening, restart the browser.
+          <div className="row" style={{ gap: 8, marginTop: 10 }}><Btn size="sm" variant="accent" icon="refresh" onClick={() => window.location.reload()}>Reload</Btn></div>
+        </Alert>
+      )}
+      {saveFailed && !degraded && (
+        <Alert color={C.red} role="alert" style={{ marginBottom: 16 }}>
+          <b>This device couldn't save your latest changes.</b> Its storage is full or blocked{cloud.enabled ? ", but they're still going to your cloud copy" : ""}. Export a backup now to be safe.
+          <div className="row" style={{ gap: 8, marginTop: 10 }}><Btn size="sm" variant="accent" icon="download" onClick={() => exportData()}>Export backup</Btn></div>
+        </Alert>
+      )}
+      {conflict && (
+        <Alert color={C.red} icon="cloud" role="alert" style={{ marginBottom: 16 }}>
+          <b>This device and the cloud both changed.</b> The cloud copy was updated{conflict.updatedAt ? ` at ${fmtClock(Date.parse(conflict.updatedAt))}` : ""} with {conflict.data?.trades?.length ?? 0} trades; this device has {trades.length}. Pick which one to keep — the other is overwritten.
+          <div className="row" style={{ gap: 8, marginTop: 10, flexWrap: "wrap" }}>
+            <Btn size="sm" variant="accent" onClick={() => resolveConflict("cloud")}>Use cloud version</Btn>
+            <Btn size="sm" variant="ghost" onClick={() => resolveConflict("device")}>Keep this device's</Btn>
+          </div>
+        </Alert>
+      )}
+      {kiteToday && (
+        <Alert color={C.accent} icon="refresh" style={{ marginBottom: 16 }}>
+          <b>Log in to Zerodha to sync today.</b> One login keeps Kite syncing by itself on all your devices until 6 AM tomorrow.
+          <div className="row" style={{ gap: 8, marginTop: 10, flexWrap: "wrap" }}>
+            <Btn size="sm" variant="primary" onClick={kiteLogin}>Log in to Zerodha</Btn>
+            <Btn size="sm" variant="quiet" onClick={() => setKiteSnooze(today())}>Not today</Btn>
+          </div>
+        </Alert>
+      )}
+      {reviewing && !(page === "trades" && journalReviewing) && <ReviewBar here={reviewItem} other={otherReview} world={world} onReview={(w) => onNeed({ kind: "review", world: w, since: reviewSince })} onSkip={skipReview} onTurnOff={turnOffReview} />}
+      {page === "trades" && <AccountBar account={view.id} setAccount={setAccount} settings={settings} world={world} />}
+      {page === "dashboard" && <BiasReminder due={biasDue} onOpen={() => go("review")} />}
+      {page === "dashboard" && <Dashboard key={dashAt} startPeriod={dashStart} kiteLive={view.id === "All" || view.id === "Kite" ? kiteLive : null} onKiteSync={cloud.enabled ? kiteSync : null} kiteBusy={kiteBusy} trades={viewTrades} allTrades={tview} settings={settings} setSettings={setSettings} disp={disp} view={view} capital={viewCapital} allCapital={capital} setAccount={setAccount} needs={offBar(needs)} reviewBar={barShown} plans={plans} onCloseManual={closeManualTrade} onEditManual={editTrade} onSettle={settleKitePosition} missed={missed} kiteQuestions={world === "prop" ? [] : kiteQuestions} onAnswerKite={answerKite} onSetStop={setStop} onSetDelta={setDelta} exposureLive={world === "prop" ? null : kiteLive} twins={twins.filter(p => !p.sure)} onFoldLogged={(p) => foldLogged([p])} onDeleteTrade={deleteTrade} mtfBuys={mtfBuys} onNeed={onNeed} go={go} onAdd={() => setQuickAdd({ prefill: null })} openAccounts={openAccounts} propStates={propStates} propActions={propActions} />}
+      {page === "trades" && <Journal key={journalPreset?.at || "j"} preset={journalPreset} trades={tview} view={view} capital={capital} setTrades={setTrades} reflag={reflag} settings={settings} setSettings={setSettings} disp={disp} udisp={udisp} plans={plans} onDelete={deleteTrade} onEdit={editTrade} onAdd={() => setQuickAdd({ prefill: null })} onBias={() => go("review")} go={go}
+        onReviewMode={(ids, o) => openReview(world, ids, o)} onReviewFilter={setJournalReviewing} />}
+      {page === "import" && <Import world={world} settings={settings} onImportMt5={importMt5} onImportPaste={importPaste} currentAccount={views?.prop} disp={propDisp} capOf={usdCapOf} kite={{ live: kiteLive, busy: kiteBusy, sync: kiteSync, cloudOn: cloud.enabled }} openSettings={(section) => openSettingsAt(section)} trades={trades} fills={fills} ignored={ignored} onImportFills={applyKiteFills} onImportBook={importTradebook} onKiteIgnored={setKiteIgnored} onMonthChecked={markMonth} monthDue={monthDue} notify={notify} missed={missed}
+        book={world === "personal" ? { onImportStatement: importStatement, onSort: sortLedger, capital: capital.account("Kite"), kiteLive, onSetCapital: setTradingCapital, hidden: hideMode === "hidden",
+          onStatementThrough: (d) => setSettings(prev => ({ ...prev, kiteStatementThrough: [prev.kiteStatementThrough, d].filter(Boolean).sort().pop() })),
+          onDeclineOpening: () => setSettings(prev => ({ ...prev, kiteOpening: { ...(prev.kiteOpening || {}), declined: prev.kiteOpening?.first || true } })) } : null} />}
+      {page === "review" && <ReviewPage world={world} trades={tview.filter(t => !isPlan(t) && worldOfTrade(t) === world)} settings={settings} setSettings={setSettings} reviews={reviews} reviewing={reviewing} reviewSince={reviewSince} dispOf={tradeDisp}
+        onStart={(ids) => openReview(world, ids)} onWeekly={() => setModal("weekly")} onMonthly={() => setModal("monthly")} onOpenTrades={() => go("trades")} openSettings={() => setModal("settings")} />}
+      {page === "calculator" && world === "prop" && <PropCalc settings={settings} propStates={propStates} trades={tview} disp={propDisp} isMobile={isMobile} onLogTrade={(pf) => setQuickAdd({ prefill: pf })} onLockPlan={plans.lock} openAccounts={openAccounts} go={go} viewIds={view.world === "prop" ? view.accounts.map(a => a.id) : []} />}
+      {page === "calculator" && world !== "prop" && <Calculator settings={settings} setSettings={setSettings} trades={tview} disp={pdisp} capital={capital} pledged={pledgedMarginOf(kiteLive)} isMobile={isMobile} ddScale={shell.ddScale} onLogTrade={(pf) => setQuickAdd({ prefill: pf })} onLockPlan={plans.lock} openAccounts={openAccounts} onSetStop={setStop} />}
+      </div>
+    </main>
+  );
+}
