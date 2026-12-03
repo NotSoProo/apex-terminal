@@ -7,7 +7,7 @@ Capital moves with your P&L: the weekly ceiling and % returns use the capital at
 import re, json, sys, datetime as dt
 from decimal import Decimal, ROUND_HALF_UP
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, launch, reset
+from _nsf import BASE, launch, open_offline, reset
 TODAY = dt.date.today()
 D = lambda k: (TODAY - dt.timedelta(days=k)).isoformat()
 CAP = 1_000_000
@@ -134,6 +134,7 @@ def read_dash(pg):
 def pick(pg, acct):
     """Personal and Prop are two worlds: pick the world, then the account (Personal's overview chip is "All")."""
     pg.locator('[aria-label="World"]').get_by_role("button", name="Prop" if acct in PROP else "Personal", exact=True).click()
+    if acct == "Offline": open_offline(pg); return  # under More since #84
     pg.locator('[aria-label="Account filter"]').get_by_role("button", name="All" if acct == "Personal" else acct, exact=True).click()
 
 def sweep(pg, trades, label):

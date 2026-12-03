@@ -31,7 +31,8 @@ export const BUILT_IN = {
   Offline: { name: "Offline", kind: "broker", cur: "₹", order: 1, lotFee: 5000, share: 50 }, // a flat ₹5,000 a lot, on everything; half a friend's
   FundingPips: { name: "FundingPips", kind: "prop", cur: "$", order: 2 },
   FundedNext: { name: "FundedNext", kind: "prop", cur: "$", order: 3 },
-  ExnessUSD: { name: "Exness", kind: "broker", cur: "$", world: "personal", order: 1.5, risk: 1, tz: "0" }, // your own $, Personal; MT5 on GMT
+  // Exness is archived as a book (#84): see hiddenAccountIds below. Restore it in Accounts to bring it back.
+  ExnessUSD: { name: "Exness", kind: "broker", cur: "$", world: "personal", order: 1.5, risk: 1, tz: "0", archived: true }, // your own $, Personal; MT5 on GMT
   Exness: { name: "Exness (old)", kind: "broker", cur: "$", order: 90, archived: true }, // older trades only (Prop world)
 };
 export const DEFAULT_SPLIT = 80;
@@ -106,6 +107,14 @@ export const accountFees = (settings) => Object.fromEntries(accountsOf(settings)
 export const accountShares = (settings) => Object.fromEntries(accountsOf(settings).filter(a => a.kind === "broker" && a.share > 0 && a.share < 100).map(a => [a.id, a.share / 100]));
 export const accountById = (settings, id) => accountsOf(settings).find(a => a.id === id) || null;
 export const accountName = (settings, id) => accountById(settings, id)?.name || id || "Kite";
+// Exness as a book (#84): while your own-$ Exness account is archived, its trades and the old Exness account's are out
+// of every view, chip, stat, queue and alert. App drops them before anything else sees them; they stay in your data,
+// backups and sync, untouched. Restoring Exness in Accounts brings both back as they were.
+export const EXNESS_IDS = ["ExnessUSD", "Exness"];
+/** Accounts whose trades nothing on screen should see: Exness's two while it's archived, else none */
+export const hiddenAccountIds = (settings) => accountsOf(settings).find(a => a.id === "ExnessUSD")?.archived ? EXNESS_IDS : [];
+/** Offline (#84) lives under More, not in Personal's chips: its chip shows only while you're on it */
+export const MORE_ACCOUNTS = ["Offline"];
 /** Accounts to pick from when adding a trade or a plan. */
 export const activeAccounts = (settings) => accountsOf(settings).filter(a => !a.archived);
 /** Which world an account lives in: Personal (₹, your money) or Prop ($, the firms' money) */
@@ -160,5 +169,5 @@ export const viewChoices = (settings, world = "personal", current = null) => {
     const firmChip = fv?.firm ? [{ id: fv.id, label: fv.firm === "Other" ? "Other firms" : `All ${fv.firm}` }] : [];
     return [...(props.length >= 2 || !props.length ? [{ id: PROP, label: "All prop" }] : []), ...firmChip, ...byFirm.map(a => ({ id: a.id, label: a.name })), ...other.map(a => ({ id: a.id, label: a.name }))];
   }
-  return [{ id: PERSONAL, label: "All" }, ...shown.map(a => ({ id: a.id, label: a.name }))];
+  return [{ id: PERSONAL, label: "All" }, ...shown.filter(a => !MORE_ACCOUNTS.includes(a.id) || a.id === current).map(a => ({ id: a.id, label: a.name }))];
 };

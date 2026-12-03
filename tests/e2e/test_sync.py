@@ -2,7 +2,7 @@
 uploads, pulls, automatic merging when both changed, the connect choices, cheap 'unchanged' checks and cloud backups."""
 import json
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, PASSCODE as PASS, Cloud, check, finish, launch, fast_sync_js, ready, open_trade, sheet
+from _nsf import BASE, PASSCODE as PASS, Cloud, check, finish, launch, fast_sync_js, ready, open_settings as settings_any, open_trade, sheet
 from _seed import build
 
 cloud = Cloud(gzip_replies=True)  # also exercises the app's unpacking of compressed replies
@@ -124,7 +124,7 @@ with sync_playwright() as p:
     pc.set_viewport_size({"width": 390, "height": 844})
     own = {"id": "x1", "status": "Closed", "platform": "Kite", "market": "MCX Gold", "stockName": "Gold", "direction": "Long", "entry": "1", "exitPrice": "2", "qty": "1", "pnl": 1, "date": "2026-10-01", "exitDate": "2026-10-01"}
     pc.goto(BASE); pc.evaluate(f"localStorage.setItem('nsf_trades', JSON.stringify([{json.dumps(own)}]));" + fast_sync_js()); pc.reload(); pc.wait_for_timeout(300)
-    pc.get_by_role("button", name="Settings").click(); pc.wait_for_timeout(150)
+    settings_any(pc)  # a phone: the header's ⋯ → Settings (#84)
     pc.get_by_label("Passcode").fill(PASS); pc.get_by_role("button", name="Connect").click(); pc.wait_for_timeout(400)
     check(pc.get_by_text("Both have data").count() == 1, "device with its own data is asked how to combine")
     cloud_n = len(cloud.state["data"]["trades"])

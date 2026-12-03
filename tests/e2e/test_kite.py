@@ -1,14 +1,14 @@
 """Kite daily-sync flow against mocked /api/data, /api/kite/sync, /api/kite/start and a stand-in Zerodha login page."""
 import datetime as dt, re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, PASSCODE as PASS, Cloud, amt, check, finish, launch, FAST_SYNC
+from _nsf import BASE, PASSCODE as PASS, Cloud, amt, check, finish, launch, FAST_SYNC, ist_today, nse_trading_day
 from _seed import future_contract
 cloud_box = Cloud()
 class _CloudView:
     def __getitem__(self, k): return cloud_box.state
 cloud = _CloudView()
 kite = {"logged_in": False, "calls": 0}
-TODAY = dt.date.today().isoformat()
+TODAY = ist_today().isoformat()  # the app's today (India), not the test machine's
 CRUDE, GOLD, SILVER = future_contract("CRUDEOIL", 1), future_contract("GOLDM", 2), future_contract("SILVERM", 1)
 NATGAS = future_contract("NATURALGAS", 1)
 
@@ -126,10 +126,10 @@ with sync_playwright() as p:
     check("set when you bought it" in row.lower(), "asks when it was bought, to count the interest before it was synced")
     log = pg.evaluate("window.__nsf.data().settings.mtfLog") or {}
     check(any(v.get("ITC") == 67500 for v in log.values()), f"the sync recorded what's borrowed ({log})")
-    bought = (dt.date.today() - dt.timedelta(days=10))
+    bought = (ist_today() - dt.timedelta(days=10))
     start = bought + dt.timedelta(days=1)
-    while start.weekday() >= 5: start += dt.timedelta(days=1)
-    days = (dt.date.today() - start).days + 1
+    while not nse_trading_day(start): start += dt.timedelta(days=1)  # T+1: weekends and NSE holidays skipped, as the app does
+    days = (ist_today() - start).days + 1
     pg.locator("[data-mtf-row=ITC]").get_by_label("Bought on").fill(bought.isoformat()); pg.wait_for_timeout(400)
     row = pg.locator("[data-mtf-row=ITC]").inner_text()
     check(pg.evaluate("window.__nsf.data().settings.mtf.ITC.since") == bought.isoformat() and f"₹{days * 27}" in row and "Interest from" in row,

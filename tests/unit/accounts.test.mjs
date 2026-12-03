@@ -1,7 +1,7 @@
 // Accounts, the capital ledger, prop money, trade plans and exact Kite charges (src/lib, no browser).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { accountFees, accountsOf, activeAccounts, viewChoices, viewOf, PERSONAL, PROP } from "../../src/lib/accounts.js";
+import { accountFees, accountsOf, activeAccounts, hiddenAccountIds, viewChoices, viewOf, PERSONAL, PROP } from "../../src/lib/accounts.js";
 import { capitalModel, ledgerOf, propMoney, tradeCapital, accountCapital } from "../../src/lib/capital.js";
 import { calcCharges } from "../../src/lib/charges.js";
 import { buildKitePositions, carryFills, rebuildKite } from "../../src/lib/kite.js";
@@ -43,11 +43,23 @@ test("views: two worlds — Personal is every ₹ trade, Prop every prop trade; 
   assert.equal(viewOf(s, "nope", "personal").id, PERSONAL, "unknown view falls back to the world's overview");
   assert.equal(viewOf(s, "a_g", "prop").id, PROP, "an account from the other world falls back too");
   assert.equal(viewOf(s, PROP, "prop").cur, "$");
-  assert.deepEqual(viewChoices(s, "personal").map(v => v.id), ["All", "Kite", "Offline", "ExnessUSD", "a_g"]);
+  assert.deepEqual(viewChoices(s, "personal").map(v => v.id), ["All", "Kite", "a_g"], "#84: Offline lives under More and Exness is archived as a book");
+  assert.deepEqual(viewChoices(s, "personal", "Offline").map(v => v.id), ["All", "Kite", "Offline", "a_g"], "Offline's chip while you're on it");
+  const on = { accounts: { ...s.accounts, ExnessUSD: { archived: false } } };
+  assert.deepEqual(viewChoices(on, "personal").map(v => v.id), ["All", "Kite", "ExnessUSD", "a_g"], "Exness restored: its chip is back");
   assert.deepEqual(viewChoices(s, "prop").map(v => v.id), ["Prop", "FundingPips", "FundedNext", "a_p"]);
   assert.ok(viewChoices(s, "prop", "Exness").some(v => v.id === "Exness"), "an archived account has a chip while it's open");
   assert.ok(!viewChoices(s, "prop", null).some(v => v.id === "Exness"), "archived: no chip unless it's the one you're looking at");
   assert.ok(isUsd(trades[4]) && !isUsd(trades[2]), "currency follows the account");
+});
+
+test("Exness as a book (#84): archived by default, its trades hidden from every view; restoring it brings them back", () => {
+  assert.deepEqual(hiddenAccountIds({}), ["ExnessUSD", "Exness"], "archived out of the box: both Exness accounts' trades are hidden");
+  assert.ok(accountsOf({}).find(a => a.id === "ExnessUSD").archived);
+  assert.ok(!activeAccounts({}).some(a => a.id === "ExnessUSD"), "not offered when adding a trade");
+  assert.deepEqual(hiddenAccountIds({ accounts: { ExnessUSD: { archived: false } } }), [], "restored: nothing hidden");
+  assert.deepEqual(hiddenAccountIds({ accounts: { ExnessUSD: { startCapital: 500 } } }), ["ExnessUSD", "Exness"], "its other settings don't turn it back on");
+  assert.ok(!hiddenAccountIds({}).includes("Offline") && !hiddenAccountIds({}).includes("Kite"), "never anything but Exness");
 });
 
 test("firm views: a firm's accounts together; its chip only while you look at it, as \"All <firm>\"", () => {

@@ -173,7 +173,7 @@ test("two worlds: views and chips", () => {
   const settings = { accounts: { acc: { name: "FP 100K", kind: "prop", firm: "FundingPips", size: 100000 }, old: { name: "Old", kind: "prop", archived: true } } };
   assert.equal(viewOf(settings, "acc", "personal").id, "All", "a prop account asked for in Personal → Personal");
   assert.equal(viewOf(settings, "Kite", "prop").id, "Prop", "Kite asked for in Prop → All prop");
-  assert.deepEqual(viewChoices(settings, "personal").map(c => c.id), ["All", "Kite", "Offline", "ExnessUSD"]);
+  assert.deepEqual(viewChoices(settings, "personal").map(c => c.id), ["All", "Kite"], "Offline under More, Exness archived (#84)");
   assert.deepEqual(viewChoices(settings, "prop").map(c => c.id), ["Prop", "FundingPips", "acc", "FundedNext"], "grouped by firm");
   assert.deepEqual(viewChoices({ accounts: { ...settings.accounts, FundingPips: { size: 50000 } } }, "prop").map(c => c.id), ["Prop", "FundingPips", "acc", "FundedNext"], "two FundingPips accounts: still just the accounts, no firm chip");
   // A FundedNext account named "FundedNXT 200K" is FundedNext's, not FundingPips'

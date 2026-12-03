@@ -8,6 +8,7 @@ import { Mt5Import } from "../components/Mt5Import.jsx";
 import { labelOf } from "../lib/instruments.js";
 import { spanOfFills } from "../lib/coverage.js";
 import { MonthClose } from "../components/MonthClose.jsx";
+import { accountById } from "../lib/accounts.js";
 
 // What the Kite sync missed (needs.js kiteMissed), and exactly which tradebook brings it in
 const missLine = (i) => {
@@ -145,7 +146,8 @@ export function Import({ world, settings, onImportMt5, onImportPaste, currentAcc
           <p className="nsf-hint" style={{ marginTop: 10 }}>Gross P&L from the tradebook. Charges &amp; taxes (STT, GST, stamp duty, exchange fees, brokerage) come off after import.</p>
         </Card>
       )}
-      <Mt5Import personal settings={settings} trades={trades} ignored={ignored} onImport={onImportMt5} currentAccount={currentAccount} notify={notify} disp={disp} capOf={capOf} />
+      {/* Exness's MT5 history: only while Exness is on (archived, it's out of every view, #84) */}
+      {!accountById(settings, "ExnessUSD")?.archived && <Mt5Import personal settings={settings} trades={trades} ignored={ignored} onImport={onImportMt5} currentAccount={currentAccount} notify={notify} disp={disp} capOf={capOf} />}
       </>}
 
       {/* Import only imports: backups, re-checking flags and clearing trades are in Settings → Your data (LG6) */}

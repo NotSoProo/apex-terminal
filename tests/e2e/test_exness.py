@@ -29,9 +29,30 @@ with sync_playwright() as p:
       localStorage.setItem('nsf_settings', JSON.stringify({ totalCapital: 1000000, defaultRiskPct: 2.5, reviewSince: '2099-01-01' })); }""", [SEED])
     pg.reload(); pg.wait_for_timeout(1000)
 
-    # ── Personal has an Exness chip; the ₹ overview never shows it ──
+    # ── #84: Exness starts archived as a book. Its trades are kept but out of every view, chip and import ──
     chips = pg.locator('[aria-label="Account filter"]').get_by_role("button").all_inner_texts()
-    check(chips[:4] == ["All", "Kite", "Offline", "Exness"], f"Personal chips: All · Kite · Offline · Exness ({chips})")
+    check(chips == ["All", "Kite"], f"archived: no Exness chip, and Offline is under More ({chips})")
+    check(len(nsf(pg, "trades")) == 3, "its trades are still in your data")
+    pg.evaluate("() => localStorage.setItem('nsf_views', JSON.stringify({ personal: 'ExnessUSD', prop: 'Prop' }))"); pg.reload(); pg.wait_for_timeout(900)
+    check(pg.locator('[aria-label="Account filter"]').get_by_role("button", name="All", exact=True).get_attribute("aria-pressed") == "true", "a view left on Exness opens Personal's All instead")
+    nav(pg, "Trades")
+    check("EURUSD" not in pg.inner_text("main"), "the journal doesn't list Exness trades")
+    pg.locator('[aria-label="Account filter"]').get_by_role("button", name="All", exact=True).click(); pg.wait_for_timeout(200)
+    nav(pg, "Import")
+    check("MT5 history" not in pg.inner_text("main"), "no Exness MT5 import in Personal while it's archived")
+    nav(pg, "Accounts & capital")
+    dlg = pg.get_by_role("dialog", name="Accounts & capital")
+    row = dlg.locator("#acct-ExnessUSD")
+    check(row.count() == 1 and "Archived" in row.inner_text() and "Restore brings it back" in row.inner_text(), "Accounts keeps Exness's row, archived, as the switch")
+    check(dlg.locator('[aria-label="Account"]').get_by_role("button", name="Exness", exact=True).count() == 0, "no Exness capital tab while archived")
+    row.get_by_role("button", name="Restore").click(); pg.wait_for_timeout(300)
+    check(nsf(pg, "settings")["accounts"]["ExnessUSD"]["archived"] is False, "Restore turns it back on")
+    dlg.get_by_role("button", name="Done").click(); pg.wait_for_timeout(250)
+    nav(pg, "Dashboard")
+
+    # ── Restored: Personal has an Exness chip; the ₹ overview never shows it ──
+    chips = pg.locator('[aria-label="Account filter"]').get_by_role("button").all_inner_texts()
+    check(chips[:3] == ["All", "Kite", "Exness"], f"Personal chips: All · Kite · Exness ({chips})")
     nav(pg, "Trades")
     check("EURUSD" not in pg.inner_text("main") and "Gold Mini" in pg.inner_text("main"), "Personal → All lists your ₹ trades only")
     side0 = pg.inner_text("nav.sidebar")
@@ -101,7 +122,7 @@ with sync_playwright() as p:
     ph.on("pageerror", lambda e: errs.append(str(e)))
     ph.goto(BASE); reset(ph)
     ph.evaluate("""([t]) => { localStorage.setItem('nsf_trades', JSON.stringify(t));
-      localStorage.setItem('nsf_settings', JSON.stringify({ totalCapital: 1000000, accounts: { ExnessUSD: { startCapital: 1000 } }, reviewSince: '2099-01-01' })); }""", [SEED])
+      localStorage.setItem('nsf_settings', JSON.stringify({ totalCapital: 1000000, accounts: { ExnessUSD: { startCapital: 1000, archived: false } }, reviewSince: '2099-01-01' })); }""", [SEED])
     ph.reload(); ph.wait_for_timeout(900)
     chip(ph, "Exness")
     strip = ph.locator("[data-risk=strip]").text_content()

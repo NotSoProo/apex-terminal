@@ -10,7 +10,7 @@ import { BiasReminder, Bell, NotificationsModal, ReviewBar } from "./components/
 import { SettingsModal } from "./components/Settings.jsx";
 import { autoAllowance, cloudCall, cloudError, coreOf, deviceName, otherJournalMsg, PUSH_DEBOUNCE_MS, PULL_MIN_GAP_MS, sameCore, startKiteLogin, syncCore, SYNC_LABELS, SYNC_TIMING, whoOf, whoseLabel, WHOSE_KEY } from "./lib/cloud.js";
 import { STUDENT } from "./lib/edition.js";
-import { accountById, accountFees, accountShares, accountsOf, isOwnUsd, newAccountId, ownUsdIds, PERSONAL, PROP, setMemberApp, viewOf, worldAccounts, worldOfTrade, WORLDS } from "./lib/accounts.js";
+import { accountById, accountFees, accountShares, accountsOf, hiddenAccountIds, isOwnUsd, newAccountId, ownUsdIds, PERSONAL, PROP, setMemberApp, viewOf, worldAccounts, worldOfTrade, WORLDS } from "./lib/accounts.js";
 import { capitalModel, ledgerOf, newLedgerId, pledgedOn, rUnits, withPledgedLog } from "./lib/capital.js";
 import { riskOn } from "./lib/risk.js";
 import { DISPLAY_MODES, DISPLAY_NAMES, DEFAULT_SETTINGS } from "./lib/constants.js";
@@ -37,6 +37,7 @@ import { autoLinkPlans, cancelPlan, editPlan, isPlan, linkPlan, newPlan, reopenP
 import { store, saveBig, saveSyncBase, storageMode, SYNC_BASE_KEY, viewingMember } from "./lib/storage.js";
 import { lastMember, leaveMembers, memberName, openMember } from "./lib/members.js";
 import { MemberBar } from "./components/Members.jsx";
+import { MoreMenu } from "./components/MoreMenu.jsx";
 import { isUsd, multOf, netOf, yourRiskNowOf, closedDate, isClosed, isOpen, activeFlagsOf, platformOf, cleanStreakOf, closedAt, readableTrades, resultRunOf, setAccountFees, setAccountShares, setOwnUsdAccounts, setRUnit, tradeDatesOk } from "./lib/trades.js";
 import { Calculator } from "./pages/Calculator.jsx";
 import { PropCalc } from "./pages/PropCalc.jsx";
@@ -156,9 +157,15 @@ export default function App({ big }) {
   setMemberApp(propOnly); // before anything lists accounts: your built-in prop firms aren't a member's (lib/accounts.js)
   const world = propOnly || worldRaw === "prop" ? "prop" : "personal";
   const [views, setViews] = usePersisted("nsf_views", { personal: PERSONAL, prop: PROP });
-  const account = views?.[world] || (world === "prop" ? PROP : PERSONAL);
+  // Exness while it's archived (#84, lib/accounts.js hiddenAccountIds): its trades are kept but nothing on screen sees
+  // them, and a view left on it opens the world's overview instead. Keyed on the ids, not settings, so other settings
+  // changes don't rebuild every trade list. Prop-only apps (NSF² Learn, members) have no Restore, so nothing is hidden.
+  const hiddenKey = propOnly ? "" : hiddenAccountIds(settings).join(",");
+  const hidden = useMemo(() => new Set(hiddenKey ? hiddenKey.split(",") : []), [hiddenKey]);
+  const savedView = views?.[world];
+  const account = savedView && !hidden.has(savedView) ? savedView : (world === "prop" ? PROP : PERSONAL);
   const setAccount = useCallback((id) => setViews(v => ({ ...(v && typeof v === "object" ? v : {}), [world]: id })), [world, setViews]);
-  const [modal, setModal] = useState(init.modal); // null | "settings" | "weekly" | "monthly" | "accounts" | "notifications"
+  const [modal, setModal] = useState(init.modal); // null | "settings" | "weekly" | "monthly" | "accounts" | "notifications" | "more"
   const [quickAdd, setQuickAdd] = useState(() => window.location.hash === "#add" ? { prefill: null } : null);
   const [toast, setToast] = useState(null);
   const update = useNewVersion();
@@ -873,7 +880,8 @@ export default function App({ big }) {
   // view are all in its currency; prop P&L is never converted into your rupees.
   const view = useMemo(() => viewOf(settings, account, world), [settings, account, world]);
   // Orders combined into one trade are one trade on every screen (lib/groups.js); edits still go to the orders
-  const tview = useMemo(() => combineGroups(trades), [trades]);
+  const shownTrades = useMemo(() => hidden.size ? trades.filter(t => !hidden.has(platformOf(t))) : trades, [trades, hidden]);
+  const tview = useMemo(() => combineGroups(shownTrades), [shownTrades]);
   const capital = useMemo(() => capitalModel(tview, settings), [tview, settings]);
   // R, your unit: 1% of the capital behind each trade (before anything below shows a trade's R)
   const rUnit = useMemo(() => rUnits(settings, capital), [settings, capital]);
@@ -946,9 +954,9 @@ export default function App({ big }) {
       todayNet, todayCount, roomToday, dayLimit, allTimePersonal, ddScale, streak, capitalNow: capital.now(),
       adherence: all.length ? clean / all.length * 100 : null,
       resultRun: resultRunOf(all),
-      openCount: trades.filter(isOpen).length,
+      openCount: shownTrades.filter(isOpen).length,
     };
-  }, [trades, personalTrades, viewTrades, settings, capital, pledgedToday]);
+  }, [shownTrades, personalTrades, viewTrades, settings, capital, pledgedToday]);
   // Exness ($, your own) on its own: today in its own money
   // At risk now (the phone's strip): what every open trade in view would lose at its stop, your share, a stop at
   // breakeven or better counted out; open ones without a stop said beside it, not guessed
@@ -1067,6 +1075,18 @@ export default function App({ big }) {
   const [dashAt, setDashAt] = useState(0);
   const [dashStart, setDashStart] = useState(null);
   const go = (p) => { setPage(p); setDashStart(null); window.scrollTo({ top: 0 }); };
+  // Offline (#84) is reached from More, not Personal's chips: the rail on a computer, the header's ⋯ on a phone. It opens
+  // Personal on Offline (its dashboard, or the journal if you're there); Personal's All is still Kite + Offline.
+  const offlineOn = !propOnly && accountsOf(settings).some(a => a.id === "Offline" && !a.archived);
+  const onOffline = world === "personal" && account === "Offline";
+  const openOffline = () => {
+    setWorld("personal"); setViews(v => ({ ...(v && typeof v === "object" ? v : {}), personal: "Offline" }));
+    if (page !== "dashboard" && page !== "trades") go("dashboard");
+  };
+  const moreItems = [
+    offlineOn && { id: "offline", label: "Offline", icon: "book", sub: "Its own trades, capital and risk", current: onOffline, onPick: openOffline },
+    { id: "settings", label: "Settings", icon: "sliders", onPick: () => setModal("settings") },
+  ].filter(Boolean);
   const openDay = () => { go("dashboard"); setDashStart("today"); setDashAt(Date.now()); };
   // Settings, opened at a section (Import's "Settings → Your data")
   const [settingsAt, setSettingsAt] = useState(null);
@@ -1279,6 +1299,10 @@ export default function App({ big }) {
           <button type="button" className="nav-item" aria-current={page === "review" ? "page" : undefined} onClick={() => go("review")} data-nav-review><Icon name="check" />Daily review{biasDue && <span className="bias-due-dot" role="img" aria-label="bias not set" title="Bias for the week or month not set" data-bias-dot />}</button>
           <button type="button" className="nav-item" onClick={() => setModal("weekly")}><Icon name="review" />Weekly review</button>
           <button type="button" className="nav-item" onClick={() => setModal("monthly")}><Icon name="calendar" />Monthly review</button>
+          {offlineOn && <>
+            <div className="nav-section">More</div>
+            <button type="button" className="nav-item" aria-current={onOffline ? "true" : undefined} onClick={openOffline} data-nav-offline><Icon name="book" />Offline</button>
+          </>}
 
           <div className="side-foot">
             {/* focusable, since it scrolls on a short screen with many prop accounts */}
@@ -1332,7 +1356,8 @@ export default function App({ big }) {
                 <button type="button" className="nsf-icon-btn" onClick={() => setModal("settings")} aria-label={`${SYNC_LABELS[sync.state]}. Open settings.`} style={{ color: syncColor(sync.state) }}><Icon name="cloud" /></button>
               )}
               <Bell count={bellItems.length} onOpen={() => setModal("notifications")} />
-              <IconBtn icon="sliders" label="Settings" onClick={() => setModal("settings")} />
+              {/* More holds Offline and Settings; NSF² Learn (no Offline) keeps the plain Settings button */}
+              {moreItems.length > 1 ? <IconBtn icon="more" label="More" onClick={() => setModal("more")} aria-haspopup="dialog" data-more-btn /> : <IconBtn icon="sliders" label="Settings" onClick={() => setModal("settings")} />}
             </div>
           ) : null}
           {world === "personal" && <RiskStrip risk={risk} capital={risk.capital} shown={capShown} setShown={setCapShown} hideMode={hideMode} atRisk={atRisk}
@@ -1446,6 +1471,7 @@ export default function App({ big }) {
         kiteBook={kiteBookOn || ledgerOf(settings).some(e => e.type === "capital-set") ? { onSort: sortLedger, onRecalculate: () => openCapital("now"), hidden: hideMode === "hidden" } : null} onChange={(fn) => setSettings(prev => fn(prev))} onClose={() => { setModal(null); setAccFocus(null); }} notify={notify} />}
       {editingPlan && <PlanEditor key={editingPlan.id} plan={editingPlan} account={accountById(settings, editingPlan.platform)} onSave={savePlanEdit} onClose={() => setPlanEditing(null)} />}
       {modal === "monthly" && <MonthlyReviewModal trades={tview} settings={settings} disp={pdisp} capital={capital} reviews={reviews} onSave={(key, form) => { setReviews(r => ({ ...r, [key]: { ...form, completedAt: new Date().toISOString() } })); notify("Monthly review saved"); }} onClose={() => { setSettings(s => ({ ...s, reviewShownDate: today() })); setModal(null); }} />}
+      {modal === "more" && <MoreMenu items={moreItems} onClose={() => setModal(null)} />}
       {modal === "notifications" && <NotificationsModal items={bellItems} onAction={onNeed} onClose={() => setModal(null)} onOpen={(m) => setModal(m)} />}
       {modal === "weekly" && <WeeklyReviewModal trades={tview} settings={settings} setSettings={setSettings} disp={pdisp} capital={capital} reviews={reviews} onSave={(key, form) => { setReviews(r => ({ ...r, [key]: { ...form, completedAt: new Date().toISOString() } })); notify("Weekly review saved"); }} onClose={() => { store.set("nsf_weekly_snooze", today()); setModal(null); }} onOpenTrades={() => { setModal(null); go("trades"); }} />}
       {isMobile && viewing && <MemberBar viewing={viewing} mobile onOpen={goMember} />}

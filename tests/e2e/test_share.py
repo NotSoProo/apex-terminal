@@ -42,7 +42,7 @@ with sync_playwright() as p:
 
     # The calculator sizes the whole position and shows your part of its risk
     nav("Calculator"); pg.wait_for_timeout(300)
-    pg.get_by_role("button", name=re.compile("^Offline")).first.click(); pg.wait_for_timeout(200)
+    pg.locator("main").get_by_role("button", name=re.compile("^Offline")).first.click(); pg.wait_for_timeout(200)  # the calculator's, not the rail's (#84)
     check("The whole position; 50% of it is yours." in pg.inner_text("main"), "it says it sizes the whole position")
     pg.get_by_label(re.compile("^Entry")).first.fill("6000"); pg.get_by_label(re.compile("^Stop")).first.fill("5900"); pg.wait_for_timeout(300)
     main = pg.inner_text("main")

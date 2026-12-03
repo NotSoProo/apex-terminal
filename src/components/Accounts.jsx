@@ -98,7 +98,7 @@ const INV = "__investments";
 function PersonalSection({ settings, accounts, used, ledger, capital, kiteLive, mtfBuys, focus, setEntry, onChange, notify, kiteBook = null }) {
   const keep = (a) => !a.archived || used.has(a.id) || ledger.some(e => e.account === a.id);
   const own = accounts.filter(a => a.kind === "broker" && a.cur === "₹" && keep(a));
-  const usd = accounts.filter(a => isOwnUsd(a) && keep(a)); // Exness: your own $, apart from the ₹ total
+  const usd = accounts.filter(a => isOwnUsd(a) && keep(a) && !(a.id === "ExnessUSD" && a.archived)); // Exness: your own $, apart from the ₹ total; none while archived (#84)
   const tabs = [...own, ...usd];
   const [seg, setSeg] = useState(focus === "investments" ? INV : focus === "kite-book" ? "Kite" : tabs.some(x => x.id === focus) ? focus : own[0]?.id || "Kite");
   useEffect(() => { if (focus === "kite-book") document.getElementById("acc-kite-book")?.scrollIntoView({ block: "start" }); }, [focus]);
@@ -381,7 +381,8 @@ function AccountsSection({ accounts, used, ledger, settings, trades, setAccount,
   const money = propMoney(settings, trades);
   const mine = (a) => worldOfAccount(a) === world;
   const inUse = (a) => used.has(a.id) || ledger.some(e => e.account === a.id);
-  const shown = accounts.filter(a => mine(a) && !(a.unclaimed && !inUse(a)) && (!a.archived || inUse(a) || a.id === editing || a.kind === "prop"));
+  // Exness always has its row: archived, its trades are out of every view (#84), so this row is how it comes back
+  const shown = accounts.filter(a => mine(a) && !(a.unclaimed && !inUse(a)) && (!a.archived || inUse(a) || a.id === editing || a.kind === "prop" || a.id === "ExnessUSD"));
   const nameTaken = (name, except) => accounts.some(a => a.id !== except && a.name.trim().toLowerCase() === name.trim().toLowerCase());
   return (
     <section className="stack" style={{ gap: 10 }} aria-labelledby="acc-list">
@@ -403,7 +404,7 @@ function AccountsSection({ accounts, used, ledger, settings, trades, setAccount,
                 </div>
                 <div className="row-meta tnum">
                   {a.kind === "prop" ? <>{a.firm ? `${a.firm} ` : ""}{programOf(a).name} · {a.size ? `$${a.size.toLocaleString("en-US")}` : "size not set"}{a.login ? ` · #${a.login}` : ""} · {a.split}% split{feeOf(a.id) ? ` · fee ${fmt(feeOf(a.id))}` : ""}{pm && pm.pnl ? <> · P&amp;L <span style={{ color: tone(pm.pnl) }}>{pm.pnl > 0 ? "+" : "−"}{fmt(Math.abs(pm.pnl), "$")}</span></> : null}</>
-                    : a.id === "Kite" ? "Zerodha · synced trades land here" : isOwnUsd(a) ? "Your own $ · its own capital and R, apart from your ₹" : a.cur === "$" ? "Older $ trades" : `Part of your personal capital${a.share < 100 ? ` · ${a.share}% yours` : ""} · ${+a.lotFee > 0 ? `${fmt(a.lotFee)} a lot${a.lotFeePer === "side" ? " each side" : " a trade"}, no other charges` : "Zerodha's charges"}`}
+                    : a.id === "Kite" ? "Zerodha · synced trades land here" : a.id === "ExnessUSD" && a.archived ? "Out of every view, stat and queue · its trades are kept · Restore brings it back" : isOwnUsd(a) ? "Your own $ · its own capital and R, apart from your ₹" : a.cur === "$" ? "Older $ trades" : `Part of your personal capital${a.share < 100 ? ` · ${a.share}% yours` : ""} · ${+a.lotFee > 0 ? `${fmt(a.lotFee)} a lot${a.lotFeePer === "side" ? " each side" : " a trade"}, no other charges` : "Zerodha's charges"}`}
                 </div>
               </div>
               <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
@@ -411,7 +412,7 @@ function AccountsSection({ accounts, used, ledger, settings, trades, setAccount,
                 {a.id !== "Kite" && editing !== a.id && <Btn size="sm" variant="ghost" icon="edit" onClick={() => openForm(a.id)}>Edit</Btn>}
                 {a.id !== "Kite" && (
                   <Btn size="sm" variant="quiet" onClick={() => {
-                    if (!a.archived || has || a.id in BUILT_IN_IDS) { setAccount(a.id, { archived: !a.archived }); notify(a.archived ? `${a.name} restored` : `${a.name} archived — its trades stay`); }
+                    if (!a.archived || has || a.id in BUILT_IN_IDS) { setAccount(a.id, { archived: !a.archived }); notify(a.archived ? `${a.name} restored` : a.id === "ExnessUSD" ? `${a.name} archived: out of every view, its trades kept` : `${a.name} archived — its trades stay`); }
                     else { onChange(prev => { const next2 = { ...(prev.accounts || {}) }; delete next2[a.id]; return { ...prev, accounts: next2 }; }); notify(`${a.name} removed`); }
                   }}>{a.archived ? (has || a.id in BUILT_IN_IDS ? "Restore" : "Remove") : "Archive"}</Btn>
                 )}

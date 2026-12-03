@@ -153,7 +153,7 @@ export function QuickAdd({ settings, prefill, editing, fromPlan, onSave, onClose
 
         {QA_STEPS[step] === "account" && <>
           <QaTitle headRef={headRef}>Which account?</QaTitle>
-          <p className="qa-hint">{world === "prop" ? "Prop accounts are in $." : "Kite and Offline are in ₹, Exness in $."}</p>
+          <p className="qa-hint">{world === "prop" ? "Prop accounts are in $." : accounts.some(a => a.id === "ExnessUSD") ? "Kite and Offline are in ₹, Exness in $." : "Kite and Offline are in ₹."}</p>
           <div className="g2-fixed" style={{ gap: 10 }}>
             {accounts.map(a => <button key={a.id} type="button" className="choice" aria-pressed={f.platform === a.id} onClick={() => pick({ platform: a.id, ...((a.cur === "$") !== usd || !f.platform ? { instrument: "", market: "", multiplier: "", customPick: false } : {}) }, 1)}>{a.name}</button>)}
           </div>
