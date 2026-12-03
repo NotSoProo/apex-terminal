@@ -4,7 +4,7 @@ Environment:
   NSF_BASE    app URL (default http://localhost:4173/, i.e. `npm run build && npx vite preview --port 4173`)
   NSF_CHROME  optional Chromium executable; without it Playwright's own Chromium is used
 """
-import csv, collections, gzip, json, math, os, sys, time, uuid
+import csv, collections, datetime as dt, gzip, json, math, os, re, sys, time, uuid
 from decimal import Decimal, ROUND_HALF_UP
 
 # The app's day is India's (lib/dates.js today()), so the suites' is too: dt.date.today() in a test or in _seed.py reads
@@ -101,6 +101,23 @@ def open_trade(row, more=True, wait=250):
     m = row.locator("[data-more]")
     if more and m.count() and m.get_attribute("aria-expanded") != "true": m.click(); row.page.wait_for_timeout(150)
     return row
+
+IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
+def ist_today():
+    """Today in India, as the app counts it (the machine running the tests may be on UTC: a day behind until 05:30 IST)"""
+    return dt.datetime.now(IST).date()
+
+def nse_trading_day(d):
+    """A day NSE trades, by the app's own holiday list (src/lib/dates.js NSE_HOLIDAYS), so tests agree with it"""
+    if not hasattr(nse_trading_day, "hols"):
+        src = open(os.path.join(ROOT, "src", "lib", "dates.js")).read()
+        block = src[src.index("NSE_HOLIDAYS = new Set(["):src.index("]);", src.index("NSE_HOLIDAYS"))]
+        nse_trading_day.hols = set(re.findall(r'"(\d{4}-\d{2}-\d{2})"', block))
+    return d.weekday() < 5 and d.isoformat() not in nse_trading_day.hols
+
+def at_ist_noon(pg):
+    """Run this page's clock from noon IST today, so suites that book trades "today" at set times hold at any hour"""
+    pg.clock.set_system_time(dt.datetime.combine(ist_today(), dt.time(12, 0), tzinfo=IST))
 
 def open_offline(pg):
     """Offline lives under More (#84): the rail on a computer, the header's ⋯ on a phone"""
