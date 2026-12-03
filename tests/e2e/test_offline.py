@@ -13,6 +13,10 @@ class Static(http.server.SimpleHTTPRequestHandler):
     extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map, ".js": "text/javascript", ".css": "text/css",
                       ".woff2": "font/woff2", ".svg": "image/svg+xml", ".webmanifest": "application/manifest+json"}
     def log_message(self, *a): pass
+    # as vercel.json's rewrites: each screen's address (/personal/…, /prop/…, #84 phase 3b) is the app's page
+    def translate_path(self, path):
+        clean = path.split("?", 1)[0].split("#", 1)[0]
+        return super().translate_path("/index.html" if clean.startswith(("/personal/", "/prop/")) else path)
 server = http.server.ThreadingHTTPServer(("localhost", 0), functools.partial(Static, directory=DIST))
 threading.Thread(target=server.serve_forever, daemon=True).start()
 BASE = f"http://localhost:{server.server_address[1]}/"
@@ -56,6 +60,11 @@ with sync_playwright() as p:
     check(pg.evaluate("window.__nsf && window.__nsf.data().trades.length") == 1, "with this device's data")
     pg.locator("nav").get_by_role("button", name="Trades").click(); pg.wait_for_timeout(300)
     check("Gold Mini" in pg.inner_text("main"), "trades page works offline")
+    # a screen's own address, opened with no connection: the service worker serves the app, which opens that screen
+    pg.goto(BASE + "prop/import"); pg.wait_for_timeout(1500)
+    check(pg.locator("h1.page-title").inner_text() == "Import" and pg.locator("[data-world=prop]").count() == 1, "/prop/import opens offline, on Prop's Import")
+    pg.goto(BASE + "personal/trades/Offline"); pg.wait_for_timeout(1500)
+    check(pg.locator("h1.page-title").inner_text() == "Trades" and "Gold Mini" in pg.inner_text("main"), "/personal/trades/Offline too, with the trades")
 
     check(pg.evaluate("window.__csp") == [], f"no Content Security Policy violations {pg.evaluate('window.__csp')}")
     check(not outside, f"no requests to other sites {outside[:3]}")
