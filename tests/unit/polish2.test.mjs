@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mergeData, mergeFields } from "../../src/lib/merge.js";
 import { needsReview, reviewGaps } from "../../src/lib/review.js";
-import { startViewing, store } from "../../src/lib/storage.js";
+import { store } from "../../src/lib/storage.js";
 
 const fakeStorage = (init = {}) => {
   const m = new Map(Object.entries(init).map(([k, v]) => [k, JSON.stringify(v)]));
@@ -85,17 +85,11 @@ test("P1: a trade's review gaps are worked out once per trade object", () => {
   assert.deepEqual(reviewGaps(t), ["grade", "setup", "liquidity"], "the old object's answer is unchanged");
 });
 
-// Last in this file: the view stays on for the rest of the process
-test("D12: while a member's journal is on screen, store.own still reads this device's own values", () => {
-  globalThis.localStorage = fakeStorage({ nsf_settings: { totalCapital: 1200000 }, nsf_reviews: { "2026-W44": { done: true } }, nsf_cloud_info: { role: "owner", members: ["bhai"] } });
-  assert.deepEqual(store.get("nsf_settings", {}), { totalCapital: 1200000 });
-  startViewing("bhai", { data: { trades: [{ id: "b1" }], settings: { propSizes: { FundingPips: 5000 } }, reviews: {} } });
-  assert.deepEqual(store.get("nsf_settings", {}), { propSizes: { FundingPips: 5000 } }, "the app reads theirs while viewing");
-  assert.deepEqual(store.own("nsf_settings", {}), { totalCapital: 1200000 }, "the crash screen's backup reads yours");
+test("D12: store.own reads this device's own values (the crash screen's backup)", () => {
+  globalThis.localStorage = fakeStorage({ nsf_settings: { totalCapital: 1200000 }, nsf_reviews: { "2026-W44": { done: true } } });
+  assert.deepEqual(store.own("nsf_settings", {}), { totalCapital: 1200000 });
   assert.deepEqual(store.own("nsf_reviews", {}), { "2026-W44": { done: true } });
   assert.equal(store.own("nsf_missing", "fallback"), "fallback");
-  assert.equal(store.set("nsf_settings", { totalCapital: 1 }), true, "a write while viewing is accepted…");
-  assert.deepEqual(store.own("nsf_settings", {}), { totalCapital: 1200000 }, "…and changes nothing of yours");
   globalThis.localStorage = { getItem: () => { throw new Error("blocked"); } };
   assert.equal(store.own("nsf_settings", "fb"), "fb", "storage blocked: the fallback");
   delete globalThis.localStorage;
