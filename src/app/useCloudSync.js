@@ -1,4 +1,4 @@
-import { useState, useEffect, useLayoutEffect, useRef } from "react";
+import { useCallback, useState, useEffect, useLayoutEffect, useRef } from "react";
 import { autoAllowance, cloudCall, cloudError, coreOf, deviceName, otherJournalMsg, PUSH_DEBOUNCE_MS, PULL_MIN_GAP_MS, sameCore, syncCore, SYNC_TIMING, whoOf, whoseLabel, WHOSE_KEY } from "../lib/cloud.js";
 import { STUDENT } from "../lib/edition.js";
 import { accountFees, accountShares, ownUsdIds, worldOfTrade } from "../lib/accounts.js";
@@ -30,7 +30,7 @@ export function useCloudSync({ big, trades, setTrades, fills, setFills, ignored,
   const setForce = (n) => { forceNextPush.current = n; store.set("nsf_cloud_force", n); };
   const syncFns = useRef({});
   // useKite hands over the functions the cloud's timers and links call (push, pull, kiteSync, kiteLogin, notify)
-  const setSyncFns = (fns) => { syncFns.current = fns; };
+  const setSyncFns = useCallback((fns) => { syncFns.current = fns; }, []);
   // { version, data }: what this device and the cloud last agreed on. It always moves with cloud.version; if they differ
   // (an older version of the app synced in between), it no longer describes that agreement, so it isn't used.
   // After a rollback past the mirror (storage.js "union"), the first merge keeps everything this device has

@@ -187,7 +187,7 @@ class Cloud:
             return route.fulfill(json={"version": self.state["version"], "updatedAt": self.state["updatedAt"], "etag": self.state["etag"], "usage": self._usage()})
         return h
 
-# ── reference money formatting (mirrors fmtAbs/amt in src/App.jsx, written independently) ──
+# ── reference money formatting (mirrors fmtAbs/amt in src/lib/money.js, written independently) ──
 def jsfix(x, d): return str(Decimal(x).quantize(Decimal(1).scaleb(-d), rounding=ROUND_HALF_UP))
 def cut(x, d):
     f = 10 ** d
