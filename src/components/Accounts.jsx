@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useId, useState } from "react";
 import { accountsOf, DEFAULT_SPLIT, isMemberApp, isOwnUsd, newAccountId, worldOfAccount } from "../lib/accounts.js";
-import { LEDGER_LABEL, LEDGER_TYPES, ledgerOf, newLedgerId, propMoney, withStartCapital } from "../lib/capital.js";
+import { LEDGER_LABEL, LEDGER_TYPES, ledgerOf, newLedgerId, pledgedOn, propMoney, withStartCapital } from "../lib/capital.js";
 import { notSorted, statementTwin } from "../lib/kiteBook.js";
 import { NotSorted } from "./KiteBook.jsx";
 import { addDays, fmtDay, today } from "../lib/dates.js";
@@ -8,7 +8,7 @@ import { riskChange, riskDefaults, riskHistory, riskOn } from "../lib/risk.js";
 import { fmt, fmt as fmtMoney } from "../lib/money.js";
 import { platformOf } from "../lib/trades.js";
 import { defaultProgram, defaultTz, firmOf, FIRMS, nextPhase, PAYOUT_PLANS, PHASE_LABEL, phaseName, programOf, PROGRAMS, programsFor, rulesOf, SERVER_TZ, STATUSES } from "../lib/prop.js";
-import { investmentsOf, pledgedMarginOf } from "../lib/investments.js";
+import { investmentsOf } from "../lib/investments.js";
 import { Alert, Badge, Btn, IconBtn, Input, Modal, Segmented, Select } from "../ui/kit.jsx";
 import { showFirstError } from "../ui/focus.js";
 import { InvestmentsPanel } from "./Investments.jsx";
@@ -121,10 +121,10 @@ function PersonalSection({ settings, accounts, used, ledger, capital, kiteLive, 
         onMtf={(sym, patch) => onChange(s => ({ ...s, mtf: { ...(s.mtf || {}), [sym]: { ...(s.mtf?.[sym] || {}), ...patch } } }))} />}
       {a && isOwnUsd(a) && <p className="nsf-hint" style={{ margin: 0 }} data-own-usd={a.id}>Your own money in $, kept apart: it never counts in your ₹ capital, risk per trade or weekly ceiling. 1R is 1% of its own capital on the day of each trade, so add deposits below (not by changing the starting capital) and your R stays comparable.</p>}
       <Pending.Provider value={tab}>
-      {a && <AccountCapital key={a.id} account={a} model={capital.account(a.id)} start={isOwnUsd(a) ? +a.startCapital || 0 : capital.starts[a.id] || 0} onChange={onChange} notify={notify} />}
+      {a && <AccountCapital key={a.id} account={a} model={capital.account(a.id)} start={isOwnUsd(a) ? +a.startCapital || 0 : capital.starts[a.id] || 0} locked={used.has(a.id)} onChange={onChange} notify={notify} />}
       {a?.id === "Kite" && kiteBook && <TradingCapital ledger={ledger} model={capital.account("Kite")} onRecalculate={kiteBook.onRecalculate} hidden={kiteBook.hidden} />}
       {a?.id === "Kite" && kiteBook && <NotSorted ledger={ledger} onSort={kiteBook.onSort} hidden={kiteBook.hidden} />}
-      {a && <AccountRisk key={"r" + a.id} settings={settings} account={a} capitalOpen={capital.of(a.id).on(today()) + (a.id === "Kite" ? pledgedMarginOf(kiteLive) : 0)} onChange={onChange} notify={notify} />}
+      {a && <AccountRisk key={"r" + a.id} settings={settings} account={a} capitalOpen={capital.of(a.id).on(today()) + (a.id === "Kite" ? pledgedOn(settings, today()) : 0)} onChange={onChange} notify={notify} />}
       {a && <LedgerSection key={"l" + a.id} accounts={accounts} ledger={ledger} setEntry={setEntry} notify={notify} world="personal" account={a.id} />}
       </Pending.Provider>
     </section>
@@ -146,8 +146,13 @@ function TradingCapital({ ledger, model, onRecalculate, hidden }) {
   );
 }
 
-function AccountCapital({ account, model, start, onChange, notify }) {
+// Starting capital locks once the account has trades (#84 3d): changing it would move every past trade's R and the
+// drawdown history. Money in or out from then on is a dated deposit or withdrawal below; a real mistake in the starting
+// figure can still be corrected, after saying what it changes.
+function AccountCapital({ account, model, start, locked = false, onChange, notify }) {
   const [v, setV] = useState(() => String(start || ""));
+  const [unlocked, setUnlocked] = useState(false);
+  const lockedNow = locked && !unlocked;
   const now = model.now(), flows = model.flows, pnl = model.pnl, cur = account.cur;
   const setJumps = (model.jumps || []).reduce((x, j) => x + j.v, 0); // trading capital you set (#77): not money in or out
   // A small $ account (Exness) to the cent: $1,010, not $1.0K
@@ -162,7 +167,7 @@ function AccountCapital({ account, model, start, onChange, notify }) {
     return true;
   };
   // An emptied field (or "12,00,000", which a number field reads as empty) is not "₹0": Done leaves it alone
-  usePending(v.trim() !== "" && Math.max(0, +v || 0) !== start, save);
+  usePending(!lockedNow && v.trim() !== "" && Math.max(0, +v || 0) !== start, save);
   return (
     <div className="stack" style={{ gap: 10 }} data-capital={account.id}>
       <div className="inset">
@@ -173,9 +178,10 @@ function AccountCapital({ account, model, start, onChange, notify }) {
         </div>
       </div>
       <form className="row" style={{ alignItems: "flex-end", flexWrap: "wrap" }} onSubmit={save} noValidate>
-        <Input label={`${account.name} starting capital (${cur})`} type="number" value={v} onChange={e => setV(e.target.value)} placeholder={cur === "$" ? "e.g. 1000" : "e.g. 1200000"} wrapStyle={{ flex: "1 1 220px" }}
-          hint={`What ${account.name} held before your first trade here${+v > 0 ? ` (${fmt(+v)})` : ""}. Later deposits and withdrawals go below.`} />
-        <Btn type="submit" variant="accent" disabled={Math.max(0, +v || 0) === start}>Save</Btn>
+        <Input label={`${account.name} starting capital (${cur})`} type="number" value={v} onChange={e => setV(e.target.value)} placeholder={cur === "$" ? "e.g. 1000" : "e.g. 1200000"} wrapStyle={{ flex: "1 1 220px" }} disabled={lockedNow} data-start-locked={lockedNow ? "yes" : "no"}
+          hint={lockedNow ? `Locked: ${account.name} has trades, and changing this would change every past trade's R and your drawdowns. Add money in or out below, on its date.` : unlocked ? "Correcting a mistake: this changes every past trade's R and your drawdown history." : `What ${account.name} held before your first trade here${+v > 0 ? ` (${fmt(+v)})` : ""}. Later deposits and withdrawals go below.`} />
+        {lockedNow ? <Btn type="button" variant="quiet" onClick={() => setUnlocked(true)} data-start-unlock>Correct a mistake</Btn>
+          : <Btn type="submit" variant="accent" disabled={Math.max(0, +v || 0) === start}>Save</Btn>}
       </form>
     </div>
   );

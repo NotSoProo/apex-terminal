@@ -8,7 +8,7 @@ import { firmDaysKey } from "../lib/prop.js";
 import { isPlan } from "../lib/plans.js";
 import { isUsd, platformOf, setRUnit } from "../lib/trades.js";
 import { usePersisted } from "../ui/hooks.js";
-import { atRiskOf, isOwnUsdView, personalShellOf, propShellOf, propStatesOf, riskOf, todayOf, viewCapOf, viewCapitalOf } from "../lib/figures.js";
+import { atRiskOf, isOwnUsdView, kiteFreshnessOf, personalShellOf, propShellOf, propStatesOf, riskOf, roomOf, todayOf, viewCapOf, viewCapitalOf, weeklyCeilingOf } from "../lib/figures.js";
 
 // What every screen shows: the view, capital and R, the shell's figures, risk, prop states (from App.jsx, #84 3a). The
 // sums themselves are in lib/figures.js (3c); this keeps each one worked out only when what it reads changes.
@@ -76,9 +76,17 @@ export function useFigures({ settings, trades, hidden, account, world, kiteLive,
   // capital at the start of the day, the base the journal judges each trade on (Kite: plus the margin your pledged
   // holdings give), halved or quartered in drawdown mode; an add risks its add % on top. On Personal the sidebar shows
   // Kite, with any account whose risk differs listed under it.
-  const risk = useMemo(() => riskOf({ settings, ddScale: shell.ddScale, viewCapital, capital, view, ownUsdView, kiteLive }), [settings, shell.ddScale, viewCapital, capital, view, ownUsdView, kiteLive]);
+  const risk = useMemo(() => riskOf({ settings, ddScale: shell.ddScale, viewCapital, capital, view, ownUsdView, kiteLive, pledgedToday }), [settings, shell.ddScale, viewCapital, capital, view, ownUsdView, kiteLive, pledgedToday]);
+  // Room (#84 3d): the smaller of today's room and the week's, open trading positions counted; how fresh Kite's figures
+  // are, checked each minute so a failed sync shows as stale during market hours
+  const weekly = useMemo(() => weeklyCeilingOf({ trades: tview, settings, capital, kiteLive }), [tview, settings, capital, kiteLive]);
+  const personalAtRisk = useMemo(() => atRiskOf(personalTrades), [personalTrades]);
+  const room = useMemo(() => roomOf({ shell, weekly, kiteLive, atRisk: personalAtRisk, riskAmount: risk.amount }), [shell, weekly, kiteLive, personalAtRisk, risk.amount]);
+  const [nowMin, setNowMin] = useState(() => Math.floor(Date.now() / 60e3));
+  useEffect(() => { const t = setInterval(() => setNowMin(Math.floor(Date.now() / 60e3)), 60e3); return () => clearInterval(t); }, []);
+  const kiteFresh = useMemo(() => kiteFreshnessOf(kiteLive, nowMin * 60e3), [kiteLive, nowMin]);
   // The prop accounts together, on each firm's clock; today for what you're looking at (all prop, a firm, an account)
   const propShell = useMemo(() => propShellOf(propStates, view), [propStates, view]);
   const propDisp = useMemo(() => ({ mode: hideMode, cur: "$", cap: propShell.balance }), [hideMode, propShell.balance]);
-  return { capShown, setCapShown, view, shownTrades, tview, capital, rUnit, propStates, viewTrades, personalTrades, ownUsdView, viewCapital, pledgedToday, viewCap, capHidden, disp, pdisp, udisp, usdCapOf, tradeDisp, cycleDisplay, shell, atRisk, ownToday, risk, propShell, propDisp };
+  return { capShown, setCapShown, view, shownTrades, tview, capital, rUnit, propStates, viewTrades, personalTrades, ownUsdView, viewCapital, pledgedToday, viewCap, capHidden, disp, pdisp, udisp, usdCapOf, tradeDisp, cycleDisplay, shell, atRisk, ownToday, risk, weekly, room, kiteFresh, propShell, propDisp };
 }

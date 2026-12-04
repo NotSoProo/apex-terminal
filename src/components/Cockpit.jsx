@@ -86,6 +86,28 @@ function RoomNow({ acct, st, m, onSet }) {
   );
 }
 
+// Equity at the firm's reset (#84 3d): a position open over the reset raises the day's line at FundingPips and
+// BrightFunded (the higher of balance and equity). MT5's report doesn't keep the figure, so it's typed; until then the
+// line is worked out from the balance and this says so.
+function ResetEquity({ acct, st, m, onSet }) {
+  const [edit, setEdit] = useState(null);
+  const e = st.resetEquity;
+  const save = () => { const v = String(edit).trim(); onSet?.(acct.id, v === "" ? null : Math.round(+v * 100) / 100); setEdit(null); };
+  if (edit != null) return (
+    <form className="room-edit" onSubmit={ev => { ev.preventDefault(); if (String(edit).trim() === "" || +edit > 0) save(); }} data-reset-equity-edit>
+      <input className="nsf-input tnum" type="number" inputMode="decimal" step="any" autoFocus aria-label={`Equity at the ${resetIst(st.tz)} IST reset ($)`} placeholder="Equity at the reset" value={edit} onChange={ev => setEdit(ev.target.value)} onKeyDown={ev => { if (ev.key === "Escape") setEdit(null); }} />
+      <Btn size="sm" variant="accent" type="submit">Save</Btn>
+      {e && <Btn size="sm" variant="quiet" type="button" onClick={() => { onSet?.(acct.id, null); setEdit(null); }}>Clear</Btn>}
+    </form>
+  );
+  return (
+    <span className="s" data-reset-equity style={{ color: e ? C.textM : C.amber }}>
+      {e ? <>Day's line from equity <span className="tnum">{m(e.v)}</span> at the reset · </> : <>A position was open over the reset: the day's line is worked out from the balance until you give the equity then · </>}
+      <button type="button" className="link-btn" onClick={() => onSet && setEdit(e ? String(e.v) : "")} disabled={!onSet}>{e ? "change" : "Add equity at the reset"}</button>
+    </span>
+  );
+}
+
 // "Payout received" (#78): the ₹ that reached your bank, the $ optional. On a cycle account the $ is what the firm paid
 // you (the settlement already moved the balance); elsewhere it's what left the account.
 function PayoutForm({ acct, cycle, settles = null, onSave, onCancel }) {
@@ -160,6 +182,7 @@ export function Cockpit({ acct, st, disp, actions, stops = null }) {
         <div className="cockpit-row" data-row="today" style={{ "--room": todayRed ? C.red : C.text }}>
           <span className="k">Today · resets {resetIst(st.tz)} IST</span>
           <RoomNow acct={acct} st={st} m={m} onSet={actions.floating} />
+          {(st.resetEquityNeeded || st.resetEquity) && <ResetEquity acct={acct} st={st} m={m} onSet={actions.resetEquity} />}
           <TodayBar st={st} stops={stops} red={todayRed} />
           {todayRed && !st.breached && <span className="s today-why" role="status" data-today-why>{stops && stops.share >= 1 ? <>If every open stop hits: <b className="tnum">{m(stops.used - st.dailyAmt)}</b> past the limit</> : <>One more loss at your size breaks the limit</>}</span>}
           <span className="s">

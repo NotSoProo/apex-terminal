@@ -2,7 +2,7 @@
 Cloud sync and Kite are mocked (see _nsf.Cloud); a TradingView snapshot is served as a tiny PNG."""
 import base64, datetime as dt, json, re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, PASSCODE as PASS, Cloud, check, finish, launch, ready, reset, fast_sync_js, open_offline, open_trade
+from _nsf import BASE, PASSCODE as PASS, Cloud, check, finish, launch, ready, reset, fast_sync_js, open_offline, open_trade, unlock_start
 from _seed import future_contract
 
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
@@ -114,8 +114,9 @@ with sync_playwright() as p:
     check("Prop money · all time" in sd and "Tradeify 50K" in sd and "+₹31.0K" in sd, f"the Prop world's sidebar: ₹31K payouts less fees, then the active accounts ({sd[:240]!r})")
     world(pg, "Personal")
     check("₹11.65L" in pg.locator("[data-risk=strip] [data-strip-capital]").inner_text(), "the strip's capital follows deposits and withdrawals")
-    # weekly ceiling: 2% of the capital on Monday = (10L + 20K + 2L − 50K) × 2% = 23.4K
-    check("₹23.4K" in card(pg, "Weekly loss ceiling").inner_text(), "weekly ceiling measured on Monday's capital")
+    # weekly ceiling: 2% of the capital at Monday's start = (10L + 20K − 50K) × 2% = 19.4K; the ₹2L deposit made this
+    # Monday counts from next Monday (#84 3d: money put in mid-week never widens this week's ceiling)
+    check("₹19.4K" in card(pg, "Weekly loss ceiling").inner_text(), "weekly ceiling measured on Monday's capital, this week's deposit not in it")
     # Personal's money card (#77): the prop line only, payout 40K − fee 9K = +31K (the top card carries Kite's net)
     pg.locator('[aria-label="Period"]').get_by_role("button", name="Month", exact=True).click(); pg.wait_for_timeout(700)
     money = card(pg, "Prop money").inner_text()
@@ -283,7 +284,7 @@ with sync_playwright() as p:
     # ── Kite and Offline each with its own capital ──
     nav(pg, "Accounts & capital")
     dlg.locator('[aria-label="Account"]').get_by_role("button", name="Offline", exact=True).click(); pg.wait_for_timeout(200)
-    dlg.get_by_label("Offline starting capital (₹)").fill("300000"); dlg.get_by_label("Offline starting capital (₹)").press("Enter"); pg.wait_for_timeout(300)
+    unlock_start(dlg); dlg.get_by_label("Offline starting capital (₹)").fill("300000"); dlg.get_by_label("Offline starting capital (₹)").press("Enter"); pg.wait_for_timeout(300)
     st = data(pg)["settings"]
     check(st["accounts"]["Offline"].get("startCapital") == 300000 and st["accounts"]["Kite"].get("startCapital") == 1000000 and st["totalCapital"] == 1300000,
           "Offline's own starting capital; Kite keeps the one you had; the total follows")

@@ -61,10 +61,22 @@ const mtfOf = (kiteLive, settings, fills) => {
     const last = p.qty > 0 ? p.value / p.qty : 0, pnl = p.value - p.cost, i = paid.bySym[p.sym] || null, cost = i ? i.paid : 0;
     const on = (x) => p.margin > 0 ? x / p.margin * 100 : null;
     const goneAt = p.margin != null && p.qty > 0 ? p.avg - p.margin / p.qty : null;
+    // Call at (#84 3d): where the broker asks for cash or squares off, well before the margin is gone: the price at which
+    // your equity in the holding (its value less the loan) falls below the stock's MTF margin % of its value. Kite doesn't
+    // send that %: the one you set for the stock, else the share of the cost you put up (which calls a little early when
+    // you put up more than the minimum, never late).
+    const set = +settings?.mtf?.[p.sym]?.callPct;
+    const req = set > 0 && set < 100 ? set / 100 : p.margin != null && p.cost > 0 ? p.margin / p.cost : null;
+    const callAt = req != null && req < 1 && p.borrowed != null && p.qty > 0 ? p.borrowed / (p.qty * (1 - req)) : null;
+    // How far the price has come from your buy toward the call: the bar's 100% is the call
+    const toCall = callAt == null || last <= 0 ? null : last <= callAt ? 1 : p.avg > callAt ? Math.min(1, Math.max(0, (p.avg - last) / (p.avg - callAt))) : 0;
+    const shortfall = callAt != null && last > 0 && last < callAt ? req * p.value - (p.value - p.borrowed) : 0;
     return { ...p, last, pnl, pnlPct: on(pnl), paid: cost, paidMonth: i ? i.month : 0, bought: i?.bought || null, from: i?.start || null,
       net: pnl - cost, netPct: on(pnl - cost), breakeven: p.qty > 0 ? p.avg + cost / p.qty : null,
-      goneAt, goneFromHere: goneAt != null && last > 0 ? (goneAt - last) / last * 100 : null };
+      goneAt, goneFromHere: goneAt != null && last > 0 ? (goneAt - last) / last * 100 : null,
+      callAt, callPct: req != null ? req * 100 : null, callPctSet: set > 0 && set < 100, callFromHere: callAt != null && last > 0 ? (callAt - last) / last * 100 : null, toCall, shortfall };
   });
+  list.sort((x, y) => (y.toCall ?? -1) - (x.toCall ?? -1) || (y.callFromHere ?? -Infinity) - (x.callFromHere ?? -Infinity)); // nearest the call (or deepest past it) first
   const known = list.filter(p => p.borrowed != null), sum = (xs, k) => xs.reduce((s, p) => s + (+p[k] || 0), 0);
   const margin = sum(known, "margin"), pnl = sum(known, "pnl"), paidNow = sum(known, "paid"), perDay = sum(known, "perDay");
   return { list, any: list.length > 0, unknown: list.length - known.length,

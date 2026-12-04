@@ -7,7 +7,7 @@
 // Worked out from closed trades. The firms count open (floating) losses too, so today's room also takes off the open
 // loss you've given it, typed or from today's MT5 report (floatingOf); without one it's "as of your last closed trade".
 import { cmp, isDay } from "./dates.js";
-import { isClosed, netOf, platformOf } from "./trades.js";
+import { isClosed, isOpen, netOf, platformOf } from "./trades.js";
 
 // ── The firm's clock ──
 // MT5 servers run on "New York close" time: UTC+3 while the US is on daylight saving, UTC+2 the rest of the year, so
@@ -65,6 +65,12 @@ export const floatingOf = (settings, acct, now = Date.now()) => {
   if (!f || !Number.isFinite(+f.v) || !(f.at > 0) || f.at > now + 60e3) return null;
   const tz = acct.tz || "ny";
   return srvToday(tz, f.at) === srvToday(tz, now) ? { v: +f.v, at: f.at, src: f.src || "typed" } : null;
+};
+/** The equity you typed for the firm's last reset (#84 3d): { v, at }, today's on the firm's clock only */
+export const resetEquityOf = (settings, acct, now = Date.now()) => {
+  const f = settings?.resetEquity?.[acct?.id];
+  if (!f || !Number.isFinite(+f.v) || !(+f.v > 0) || !f.day) return null;
+  return f.day === srvToday(acct.tz || "ny", now) ? { v: +f.v, day: f.day } : null;
 };
 /** Today on every firm clock at once: changes whenever any of them rolls over (BrightFunded's an hour after the rest) */
 export const firmDaysKey = (now = Date.now()) => SERVER_TZ.map(([tz]) => srvToday(tz, now)).join("|");
@@ -172,16 +178,16 @@ const FP_NAMES = { p1: "Student", p2: "Practitioner", funded: "Master" };
 // win. noReset: the firm says its trailing max-loss line doesn't reset after a payout. minHold: seconds a trade must
 // last to count towards trading days. plans: payout plans picked at checkout (PAYOUT_PLANS), plan = the default.
 export const PROGRAMS = {
-  "fp-2step": { firm: "FundingPips", name: "2-Step", phases: ["p1", "p2", "funded"], target: { p1: 8, p2: 5 }, daily: 5, dailyBase: "dayStart", max: 10, minDays: 3, weekend: "funded", payoutDays: 14, split: 80,
+  "fp-2step": { firm: "FundingPips", name: "2-Step", phases: ["p1", "p2", "funded"], target: { p1: 8, p2: 5 }, daily: 5, dailyBase: "dayStart", resetEquity: true, max: 10, minDays: 3, weekend: "funded", payoutDays: 14, split: 80,
     plans: ["weekly", "biweekly", "monthly", "ondemand"], plan: "biweekly" },
-  "fp-1flex": { firm: "FundingPips", name: "1-Step Flex", phases: ["p1", "funded"], target: { p1: 12 }, daily: 3, dailyBase: "dayStart", max: 12, minDays: 0, weekend: "funded", payoutDays: 14, split: 80 },
-  "fp-2flex": { firm: "FundingPips", name: "2-Step Flex", phases: ["p1", "p2", "funded"], target: { p1: 10, p2: 8 }, daily: 4, dailyBase: "dayStart", max: 12, minDays: 1, weekend: "funded", payoutDays: 14, split: 80 },
-  "fp-1step": { firm: "FundingPips", name: "1-Step (older)", phases: ["p1", "funded"], target: { p1: 10 }, daily: 3, dailyBase: "dayStart", max: 6, minDays: 3, consistency: 35, weekend: "funded", payoutDays: 14, split: 80 },
-  "fp-pro": { firm: "FundingPips", name: "2-Step Pro", phases: ["p1", "p2", "funded"], target: { p1: 6, p2: 6 }, daily: 3, dailyBase: "dayStart", max: 6, minDays: 1, weekend: "funded", payoutDays: 7, split: 80 },
+  "fp-1flex": { firm: "FundingPips", name: "1-Step Flex", phases: ["p1", "funded"], target: { p1: 12 }, daily: 3, dailyBase: "dayStart", resetEquity: true, max: 12, minDays: 0, weekend: "funded", payoutDays: 14, split: 80 },
+  "fp-2flex": { firm: "FundingPips", name: "2-Step Flex", phases: ["p1", "p2", "funded"], target: { p1: 10, p2: 8 }, daily: 4, dailyBase: "dayStart", resetEquity: true, max: 12, minDays: 1, weekend: "funded", payoutDays: 14, split: 80 },
+  "fp-1step": { firm: "FundingPips", name: "1-Step (older)", phases: ["p1", "funded"], target: { p1: 10 }, daily: 3, dailyBase: "dayStart", resetEquity: true, max: 6, minDays: 3, consistency: 35, weekend: "funded", payoutDays: 14, split: 80 },
+  "fp-pro": { firm: "FundingPips", name: "2-Step Pro", phases: ["p1", "p2", "funded"], target: { p1: 6, p2: 6 }, daily: 3, dailyBase: "dayStart", resetEquity: true, max: 6, minDays: 1, weekend: "funded", payoutDays: 7, split: 80 },
   // Zero: payouts 14 days after the first Master trade; the first 3% of profit stays as a safety cushion; 7 profitable
   // days (each 0.25% of the balance) in every 30; biggest loss no bigger than the biggest win; 15% best-day rule; the
   // trailing line doesn't reset after a payout (FundingPips' Zero page, Nov 2026)
-  "fp-zero": { firm: "FundingPips", name: "Zero", phases: ["funded"], target: {}, daily: 3, dailyBase: "dayStart", max: 5, trailing: true, minDays: 0, consistency: 15, weekend: "always", payoutDays: 14, split: 95,
+  "fp-zero": { firm: "FundingPips", name: "Zero", phases: ["funded"], target: {}, daily: 3, dailyBase: "dayStart", resetEquity: true, max: 5, trailing: true, minDays: 0, consistency: 15, weekend: "always", payoutDays: 14, split: 95,
     cushion: 3, profitDays: { need: 7, minPct: 0.25, of: "balance", window: 30 }, lossWin: true, noReset: true },
   // FundedNext's funded accounts settle by cycle (#78; its help page "What happens when the trading cycle ends"): a
   // cycle that ends in profit pays it as the reward and resets the account to its size; one that doesn't is extended
@@ -197,9 +203,9 @@ export const PROGRAMS = {
   // weekend is allowed; the first payout 30 days after the first funded trade, then every 14. 1-Step's max loss trails
   // the highest balance until 6% up, then stays at the starting size. A trade counts towards trading days when it was
   // held at least 60 seconds.
-  "bf-2step": { firm: "BrightFunded", name: "2-Step Bright", phases: ["p1", "p2", "funded"], target: { p1: 8, p2: 5 }, daily: 4, dailyBase: "initial", max: 8, minDays: 5, payoutFirst: 30, payoutDays: 14, split: 80, minHold: 60 },
-  "bf-1step": { firm: "BrightFunded", name: "1-Step", phases: ["p1", "funded"], target: { p1: 10 }, daily: 3, dailyBase: "initial", max: 6, trailing: true, minDays: 5, payoutFirst: 30, payoutDays: 14, split: 80, minHold: 60 },
-  "bf-classic": { firm: "BrightFunded", name: "2-Step Classic", phases: ["p1", "p2", "funded"], target: { p1: 10, p2: 5 }, daily: 5, dailyBase: "initial", max: 10, minDays: 5, payoutFirst: 30, payoutDays: 14, split: 80, minHold: 60 },
+  "bf-2step": { firm: "BrightFunded", name: "2-Step Bright", phases: ["p1", "p2", "funded"], target: { p1: 8, p2: 5 }, daily: 4, dailyBase: "initial", resetEquity: true, max: 8, minDays: 5, payoutFirst: 30, payoutDays: 14, split: 80, minHold: 60 },
+  "bf-1step": { firm: "BrightFunded", name: "1-Step", phases: ["p1", "funded"], target: { p1: 10 }, daily: 3, dailyBase: "initial", resetEquity: true, max: 6, trailing: true, minDays: 5, payoutFirst: 30, payoutDays: 14, split: 80, minHold: 60 },
+  "bf-classic": { firm: "BrightFunded", name: "2-Step Classic", phases: ["p1", "p2", "funded"], target: { p1: 10, p2: 5 }, daily: 5, dailyBase: "initial", resetEquity: true, max: 10, minDays: 5, payoutFirst: 30, payoutDays: 14, split: 80, minHold: 60 },
   custom: { firm: "", name: "Custom rules", phases: ["p1", "p2", "funded"], target: { p1: 8, p2: 5 }, daily: 5, dailyBase: "dayStart", max: 10, minDays: 0, payoutDays: 14, split: 80 },
 };
 // FundingPips 2-Step Master: the payout plan picked at checkout (locked once trading starts). The 35% best-day rule
@@ -237,7 +243,7 @@ export const rulesOf = (acct) => {
   const payoutDays = own ?? (plan ? plan.days : p.payoutDays);
   return {
     program: p0, plan: planId, target: funded ? null : num(o.target) ?? p.target?.[acct?.phase] ?? null,
-    daily: num(o.daily) ?? p.daily, dailyBase: p.dailyBase, max: num(o.max) ?? p.max, trailing: !!p.trailing,
+    daily: num(o.daily) ?? p.daily, dailyBase: p.dailyBase, resetEquity: !!p.resetEquity, max: num(o.max) ?? p.max, trailing: !!p.trailing,
     minDays: funded ? 0 : num(o.minDays) ?? p.minDays ?? 0,
     consistency: funded ? (plan ? (planOn && plan.consistency) || null : p.consistency || null) : null,
     weekend: p.weekend === "always" || (p.weekend === "funded" && funded),
@@ -361,8 +367,17 @@ export const accountState = (acct, trades, ledger, settings, now = Date.now()) =
   const todayRec = days.get(today);
   const dayStart = todayRec ? todayRec.start : bal;
   const todayPnl = todayRec ? todayRec.pnl : 0;
-  const dailyAmt = dailyAmtFor(dayStart);
-  const roomToday = dailyAmt == null ? null : dailyAmt + todayPnl;
+  // Equity at the firm's reset (#84 3d): FundingPips and BrightFunded set the day's line from the higher of balance and
+  // equity at the reset, so an open profit carried through it raises the line. MT5's report doesn't keep that figure:
+  // you type it (resetEquityOf); until then the line is from the balance, and resetEquityNeeded says a position was open
+  // over the reset.
+  const eqAt = r.resetEquity ? resetEquityOf(settings, acct, now) : null;
+  const dayBaseHigh = eqAt && eqAt.v > dayStart ? eqAt.v : dayStart;
+  const dailyAmt = dailyAmtFor(dayBaseHigh);
+  const roomToday = dailyAmt == null ? null : dailyAmt + todayPnl - (dayBaseHigh - dayStart);
+  const heldOverReset = mine.some(x => x.day === today && x.open && x.open < today)
+    || trades.some(t => isOpen(t) && platformOf(t) === acct.id && firmOpenDay(t, tz) && firmOpenDay(t, tz) < today);
+  const resetEquityNeeded = !!(r.resetEquity && r.daily && !eqAt && heldOverReset);
   const myPct = myStopPct(acct);
   const myAmt = myPct ? myPct / 100 * size : null;
   const myRoom = myAmt == null ? null : myAmt + Math.min(0, todayPnl);
@@ -446,7 +461,7 @@ export const accountState = (acct, trades, ledger, settings, now = Date.now()) =
 
   return {
     tz, today, rules: r, size, balance: bal, pnl: bal - size + paidOut, trades: mine.length,
-    dayStart, todayPnl, todayCount: todayRec?.n || 0, dailyAmt, roomToday, roomNow, floating, floatingStale: !!closedSince, myPct, myAmt, myRoom, myRoomNow,
+    dayStart, dayBaseHigh, resetEquity: eqAt, resetEquityNeeded, todayPnl, todayCount: todayRec?.n || 0, dailyAmt, roomToday, roomNow, floating, floatingStale: !!closedSince, myPct, myAmt, myRoom, myRoomNow,
     maxFloor, roomMax, peak, riskPct, riskAmt,
     lossesToday: count(roomNow), lossesMine: count(myRoomNow), lossesMax: count(roomMax),
     tgtAmt, progress, tradingDays, daysLeft, ready,

@@ -2,7 +2,6 @@ import { AccountBar } from "../components/AccountBar.jsx";
 import { BiasReminder, ReviewBar } from "../components/Notify.jsx";
 import { worldOfTrade } from "../lib/accounts.js";
 import { today, fmtClock } from "../lib/dates.js";
-import { pledgedMarginOf } from "../lib/investments.js";
 import { isPlan } from "../lib/plans.js";
 import { MovedNotice } from "../components/Members.jsx";
 import { Calculator } from "../pages/Calculator.jsx";
@@ -16,7 +15,7 @@ import { ReviewPage } from "../pages/Review.jsx";
 
 // The page in view, with the notes above it: storage, sync, Kite login, the review bar (from App.jsx, #84 3a)
 export function PageHost({ a }) {
-  const { settings, setSettings, fills, ignored, trades, setTrades, reviews, hideMode, kiteLive, saveFailed, degraded, exportData, importStatement, sortLedger, setTradingCapital, importMt5, importPaste, propActions, cloud, conflict, resolveConflict, view, tview, capital, propStates, viewTrades, viewCapital, disp, pdisp, udisp, usdCapOf, tradeDisp, shell, propDisp, kiteBusy, setKiteSnooze, applyKiteFills, kiteLogin, kiteSync, mtfBuys, page, setModal, setQuickAdd, dashAt, dashStart, go, openSettingsAt, journalPreset, journalReviewing, setJournalReviewing, openReview, openAccounts, onNeed, reviewing, reviewSince, biasDue, missed, kiteQuestions, monthDue, needs, otherReview, reviewItem, kiteToday, barShown, offBar, skipReview, turnOffReview, notify, reflag, editTrade, plans, deleteTrade, importTradebook, setKiteIgnored, answerKite, markMonth, settleKitePosition, foldLogged, twins, closeManualTrade, setStop, setDelta, movedMember, world, views, setAccount, isMobile } = a;
+  const { settings, setSettings, fills, ignored, trades, setTrades, reviews, hideMode, kiteLive, saveFailed, degraded, exportData, importStatement, sortLedger, setTradingCapital, importMt5, importPaste, propActions, cloud, conflict, resolveConflict, view, tview, capital, propStates, viewTrades, viewCapital, pledgedToday, disp, pdisp, udisp, usdCapOf, tradeDisp, shell, propDisp, kiteBusy, setKiteSnooze, applyKiteFills, kiteLogin, kiteSync, mtfBuys, page, setModal, setQuickAdd, dashAt, dashStart, go, openSettingsAt, journalPreset, journalReviewing, setJournalReviewing, openReview, openAccounts, onNeed, reviewing, reviewSince, biasDue, missed, kiteQuestions, monthDue, needs, otherReview, reviewItem, kiteToday, barShown, offBar, skipReview, turnOffReview, notify, reflag, editTrade, plans, deleteTrade, importTradebook, setKiteIgnored, answerKite, markMonth, settleKitePosition, foldLogged, twins, closeManualTrade, setStop, setDelta, movedMember, world, views, setAccount, isMobile } = a;
   return (
     <main id="main" tabIndex={-1} className={cx("content", page === "import" && "narrow")}>
       <div key={page} className="page-enter">
@@ -64,7 +63,7 @@ export function PageHost({ a }) {
       {page === "review" && <ReviewPage world={world} trades={tview.filter(t => !isPlan(t) && worldOfTrade(t) === world)} settings={settings} setSettings={setSettings} reviews={reviews} reviewing={reviewing} reviewSince={reviewSince} dispOf={tradeDisp}
         onStart={(ids) => openReview(world, ids)} onWeekly={() => setModal("weekly")} onMonthly={() => setModal("monthly")} onOpenTrades={() => go("trades")} openSettings={() => setModal("settings")} />}
       {page === "calculator" && world === "prop" && <PropCalc settings={settings} propStates={propStates} trades={tview} disp={propDisp} isMobile={isMobile} onLogTrade={(pf) => setQuickAdd({ prefill: pf })} onLockPlan={plans.lock} openAccounts={openAccounts} go={go} viewIds={view.world === "prop" ? view.accounts.map(a => a.id) : []} />}
-      {page === "calculator" && world !== "prop" && <Calculator settings={settings} setSettings={setSettings} trades={tview} disp={pdisp} capital={capital} pledged={pledgedMarginOf(kiteLive)} isMobile={isMobile} ddScale={shell.ddScale} onLogTrade={(pf) => setQuickAdd({ prefill: pf })} onLockPlan={plans.lock} openAccounts={openAccounts} onSetStop={setStop} />}
+      {page === "calculator" && world !== "prop" && <Calculator settings={settings} setSettings={setSettings} trades={tview} disp={pdisp} capital={capital} pledged={pledgedToday} isMobile={isMobile} ddScale={shell.ddScale} onLogTrade={(pf) => setQuickAdd({ prefill: pf })} onLockPlan={plans.lock} openAccounts={openAccounts} onSetStop={setStop} />}
       </div>
     </main>
   );

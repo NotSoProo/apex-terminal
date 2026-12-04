@@ -1,7 +1,7 @@
 """End-to-end checks against the built app (vite preview on :4173)."""
 import os, re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, FIXTURES, axe, check, finish, launch, open_offline, open_settings, read_tradebook, round_trips, reset
+from _nsf import BASE, FIXTURES, axe, check, finish, launch, open_offline, open_settings, read_tradebook, round_trips, reset, unlock_start
 CSV = os.path.join(FIXTURES, "mcx_tradebook.csv")
 EXPECTED = sorted(round(t["pnl"]) for t in round_trips(read_tradebook(CSV)))
 errors = []
@@ -152,7 +152,7 @@ with sync_playwright() as p:
         check(pg.get_by_role("dialog", name="Accounts & capital").count() == 1, f"[{tag}] settings lead to accounts & capital")
         check(pg.evaluate("JSON.parse(localStorage.getItem('nsf_settings')).weeklyCeilingPct") == 2, f"[{tag}] settings saved on the way")
         if not mobile: axe(pg, "accounts")
-        pg.get_by_label("Starting capital (₹)").fill("1500000")
+        unlock_start(pg); pg.get_by_label("Starting capital (₹)").fill("1500000")
         pg.get_by_role("dialog").get_by_role("button", name="Save", exact=True).click(); pg.wait_for_timeout(150)
         check(pg.evaluate("JSON.parse(localStorage.getItem('nsf_settings')).totalCapital") == 1500000, f"[{tag}] starting capital saved")
         pg.get_by_role("button", name="Done").click(); pg.wait_for_timeout(150)

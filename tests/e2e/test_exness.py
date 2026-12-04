@@ -3,7 +3,7 @@ in R (1% of its own capital on the day of each trade), never in your ₹ totals;
 Made-up trades only (the MT5 report is the synthetic fixture)."""
 import datetime as dt, os, re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, FIXTURES, axe, check, finish, launch, nsf, reset
+from _nsf import BASE, FIXTURES, axe, check, finish, launch, nsf, reset, unlock_start
 
 D = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=5, minutes=30)).date()
 d = lambda days=0: (D + dt.timedelta(days=days)).isoformat()
@@ -64,7 +64,7 @@ with sync_playwright() as p:
     rupees0 = dlg.locator(".inset").first.inner_text()
     dlg.locator('[aria-label="Account"]').get_by_role("button", name="Exness", exact=True).click(); pg.wait_for_timeout(200)
     check(dlg.locator("[data-own-usd]").count() == 1, "the Exness tab says it's kept apart from your ₹")
-    dlg.get_by_label("Exness starting capital ($)").fill("1000"); dlg.locator('[data-capital="ExnessUSD"]').get_by_role("button", name="Save").click(); pg.wait_for_timeout(250)
+    unlock_start(dlg); dlg.get_by_label("Exness starting capital ($)").fill("1000"); dlg.locator('[data-capital="ExnessUSD"]').get_by_role("button", name="Save").click(); pg.wait_for_timeout(250)
     check(nsf(pg, "settings")["accounts"]["ExnessUSD"]["startCapital"] == 1000 and nsf(pg, "settings")["totalCapital"] == 1000000, "its starting capital is saved apart; your ₹ total doesn't move")
     check(dlg.get_by_label("Exness risk per trade (%)").input_value() == "1", "Exness starts at 1% a trade (1R)")
     check("= $10.10 a trade (1R) · 1R today $10.10 (at the open)" in dlg.inner_text(), "…$10.10 on $1,010 of capital, at the open")

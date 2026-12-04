@@ -260,3 +260,9 @@ def window_totals(trips, start, end):
     gross = sum(t["pnl"] for t in inside)
     charges = sum(tradebook_totals(t["rows"])[1] for t in inside)
     return gross, charges, len(inside)
+
+def unlock_start(scope):
+    """Starting capital locks once the account has trades (#84 3d): tap "Correct a mistake" when it's there."""
+    btn = scope.locator("[data-start-unlock]")
+    if btn.count():
+        btn.first.click()  # the field turns editable; fill() waits for that
