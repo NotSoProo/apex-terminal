@@ -199,6 +199,13 @@ export const mergeData = (base, local, remote, { keepLocal = false } = {}) => {
     const days = [local.settings?.[k], remote.settings?.[k]].filter(d => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
     if (days.length) settings = { ...settings, [k]: days[0] };
   }
+  // Invest's day (#84 3e) is one sync's snapshot: a day both devices recorded is taken whole from one, never mixed
+  const li = obj(local.settings?.investLog), ri = obj(remote.settings?.investLog), si = obj(settings.investLog);
+  if (Object.keys(li).length && Object.keys(ri).length) {
+    const days = {};
+    for (const day of Object.keys(si)) days[day] = ri[day] !== undefined ? ri[day] : si[day];
+    settings = { ...settings, investLog: days };
+  }
   // How far Kite's funds statement reaches (#77): the furthest either device has, never moved back
   const thru = [local.settings?.kiteStatementThrough, remote.settings?.kiteStatementThrough].filter(d => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d)).sort().pop();
   if (thru) settings = { ...settings, kiteStatementThrough: thru };

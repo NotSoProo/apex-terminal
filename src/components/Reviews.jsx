@@ -31,7 +31,7 @@ const periodStats = (closed, capital, from, to, settings) => {
   };
 };
 const signedPct = (v) => `${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(2)}%`;
-const returnsText = (books) => books.map(b => `${books.length > 1 || b.id !== "All" ? `${b.name} ` : ""}${b.pct != null ? signedPct(b.pct) : "not computable"}`).join(" · ");
+const returnsText = (books) => books.map(b => `${books.length > 1 || b.id !== "All" ? `${b.name} ` : ""}${b.pct != null ? signedPct(b.pct) : b.missing ? "not computable" : "0.00%"}`).join(" · ");
 const ReviewStats = ({ st, disp, period }) => (
   <div className="g4" style={{ gap: 8, marginBottom: 16 }}>
     <div className="inset"><Stat size="sm" label="Net P&L · your money" value={amt(st.net, disp, { signed: true })} color={tone(st.net)}

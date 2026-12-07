@@ -2,7 +2,7 @@ import { useId, useState } from "react";
 import { biasArrow, BIAS_MARKET_NAMES, withBias } from "../lib/bias.js";
 import { fmtDay } from "../lib/dates.js";
 import { CHECKS_V2, checklistV2, dailyV2, EXITS_V2, gapsV2, mwV2, MOODS_V2, pickGrade, SETUPS_V2, systemGrade, checklistStamp, withCheck } from "../lib/reviewV2.js";
-import { fmtR } from "../lib/trades.js";
+import { fmtR, isPropTrade } from "../lib/trades.js";
 import { useDraft } from "../ui/hooks.js";
 import { Icon } from "../ui/kit.jsx";
 import { cx } from "../ui/theme.js";
@@ -42,7 +42,7 @@ export function ReviewV2({ t, update, settings, setSettings, stopDraft, yourRisk
   const missLine = !sys.grade ? "The grade fills in as you answer" : sys.missed.length ? `Missed: ${sys.missed.map(r => r.short).join(", ")}` : mw.aligned ? "Monthly and weekly with it too" : "Monthly or weekly against it";
   const setChecks = (k, v) => update(t.id, withCheck(t, k, v));
   const setDaily = (v) => {
-    if (daily.market) setSettings?.(s => withBias(s, t.date, daily.market, { daily: daily.bias === v ? null : v }));
+    if (daily.market) { setSettings?.(s => withBias(s, t.date, daily.market, { daily: daily.bias === v ? null : v })); if (!t.checklistAt) update(t.id, checklistStamp(t)); }
     else update(t.id, { dailyBias: t.dailyBias === v ? null : v, ...checklistStamp(t) }); // its own daily: a checklist row
   };
   // The daily against the weekly (both a side): has the weekly changed? (#51's question, kept)
@@ -118,7 +118,7 @@ export function ReviewV2({ t, update, settings, setSettings, stopDraft, yourRisk
           <label className="rv2-card rv2-stop">
             <span>Stop</span>
             <input className="tnum" type="number" inputMode="decimal" step="any" aria-label="Stop loss" placeholder="—" {...stopDraft} />
-            {yourRisk != null && <span className="rv2-faint tnum">{fmtR(yourRisk, false)}</span>}
+            {yourRisk != null && <span className="rv2-faint tnum">{isPropTrade(t) ? `${+yourRisk.toFixed(2)}%` : fmtR(yourRisk, false)}</span>}
           </label>
           <button type="button" className="rv2-card rv2-notes-btn" aria-expanded={notes} aria-controls={notesId} onClick={() => setNotes(n => !n)}>
             Notes <span className="rv2-faint">optional <Icon name="chevD" size={14} style={{ transform: notes ? "rotate(180deg)" : undefined }} /></span>

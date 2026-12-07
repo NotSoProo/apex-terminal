@@ -498,10 +498,10 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, splitRow = false, c
             </div>
           </div>
           <div style={{ textAlign: "right", flexShrink: 0 }}>
-            <div className="tnum" style={{ fontSize: 15, fontWeight: 650, color: tone(net) }} data-made={r == null ? "" : r.toFixed(2)}>{inR && r != null ? fmtR(r) : money(net, { signed: true })}</div>
+            <div className="tnum" style={{ fontSize: 15, fontWeight: 650, color: tone(net) }} data-made={r == null ? "" : r.toFixed(2)}>{inR && r != null && !prop ? fmtR(r) : money(net, { signed: true })}</div>
             {(riskPct != null || (r != null && !inR)) && disp?.mode !== "hidden" && (
               <div className="tnum" style={{ fontSize: 12, marginTop: 2, color: C.textM }} data-risked={yourRisk == null ? "" : yourRisk.toFixed(2)}>
-                {yourRisk != null && <span className="risked-part">risked {fmtR(yourRisk, false)}{r != null && !inR ? " → " : ""}</span>}{r != null && !inR && <span style={{ color: r >= 0 ? C.green : C.red }}>{fmtR(r)}</span>}
+                {yourRisk != null && <span className="risked-part">risked {prop ? `${+yourRisk.toFixed(2)}%` : fmtR(yourRisk, false)}{r != null && !inR ? " → " : ""}</span>}{r != null && !inR && <span style={{ color: r >= 0 ? C.green : C.red }}>{fmtR(r)}</span>}
               </div>
             )}
           </div>
@@ -541,7 +541,7 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, splitRow = false, c
                 hint={rrOf(t.plannedTarget) ? `${rrOf(t.plannedTarget)} planned` : "Reward:risk once the stop is in"} />
               {prop && planned && planned.from !== "stop" && (
                 <Input label={<>Planned risk ($) <span className="opt">· 1R for this trade</span></>} type="number" {...riskDraft} placeholder={disp?.mode === "hidden" ? "1% of the account" : String(Math.round(plannedRiskOf({ ...t, plannedRisk: "" })?.amount || 0))}
-                  hint={planned.from === "set" ? "Yours. Clear it to go back to 1% of the account" : "No stop: 1% of the account size until you set it"} data-planned-risk />
+                  hint={planned.from === "set" ? "Yours. Clear it to go back to 1% of the account" : planned.from === "unsure" ? "The MT5 report had this stop only on the position, so it may have moved after the entry: 1% of the account until you set the risk you planned" : "No stop: 1% of the account size until you set it"} data-planned-risk />
               )}
               {prop && planned?.from === "stop" && <p className="nsf-hint" data-planned-risk-stop>1R = {amt(planned.amount, { ...disp, mode: disp?.mode === "hidden" ? "hidden" : "numbers" }, { cur })}, from the entry to the first stop</p>}
             </div>

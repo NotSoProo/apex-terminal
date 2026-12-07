@@ -80,7 +80,7 @@ with sync_playwright() as p:
     print(card.replace("\n", " | "))
     week_inr = [t for t in seed if t["exitDate"] >= d(mon) and t["platform"] in ("Kite", "Offline")]
     check("Open positions −₹12.0K" in card, "open-position P&L shown")
-    check("If closed now:" in card and "% used" in card, "'if closed now' line present")
+    check("With what's open:" in card and "% used" in card, "'with what's open' line present (#84 3e: open gains add no room)")
     # push the open loss past the ceiling
     pg.evaluate("localStorage.setItem('nsf_kite_live', JSON.stringify({ syncedAt: Date.now(), positions: [{ sym: 'OPENFUT', exchange: 'NFO', product: 'NRML', qty: 500, avg: 1000, last: 940, pnl: -30000, overnight: 0 }], missing: [] }))")
     pg.reload(); pg.wait_for_timeout(1000)
@@ -90,6 +90,6 @@ with sync_playwright() as p:
     # a sync from yesterday must not count
     pg.evaluate("localStorage.setItem('nsf_kite_live', JSON.stringify({ syncedAt: Date.now() - 86400000 * 2, positions: [{ sym: 'OPENFUT', pnl: -30000, qty: 1, avg: 1, last: 1 }], missing: [] }))")
     pg.reload(); pg.wait_for_timeout(1000)
-    check("If closed now" not in pg.locator(".nsf-card").filter(has_text="Weekly loss ceiling").inner_text(), "stale sync ignored")
+    check("With what's open" not in pg.locator(".nsf-card").filter(has_text="Weekly loss ceiling").inner_text(), "stale sync ignored")
     b.close()
 finish(errs)

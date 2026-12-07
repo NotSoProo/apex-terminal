@@ -20,7 +20,7 @@ import { cmp, pad2, today, addDays, weekStart, monthStart, shiftMonth, fmtDay, f
 import { fmt, fmtAbs, px, amt, axisAmt, pct } from "../lib/money.js";
 import { periodRange, periodName } from "../lib/periods.js";
 import { maxDrawdown, thinSeries } from "../lib/series.js";
-import { isUsd, multOf, shareOf, stopNowOf, platformOf, chargesOf, cleanStreakOf, closedAt, costsOf, grossOf, netOf, rOf, riskedROf, closedDate, isClosed, isOpen, activeFlagsOf, flagLabel } from "../lib/trades.js";
+import { isUsd, multOf, shareOf, stopNowOf, platformOf, chargesOf, cleanStreakOf, closedAt, costsOf, grossOf, netOf, rOf, riskedROf, isPropTrade, closedDate, isClosed, isOpen, activeFlagsOf, flagLabel } from "../lib/trades.js";
 import { isPlan, istStamp } from "../lib/plans.js";
 import { staleOf } from "../lib/needs.js";
 import { earlyExitStats } from "../lib/review.js";
@@ -47,7 +47,7 @@ function WeeklyCeiling({ trades, settings, disp, kiteLive, capital }) {
   const liveLine = showLive && (
     <div className="ceiling-live" role="note">
       <span>Open positions <span className="tnum" style={{ color: tone(floating) }}>{amt(floating, d, { signed: true })}</span> at {fmtClock(kiteLive.syncedAt)}</span>
-      <span>If closed now: <span className="tnum" style={{ color: colIf, fontWeight: 650 }}>{usedIf >= 1 ? `ceiling hit, over by ${amt(-roomIf, d)}` : `${Math.round(usedIf * 100)}% used · ${amt(roomIf, d)} room`}</span></span>
+      <span>With what's open: <span className="tnum" style={{ color: colIf, fontWeight: 650 }}>{usedIf >= 1 ? `ceiling hit, over by ${amt(-roomIf, d)}` : `${Math.round(usedIf * 100)}% used · ${amt(roomIf, d)} room`}</span></span>
     </div>
   );
   return (
@@ -608,8 +608,9 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
   });
   const setupRows = Object.entries(bySetup).sort((a, b) => b[1].pnl - a[1].pnl);
 
-  // ── R distribution: each trade's result in R (1% of the capital behind it), in steps of what you usually risk ──
-  const riskedRs = filtered.map(riskedROf).filter(r => r > 0).sort((a, b) => a - b);
+  // ── R distribution: each trade's result in its own R (1% of the capital behind it; prop, the risk planned at entry,
+  // #84 3e), in steps of what you usually risk in that same R (a prop trade risks its planned 1R by definition) ──
+  const riskedRs = filtered.map(t => isPropTrade(t) ? 1 : riskedROf(t)).filter(r => r > 0).sort((a, b) => a - b);
   const step = riskedRs.length ? Math.max(0.25, Math.round(riskedRs[Math.floor(riskedRs.length / 2)] * 4) / 4) : 1;
   const rl = (x) => `${x < 0 ? "−" : ""}${+Math.abs(x).toFixed(2)}`;
   const buckets = [[-Infinity, -2], [-2, -1], [-1, 0], [0, 1], [1, 2], [2, 3], [3, Infinity]].map(([a, b]) => ({

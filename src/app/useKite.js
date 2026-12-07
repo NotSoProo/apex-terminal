@@ -74,7 +74,9 @@ export function useKite({ latest, degraded, propOnly, notify, setModal, pushPoli
     setKiteLive({ syncedAt: Date.parse(res.syncedAt) || Date.now(), positions: res.positions || [], missing,
       ...(res.holdings || prev.holdings ? { holdings: res.holdings || prev.holdings } : {}), ...(res.margins || prev.margins ? { margins: res.margins || prev.margins } : {}),
       // when the margins were read (#84 3d): a sync that couldn't read them keeps the last ones, but never as today's
-      ...(res.margins ? { marginsAt: Date.parse(res.syncedAt) || Date.now() } : prev.marginsAt ? { marginsAt: prev.marginsAt } : {}) });
+      ...(res.margins ? { marginsAt: Date.parse(res.syncedAt) || Date.now() } : prev.marginsAt ? { marginsAt: prev.marginsAt } : {}),
+      // …and the holdings (#84 3e): the day's Invest record is only ever from holdings read that day
+      ...(res.holdings ? { holdingsAt: Date.parse(res.syncedAt) || Date.now() } : prev.holdingsAt ? { holdingsAt: prev.holdingsAt } : {}) });
     if (!auto || added) notify(added ? `Kite synced · ${added} new fill${added !== 1 ? "s" : ""}` : "Kite synced · nothing new");
   };
   useEffect(() => { setSyncFns({ push, pull, kiteSync, kiteLogin, notify }); });
@@ -92,7 +94,7 @@ export function useKite({ latest, degraded, propOnly, notify, setModal, pushPoli
       const p = margins && kiteSyncedToday({ syncedAt: kiteLive.marginsAt ?? kiteLive.syncedAt }) ? withPledgedLog(s, today(), pledgedMarginOf(kiteLive)) : s;
       const q = holdings ? withMtfLog(p, today(), mtfHoldings(kiteLive, p)) : p;
       // Invest's day (#84 3e): the day's first sync that read the holdings records them, the loan and the interest
-      return holdings && kiteSyncedToday(kiteLive) ? withInvestLog(q, today(), kiteLive, latest.current?.data?.fills || []) : q;
+      return holdings ? withInvestLog(q, today(), kiteLive, latest.current?.data?.fills || []) : q;
     });
   }, [kiteLive, mtfSet, setSettings, latest]);
   // Your MTF buys, for when each MTF holding started paying interest

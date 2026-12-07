@@ -41,6 +41,8 @@ export function PropCalc({ settings, propStates, trades, disp, isMobile, onLogTr
     ["your risk per trade", want],
     st?.myRoom != null && ["your daily stop", st.myRoom],
     st?.roomToday != null && ["the firm's daily limit", st.roomToday],
+    // #84 3e: open over the reset and the day's loss level not given yet: the day's room isn't known, so nothing is sized
+    st?.dayLevelNeeded && ["the firm's daily limit (open over the reset: add today's daily loss level on the account's card first)", 0],
     st && ["the max-loss line", st.roomMax],
   ].filter(Boolean).map(([k, v]) => [k, Math.max(0, v)]);
   const [capBy, budget] = caps.reduce((m, x) => x[1] < m[1] ? x : m, caps[0]);
@@ -86,7 +88,7 @@ export function PropCalc({ settings, propStates, trades, disp, isMobile, onLogTr
       </Card>
       {ready && (
         <div className="g2-fixed" style={{ gap: 8 }}>
-          <div className="inset"><Stat size="sm" label="If it stops out" value={st?.roomToday != null ? m(st.roomToday - risk) : "—"} sub={st?.roomToday != null ? `left today${st.myRoom != null ? ` · your stop ${m(Math.max(0, st.myRoom - risk))}` : ""} · then ${plural(Math.max(0, Math.floor((st.roomToday - risk) / Math.max(1, st.riskAmt))), "loss")}` : "set the account size"} color={st && st.roomToday - risk < st.riskAmt ? C.red : C.text} /></div>
+          <div className="inset"><Stat size="sm" label="If it stops out" value={st?.roomToday != null ? m(st.roomToday - risk) : "—"} sub={st?.roomToday != null ? `left today${st.myRoom != null ? ` · your stop ${m(Math.max(0, st.myRoom - risk))}` : ""} · then ${plural(Math.max(0, Math.floor((st.roomToday - risk) / Math.max(1, st.riskAmt))), "loss")}` : st?.dayLevelNeeded ? "add today's daily loss level first" : st?.dailyAmt == null ? "no daily limit" : "set the account size"} color={st && st.roomToday != null && st.roomToday - risk < st.riskAmt ? C.red : C.text} /></div>
           <div className="inset"><Stat size="sm" label="To the max-loss line" value={st ? m(st.roomMax - risk) : "—"} sub="after a stop-out" color={st && st.roomMax - risk < st.riskAmt * 3 ? C.red : C.text} /></div>
           <div className="inset"><Stat size="sm" label="At the target" value={reward != null && !targetWrong ? m(reward, { signed: true }) : "—"} sub={rr && !targetWrong ? `1:${+rr.toFixed(1)} · after commission` : "add a target"} color={C.green} /></div>
           <div className="inset"><Stat size="sm" label="Commission" value={m(cpl * lots)} sub={`${m(cpl)} per lot`} /></div>

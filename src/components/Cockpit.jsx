@@ -184,7 +184,7 @@ export function Cockpit({ acct, st, disp, actions, stops = null }) {
           <RoomNow acct={acct} st={st} m={m} onSet={actions.floating} />
           {(st.dayLevelNeeded || st.dayLevel) && <DayLevel acct={acct} st={st} m={m} onSet={actions.dayLevel} />}
           {st.roomNow != null && <TodayBar st={st} stops={stops} red={todayRed} />}
-          {todayRed && !st.breached && <span className="s today-why" role="status" data-today-why>{stops && stops.share >= 1 ? <>If every open stop hits: <b className="tnum">{m(stops.used - st.dailyAmt)}</b> past the limit</> : <>One more loss at your size breaks the limit</>}</span>}
+          {todayRed && !st.breached && <span className="s today-why" role="status" data-today-why>{stops && stops.share >= 1 ? <>If every open stop hits: <b className="tnum">{m(stops.used - stops.of)}</b> past the limit</> : <>One more loss at your size breaks the limit</>}</span>}
           <span className="s">
             <b style={{ color: st.lossesToday === 0 ? C.red : C.text }}>{st.lossesToday == null ? "—" : plural(st.lossesToday, "loss")}</b> at your {st.riskPct}% before the firm's {r.daily}% limit
             {st.myAmt != null && <> · your stop ({+st.myPct.toFixed(2)}%): <b className="tnum" style={{ color: st.lossesMine === 0 ? C.amber : C.text }}>{m(Math.max(0, st.myRoomNow))} left</b></>}

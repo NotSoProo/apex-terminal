@@ -149,7 +149,7 @@ export function TradePlan({ t, plan, candidates, disp, onLink, onUnlink, onEditP
   const v = planVsActual(plan, t);
   const m = (n, o) => amt(n, disp, { cur, ...o });
   const entryMs = Date.parse(`${t.date}T${t.entryTime && t.entryTime !== "00:00" ? t.entryTime.slice(0, 5) : "00:00"}:00+05:30`);
-  const r = rOf(t); // in your R: 1% of the capital behind the trade
+  const r = rOf(t); // the trade's own R: 1% of the capital behind it (prop: the risk planned at entry, #84 3e)
   return (
     <>
       <h3 className="sub-head">Plan vs what happened</h3>

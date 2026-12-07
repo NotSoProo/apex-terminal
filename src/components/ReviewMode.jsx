@@ -8,7 +8,7 @@ import { logEdit } from "../lib/plans.js";
 import { GRADES, pendingFlags, reviewGaps } from "../lib/review.js";
 import { SETUP_TAGS } from "../lib/constants.js";
 import { isV2, pickGrade, SETUPS_V2 } from "../lib/reviewV2.js";
-import { allFlagsOf, chartOf, curOf, fmtR, isUsd, netOf, platformOf, riskPctOf, rOf, shareOf } from "../lib/trades.js";
+import { allFlagsOf, chartOf, curOf, fmtR, isPropTrade, isUsd, netOf, platformOf, riskPctOf, rOf, shareOf } from "../lib/trades.js";
 import { useDraft } from "../ui/hooks.js";
 import { Badge, Btn, Icon, IconBtn, Meter } from "../ui/kit.jsx";
 import { C, cx, tone } from "../ui/theme.js";
@@ -142,7 +142,7 @@ function ReviewCard({ t, settings, setSettings, capital, disp, update, updateAnd
         </div>
         <div style={{ textAlign: "right", flexShrink: 0 }}>
           <div className="tnum" style={{ fontSize: 22, fontWeight: 700, color: tone(net) }} data-review-net>{money(net, { signed: true })}</div>
-          {disp.mode !== "hidden" && (yourRisk != null || r != null) && <div className="tnum faint" style={{ fontSize: 13 }}>{yourRisk != null ? `risked ${fmtR(yourRisk, false)}` : ""}{yourRisk != null && r != null ? " → " : ""}{r != null ? <span style={{ color: tone(r) }}>{fmtR(r)}</span> : ""}</div>}
+          {disp.mode !== "hidden" && (yourRisk != null || r != null) && <div className="tnum faint" style={{ fontSize: 13 }}>{yourRisk != null ? `risked ${isPropTrade(t) ? `${+yourRisk.toFixed(2)}%` : fmtR(yourRisk, false)}` : ""}{yourRisk != null && r != null ? " → " : ""}{r != null ? <span style={{ color: tone(r) }}>{fmtR(r)}</span> : ""}</div>}
         </div>
       </div>
       {chart && !isV2(t, settings) && (

@@ -65,14 +65,15 @@ test("a Kite trade's R stays 1% of capital, measured on the day's base: a deposi
 });
 
 test("Invest's day: recorded once, from the day's first sync that read the holdings", () => {
-  const live = { syncedAt: NOW, holdings: [{ sym: "TCS", qty: 10, last: 3500, close: 3480 }, { sym: "LT", qty: 39, mtf: 39, mtfAvg: 3640, mtfMargin: 46847, last: 3590, close: 3600 }] };
+  const live = { syncedAt: NOW, holdingsAt: NOW, holdings: [{ sym: "TCS", qty: 10, last: 3500, close: 3480 }, { sym: "LT", qty: 39, mtf: 39, mtfAvg: 3640, mtfMargin: 46847, last: 3590, close: 3600 }] };
   const s1 = withInvestLog({}, "2026-11-18", live, []);
   assert.deepEqual(s1.investLog["2026-11-18"].h, { TCS: [10, 3500, 3480], LT: [39, 3590, 3600] });
   assert.equal(s1.investLog["2026-11-18"].loan, 95113, "₹1,41,960 − ₹46,847 on MTF");
   const later = { ...live, holdings: [{ sym: "TCS", qty: 10, last: 3600, close: 3480 }] };
   assert.equal(withInvestLog(s1, "2026-11-18", later, []), s1, "a later sync that day leaves the day's record");
-  assert.ok(withInvestLog(s1, "2026-11-19", later, []).investLog["2026-11-19"], "the next day gets its own");
+  assert.ok(withInvestLog(s1, "2026-11-19", { ...later, holdingsAt: NOW + 86400e3 }, []).investLog["2026-11-19"], "the next day gets its own");
   assert.equal(withInvestLog({}, "2026-11-18", { syncedAt: NOW }, []).investLog, undefined, "a sync that didn't read the holdings records nothing");
+  assert.equal(withInvestLog({}, "2026-11-18", { ...live, holdingsAt: NOW - 86400e3 }, []).investLog, undefined, "yesterday's holdings kept by today's sync: never today's record");
   const v = investOn(s1, "2026-11-18");
   assert.deepEqual([v.value, v.loan, v.yours], [35000 + 140010, 95113, 35000 + 140010 - 95113]);
 });
@@ -129,4 +130,52 @@ test("each ₹ book's time-weighted return, apart; one figure until the books ha
   const m1 = capitalModel(trades, one);
   const joint = bookReturnsOf({ trades, settings: one, capital: m1, from: "2026-11-01", to: "2026-11-30" });
   assert.deepEqual(joint.map(b => [b.id, b.name]), [[PERSONAL, "Your ₹ books"]], "no book has its own capital: one figure");
+});
+
+test("review fixes: stops against the typed level, the week with what's open, a stop only on the position, joined orders", async () => {
+  const { accountState, srvToday } = await import("../../src/lib/prop.js");
+  const { dailyIfStopsHit } = await import("../../src/lib/thesis.js");
+  const { accountsOf } = await import("../../src/lib/accounts.js");
+  const { weeklyCeilingOf } = await import("../../src/lib/figures.js");
+  const { groupTrades } = await import("../../src/lib/groups.js");
+  const { fillReview } = await import("../../src/lib/trades.js");
+  // FundingPips $100k, open over the reset; the firm's level is $96,900 (a +$2k open profit raised the base): $3,100 of
+  // room on the $100k balance. An open long risking $4,000 to its stop would break it, though it's under 5% of $102k
+  const s = { accounts: { FundingPips: { size: 100000, phase: "funded", start: "2026-11-01", program: "fp-2step" } }, dayLevel: { FundingPips: { v: 96900, day: srvToday("ny", NOW) } } };
+  const acct = accountsOf(s).find(a => a.id === "FundingPips");
+  const open = [{ id: "o", platform: "FundingPips", cur: "$", status: "Open", direction: "Long", entry: "2000", stopLoss: "1960", qty: "1", multiplier: 100, date: "2026-11-16", entryTime: "10:00", stockName: "XAUUSD", market: "XAUUSD" }];
+  const st = accountState(acct, open, [], s, NOW);
+  assert.equal(st.roomToday, 3100);
+  const d = dailyIfStopsHit(open, st);
+  assert.equal(d.of, 3100, "against what the firm's line leaves, not 5% of the higher base");
+  assert.ok(d.share > 1, "every stop hitting breaks it");
+  const s2 = { ...s, dayLevel: {} };
+  assert.equal(dailyIfStopsHit(open, accountState(acct, open, [], s2, NOW)), null, "the line not known yet: unknown, not judged on the balance");
+  // the week with what's open: closed −6,000, open +4,000 on a ₹10,000 limit (2% of ₹5L) → still ₹4,000 of room
+  const tr = (day, pnl) => ({ id: `w${day}${pnl}`, source: "manual", platform: "Kite", market: "MCX Gold Mini", stockName: "Gold Mini", direction: "Long", entry: "72000", exitPrice: "72100", qty: "1", multiplier: 10, pnl, status: "Closed", date: day, exitDate: day, segment: "COM", combinedCharges: { totalInr: 0 } });
+  const trades = [tr("2026-11-17", -6000)], sw = { totalCapital: 500000, weeklyCeilingPct: 2, accounts: { Kite: { startCapital: 500000 }, Offline: { startCapital: 0 } } };
+  const w = weeklyCeilingOf({ trades, settings: sw, capital: capitalModel(trades, sw), kiteLive: { syncedAt: NOW, positions: [{ sym: "CRUDEOIL", product: "NRML", pnl: 4000 }] } });
+  assert.equal(w.roomIf, 4000, "the open +4,000 adds nothing");
+  // MT5: a stop only on the position (none on the opening order) may have moved after the entry: 1% counts until you set one
+  setRUnit(rUnits(s, capitalModel([], s)));
+  try {
+    const t = { id: "m", platform: "FundingPips", cur: "$", status: "Closed", direction: "Long", entry: "2000", stopLoss: "1998", exitPrice: "2010", qty: "1", multiplier: 100, pnl: 1000, imp: { sl: "1998", tp: "", slFrom: "position" } };
+    assert.deepEqual(plannedRiskOf(t), { amount: 1000, from: "unsure" }, "not $200 from a stop that was likely trailed");
+    assert.equal(plannedRiskOf({ ...t, stopLoss: "1990" }).from, "stop", "a stop you set is yours");
+  } finally { setRUnit(null); }
+  // joined orders: the earliest checklist time; no one order's planned risk for the whole trade
+  const o = (id, at, pr) => ({ id, platform: "FundingPips", cur: "$", status: "Closed", direction: "Long", stockName: "EURUSD", market: "EURUSD", entry: "1.08", exitPrice: "1.081", qty: "1", date: "2026-11-18", exitDate: "2026-11-18", entryTime: "10:00", ...(at ? { checklistAt: at } : {}), ...(pr ? { plannedRisk: pr } : {}) });
+  const g = groupTrades([o("a", "2026-11-18T12:00:00.000Z", 300), o("b", "2026-11-18T09:00:00.000Z")], ["a", "b"]);
+  const primary = g.find(t => t.groupPrimary);
+  assert.deepEqual([primary.checklistAt, primary.plannedRisk], ["2026-11-18T09:00:00.000Z", undefined]);
+  const f = fillReview(o("x", "2026-11-18T12:00:00.000Z"), [o("y", "2026-11-18T08:00:00.000Z", 300)]);
+  assert.deepEqual([f.checklistAt, f.plannedRisk], ["2026-11-18T08:00:00.000Z", undefined]);
+});
+
+test("Invest's day merges whole: a day both devices recorded is one sync's, never mixed", () => {
+  const base = { trades: [], fills: [], ignored: [], reviews: {}, settings: { investLog: {} } };
+  const a = { ...base, settings: { investLog: { "2026-11-18": { h: { TCS: [10, 3500, 3480] }, loan: 0, int: 0 } } } };
+  const b = { ...base, settings: { investLog: { "2026-11-18": { h: { TCS: [10, 3510, 3480], LT: [39, 3590, 3600] }, loan: 95113, int: 120 } } } };
+  const m = mergeData(base, a, b).settings.investLog["2026-11-18"];
+  assert.deepEqual(m, b.settings.investLog["2026-11-18"]);
 });

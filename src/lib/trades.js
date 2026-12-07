@@ -22,6 +22,8 @@ export const fillReview = (into, others, skip = []) => {
   for (const o of others) for (const k of REVIEW_WORK) {
     const v = o?.[k];
     if (no.has(k) || blank(v)) continue;
+    if (k === "checklistAt") { if (blank(out[k]) || String(v) < String(out[k])) out[k] = v; continue; } // the earliest (#84 3e)
+    if (k === "plannedRisk") continue; // one order's planned risk isn't the joined trade's: it goes back to its stop or 1%
     if (blank(out[k])) out[k] = v;
     else if (JOIN_TEXT.includes(k) && typeof v === "string" && typeof out[k] === "string" && !out[k].includes(v)) out[k] = `${out[k]}\n\n${v}`;
   }
@@ -188,10 +190,13 @@ export const isPropTrade = (t) => isUsd(t) && !isOwnUsdTrade(t);
 export const plannedRiskOf = (t) => {
   if (!t || !isPropTrade(t)) return null;
   if (+t.plannedRisk > 0) return { amount: +t.plannedRisk, from: "set" };
-  const r = riskOf(t);
+  // a stop the MT5 report only had on the position (added or trailed after the fill, mt5.js) isn't the planned risk
+  // while it's still the one imported; one you set or changed is yours
+  const unsure = t.imp?.slFrom === "position" && String(t.stopLoss ?? "") === String(t.imp.sl ?? "");
+  const r = unsure ? null : riskOf(t);
   if (r != null && r > 0) return { amount: r, from: "stop" };
   const u = rUnitOf(t);
-  return u ? { amount: u, from: "default" } : null;
+  return u ? { amount: u, from: unsure ? "unsure" : "default" } : null;
 };
 /** What 1R is for this trade, in its own money: the planned risk on prop, 1% of capital elsewhere */
 export const tradeRUnitOf = (t) => isPropTrade(t) ? plannedRiskOf(t)?.amount || null : rUnitOf(t);

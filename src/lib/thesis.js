@@ -21,7 +21,7 @@
 //            An option without a delta yet is listed apart, like a missing stop. Hedges net off for leverage (net)
 //            but not for risk: both stops can hit, so risk is always gross.
 import { accountName } from "./accounts.js";
-import { pledgedOn, tradeCapital } from "./capital.js";
+import { dayBaseOf, pledgedOn, tradeCapital } from "./capital.js";
 import { today } from "./dates.js";
 import { contractOf, instrumentKey } from "./instruments.js";
 import { canonSymbol } from "./prop.js";
@@ -167,8 +167,9 @@ export const exposureOpts = (settings, capital, kiteLive = null, { propTotal = n
   const live = new Map((kiteLive?.positions || []).map(p => [p.sym, p.last]));
   const usdCap = tradeCapital(settings, capital || { on: () => 0 }), day = today();
   const prop = (t) => isUsd(t) && !isOwnUsdTrade(t);
-  // today's open, not the capital on the trade's own entry day (an older trade would lift the capital behind the idea)
-  const openOf = (m) => m?.on ? m.on(day) : 0;
+  // today's base, not the capital on the trade's own entry day (an older trade would lift the capital behind the idea);
+  // a deposit today counts from tomorrow (#84 3e, as risk per trade does)
+  const openOf = (m) => m?.startOf ? dayBaseOf(m, day) : m?.on ? m.on(day) : 0;
   return {
     capOf: (t) => !isUsd(t) ? openOf(capital) + pledgedOn(settings, day)
       : !prop(t) ? openOf(capital?.of ? capital.of(platformOf(t)) : capital)
@@ -179,13 +180,16 @@ export const exposureOpts = (settings, capital, kiteLive = null, { propTotal = n
 };
 
 /** A prop account's daily loss limit if every open stop on it hits today: today's closed result (a profit gives room)
- *  less every stop, against the limit. st is the account's state (prop.js accountState). null with nothing open. */
+ *  less every stop, against what the day's line leaves below the day's starting balance (#84 3e: a level typed from
+ *  the firm's dashboard can sit closer than the % alone). st is the account's state (prop.js accountState). null with
+ *  nothing open, or while the day's line isn't known (a position open over the reset, no level given yet). */
 export const dailyIfStopsHit = (open, st) => {
   open = open.filter(t => !stopLocked(t)); // breakeven or better: nothing to lose at the stop
-  if (!open.length || !(st?.dailyAmt > 0)) return null;
+  if (!open.length || !(st?.dailyAmt > 0) || st.dayLevelNeeded) return null;
+  const of = st.dayLine != null && st.dayStart != null ? st.dayStart - st.dayLine : st.dailyAmt;
   const risk = open.reduce((v, t) => v + (riskNowOf(t) || 0), 0);
   const used = Math.max(0, risk - (st.todayPnl || 0));
-  return { used, of: st.dailyAmt, share: used / st.dailyAmt, noStop: open.filter(t => riskNowOf(t) == null).length, pct: st.rules?.daily, size: st.size };
+  return { used, of, share: of > 0 ? used / of : 1, noStop: open.filter(t => riskNowOf(t) == null).length, pct: st.rules?.daily, size: st.size };
 };
 
 const oneDp = (x) => (Math.round(x * 10 + 1e-6) / 10).toFixed(1);

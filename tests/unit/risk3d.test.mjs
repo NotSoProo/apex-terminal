@@ -170,12 +170,16 @@ test("MTF: where the broker calls, how far toward it, the shortfall once past it
   const fall = [{ sym: "LT", mtf: 39, mtfAvg: 3640, mtfMargin: 46847, last: 3000 }];
   const set = { mtf: { LT: { callPct: 25 } } };
   const need = 0.25 * 39 * 3000 - (39 * 3000 - 95113);
-  const covered = investmentsOf({ holdings: fall, margins: { net: 20000 } }, { settings: set }).mtf;
+  const covered = investmentsOf({ holdings: fall, margins: { net: 20000 }, marginsAt: NOW }, { settings: set }).mtf;
   assert.equal(covered.list[0].pastCall, true);
   assert.equal(covered.list[0].need.toFixed(2), need.toFixed(2), "25% of ₹1,17,000 − (₹1,17,000 − ₹95,113)");
   assert.equal(covered.shortfall, 0, "₹20,000 free in the account covers it: no call");
-  const short = investmentsOf({ holdings: fall, margins: { net: 2000 } }, { settings: set }).mtf;
+  const short = investmentsOf({ holdings: fall, margins: { net: 2000 }, marginsAt: NOW }, { settings: set }).mtf;
   assert.equal(short.shortfall.toFixed(2), (need - 2000).toFixed(2), "only what free margin doesn't cover is short");
+  const old = investmentsOf({ holdings: fall, margins: { net: 20000 }, marginsAt: NOW - 86400e3 }, { settings: set }).mtf;
+  assert.equal(old.shortfall.toFixed(2), need.toFixed(2), "margins from yesterday's sync say nothing about what's free now: all short");
+  const debit = investmentsOf({ holdings: fall, margins: { net: -1000 }, marginsAt: NOW }, { settings: set }).mtf;
+  assert.equal(debit.shortfall.toFixed(2), (need + 1000).toFixed(2), "a debit in the account adds to it");
 });
 
 test("prop: the day's loss level typed from the firm's dashboard on a day a position was open over the reset (#84 3e)", () => {

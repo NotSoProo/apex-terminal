@@ -9,7 +9,7 @@
 import { mtfHoldings, mtfInterest } from "./mtf.js";
 import { ledgerOf } from "./capital.js";
 import { chargeAmt, investmentCharges } from "./kiteBook.js";
-import { today as todayOf } from "./dates.js";
+import { today as todayOf, istYmd as istDay } from "./dates.js";
 
 export const DPC_PER_DAY = 0.00035;   // delayed payment charge on a cash shortfall: 0.035% a day (12.775% a year)
 export const GST = 0.18;
@@ -83,8 +83,13 @@ const mtfOf = (kiteLive, settings, fills) => {
   });
   // The call is the whole account's (#84 3e): what the holdings past their call need, less the margin free in the
   // account (Kite's available net: cash and pledged collateral not in use). Only what that doesn't cover is short.
-  const needs = list.reduce((s, p) => s + p.need, 0), free = Math.max(0, +kiteLive?.margins?.net || 0);
-  const shortfall = Math.max(0, needs - free);
+  // Free margin only from margins read today (an older figure can't say what's free now): else none, and all of it
+  // shows as short. A debit (negative net) adds to what's short.
+  const at = kiteLive?.marginsAt ?? (typeof kiteLive?.syncedAt === "number" ? kiteLive.syncedAt : Date.parse(kiteLive?.syncedAt));
+  const fresh = !!kiteLive?.margins && at > 0 && istDay(at) === todayOf();
+  const needs = list.reduce((s, p) => s + p.need, 0);
+  const net = fresh ? +kiteLive.margins.net || 0 : 0, free = Math.max(0, net);
+  const shortfall = needs > 0 ? Math.max(0, needs - net) : 0;
   list.sort((x, y) => (y.toCall ?? -1) - (x.toCall ?? -1) || (y.callFromHere ?? -Infinity) - (x.callFromHere ?? -Infinity)); // nearest the call (or deepest past it) first
   const known = list.filter(p => p.borrowed != null), sum = (xs, k) => xs.reduce((s, p) => s + (+p[k] || 0), 0);
   const margin = sum(known, "margin"), pnl = sum(known, "pnl"), paidNow = sum(known, "paid"), perDay = sum(known, "perDay");
@@ -136,11 +141,13 @@ const r2 = (v) => Math.round((+v || 0) * 100) / 100;
 /** settings with the day's Invest record, or the same settings when the day has one (or nothing is held) */
 export const withInvestLog = (settings, day, kiteLive, fills = []) => {
   if (!Array.isArray(kiteLive?.holdings) || settings?.investLog?.[day]) return settings;
+  // only holdings read that day (holdingsAt): a sync that couldn't read them keeps yesterday's, never as today's
+  if (!(kiteLive.holdingsAt > 0) || istDay(kiteLive.holdingsAt) !== day) return settings;
   const h = {};
   for (const x of kiteLive.holdings) if (x && x.sym && +x.qty > 0) h[x.sym] = [+x.qty, r2(x.last || x.close), r2(x.close)];
   if (!Object.keys(h).length && !investLogDays(settings).length) return settings;
   const inv = investmentsOf(kiteLive, { settings, fills });
-  return { ...settings, investLog: { ...(settings.investLog || {}), [day]: { h, loan: Math.round(inv.mtf.borrowed), int: Math.round(inv.mtf.paid.total || 0) } } };
+  return { ...settings, investLog: { ...(settings.investLog || {}), [day]: { h, loan: r2(inv.mtf.borrowed), int: r2(inv.mtf.paid.total || 0) } } };
 };
 /** Invest's value on a recorded day: { value, loan, int, yours } (yours: value less the loan), or null */
 export const investOn = (settings, day) => {

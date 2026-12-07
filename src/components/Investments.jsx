@@ -177,7 +177,7 @@ export function InvestmentsCard({ inv, disp, onOpen }) {
         </div> : <div className="tnum" style={{ fontSize: 15, fontWeight: 700 }}>{m(inv.value)}</div>}>
       <div className="stack" style={{ gap: 8 }} data-investments="card">
         {lev && <div className="between" style={{ fontSize: 13, gap: 12 }} data-investments="sum">
-          <span className="faint">{n(inv.value)} holdings − {n(inv.mtf.borrowed)} borrowed{inv.mtf.paidNow > 0 ? <> − {n(inv.mtf.paidNow)} interest</> : ""}</span>
+          <span className="faint">{n(inv.value)} holdings − {n(inv.mtf.borrowed)} borrowed{inv.owed > 0 ? <> − {n(inv.owed)} interest not yet debited</> : ""}</span>
           {inv.exposure ? <span className="faint" style={{ whiteSpace: "nowrap" }} title="Holdings per rupee of yours"><span className="tnum">{inv.exposure.toFixed(1)}×</span> exposure</span> : null}
         </div>}
         {lev && inv.mtf.unknown > 0 && <div className="nsf-hint" style={{ color: C.amber }} data-investments="unknown">Not counting the loan on {inv.mtf.unknown} MTF holding{inv.mtf.unknown !== 1 ? "s" : ""}: Kite hasn't given its margin yet. Set its leverage in Holdings → MTF.</div>}

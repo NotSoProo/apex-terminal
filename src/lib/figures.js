@@ -177,7 +177,8 @@ export const weeklyCeilingOf = ({ trades, settings, capital, kiteLive }) => {
   const room = limit + Math.min(0, pnl);
   const live = tradingPositions(kiteLive);
   const floating = live.reduce((s, p) => s + (+p.pnl || 0), 0);
-  const ifClosed = pnl + floating, roomIf = limit + Math.min(0, ifClosed);
+  // with what's open: an open gain never adds room (#84 3e), the same as Room
+  const ifClosed = Math.min(0, pnl) + Math.min(0, floating), roomIf = limit + ifClosed;
   const usedIf = limit > 0 ? Math.max(0, -ifClosed) / limit : 0;
   const showLive = live.length > 0 && Math.abs(floating) >= 1;
   const worst = Math.max(usedPct, showLive ? usedIf : 0);
