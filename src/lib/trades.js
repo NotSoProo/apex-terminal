@@ -19,6 +19,7 @@ const JOIN_TEXT = ["whatLearned", "whyEntered", "whatWentWrong", "dailyNote", "l
 export const fillReview = (into, others, skip = []) => {
   if (!others.length) return into;
   const out = { ...into }, no = new Set(skip);
+  delete out.plannedRisk; // one position's planned risk isn't the joined trade's (#84 3e): back to its stop or 1%
   for (const o of others) for (const k of REVIEW_WORK) {
     const v = o?.[k];
     if (no.has(k) || blank(v)) continue;

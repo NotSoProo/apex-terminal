@@ -48,7 +48,8 @@ function LimitBar({ used, limit, mine, label }) {
 // Today against the firm's daily limit, in one bar: lost on closed trades (solid), lost on what's open now (shaded),
 // and where every open stop would take it (outline). Red when that crosses the limit or one more loss at your size would.
 function TodayBar({ st, stops, red }) {
-  const lim = st.dailyAmt, pc = (x) => `${Math.max(0, Math.min(1, x / lim)) * 100}%`;
+  // the bar's 100%: what the day's line leaves below the day's starting balance (a typed level can sit closer, #84 3e)
+  const lim = st.dayLine != null && st.dayStart != null && st.dayStart - st.dayLine > 0 ? st.dayStart - st.dayLine : st.dailyAmt, pc = (x) => `${Math.max(0, Math.min(1, x / lim)) * 100}%`;
   const closed = Math.max(0, -st.todayPnl), now = Math.max(0, lim - st.roomNow), open = Math.max(0, now - closed);
   const toStops = stops ? Math.max(now, stops.used) : now;
   const col = red ? C.red : now / lim >= 0.7 ? C.amber : C.green;

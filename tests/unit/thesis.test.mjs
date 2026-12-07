@@ -104,7 +104,7 @@ test("a prop account's daily limit if every stop hits: today's result less every
   const st = { dailyAmt: 5000, todayPnl: -1000, rules: { daily: 5 }, size: 100000 };
   const d = dailyIfStopsHit(open, st);
   near(d.used, 2000, 1e-6); near(d.share, 0.4, 1e-9);
-  assert.deepEqual({ ...d, used: 0, share: 0 }, { used: 0, of: 5000, share: 0, noStop: 1, pct: 5, size: 100000 }, "$1,000 lost today + $1,000 at the stop; USDJPY without a stop counted apart");
+  assert.deepEqual({ ...d, used: 0, share: 0 }, { used: 0, of: 5000, level: false, share: 0, noStop: 1, pct: 5, size: 100000 }, "$1,000 lost today + $1,000 at the stop; USDJPY without a stop counted apart");
   assert.equal(dailyIfStopsHit(open, { ...st, todayPnl: 3000 }).used, 0, "a good day leaves room: never below 0");
   assert.equal(dailyIfStopsHit([], st), null);
   assert.equal(dailyIfStopsHit(open, { ...st, dailyAmt: 0 }), null, "no daily limit");

@@ -119,7 +119,7 @@ export function ExposureCard({ trades, allTrades = trades, view = null, settings
             <div key={x.id} className="list-row" data-exposure-daily={x.id} style={{ gap: "2px 8px", flexWrap: "wrap" }}>
               <span className="row-title" style={{ flex: "0 0 auto", whiteSpace: "nowrap" }}>{accountName(settings, x.id)}</span>
               <span className="tnum" style={{ marginLeft: "auto", textAlign: "right", color: dailyColor(x.share), fontWeight: 600 }}>
-                {amt(x.used, { ...disp, cur: "$", cap: x.size }, { cur: "$" })} of {amt(x.of, { ...disp, cur: "$", cap: x.size }, { cur: "$" })} · {Math.round(x.share * 100)}% of your {x.pct}%{x.noStop ? ` + ${x.noStop} without a stop` : ""}
+                {x.unknown ? "— · add today's daily loss level" : <>{amt(x.used, { ...disp, cur: "$", cap: x.size }, { cur: "$" })} of {amt(x.of, { ...disp, cur: "$", cap: x.size }, { cur: "$" })} · {Math.round(x.share * 100)}% {x.level ? "of the day's room to the firm's line" : `of your ${x.pct}%`}</>}{x.noStop ? ` + ${x.noStop} without a stop` : ""}
               </span>
             </div>
           ))}

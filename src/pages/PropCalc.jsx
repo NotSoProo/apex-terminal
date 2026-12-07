@@ -42,7 +42,7 @@ export function PropCalc({ settings, propStates, trades, disp, isMobile, onLogTr
     st?.myRoom != null && ["your daily stop", st.myRoom],
     st?.roomToday != null && ["the firm's daily limit", st.roomToday],
     // #84 3e: open over the reset and the day's loss level not given yet: the day's room isn't known, so nothing is sized
-    st?.dayLevelNeeded && ["the firm's daily limit (open over the reset: add today's daily loss level on the account's card first)", 0],
+    st?.dayLevelNeeded && ["the firm's daily limit", 0],
     st && ["the max-loss line", st.roomMax],
   ].filter(Boolean).map(([k, v]) => [k, Math.max(0, v)]);
   const [capBy, budget] = caps.reduce((m, x) => x[1] < m[1] ? x : m, caps[0]);
@@ -81,8 +81,8 @@ export function PropCalc({ settings, propStates, trades, disp, isMobile, onLogTr
             {capBy !== "your risk per trade" && <Alert color={C.amber} style={{ marginTop: 14 }}><b>Smaller than your {riskPct}%:</b> capped by {capBy} — {m(budget)} left.</Alert>}
           </>
         ) : (
-          <Empty icon="calc" title={stopWrong ? "Stop is on the wrong side" : budget <= 0 && caps.length > 1 ? "No room left" : riskPerLot > 0 ? "Stop too wide for the room" : "Enter entry and stop"}>
-            {stopWrong ? `For a ${c.direction.toLowerCase()} the stop goes ${long ? "below" : "above"} the entry.` : budget <= 0 && caps.length > 1 ? `Nothing left under ${capBy}. Done for today.` : riskPerLot > 0 ? `One lot risks ${m(riskPerLot)}; ${capBy} leaves ${m(budget)}.` : !vpp ? "Enter the instrument's $ per point for one lot." : `Sizing ${riskPct}% of ${m(size)} on ${acct.name}.`}
+          <Empty icon="calc" title={stopWrong ? "Stop is on the wrong side" : st?.dayLevelNeeded ? "Today's room isn't known yet" : budget <= 0 && caps.length > 1 ? "No room left" : riskPerLot > 0 ? "Stop too wide for the room" : "Enter entry and stop"}>
+            {stopWrong ? `For a ${c.direction.toLowerCase()} the stop goes ${long ? "below" : "above"} the entry.` : st?.dayLevelNeeded ? `A position was open over ${acct.firm || "the firm"}'s reset: add today's daily loss level from its dashboard on the account's card, then size here.` : budget <= 0 && caps.length > 1 ? `Nothing left under ${capBy}. Done for today.` : riskPerLot > 0 ? `One lot risks ${m(riskPerLot)}; ${capBy} leaves ${m(budget)}.` : !vpp ? "Enter the instrument's $ per point for one lot." : `Sizing ${riskPct}% of ${m(size)} on ${acct.name}.`}
           </Empty>
         )}
       </Card>

@@ -150,7 +150,8 @@ test("review fixes: stops against the typed level, the week with what's open, a 
   assert.equal(d.of, 3100, "against what the firm's line leaves, not 5% of the higher base");
   assert.ok(d.share > 1, "every stop hitting breaks it");
   const s2 = { ...s, dayLevel: {} };
-  assert.equal(dailyIfStopsHit(open, accountState(acct, open, [], s2, NOW)), null, "the line not known yet: unknown, not judged on the balance");
+  const unk = dailyIfStopsHit(open, accountState(acct, open, [], s2, NOW));
+  assert.deepEqual([unk.unknown, unk.share, unk.of], [true, null, null], "the line not known yet: unknown, not judged on the balance");
   // the week with what's open: closed −6,000, open +4,000 on a ₹10,000 limit (2% of ₹5L) → still ₹4,000 of room
   const tr = (day, pnl) => ({ id: `w${day}${pnl}`, source: "manual", platform: "Kite", market: "MCX Gold Mini", stockName: "Gold Mini", direction: "Long", entry: "72000", exitPrice: "72100", qty: "1", multiplier: 10, pnl, status: "Closed", date: day, exitDate: day, segment: "COM", combinedCharges: { totalInr: 0 } });
   const trades = [tr("2026-11-17", -6000)], sw = { totalCapital: 500000, weeklyCeilingPct: 2, accounts: { Kite: { startCapital: 500000 }, Offline: { startCapital: 0 } } };

@@ -83,6 +83,7 @@ export const ungroup = (trades, groupId) => trades.map(t => {
   if (t.groupId !== groupId) return t;
   const rest = { ...t };
   delete rest.groupId; delete rest.groupPrimary;
+  delete rest.plannedRisk; // set on the joined trade, it isn't one order's (#84 3e): each goes back to its stop or 1%
   return rest;
 });
 

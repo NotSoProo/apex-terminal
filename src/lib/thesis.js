@@ -185,11 +185,13 @@ export const exposureOpts = (settings, capital, kiteLive = null, { propTotal = n
  *  nothing open, or while the day's line isn't known (a position open over the reset, no level given yet). */
 export const dailyIfStopsHit = (open, st) => {
   open = open.filter(t => !stopLocked(t)); // breakeven or better: nothing to lose at the stop
-  if (!open.length || !(st?.dailyAmt > 0) || st.dayLevelNeeded) return null;
+  if (!open.length || !(st?.dailyAmt > 0)) return null;
+  // the day's line not known yet (open over the reset, no level given): said so, never judged on the balance
+  if (st.dayLevelNeeded) return { used: null, of: null, share: null, unknown: true, noStop: open.filter(t => riskNowOf(t) == null).length, pct: st.rules?.daily, size: st.size };
   const of = st.dayLine != null && st.dayStart != null ? st.dayStart - st.dayLine : st.dailyAmt;
   const risk = open.reduce((v, t) => v + (riskNowOf(t) || 0), 0);
   const used = Math.max(0, risk - (st.todayPnl || 0));
-  return { used, of, share: of > 0 ? used / of : 1, noStop: open.filter(t => riskNowOf(t) == null).length, pct: st.rules?.daily, size: st.size };
+  return { used, of, level: !!st.dayLevel, share: of > 0 ? used / of : 1, noStop: open.filter(t => riskNowOf(t) == null).length, pct: st.rules?.daily, size: st.size };
 };
 
 const oneDp = (x) => (Math.round(x * 10 + 1e-6) / 10).toFixed(1);
@@ -223,7 +225,7 @@ export const ideasOver = ({ trades, ideaTrades = trades, settings, opts, propSta
   }
   for (const { acct, st } of propStates) {
     const d = dailyIfStopsHit(trades.filter(t => isOpen(t) && platformOf(t) === acct.id), st);
-    if (d && d.share >= 1) out.push({ key: `daily|${acct.id}`, account: acct.id, text: `${acct.name}: every open stop would break the daily limit (${Math.round(d.share * 100)}% of your ${d.pct}%)`, level: "red" });
+    if (d && d.share != null && d.share >= 1) out.push({ key: `daily|${acct.id}`, account: acct.id, text: `${acct.name}: every open stop would break the daily limit (${Math.round(d.share * 100)}% of your ${d.pct}%)`, level: "red" });
   }
   return out;
 };
