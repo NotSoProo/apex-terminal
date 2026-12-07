@@ -3,7 +3,7 @@ lost (VD1), entry and stop on the phone calculator's first screen (LG3), and a f
 (ST5). Made-up trades only."""
 import datetime as dt, re, sys
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, NO_NUDGES, axe, check, finish, launch, ready, reset
+from _nsf import BASE, NO_NUDGES, axe, check, finish, launch, ready, reset, go
 sys.path.insert(0, __file__.rsplit("/", 1)[0])
 from _seed import build
 
@@ -14,7 +14,7 @@ def seed(pg, data=S):
     pg.reload(); ready(pg); pg.wait_for_timeout(700)
 top = lambda loc: loc.first.evaluate("e => e.getBoundingClientRect().top + scrollY")
 red = lambda loc: loc.evaluate("e => { const c = getComputedStyle(e).color.match(/\\d+/g).map(Number); return c[0] > 170 && c[1] < 120 && c[2] < 120; }")
-FOLD = """() => [...document.querySelectorAll('nav.sidebar > *, nav.sidebar .side-foot > :not(.side-summary)')]
+FOLD = """() => [...document.querySelectorAll('nav.rail > *, nav.rail .rail-foot > :not(.side-summary)')]
   .filter(e => { const r = e.getBoundingClientRect(); return r.height && r.bottom > innerHeight + 1; }).map(e => (e.innerText || '').trim().slice(0, 30))"""
 
 with sync_playwright() as p:
@@ -23,8 +23,9 @@ with sync_playwright() as p:
     pg = b.new_page(viewport={"width": 1366, "height": 768}); pg.on("pageerror", lambda e: errs.append(str(e)))
     seed(pg)
     tabs = pg.locator("[aria-label='Dashboard section']")
-    check(top(tabs) < 370, f"DB5: the sections are near the top, under the header's strip (#77) ({top(tabs):.0f}px)")
-    check(pg.locator("nav.sidebar").evaluate("e => e.scrollHeight <= e.clientHeight + 1"), "ST2: the sidebar fits 768px without scrolling")
+    # the header carries the mockups' 34px title and Dashboard · Trades now (#84 4a): about 40px more than before
+    check(top(tabs) < 410, f"DB5: the sections are near the top, under the header's strip (#77) ({top(tabs):.0f}px)")
+    check(pg.locator("nav.sidebar").evaluate("e => e.scrollHeight <= e.clientHeight + 1"), "ST2: the rail fits 768px without scrolling")
     check(pg.evaluate(FOLD) == [], f"ST2: nothing in the sidebar below the screen ({pg.evaluate(FOLD)})")
     side = pg.locator("nav.sidebar")
     check(side.get_by_role("button", name="Settings").is_visible() and side.get_by_role("button", name="Accounts & capital").is_visible(), "Settings and Accounts in view")
@@ -63,7 +64,7 @@ with sync_playwright() as p:
     ph = b.new_page(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True); ph.on("pageerror", lambda e: errs.append(str(e)))
     seed(ph)
     check(top(ph.locator("[aria-label='Dashboard section']")) < 600, "DB5 phone: the sections on the first screen")
-    ph.locator("nav.tabbar").get_by_role("button", name=re.compile("Calc")).first.click(); ph.wait_for_timeout(600)
+    go(ph, "Calculator"); ph.wait_for_timeout(600)
     ent = ph.get_by_label("Entry", exact=True)
     check(top(ent) + 60 < 844 - 80, f"LG3: entry on the first screen, above the tab bar ({top(ent):.0f}px)")
     check(top(ph.get_by_label("Stop loss", exact=True)) == top(ent), "stop beside it")

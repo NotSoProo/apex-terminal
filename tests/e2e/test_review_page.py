@@ -3,7 +3,7 @@ screen) and the laptop's split view (the list beside the trade you're on; click 
 one waiting; turn it off and trades open in place). Made-up trades only."""
 import datetime as dt, re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, axe, check, finish, launch, nsf, ready, reset
+from _nsf import BASE, axe, check, finish, launch, nsf, ready, reset, go
 
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 D = dt.datetime.now(IST).date()
@@ -29,7 +29,7 @@ with sync_playwright() as p:
     # ── Laptop: split view, on by default ──
     pg = b.new_page(viewport={"width": 1440, "height": 1000}); pg.on("pageerror", lambda e: errs.append(str(e)))
     seed(pg, split=None)
-    pg.locator("nav.sidebar").get_by_role("button", name=re.compile("^Trades")).first.click(); pg.wait_for_timeout(500)
+    go(pg, "Trades"); pg.wait_for_timeout(500)
     check(pg.locator("[data-split='on']").count() == 1, "a laptop: the split view, without asking")
     pane = pg.locator("[data-split-pane]")
     check(pane.get_attribute("data-split-pane") == "t1" and pane.locator("[data-review-v2]").count() == 1, "the first trade open on the right, its review there")
@@ -84,7 +84,7 @@ with sync_playwright() as p:
     # ── Phone: full screen from a trade, swipe through ──
     ph = b.new_page(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True); ph.on("pageerror", lambda e: errs.append(str(e)))
     seed(ph)
-    ph.locator("nav.tabbar").get_by_role("button", name=re.compile("^Trades")).first.click(); ph.wait_for_timeout(500)
+    go(ph, "Trades"); ph.wait_for_timeout(500)
     check(ph.locator("[data-split='on']").count() == 0, "[phone] no split view")
     ph.locator("[data-trade-id='t2'] .trade-toggle").click(); ph.wait_for_timeout(400)
     ph.locator("[data-trade-id='t2'] [data-full-screen]").click(); ph.wait_for_timeout(500)

@@ -14,6 +14,8 @@ export const PAGES = {
   calculator: { label: "Calculator", icon: "calc" },
   import: { label: "Import", icon: "upload" },
   review: { label: "Review", icon: "review" }, // today's review, the weekly and the monthly in one place (PH2)
+  invest: { label: "Invest", icon: "bars" },   // #84 4a: holdings and MTF
+  tools: { label: "Tools", icon: "calc" },     // #84 4a: the calculators
 };
 export const MAIN_NAV = ["dashboard", "trades", "calculator", "import"];
 

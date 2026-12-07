@@ -2,30 +2,89 @@ import { useEffect, useRef, useState } from "react";
 import { PERSONAL, PROP, viewOf } from "../lib/accounts.js";
 import { store } from "../lib/storage.js";
 
-// Real addresses for each screen (#84 phase 3b): /<world>/<page>, and on the dashboard and journal (the pages with the
-// account chips) /<world>/<page>/<account> when it isn't the world's overview, e.g. /prop/trades/a_fn.
+// Real addresses for each screen (#84 phase 3b; the new layout's, phase 4a). The app still runs on { world, page,
+// account } (Personal or Prop, the page, the account in view); the address names the screen the way the tabs do:
+//   /today            your ₹ books together (until the new Today lands, phase 4d)   /today/trades  their journal
+//   /kite, /offline   a book's page                                                  /kite/trades   its journal
+//   /prop             the prop accounts together; /prop/<account> one of them       /prop/trades[/<account>]
+//   /invest           holdings and MTF
+//   /review           the day's review, the week and the month
+//   /tools            the tools; /tools/calculator (with Options), /tools/prop
+//   /data             what's imported, statements and backups
 // - Opening one (a link, a refresh, the installed app's back button) opens that screen.
-// - Moving to another page or world adds a step to the back button; picking an account on the chips only updates the
-//   address, so Back goes to the last screen, not through every chip tapped.
-// - "/" opens where you left off, as it always has (the page, world and accounts each world remembers).
-// Vercel serves the app for /personal/… and /prop/… (vercel.json); offline, the service worker does (sw.js).
-export const ROUTE_WORLDS = ["personal", "prop"];
-export const ROUTE_PAGES = ["dashboard", "trades", "calculator", "import", "review"];
+// - Moving to another screen adds a step to the back button; picking a prop account only updates the address, so Back
+//   goes to the last screen, not through every account tapped.
+// - "/" opens where you left off, as it always has.
+// - The addresses before the new layout (/personal/dashboard/Kite, /prop/calculator…) still open their screen.
+// Vercel serves the app for these (vercel.json); offline, the service worker does (sw.js).
+export const ROUTE_ROOTS = ["today", "kite", "offline", "prop", "invest", "review", "tools", "data", "personal"];
+export const PAGES_ALL = ["dashboard", "trades", "calculator", "import", "review", "invest", "tools"];
 // The pages whose address names the account in view; the others leave the account each world remembers as it is
 export const ACCOUNT_PAGES = ["dashboard", "trades"];
+// Your ₹ books with a page of their own; any other personal account shows as your books together (/today)
+const BOOK_PATHS = { Kite: "kite", Offline: "offline" };
+const BOOK_OF_PATH = { kite: "Kite", offline: "Offline" };
 const overview = (world) => world === "prop" ? PROP : PERSONAL;
+const enc = (s) => encodeURIComponent(s);
 
-/** The address of a screen; the world's overview has no account part */
-export const pathOf = ({ world, page, account }) =>
-  `/${world}/${page}${ACCOUNT_PAGES.includes(page) && account && account !== overview(world) ? `/${encodeURIComponent(account)}` : ""}`;
+/** The address of a screen */
+export const pathOf = ({ world, page, account }) => {
+  if (page === "invest") return "/invest";
+  if (page === "review") return "/review";
+  if (page === "import") return "/data";
+  if (page === "tools") return "/tools";
+  if (page === "calculator") return world === "prop" ? "/tools/prop" : "/tools/calculator";
+  const trades = page === "trades" ? "/trades" : "";
+  if (world === "prop") return `/prop${trades}${account && account !== PROP ? `/${enc(account)}` : ""}`;
+  const book = BOOK_PATHS[account];
+  return book ? `/${book}${trades}` : `/today${trades}`;
+};
 
-/** { world, page, account } from an address, or null when it names no screen */
+// The addresses before phase 4a: /<world>/<page>[/<account>]
+const OLD_PAGES = ["dashboard", "trades", "calculator", "import", "review"];
+function parseOld(parts) {
+  const [world, page, acct] = parts;
+  if (!["personal", "prop"].includes(world) || !OLD_PAGES.includes(page) || parts.length > 3 || (acct && !ACCOUNT_PAGES.includes(page))) return null;
+  try { return { world, page, account: acct ? decodeURIComponent(acct) : null }; } catch { return null; }
+}
+
+/** { world, page, account } from an address, or null when it names no screen. account null: the world's overview, or
+ *  (pages without an account) the one each world remembers */
 export function parsePath(pathname) {
   const parts = String(pathname || "").split("/").filter(Boolean);
-  if (parts.length < 2 || parts.length > 3) return null;
-  const [world, page, acct] = parts;
-  if (!ROUTE_WORLDS.includes(world) || !ROUTE_PAGES.includes(page) || (acct && !ACCOUNT_PAGES.includes(page))) return null;
-  try { return { world, page, account: acct ? decodeURIComponent(acct) : null }; } catch { return null; } // a broken %-escape
+  if (!parts.length || parts.length > 3) return null;
+  const [root, a, b] = parts;
+  const dec = (s) => { try { return decodeURIComponent(s); } catch { return undefined; } }; // a broken %-escape
+  const only = (n) => parts.length === n;
+  switch (root) {
+    case "today": return only(1) ? { world: "personal", page: "dashboard", account: null }
+      : only(2) && a === "trades" ? { world: "personal", page: "trades", account: null } : null;
+    case "kite": case "offline": {
+      const account = BOOK_OF_PATH[root];
+      return only(1) ? { world: "personal", page: "dashboard", account } : only(2) && a === "trades" ? { world: "personal", page: "trades", account } : null;
+    }
+    case "prop": {
+      if (only(1)) return { world: "prop", page: "dashboard", account: null };
+      if (OLD_PAGES.includes(a)) {
+        // /prop/trades[/<account>] is the same on both; /prop/dashboard, /prop/calculator… are the old ones
+        if (a === "trades") { const acct = b ? dec(b) : null; return acct === undefined ? null : { world: "prop", page: "trades", account: acct }; }
+        return parseOld(parts);
+      }
+      if (!only(2)) return null;
+      const acct = dec(a);
+      return acct === undefined ? null : { world: "prop", page: "dashboard", account: acct };
+    }
+    case "invest": return only(1) ? { world: "personal", page: "invest", account: null } : null;
+    case "review": return only(1) ? { world: null, page: "review", account: null } : null;
+    case "data": return only(1) ? { world: null, page: "import", account: null } : null;
+    case "tools":
+      if (only(1)) return { world: null, page: "tools", account: null };
+      if (only(2) && a === "calculator") return { world: "personal", page: "calculator", account: null };
+      if (only(2) && a === "prop") return { world: "prop", page: "calculator", account: null };
+      return null;
+    case "personal": return parseOld(parts);
+    default: return null;
+  }
 }
 
 /** Before the first render (main.jsx): an address that names a screen becomes the screen the app opens on */
@@ -33,12 +92,23 @@ export function applyRouteToStore(pathname = window.location.pathname) {
   const r = parsePath(pathname);
   if (!r) return null;
   store.set("nsf_page", r.page);
-  store.set("nsf_world", r.world);
-  if (!ACCOUNT_PAGES.includes(r.page)) return r;
+  if (r.world) store.set("nsf_world", r.world);
+  if (!ACCOUNT_PAGES.includes(r.page) || !r.world) return r;
   const views = store.get("nsf_views", null);
   store.set("nsf_views", { ...(views && typeof views === "object" ? views : { personal: PERSONAL, prop: PROP }), [r.world]: r.account || overview(r.world) });
   return r;
 }
+
+/** Which of the tabs (and the rail's other rows) a screen sits under: today, invest, kite, prop, review, offline,
+ *  tools, data */
+export const tabOf = ({ world, page, account }) => {
+  if (page === "invest") return "invest";
+  if (page === "review") return "review";
+  if (page === "import") return "data";
+  if (page === "tools" || page === "calculator") return "tools";
+  if (world === "prop") return "prop";
+  return account === "Kite" ? "kite" : account === "Offline" ? "offline" : "today";
+};
 
 /** Keeps the address bar and the screen in step, both ways */
 export function useRoute({ page, setPage, world, setWorld, account, setViews, settings }) {
@@ -56,8 +126,10 @@ export function useRoute({ page, setPage, world, setWorld, account, setViews, se
     seen.current = backs;
     if (window.location.pathname === here) return;
     try {
-      // The first screen, a chip, Back or Forward (the step is already there), or a screen the app moved to by itself
-      if (!prev || popped || (prev.world === world && prev.page === page)) history.replaceState(history.state, "", here + window.location.hash);
+      // The first screen, Back or Forward (the step is already there), a prop account picked on the same page, or a
+      // screen the app moved to by itself
+      const sameScreen = prev && prev.page === page && prev.world === world && (world === "prop" || prev.path === here);
+      if (!prev || popped || sameScreen) history.replaceState(history.state, "", here + window.location.hash);
       else history.pushState(null, "", here);
     } catch { /* a sandboxed frame: the screen still works, the address just doesn't follow */ }
   }, [here, world, page, backs]);
@@ -65,11 +137,11 @@ export function useRoute({ page, setPage, world, setWorld, account, setViews, se
     const onPop = () => {
       const r = parsePath(window.location.pathname);
       // nothing to change: another screen's address only (a hash, e.g. #main, steps history too)
-      if (!r || pathOf(r) === last.current?.path) return;
+      if (!r || pathOf({ world: r.world || last.current?.world, page: r.page, account: r.account || overview(r.world || last.current?.world) }) === last.current?.path) return;
       setBacks(n => n + 1);
-      setWorld(r.world);
+      if (r.world) setWorld(r.world);
       setPage(r.page);
-      if (ACCOUNT_PAGES.includes(r.page)) setViews(v => ({ ...(v && typeof v === "object" ? v : {}), [r.world]: r.account || overview(r.world) }));
+      if (ACCOUNT_PAGES.includes(r.page) && r.world) setViews(v => ({ ...(v && typeof v === "object" ? v : {}), [r.world]: r.account || overview(r.world) }));
       window.scrollTo({ top: 0 });
     };
     window.addEventListener("popstate", onPop);

@@ -3,7 +3,7 @@ reason each show only what's picked, and open a sheet (a bottom sheet on a phone
 saved with one mistake keeps it; a single pick closes its sheet; the Dashboard's Top mistakes counts every mistake."""
 import datetime as dt, re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, axe, check, finish, launch, nsf, open_trade, ready, reset, sheet
+from _nsf import BASE, axe, check, finish, launch, nsf, open_trade, ready, reset, sheet, go
 
 T = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=5, minutes=30)).date().isoformat()
 OLD = "Moved stop wider / no stop"
@@ -20,7 +20,7 @@ def seed(pg):
     pg.evaluate("v => { localStorage.setItem('nsf_trades', JSON.stringify(v)); localStorage.setItem('nsf_settings', JSON.stringify({ reviewV2From: '2099-01-01', totalCapital: 2000000 })); }", SEED)
     pg.reload(); ready(pg); pg.wait_for_timeout(400)
 def T_(pg, i): return next(t for t in nsf(pg, "trades") if t["id"] == i)
-def nav(pg, name): pg.locator("nav.sidebar").get_by_role("button", name=re.compile("^" + name)).first.click(); pg.wait_for_timeout(300)
+def nav(pg, name): go(pg, name)
 def txt(loc): return re.sub(r"\s+", " ", loc.inner_text())
 
 with sync_playwright() as p:
@@ -73,7 +73,7 @@ with sync_playwright() as p:
     ph = b.new_page(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
     ph.on("pageerror", lambda e: errs.append(str(e)))
     seed(ph)
-    ph.locator("nav.tabbar").get_by_role("button", name="Trades").click(); ph.wait_for_timeout(300)
+    go(ph, "Trades"); ph.wait_for_timeout(300)
     bw = open_trade(ph.locator("[data-trade-id='b']"))
     d = sheet(bw, "mistakes", "Mistakes")
     box = d.bounding_box()

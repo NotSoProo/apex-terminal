@@ -10,7 +10,7 @@ from the funded accounts, the daily limit on every account) and its taps. Person
 delta, read in R while your capital is hidden; its delta in one tap. A phone."""
 import datetime as dt, json, re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, at_ist_noon, axe, check, finish, launch, ist_today, nsf, ready, reset
+from _nsf import BASE, at_ist_noon, axe, check, finish, launch, ist_today, nsf, ready, reset, go
 from _seed import future_contract
 
 T = ist_today()
@@ -105,7 +105,7 @@ with sync_playwright() as p:
     check(daily(pg, "FundedNext").startswith("FN 100K $3.0K of $5.0K · 60% of your 5%") and "without a stop" not in daily(pg, "FundedNext"), f"and from FN's daily line ({daily(pg, 'FundedNext')!r})")
 
     # your limits in Settings
-    pg.locator("nav.sidebar").get_by_role("button", name=re.compile("^Settings")).first.click(); pg.wait_for_timeout(300)
+    go(pg, "Settings"); pg.wait_for_timeout(300)
     dlg = pg.get_by_role("dialog", name="Settings")
     dlg.get_by_label("Risk on one idea (%)").fill("0.5"); dlg.get_by_label("DXY leverage (×) · optional").fill("1.5")
     dlg.get_by_role("button", name="Save settings").click(); pg.wait_for_timeout(400)
@@ -131,7 +131,7 @@ with sync_playwright() as p:
 
     # ── the bell: ideas from the funded accounts together, the daily limit on every account ──
     seed(pg, "prop", {**SETTINGS, "thesisMaxRiskPct": 0.5})
-    pg.locator("nav.sidebar").get_by_role("button", name=re.compile("^Trades")).first.click(); pg.wait_for_timeout(300)
+    go(pg, "Trades"); pg.wait_for_timeout(300)
     pg.get_by_role("button", name=re.compile("^Notifications")).first.click(); pg.wait_for_timeout(250)
     nt = txt(pg.get_by_role("dialog", name="Notifications"))
     check("DXY ↓: 0.8% at risk, over your 0.5%" in nt and "trade today" not in nt, f"the dollar, past your 0.5%; no count of trades ({nt!r})")
@@ -160,7 +160,7 @@ with sync_playwright() as p:
     check("Kite and Offline together" in txt(card) and row(pg, "₹|NIFTY").count() == 1, f"Kite's own view: still your one ₹ pot, as the bell sees it ({txt(card)[:100]!r})")
 
     # ── the calculators are as they were ──
-    pg.locator("nav.sidebar").get_by_role("button", name="Calculator").click(); pg.wait_for_timeout(300)
+    go(pg, "Calculator"); pg.wait_for_timeout(300)
     check(pg.locator("[data-thesis-after]").count() == 0, "no exposure line in the calculator")
 
     # a phone

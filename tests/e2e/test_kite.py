@@ -1,7 +1,7 @@
 """Kite daily-sync flow against mocked /api/data, /api/kite/sync, /api/kite/start and a stand-in Zerodha login page."""
 import datetime as dt, re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, PASSCODE as PASS, Cloud, amt, check, finish, launch, FAST_SYNC, ist_today, nse_trading_day
+from _nsf import BASE, PASSCODE as PASS, Cloud, amt, check, finish, launch, FAST_SYNC, ist_today, nse_trading_day, go, tab
 from _seed import future_contract
 cloud_box = Cloud()
 class _CloudView:
@@ -58,10 +58,10 @@ with sync_playwright() as p:
     pg = ctx.new_page(); errs = []
     pg.on("pageerror", lambda e: errs.append(str(e)))
     pg.goto(BASE); pg.evaluate("t => localStorage.setItem('nsf_sync_timing', JSON.stringify(t))", FAST_SYNC["nsf_sync_timing"]); pg.reload(); pg.wait_for_timeout(300)
-    pg.locator("nav").get_by_role("button", name="Import").click(); pg.wait_for_timeout(200)
+    go(pg, "Import"); pg.wait_for_timeout(200)
     check(pg.get_by_text("Turn on cloud sync").count() >= 1, "Import asks to turn on cloud sync first")
     # connect cloud
-    pg.locator("nav").get_by_role("button", name="Settings").click(); pg.wait_for_timeout(150)
+    go(pg, "Settings"); pg.wait_for_timeout(150)
     pg.get_by_label("Passcode").fill(PASS); pg.get_by_role("button", name="Connect").click(); pg.wait_for_timeout(400)
     pg.keyboard.press("Escape"); pg.wait_for_timeout(150)
     # sync → needLogin → login → back with #kite=ok → auto sync
@@ -74,7 +74,7 @@ with sync_playwright() as p:
     check(len(gold) == 1 and gold[0]["status"] == "Open", "gold open position built")
     check(pg.evaluate("location.hash") == "", "hash cleared after return from Zerodha")
     check(pg.get_by_text(SILVER).count() >= 1, "warning names the position opened before history")
-    pg.locator("nav").get_by_role("button", name="Dashboard").click(); pg.wait_for_timeout(300)
+    go(pg, "Dashboard"); pg.wait_for_timeout(300)
     main = pg.inner_text("main")
     check("Open positions · 2" in main, "dashboard shows 2 open positions (1 built + 1 from Kite only)")
     check("+₹2,000" in main or "+₹2.0K" in main, "gold floating P&L from Kite")
@@ -116,6 +116,7 @@ with sync_playwright() as p:
     rs = pg.inner_text("nav.sidebar [data-risk=summary]")
     check("Includes ₹2.00L pledged margin" in rs and re.search(r"₹10\.[01]K", rs), f"risk per trade: 1% of (₹8L + the day's trading P&L) + ₹2L pledged ≈ ₹10.1K ({rs[:90]!r})")
     pg.locator("[data-investments=card]").get_by_role("button", name="Holdings").click(); pg.wait_for_timeout(300)
+    check(pg.url.endswith("/invest") and pg.locator("h1.page-title").inner_text() == "Invest", "Holdings opens the Invest tab (#84 4a)")
     # MTF first (you hold some): ₹90K of ITC, ₹22.5K yours (4×), ₹67.5K borrowed at 0.04% a day = ₹27
     mtf = pg.locator("[data-mtf=panel]").inner_text()
     check("₹67.5K" in mtf and "₹27 a day" in mtf and "4.0×" in mtf and "₹22.5K" in mtf, f"MTF tab first: your money, what's borrowed, what it costs a day ({mtf[:200]!r})")
@@ -152,7 +153,7 @@ with sync_playwright() as p:
     yours = 338000 - 67500 - paid
     own = pg.locator("[data-mtf=own]").inner_text()
     check(f"Yours ₹{yours / 1e5:.2f}L after ₹67.5K borrowed on MTF and ₹{paid} interest not yet debited" in own, f"your own money: the holdings less the loan and its interest ({own!r})")
-    pg.keyboard.press("Escape"); pg.wait_for_timeout(300)
+    tab(pg, "Today")
     head = pg.locator("[data-investments=yours]").inner_text()
     check(head.split() == [f"₹{yours / 1e5:.2f}L", "yours"], f"dashboard card leads with yours, not the ₹3.38L ({head!r})")
     sm = pg.locator("[data-investments=sum]").inner_text()

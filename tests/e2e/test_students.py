@@ -4,7 +4,7 @@ an upload names whose journal it carries. A student's own device: their passcode
 prop accounts (BrightFunded by default), pasting their firm's trade history. Made-up trades and passcodes only."""
 import datetime as dt, gzip, json, os, re, signal, subprocess, sys, time, urllib.request
 from playwright.sync_api import sync_playwright
-from _nsf import NO_NUDGES, PASSCODE, ROOT, check, finish, launch, ready, reset, axe, FAST_SYNC
+from _nsf import NO_NUDGES, PASSCODE, ROOT, check, finish, launch, ready, reset, axe, FAST_SYNC, go
 
 PORT = 4175
 BASE = f"http://localhost:{PORT}/"
@@ -79,7 +79,7 @@ def device(b, pass_):
     """A computer that connects in Settings → Cloud sync"""
     ctx, pg = context(b)
     pg.reload(); ready(pg); pg.wait_for_timeout(300)
-    pg.locator("nav").get_by_role("button", name="Settings").click(); pg.wait_for_timeout(150)
+    go(pg, "Settings"); pg.wait_for_timeout(150)
     pg.get_by_label("Passcode").fill(pass_); pg.get_by_role("button", name="Connect").click(); pg.wait_for_timeout(800)
     if pg.get_by_role("button", name="Use cloud only").count(): pg.get_by_role("button", name="Use cloud only").click(); pg.wait_for_timeout(500)
     return ctx, pg
@@ -114,7 +114,7 @@ def main():
             check("riya" not in registry and panel.locator("[data-member=riya]").count() == 0 and "data is kept" in panel.inner_text(), "removed after a second tap; their data kept")
             pg.evaluate("() => { const i = JSON.parse(localStorage.getItem('nsf_cloud_info')); localStorage.setItem('nsf_cloud_info', JSON.stringify({ ...i, weakPasscode: true })); }")
             pg.keyboard.press("Escape"); pg.reload(); ready(pg); pg.wait_for_timeout(800)
-            pg.locator("nav").get_by_role("button", name="Settings").click(); pg.wait_for_timeout(300)
+            go(pg, "Settings"); pg.wait_for_timeout(300)
             st = pg.get_by_role("dialog").first.inner_text()
             check("passcode is short" not in st.lower() and "passphrase of 12" not in st, "no short-passcode warning (even with an old 'weak' flag on this device)")
             ctx.close()
@@ -122,7 +122,7 @@ def main():
             # ── Whose journal: another person's passcode never mixes journals ──
             ctx, pg = context(b, accept_downloads=True)
             pg.reload(); ready(pg); pg.wait_for_timeout(300)
-            settings = lambda: (pg.locator("nav").get_by_role("button", name="Settings").click(), pg.wait_for_timeout(250))
+            settings = lambda: (go(pg, "Settings"), pg.wait_for_timeout(250))
             settings()
             pg.get_by_label("Passcode").fill(PASSCODE); pg.get_by_role("button", name="Connect").click(); pg.wait_for_timeout(800)
             pg.keyboard.press("Escape"); pg.wait_for_timeout(200)
@@ -189,10 +189,10 @@ def main():
             check(pg.locator("[data-members]").count() == 0 and "Capital now" not in st and "Weekly loss ceiling" not in st and "Kite" not in st and "₹" not in st and "prop accounts" in st.lower(),
                   "his Settings: no members, nothing of your Personal side (capital, weekly ceiling, Kite)")
             pg.keyboard.press("Escape"); pg.wait_for_timeout(300)
-            check(pg.locator(".world-switch").count() == 0, "Prop only for him: no World switch")
+            check(pg.locator('nav.rail [data-rail="kite"]').count() == 0, "Prop only for him: no World switch")
             check(ids_now(pg) == ["b1", "b2"], "his own trades")
             pg.reload(); ready(pg); pg.wait_for_timeout(1200)
-            check(pg.locator(".world-switch").count() == 0 and log["kite"] == kite_before, "still Prop only after a reload, and no Kite calls")
+            check(pg.locator('nav.rail [data-rail="kite"]').count() == 0 and log["kite"] == kite_before, "still Prop only after a reload, and no Kite calls")
             ctx.close()
 
             # ── Her device (gf, nothing synced yet): her prop accounts are hers, none of your FundingPips or FundedNext ──
@@ -200,7 +200,7 @@ def main():
             pg.keyboard.press("Escape"); pg.wait_for_timeout(300)
             chips = lambda: pg.locator('[aria-label="Account filter"]').first.get_by_role("button").all_inner_texts()
             check(chips() == ["All prop"], f"before she adds one: no FundingPips or FundedNext chips ({chips()})")
-            pg.locator("nav.sidebar").get_by_role("button", name="Dashboard").click(); pg.wait_for_timeout(400)
+            go(pg, "Dashboard"); pg.wait_for_timeout(400)
             first = pg.get_by_role("button", name="Add your prop account")
             check(first.count() == 1, "her empty dashboard leads with adding her prop account")
             first.click(); pg.wait_for_timeout(300)
@@ -216,7 +216,7 @@ def main():
             acc = [a for a in pg.evaluate("Object.entries(window.__nsf.data().settings.accounts || {})") if a[1].get("name") == "BrightFunded 10K"]
             check(len(acc) == 1 and acc[0][1].get("firm") == "BrightFunded" and acc[0][1].get("program") == "bf-2step" and acc[0][1].get("tz") == "cet", f"saved as BrightFunded ({acc and acc[0][1]})")
             pg.keyboard.press("Escape"); pg.wait_for_timeout(300)
-            pg.locator("nav.sidebar").get_by_role("button", name="Dashboard").click(); pg.wait_for_timeout(500)
+            go(pg, "Dashboard"); pg.wait_for_timeout(500)
             check(chips() == ["BrightFunded 10K"], f"her chips: just her account ({chips()})")
             side = pg.inner_text("nav.sidebar [data-prop=side]")
             check("BrightFunded 10K" in side and "FundingPips" not in side, f"the sidebar's active accounts: hers ({side[:160]!r})")
@@ -225,7 +225,7 @@ def main():
             check(re.search(r"resets [34]:30 AM IST", cockpit) is not None and "Kite" not in cockpit, "its day resets at midnight CET (4:30 AM IST in winter, 3:30 in EU summer); nothing about Kite")
             check(pg.get_by_role("button", name="Import trades").count() == 1, "and it asks for her trades")
             # Her trades, copied from BrightFunded's dashboard on her phone and pasted (made-up rows in its layout)
-            pg.locator("nav.sidebar").get_by_role("button", name="Import").click(); pg.wait_for_timeout(400)
+            go(pg, "Import"); pg.wait_for_timeout(400)
             check("BrightFunded" in pg.inner_text("main"), "Import names BrightFunded")
             bf_rows = "\n".join([
                 "Trade\tAction\tSymbol\tVolume\tOpen Time\tClose Time\tOpen Price\tClose Price\tProfit\tPNL Card",
@@ -249,7 +249,7 @@ def main():
             check(abs(net - 76.01) < 0.02, f"the three net to the dashboard's +$76.01 ({net:.2f})")
             pg.get_by_label("Trade history").fill(bf_rows); pg.wait_for_timeout(400)
             check(pg.get_by_role("button", name="Nothing new").count() == 1, "pasted again: nothing new")
-            pg.locator("nav.sidebar").get_by_role("button", name="Dashboard").click(); pg.wait_for_timeout(600)
+            go(pg, "Dashboard"); pg.wait_for_timeout(600)
             cockpit = pg.inner_text("main")
             check("2 of 5" in cockpit, f"two trading days counted toward BrightFunded's five ({cockpit[:200]!r})")
             pg.wait_for_timeout(1500)

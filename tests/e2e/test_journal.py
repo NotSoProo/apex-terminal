@@ -3,7 +3,7 @@ trade (and split again), the Trades date range, early exits measured against wha
 draw-on-liquidity breakdown. Made-up trades only."""
 import datetime as dt, re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, axe, check, finish, launch, nsf, reset
+from _nsf import BASE, axe, check, finish, launch, nsf, reset, go
 
 D = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=5, minutes=30)).date()   # the app's day is India's
 d = lambda days=0: (D + dt.timedelta(days=days)).isoformat()
@@ -41,7 +41,7 @@ def bar(pg):
 def row(pg, name): return pg.locator("[data-trade-row]").filter(has_text=name)
 def by_id(pg): return {t["id"]: t for t in nsf(pg, "trades")}
 def nav(pg, label, mobile=False):
-    (pg.locator("nav.tabbar") if mobile else pg.locator("nav.sidebar")).get_by_role("button", name=label).click(); pg.wait_for_timeout(350)
+    go(pg, label)
 def seed(pg, settings=None):
     pg.goto(BASE); reset(pg)
     pg.evaluate("""([trades, settings]) => {
@@ -62,7 +62,7 @@ with sync_playwright() as p:
     check(f"Review {PERSONAL_DUE} trades" in t, f"bar counts the {PERSONAL_DUE} personal trades closed since the review started")
     check("today 3" in t and "yesterday 4" in t, "bar splits them by day (today 3 · yesterday 4 · …)")
     check("1 in Prop" in t, "bar mentions the prop trade waiting")
-    check(pg.locator("nav.sidebar").get_by_role("button", name="Trades").inner_text().strip() == "Trades", "the menu doesn't repeat the count the bar shows (DB1)")
+    check(pg.locator('nav.rail [data-rail="review"] .rail-badge').count() == 0, "the rail doesn't repeat the count the bar shows (DB1)")
     bell = pg.locator("[data-bell]")
     # The bar is the review's one place on screen: the bell counts what isn't there (DB1)
     n_bell = int(bell.get_attribute("data-bell"))
@@ -245,7 +245,7 @@ with sync_playwright() as p:
     check(f"Review {left} trades" in bar(pg), "Undo brings them back")
     pg.locator("[data-review-bar]").get_by_role("button", name="Skip").click()
     pg.locator("[data-review-bar]").get_by_role("button", name=f"Skip {left}").click(); pg.wait_for_timeout(300)
-    pg.locator("nav.sidebar").get_by_role("button", name="Weekly review").click(); pg.wait_for_timeout(300)
+    go(pg, "Weekly review"); pg.wait_for_timeout(300)
     wk = pg.get_by_role("dialog")
     found = wk.locator("[data-skipped]").count() > 0
     if not found:
@@ -255,7 +255,7 @@ with sync_playwright() as p:
     pg.keyboard.press("Escape"); pg.wait_for_timeout(200)
 
     # ── Turn it off: no bar, no review on the bell; back on counts from today ──
-    pg.locator("nav.sidebar").get_by_role("button", name="Settings").click(); pg.wait_for_timeout(200)
+    go(pg, "Settings"); pg.wait_for_timeout(200)
     pg.get_by_role("group", name="Daily review reminder").first.get_by_role("button", name="Off").click()
     pg.get_by_role("button", name="Save settings").click(); pg.wait_for_timeout(300)
     check(pg.locator("[data-review-bar]").count() == 0, "turned off, the bar is gone")
@@ -263,7 +263,7 @@ with sync_playwright() as p:
     pg.locator("[data-bell]").click(); pg.wait_for_timeout(200)
     check("to review" not in pg.get_by_role("dialog").inner_text(), "…and the bell stops asking")
     pg.keyboard.press("Escape"); pg.wait_for_timeout(150)
-    pg.locator("nav.sidebar").get_by_role("button", name="Settings").click(); pg.wait_for_timeout(200)
+    go(pg, "Settings"); pg.wait_for_timeout(200)
     pg.get_by_role("group", name="Daily review reminder").first.get_by_role("button", name="On").click()
     pg.get_by_role("button", name="Save settings").click(); pg.wait_for_timeout(300)
     check(nsf(pg, "settings").get("reviewSince") == d(), "back on, it counts from today")

@@ -3,7 +3,7 @@ remembers a member list; an old /?view= link opens your own journal; and a devic
 stops syncing (its passcode opens nothing here) and keeps its trades, with a backup to take along. Made-up data only."""
 import datetime as dt, json, re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, NO_NUDGES, PASSCODE, axe, check, finish, launch, ready, reset
+from _nsf import BASE, NO_NUDGES, PASSCODE, axe, check, finish, launch, ready, reset, go
 
 D = dt.date.today().isoformat()
 def T(i, plat, sym, pnl, cur=None):
@@ -37,9 +37,9 @@ with sync_playwright() as p:
     mine = {"nsf_trades": [T("own1", "Kite", "MCX Crude Oil", 5000)], "nsf_cloud": {"enabled": True, "passcode": PASSCODE, "version": None, "syncedAt": None, "etag": None},
             "nsf_cloud_info": {"role": "owner", "members": ["bhai", "gf"]}, "nsf_last_member": "bhai"}
     ctx, pg = page(b, mine)
-    tabs = pg.locator('nav.sidebar [aria-label="World"]').get_by_role("button").all_inner_texts()
-    check(tabs == ["Personal", "Prop"], f"the World switch: Personal · Prop, no Members ({tabs})")
-    pg.locator("nav.sidebar").get_by_role("button", name="Settings").click(); pg.wait_for_timeout(300)
+    tabs = [x.split("\n")[0].strip() for x in pg.locator("nav.rail [data-rail]").all_inner_texts()]
+    check(tabs[:5] == ["Today", "Invest", "Kite", "Prop", "Review"] and "Members" not in " ".join(tabs), f"the tabs: yours and Prop, no Members ({tabs})")
+    go(pg, "Settings"); pg.wait_for_timeout(300)
     dlg = pg.get_by_role("dialog", name="Settings")
     check(dlg.locator("[data-members]").count() == 0 and "Members" not in dlg.inner_text(), "Settings has no members box")
     pg.keyboard.press("Escape"); pg.wait_for_timeout(200)
@@ -47,7 +47,7 @@ with sync_playwright() as p:
     # An old Members link opens your own journal, asking for no one else's
     pg.goto(BASE + "?view=bhai"); ready(pg); pg.wait_for_timeout(800)
     check(ids(pg) == ["own1"] and log["member"] == 0 and pg.locator("[data-viewing]").count() == 0, f"/?view=bhai: your own journal, nobody else's asked for ({ids(pg)})")
-    check(pg.locator('[aria-label="World"]').count() >= 1, "still Personal · Prop")
+    check(pg.locator('nav.rail [data-rail="kite"]').count() == 1 and pg.locator('nav.rail [data-rail="prop"]').count() == 1, "still your books and Prop")
     ctx.close()
 
     # ── A device that was Bhai's, in your app ──
@@ -58,7 +58,7 @@ with sync_playwright() as p:
     note = pg.locator("[data-moved-notice]")
     check(note.count() == 1 and "NSF² Learn" in note.inner_text() and "nsf-learn.vercel.app" in note.inner_text(), f"it says the students moved to NSF² Learn, with the link ({note.inner_text()[:160] if note.count() else ''!r})")
     check(note.get_by_role("link").get_attribute("href") == "https://nsf-learn.vercel.app", "the link opens NSF² Learn")
-    check(pg.locator(".world-switch").count() == 0, "still Prop only: nothing of your Personal side")
+    check(pg.locator('nav.rail [data-rail="kite"]').count() == 0, "still Prop only: nothing of your Personal side")
     check(ids(pg) == ["b1"], "their trades on this device are kept")
     check(pg.evaluate("JSON.parse(localStorage.getItem('nsf_cloud')).enabled") is False, "sync turned off on this device")
     check("off" in pg.locator("[data-sync-row]").inner_text().lower(), "and the sidebar says so")
@@ -80,7 +80,7 @@ with sync_playwright() as p:
     # A former member's device whose sync was already off (its role forgotten, whose journal it holds still known)
     off = {**theirs, "nsf_cloud": {"enabled": False, "passcode": "", "version": None, "syncedAt": None, "etag": None}, "nsf_cloud_info": None}
     ctx, pg = page(b, off)
-    check(pg.locator("[data-moved-notice]").count() == 1 and pg.locator(".world-switch").count() == 0 and ids(pg) == ["b1"], "sync already off: the note too, still Prop only, trades kept")
+    check(pg.locator("[data-moved-notice]").count() == 1 and pg.locator('nav.rail [data-rail="kite"]').count() == 0 and ids(pg) == ["b1"], "sync already off: the note too, still Prop only, trades kept")
     sync_row = pg.locator("[data-sync-row]").inner_text()
     check("off" in sync_row.lower(), f"the sidebar says sync is off ({sync_row!r})")
     ctx.close()

@@ -9,7 +9,7 @@ import { C, tone } from "../ui/theme.js";
 
 // Review, in one place (PH2): the Bias card on top (#75, both worlds), today's trades and the daily review, the weekly
 // review, the monthly one. trades: the world's trades (no plans). The phone's tab bar has it where Import was.
-export function ReviewPage({ world, trades, settings, setSettings, reviews, reviewing, reviewSince, dispOf, onStart, onWeekly, onMonthly, onOpenTrades, openSettings }) {
+export function ReviewPage({ propOnly = false, trades, settings, setSettings, reviews, reviewing, reviewSince, dispOf, onStart, onWeekly, onMonthly, onOpenTrades, openSettings }) {
   const closed = trades.filter(isClosed);
   const due = reviewing ? toReview(closed, reviewSince) : closed.filter(needsReview);
   const todays = closed.filter(t => closedDate(t) === today()).sort((a, b) => (b.exitTime || b.entryTime || "").localeCompare(a.exitTime || a.entryTime || ""));
@@ -48,7 +48,7 @@ export function ReviewPage({ world, trades, settings, setSettings, reviews, revi
         ) : <Empty icon="list" title="Nothing closed today" action={<Btn onClick={onOpenTrades}>Open trades</Btn>}>Closed trades land here for the day's review.</Empty>}
       </Card>
 
-      {world !== "prop" && (
+      {!propOnly && (
         <Card title="Weekly review" sub={`${fmtDay(wk)} – ${fmtDay(addDays(wk, 6))}${weekSaved ? " · saved" : ""}`} toneColor={weekSaved ? undefined : C.accent}
           aside={<Btn variant={weekSaved ? "ghost" : "primary"} onClick={onWeekly} data-open-weekly>{weekSaved ? "Open" : "Start"}</Btn>}>
           <p className="nsf-hint" style={{ margin: 0 }}>What worked, what didn't, and one rule to enforce next week.</p>

@@ -2,7 +2,7 @@
 uploaded dates."""
 import datetime as dt
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, check, finish, launch, tmp_path, reset
+from _nsf import BASE, check, finish, launch, tmp_path, reset, go
 from _seed import future_contract
 LIVE = future_contract("DIXON", 2)   # still trading: only a Kite sync can say it was closed
 LIVE_EXPIRY = (dt.date.today() + dt.timedelta(days=60)).isoformat()
@@ -24,7 +24,7 @@ with sync_playwright() as p:
     # a Kite sync from today that no longer has DIXON open
     pg.evaluate(f"localStorage.setItem('nsf_kite_live', JSON.stringify({{syncedAt: Date.now(), positions: [], missing: []}}))")
     pg.reload(); pg.wait_for_timeout(400)
-    pg.locator("nav").get_by_role("button", name="Import").click()
+    go(pg, "Import")
     pg.set_input_files("input[type=file][accept*=csv]:not([data-month-files]):not([data-statement-files])", csv_path); pg.wait_for_timeout(300)
     pg.get_by_role("button", name="Import all").click(); pg.wait_for_timeout(400)
     tr = pg.evaluate("window.__nsf.data().trades")
@@ -34,7 +34,7 @@ with sync_playwright() as p:
     check(len(opn) == 1 and opn[0]["openQty"] == 2600, "DLF remainder 2600 stays open")
     check(len({t["id"] for t in tr}) == len(tr), "all ids unique")
     check(all(t.get("expiry") for t in tr), "expiry captured from CSV")
-    pg.locator("nav").get_by_role("button", name="Dashboard").click(); pg.wait_for_timeout(500)
+    go(pg, "Dashboard"); pg.wait_for_timeout(500)
     pg.locator('[aria-label="Period"]').get_by_role("button", name="All", exact=True).click(); pg.wait_for_timeout(900)
     main = pg.inner_text("main")
     check("Expired 29 Sept" in main, "Coforge flagged as expired")
@@ -64,7 +64,7 @@ with sync_playwright() as p:
     check(crude[0]["exitLegs"][0].get("atExpiry") is True, "its exit is marked as settled at expiry (not an order: no brokerage)")
     check(pg.locator("#open-positions .list-row").filter(has_text="CRUDEOIL").count() == 0, "and it leaves the open positions")
     # re-upload the same CSV: settlement survives, nothing duplicates
-    pg.locator("nav").get_by_role("button", name="Import").click()
+    go(pg, "Import")
     pg.set_input_files("input[type=file][accept*=csv]:not([data-month-files]):not([data-statement-files])", csv_path); pg.wait_for_timeout(300)
     check(pg.get_by_text("already in the app").count() > 0, "re-upload adds nothing")
     tr2 = pg.evaluate("window.__nsf.data().trades")

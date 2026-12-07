@@ -2,7 +2,7 @@
 sizing and the over-risk checks stay on the whole position, and the share is an account setting you can change."""
 import re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, NO_NUDGES, check, finish, launch, ready, reset, open_trade
+from _nsf import BASE, NO_NUDGES, check, finish, launch, ready, reset, open_trade, go
 import datetime as dt
 
 D = (dt.date.today() - dt.timedelta(days=1)).isoformat()  # yesterday: on the 1st, last month, so the Dashboard shows all time
@@ -20,7 +20,7 @@ with sync_playwright() as p:
     pg.evaluate("""([t, s, n]) => { localStorage.setItem('nsf_trades', JSON.stringify(t)); localStorage.setItem('nsf_settings', JSON.stringify(s));
       localStorage.setItem('nsf_world', JSON.stringify('personal')); localStorage.setItem('nsf_period', JSON.stringify('all')); eval(n); }""", [[TRADE], SETTINGS, NO_NUDGES])
     pg.reload(); ready(pg); pg.wait_for_timeout(800)
-    nav = lambda name: pg.locator("nav.sidebar").get_by_role("button", name=re.compile("^" + name)).first.click()
+    nav = lambda name: go(pg, name)
 
     # The journal: your half of the money, the whole position for sizing
     nav("Trades"); pg.wait_for_timeout(400)

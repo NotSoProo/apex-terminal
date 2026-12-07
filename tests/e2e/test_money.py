@@ -2,7 +2,7 @@
 Cloud sync and Kite are mocked (see _nsf.Cloud); a TradingView snapshot is served as a tiny PNG."""
 import base64, datetime as dt, json, re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, PASSCODE as PASS, Cloud, check, finish, launch, ready, reset, fast_sync_js, open_offline, open_trade, unlock_start
+from _nsf import BASE, PASSCODE as PASS, Cloud, check, finish, launch, ready, reset, fast_sync_js, open_offline, open_trade, unlock_start, go, set_world
 from _seed import future_contract
 
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
@@ -33,8 +33,8 @@ def kite_handler(route, request):
 def data(pg): return pg.evaluate("window.__nsf.data()")
 def trades(pg): return data(pg)["trades"]
 def plans(pg): return [t for t in trades(pg) if t.get("source") == "plan"]
-def nav(pg, name): pg.locator("nav.sidebar").get_by_role("button", name=re.compile("^" + re.escape(name))).first.click(); pg.wait_for_timeout(350)
-def world(pg, name): pg.locator('[aria-label="World"]').get_by_role("button", name=name, exact=True).click(); pg.wait_for_timeout(400)
+def nav(pg, name): go(pg, name)
+def world(pg, name): set_world(pg, name.lower())
 def chip(pg, name):
     if name == "Personal": world(pg, "Personal"); name = "All"
     if name == "Offline": open_offline(pg); pg.wait_for_timeout(300); return  # under More since #84
@@ -305,7 +305,7 @@ with sync_playwright() as p:
     ctx2.route("**/api/data*", cloud.handler())
     other = ctx2.new_page(); other.on("pageerror", lambda e: errs.append("B: " + str(e)))
     other.goto(BASE); ready(other)
-    other.locator("nav.sidebar").get_by_role("button", name="Settings").click(); other.get_by_label("Passcode").fill(PASS); other.get_by_role("button", name="Connect").click(); other.wait_for_timeout(1200)
+    go(other, "Settings"); other.get_by_label("Passcode").fill(PASS); other.get_by_role("button", name="Connect").click(); other.wait_for_timeout(1200)
     d2 = other.evaluate("window.__nsf.data()")
     check(len([t for t in d2["trades"] if t.get("source") == "plan"]) == 3 and len(d2["settings"].get("ledger", {})) == 4 and custom[0] in d2["settings"].get("accounts", {}),
           "the other device has the plans, the ledger and the accounts")

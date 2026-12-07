@@ -1,6 +1,7 @@
 import { useIsMobile } from "./ui/hooks.js";
 import { cx } from "./ui/theme.js";
 import { fmtToday } from "./lib/dates.js";
+import { isOpen, platformOf } from "./lib/trades.js";
 import { useNewVersion } from "./app/boot.js";
 import { useAppData } from "./app/useAppData.js";
 import { useNavState } from "./app/useNavState.js";
@@ -14,10 +15,9 @@ import { useNeeds } from "./app/useNeeds.js";
 import { useNavigation } from "./app/useNavigation.js";
 import { useBookActions } from "./app/useBookActions.js";
 import { useRoute } from "./app/routes.js";
-import { Sidebar } from "./app/Sidebar.jsx";
+import { Dock, Rail } from "./app/Rail.jsx";
 import { Topbar } from "./app/Topbar.jsx";
 import { PageHost } from "./app/PageHost.jsx";
-import { TabBar } from "./app/TabBar.jsx";
 import { Overlays } from "./app/Overlays.jsx";
 
 // The app, put together (#84 phase 3a). Each part lives in src/app/: your data and saving it (useAppData), the page
@@ -25,6 +25,8 @@ import { Overlays } from "./app/Overlays.jsx";
 // trades (useTradeActions), the figures every screen shows (useFigures), what needs you (useNeeds), moving around
 // (useNavigation) and money and accounts (useBookActions); then the sidebar, header, page, phone tabs and what opens on
 // top. The parts run in this order on every render, and each takes only what it needs from the ones before it.
+// The frame (#84 4a): the rail on a computer and the dock on a phone hold the five tabs (Today, Invest, Kite, Prop,
+// Review); More holds Offline, Tools, Students, Data and Settings.
 // big = { nsf_trades, nsf_fills, nsf_ignored } read from IndexedDB before the first render (see main.jsx)
 export default function App({ big }) {
   const data = useAppData({ big });
@@ -58,21 +60,22 @@ export default function App({ big }) {
   const book = useBookActions({ latest, settings, setSettings, setTrades, tview, fills, kiteLive, capital, capSheet, reflag, setViews, setWorld,
     setAccount, account, notify, openAccounts });
   const dateLabel = fmtToday();
+  const offlineOpen = nav.offlineOn ? tview.filter(t => isOpen(t) && platformOf(t) === "Offline").length : 0;
   // Everything the screen parts below read, by name
-  const a = { ...data, ...navState, ...worldState, ...toast, ...cloudSync, ...kite, ...actions, ...figures, ...needs, ...nav, ...book, isMobile, update, dateLabel };
+  const a = { ...data, ...navState, ...worldState, ...toast, ...cloudSync, ...kite, ...actions, ...figures, ...needs, ...nav, ...book, isMobile, update, dateLabel, offlineOpen };
 
   return (
     <div className={cx("shell", world === "prop" && "prop")} data-world={world}>
       <a href="#main" className="skip">Skip to content</a>
 
-      {!isMobile && <Sidebar a={a} />}
+      {!isMobile && <Rail a={a} />}
 
       <div className="main">
         <Topbar a={a} />
         <PageHost a={a} />
       </div>
 
-      {isMobile && <TabBar a={a} />}
+      {isMobile && <Dock a={a} />}
 
       <Overlays a={a} />
     </div>

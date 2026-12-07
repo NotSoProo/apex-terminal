@@ -767,7 +767,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
           <NeedsYou key="needs" items={needs} onAction={onNeed} besideBar={reviewBar} />,
           hasCeiling && <WeeklyCeiling key="ceiling" trades={allTrades} settings={settings} disp={disp} kiteLive={kiteLive} capital={allCapital} />,
           showMoney && <MoneyCard key="money" pm={pm} pName={pName} disp={disp} openAccounts={openAccounts} />,
-          inv?.any && <InvestmentsCard key="inv" inv={inv} disp={disp} onOpen={() => openAccounts("investments")} />,
+          inv?.any && <InvestmentsCard key="inv" inv={inv} disp={disp} onOpen={() => go("invest")} />,
           runs && <RunsCard key="runs" accounts={accountsOf(settings).filter(a => !view.firm || firmOfAccount(a) === view.firm)} ledger={ledgerOf(settings)} disp={disp} onView={setAccount} openAccounts={openAccounts} />,
         ].filter(Boolean);
         return (

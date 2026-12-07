@@ -8,7 +8,7 @@ question when it goes against the weekly; "Against daily" on the trade; what fai
 trades get the filter question, winners the profits one); older notes kept. Made-up trades only."""
 import datetime as dt, re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, axe, check, finish, launch, nsf, ready, reset, sheet
+from _nsf import BASE, axe, check, finish, launch, nsf, ready, reset, sheet, go
 
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 D = dt.datetime.now(IST).date()
@@ -35,7 +35,7 @@ BIAS = {TRADE_WK: {"DXY": {"macro": "Bearish", "macroNote": "the bigger story", 
                    "EURUSD": {"macro": "Bullish", "weekly": "Bearish"}}}
 
 def nav(pg, name, mobile=False):
-    (pg.locator("nav.tabbar") if mobile else pg.locator("nav.sidebar")).get_by_role("button", name=re.compile("^" + re.escape(name))).first.click(); pg.wait_for_timeout(350)
+    go(pg, name)
 def T(pg): return {t["id"]: t for t in nsf(pg, "trades")}
 def B(pg, day=DAY): return (nsf(pg, "settings").get("bias") or {}).get(day, {}).get("DXY", {})
 def txt(loc): return re.sub(r"\s+", " ", loc.inner_text()) if loc.count() else ""

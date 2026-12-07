@@ -4,7 +4,7 @@ warning when the day's limit is bigger than the week's; Room ignoring an open ga
 return, time-weighted, per book. Made-up figures only."""
 import datetime as dt, re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, NO_NUDGES, check, finish, launch, nsf, ready, reset, open_trade
+from _nsf import BASE, NO_NUDGES, check, finish, launch, nsf, ready, reset, open_trade, go
 
 D = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=5, minutes=30)).date()
 d = lambda days=0: (D + dt.timedelta(days=days)).isoformat()
@@ -42,7 +42,7 @@ with sync_playwright() as p:
     check(room.get_attribute("data-binds") == "week" and re.search(r"₹22(\.0)?K", rt), f"Room: the week's ₹22K, the open +₹9K not added ({rt!r})")
 
     # ── Settings: daily and monthly limits, and the warning when the day's is bigger than the week's ──
-    pg.locator("nav").get_by_role("button", name="Settings").click(); pg.wait_for_timeout(250)
+    go(pg, "Settings"); pg.wait_for_timeout(250)
     dlg = pg.get_by_role("dialog", name="Settings")
     daily, monthly = dlg.get_by_label("Daily loss limit (%)"), dlg.get_by_label("Monthly loss limit (%)")
     check(daily.input_value() == "3" and monthly.input_value() == "10", "the daily and monthly limits show, with their values")
@@ -57,7 +57,7 @@ with sync_playwright() as p:
 
     # ── The weekly review: time-weighted, each book on its own capital (shown with your capital, ST4) ──
     pg.locator("[data-risk=strip]").get_by_role("button", name="Show capital").click(); pg.wait_for_timeout(150)
-    pg.locator("nav.sidebar").get_by_role("button", name="Weekly review").click(); pg.wait_for_timeout(400)
+    go(pg, "Weekly review"); pg.wait_for_timeout(400)
     wk = pg.get_by_role("dialog").get_by_role("button", name="This week", exact=True)
     if wk.count() and wk.get_attribute("aria-pressed") != "true": wk.click(); pg.wait_for_timeout(300)  # on a Monday it opens on last week
     twr = pg.locator("[data-review-twr]")
@@ -71,7 +71,7 @@ with sync_playwright() as p:
     z.evaluate("""([t, s, n]) => { localStorage.setItem('nsf_trades', JSON.stringify(t)); localStorage.setItem('nsf_world', JSON.stringify('prop'));
       localStorage.setItem('nsf_hide', JSON.stringify('numbers')); localStorage.setItem('nsf_settings', JSON.stringify(s)); eval(n); }""", [PROP, PROP_SETTINGS, NO_NUDGES])
     z.reload(); ready(z); z.wait_for_timeout(700)
-    z.locator("nav.sidebar").get_by_role("button", name=re.compile("^Trades")).first.click(); z.wait_for_timeout(400)
+    go(z, "Trades"); z.wait_for_timeout(400)
     row = z.locator("[data-trade-row]").filter(has_text="EURUSD").first
     open_trade(row, wait=300)
     body = z.locator(".trade.open")

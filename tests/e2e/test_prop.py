@@ -3,13 +3,13 @@ make_mt5.py), matching a trade added by hand, the cockpit, payouts, re-imports, 
 passing a phase."""
 import os, re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, FIXTURES, axe, check, finish, launch, nsf, ready, reset
+from _nsf import BASE, FIXTURES, axe, check, finish, launch, nsf, ready, reset, go, set_world
 
 REPORT = os.path.join(FIXTURES, "mt5_report.xlsx")
 HTML = os.path.join(FIXTURES, "mt5_report.html")
 
-def world(pg, name): pg.locator('[aria-label="World"]').get_by_role("button", name=name, exact=True).click(); pg.wait_for_timeout(350)
-def nav(pg, name): pg.locator("nav").get_by_role("button", name=re.compile("^" + re.escape(name))).first.click(); pg.wait_for_timeout(350)
+def world(pg, name): set_world(pg, name.lower())
+def nav(pg, name): go(pg, name)
 def chip(pg, name): pg.locator('[aria-label="Account filter"]').get_by_role("button", name=name, exact=True).click(); pg.wait_for_timeout(500)
 def card(pg, title): return pg.locator("section.nsf-card").filter(has=pg.get_by_role("heading", name=title, exact=True)).first
 def trades(pg): return [t for t in nsf(pg, "trades") if t.get("source") != "plan"]
@@ -189,7 +189,7 @@ with sync_playwright() as p:
     pg.get_by_role("button", name="$", exact=True).click(); pg.wait_for_timeout(200)   # Prop's amounts switch reads $ (DB10)
     check(re.search(r"\$[\d,.]+K", card(pg, "Challenges").inner_text()) is not None, "back on $: the sizes show again")
     # An archived account reads as clearly as the rest: not dimmed below the contrast line (U4)
-    pg.locator("nav.sidebar").get_by_role("button", name="Settings").click(); pg.wait_for_timeout(300)
+    go(pg, "Settings"); pg.wait_for_timeout(300)
     pg.get_by_role("dialog").get_by_role("button", name="Accounts & capital").first.click(); pg.wait_for_timeout(400)
     arch = pg.locator(".list-row.is-archived")
     check(arch.count() >= 1 and arch.first.evaluate("e => getComputedStyle(e).opacity") == "1", f"the passed Phase 1 is listed as archived, at full opacity ({arch.count()})")
@@ -237,12 +237,12 @@ with sync_playwright() as p:
             check(dlg.get_by_label("Your profit split (%)").input_value() == "90", "On-Demand sets the 90% split")
     z.close()
 
-    # ── Phone: the switch sits in the header ──
+    # ── Phone: Prop is a tab in the dock ──
     m = b.new_page(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
     m.on("pageerror", lambda e: errs.append(str(e)))
     m.goto(BASE); ready(m); m.wait_for_timeout(400)
-    m.locator("header").get_by_role("button", name="Prop", exact=True).click(); m.wait_for_timeout(400)
-    check(m.locator(".shell").get_attribute("data-world") == "prop", "phone: world switch in the header")
+    set_world(m, "prop")
+    check(m.locator(".shell").get_attribute("data-world") == "prop", "phone: the Prop tab")
     w = m.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
     check(w, "phone: no sideways scroll in the Prop world")
     b.close()

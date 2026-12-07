@@ -7,7 +7,7 @@ Capital moves with your P&L: the weekly ceiling and % returns use the capital at
 import re, json, sys, datetime as dt
 from decimal import Decimal, ROUND_HALF_UP
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, launch, open_offline, reset
+from _nsf import BASE, launch, open_offline, reset, go, set_world
 TODAY = dt.date.today()
 D = lambda k: (TODAY - dt.timedelta(days=k)).isoformat()
 CAP = 1_000_000
@@ -133,7 +133,7 @@ def read_dash(pg):
 
 def pick(pg, acct):
     """Personal and Prop are two worlds: pick the world, then the account (Personal's overview chip is "All")."""
-    pg.locator('[aria-label="World"]').get_by_role("button", name="Prop" if acct in PROP else "Personal", exact=True).click()
+    set_world(pg, "prop" if acct in PROP else "personal")
     if acct == "Offline": open_offline(pg); return  # under More since #84
     pg.locator('[aria-label="Account filter"]').get_by_role("button", name="All" if acct == "Personal" else acct, exact=True).click()
 
@@ -209,18 +209,18 @@ def secondary(pg, trades, label):
         check(line.count() == 0, f"[{label}] no drawdown line when equity never fell")
     pg.get_by_role("group", name="Equity curve range").get_by_role("button", name="This month").click(); pg.wait_for_timeout(200)
     # trades page totals: Personal in ₹; the Prop world in $ (never mixed)
-    pg.locator("nav").get_by_role("button", name="Trades").first.click(); pg.wait_for_timeout(400)
+    go(pg, "Trades"); pg.wait_for_timeout(400)
     pick(pg, "Personal"); pg.wait_for_timeout(300)
     txt = pg.inner_text("main")
     allnet = sum(net(t) for t in personal)
     check(f"{len(personal)} trades · {amt(allnet, signed=True)}" in txt, f"[{label}] trades page '{len(personal)} trades · {amt(allnet, signed=True)}'")
-    pg.locator('[aria-label="World"]').get_by_role("button", name="Prop", exact=True).click(); pg.wait_for_timeout(300)
+    set_world(pg, "prop"); pg.wait_for_timeout(300)
     props = [t for t in trades if t["platform"] in PROP]
     exp = f"{len(props)} trade{'s' if len(props) != 1 else ''} · {amt(sum(net(t) for t in props), signed=True, cur='$')}"
     check(exp in pg.inner_text("main"), f"[{label}] prop trades '{exp}'")
     check("₹" not in pg.inner_text("main"), f"[{label}] the Prop world shows no rupees")
     pick(pg, "Personal")
-    pg.locator("nav").get_by_role("button", name="Dashboard").first.click(); pg.wait_for_timeout(500)
+    go(pg, "Dashboard"); pg.wait_for_timeout(500)
 
 with sync_playwright() as p:
     b = launch(p)
@@ -257,10 +257,10 @@ with sync_playwright() as p:
     pg.get_by_role("group", name="Show amounts as").get_by_role("button", name="₹", exact=True).click(); pg.wait_for_timeout(300)
 
     # delete the added trade → everything returns to the seed numbers
-    pg.locator("nav").get_by_role("button", name="Trades").first.click(); pg.wait_for_timeout(300)
+    go(pg, "Trades"); pg.wait_for_timeout(300)
     row = pg.locator("[data-trade-row]").filter(has_text="Gold Mini").first
     row.locator(".trade-toggle").click(); row.get_by_role("button", name="Delete").click(); pg.wait_for_timeout(300)
-    pg.locator("nav").get_by_role("button", name="Dashboard").first.click(); pg.wait_for_timeout(400)
+    go(pg, "Dashboard"); pg.wait_for_timeout(400)
     sweep(pg, SEED, "after delete")
     b.close()
 print(f"{checks} checks, {len(fails)} failed; page errors: {errs[:3]}")

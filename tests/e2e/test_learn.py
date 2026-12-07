@@ -5,7 +5,7 @@ link opening nothing but your own journal; uploads waiting two minutes after an 
 and accessibility."""
 import gzip, json, os, signal, subprocess, sys, time, urllib.request
 from playwright.sync_api import sync_playwright
-from _nsf import PASSCODE, ROOT, axe, check, finish, launch, ready, reset
+from _nsf import PASSCODE, ROOT, axe, check, finish, launch, ready, reset, go
 
 PORT = 4174
 BASE = f"http://localhost:{PORT}/"
@@ -81,8 +81,9 @@ def main():
             b = launch(p)
             ctx, pg = page(b)
             nav = pg.locator("nav.sidebar")
-            check("Learn" in nav.locator(".brand-sub").inner_text(), "the sidebar names it Learn")
-            check(pg.locator('[aria-label="World"]').count() == 0, "no World switch: Prop only")
+            check("Learn" in nav.locator(".rail-brand").inner_text(), "the rail names it Learn")
+            tabs = [x.split("\n")[0].strip() for x in nav.locator("[data-rail]").all_inner_texts()]
+            check(tabs[:3] == ["Today", "Trades", "Review"] and "Kite" not in tabs and "Invest" not in tabs and "Students" not in tabs, f"Prop only: Today, Trades, Review ({tabs})")
             check(pg.locator(".strip, [data-risk-strip]").count() == 0 and "Kite" not in pg.locator("main").inner_text(), "nothing about Kite or your ₹ capital")
             check(pg.get_by_text("Your prop accounts").count() > 0, "an empty journal starts with adding a prop account")
             axe(pg, "dashboard")
@@ -100,11 +101,11 @@ def main():
             check(panel.get_by_role("button", name="View").count() == 0, "no View: nobody opens another student's journal")
             pg.keyboard.press("Escape"); pg.wait_for_timeout(300)
             if pg.get_by_role("button", name="Discard").count(): pg.get_by_role("button", name="Discard").click(); pg.wait_for_timeout(200)
-            check(pg.locator('[aria-label="World"]').count() == 0, "still no Members tab with a student added")
+            check(pg.locator('nav.rail [data-rail="kite"]').count() == 0, "still Prop only with a student added")
 
             # An edit waits: the owner's app would upload 10 s after it, NSF² Learn waits two minutes
             puts0 = len(log["puts"])
-            pg.locator("nav.sidebar").get_by_role("button", name="Daily review").click(); pg.wait_for_timeout(400)
+            go(pg, "Daily review"); pg.wait_for_timeout(400)
             card = pg.locator("[data-bias-card]").first
             card.locator(".bc-arrows").first.get_by_role("button").first.click(); pg.wait_for_timeout(200)
             changed = pg.evaluate("() => JSON.stringify(window.__nsf.data().settings.bias || {})") != "{}"
@@ -123,7 +124,8 @@ def main():
 
             # On a phone too: no World switch, the tab bar as usual
             ctx, pg = page(b, viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
-            check(pg.locator('[aria-label="World"]').count() == 0 and pg.locator("nav.tabbar").count() == 1, "phone: Prop only, with the tab bar")
+            dock = [x.split("\n")[0].strip() for x in pg.locator("nav.dock [data-tab]").all_inner_texts()]
+            check(dock == ["Today", "Trades", "Review"], f"phone: Prop only, its three tabs in the dock ({dock})")
             check(pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), "phone: nothing wider than the screen")
             axe(pg, "phone")
             ctx.close()

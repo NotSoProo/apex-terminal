@@ -1,7 +1,7 @@
 """Review fixes: currency-aware prices, the daily review in Needs you, weekly ceiling with open positions."""
 import datetime as dt, re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, check, finish, launch, reset
+from _nsf import BASE, check, finish, launch, reset, go, set_world
 
 T = dt.date.today()
 mon = T - dt.timedelta(days=T.weekday())
@@ -55,7 +55,7 @@ with sync_playwright() as p:
     old_ids = {t["id"] for t in old}
     check(not (ids & old_ids) and len(ids) == due, f"none of the older backlog ({sorted(ids)})")
     pg.keyboard.press("Escape"); pg.wait_for_timeout(200)
-    pg.locator("nav.sidebar").get_by_role("button", name=re.compile("^Trades")).click(); pg.wait_for_timeout(400)
+    go(pg, "Trades"); pg.wait_for_timeout(400)
     nr = pg.locator("[data-needs-review]").inner_text()
     check(f"· {due} since" in nr, f"the journal's Needs review counts the whole backlog, and the daily review's share of it ({nr!r})")
     check("OLD0" in pg.inner_text("main"), "the journal shows the full backlog")
@@ -65,14 +65,14 @@ with sync_playwright() as p:
     check("13,095 → 13,120" in main, "INR futures price rounded (13,094.88 → 13,095)")
     check("6.78 → 7.1" in main, "option premium keeps 2 decimals")
     check("EURUSD" not in main, "prop trades stay in the Prop world")
-    pg.locator('[aria-label="World"]').get_by_role("button", name="Prop", exact=True).click(); pg.wait_for_timeout(400)
+    set_world(pg, "prop"); pg.wait_for_timeout(400)
     main = pg.inner_text("main")
     check("1.08345 → 1.08512" in main, "EUR/USD keeps 5 decimals")
     check("150.123 → 149.871" in main, "USD/JPY keeps 3 decimals")
-    pg.locator('[aria-label="World"]').get_by_role("button", name="Personal", exact=True).click(); pg.wait_for_timeout(300)
+    set_world(pg, "personal"); pg.wait_for_timeout(300)
 
     # ── Weekly ceiling: limit 20K, realised −5K + this week's small wins, open −12K ──
-    pg.locator("nav").get_by_role("button", name="Dashboard").click(); pg.wait_for_timeout(900)
+    go(pg, "Dashboard"); pg.wait_for_timeout(900)
     # with your capital hidden the ceiling reads in R (ST4); shown, in rupees
     check("₹20.0K" not in pg.locator(".nsf-card").filter(has_text="Weekly loss ceiling").inner_text(), "capital hidden: no rupee limit beside the %")
     pg.locator("[data-risk=strip]").get_by_role("button", name="Show capital").click(); pg.wait_for_timeout(200)

@@ -2,7 +2,7 @@
 the recovery screen, two-step backup restore, and a loud warning when the device refuses to save."""
 import re, json, os, random
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, check, finish, launch, nsf, ready, reset, tmp_path, open_trade
+from _nsf import BASE, check, finish, launch, nsf, ready, reset, tmp_path, open_trade, go, set_world
 
 H = "symbol,isin,trade_date,exchange,segment,series,trade_type,auction,quantity,price,trade_id,order_id,order_execution_time,expiry_date"
 
@@ -56,20 +56,20 @@ with sync_playwright() as p:
     check(len(json.loads(pg.evaluate("localStorage.getItem('nsf_trades')") or "[]")) == 3, "and the copy is refilled")
 
     # 2. An edit survives a reload, even one made the instant before closing
-    pg.locator("nav").get_by_role("button", name="Trades").click(); pg.wait_for_timeout(300)
+    go(pg, "Trades"); pg.wait_for_timeout(300)
     pg.locator(".grade-group").first.get_by_role("button", name="Grade A", exact=True).click(); pg.wait_for_timeout(700)
     pg.reload(); pg.wait_for_timeout(800)
     check(any(t.get("grade") == "A" for t in nsf(pg, "trades")), "a grade survives a reload")
-    pg.locator("nav").get_by_role("button", name="Trades").click(); pg.wait_for_timeout(300)
+    go(pg, "Trades"); pg.wait_for_timeout(300)
     pg.locator(".grade-group").first.get_by_role("button", name="Grade B").click()
     pg.reload(); ready(pg); pg.wait_for_timeout(300)  # no pause: the save starts from the close handler itself
     check(any(t.get("grade") == "B" for t in nsf(pg, "trades")), "a grade made just before closing survives")
-    pg.locator("nav").get_by_role("button", name="Trades").click(); pg.wait_for_timeout(300)
+    go(pg, "Trades"); pg.wait_for_timeout(300)
     row = open_trade(pg.locator("[data-trade-row]").first, wait=200)   # notes: under More (JR2)
     note = row.get_by_label("Key lesson"); note.click(); note.press_sequentially("typed then closed", delay=0)
     pg.reload(); ready(pg); pg.wait_for_timeout(300)
     check(any(t.get("whatLearned") == "typed then closed" for t in nsf(pg, "trades")), "a note typed just before closing survives")
-    pg.locator("nav").get_by_role("button", name="Trades").click(); pg.wait_for_timeout(300)
+    go(pg, "Trades"); pg.wait_for_timeout(300)
     row = pg.locator("[data-trade-row]").first; row.locator(".trade-toggle").click(); pg.wait_for_timeout(200)
     stop = row.get_by_label("Stop loss"); stop.click(); stop.press_sequentially("71950", delay=0)
     pg.evaluate("() => { Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true }); document.dispatchEvent(new Event('visibilitychange')); }")
@@ -79,7 +79,7 @@ with sync_playwright() as p:
 
     # 3. Far more than localStorage could ever hold (~6 MB of fills): nothing is lost
     path, n = big_csv(3800)
-    pg.locator("nav").get_by_role("button", name="Import").click()
+    go(pg, "Import")
     pg.set_input_files("input[type=file][accept*=csv]:not([data-month-files]):not([data-statement-files])", path)
     pg.get_by_role("button", name="Import all").wait_for(timeout=60000); pg.get_by_role("button", name="Import all").click()
     pg.wait_for_timeout(2500)
@@ -115,7 +115,7 @@ with sync_playwright() as p:
     pg3 = ctx_c.new_page(); pg3.goto(BASE); reset(pg3)
     pg3.evaluate("t => localStorage.setItem('nsf_trades', JSON.stringify(t))", seed[:2]); pg3.reload(); pg3.wait_for_timeout(800)
     bk = tmp_path("restore.json"); json.dump({"trades": seed, "settings": {"totalCapital": 777}, "exportedAt": "2026-10-01T10:00:00Z"}, open(bk, "w"))
-    pg3.locator("nav").get_by_role("button", name="Settings").click(); pg3.wait_for_timeout(200)
+    go(pg3, "Settings"); pg3.wait_for_timeout(200)
     pg3.locator("input[type=file][accept*=json]").set_input_files(bk); pg3.wait_for_timeout(300)
     check(pg3.get_by_text("Replace everything with this backup?").count() == 1, "restore asks first, showing what's in the file")
     check(len(nsf(pg3, "trades")) == 2, "nothing replaced before confirming")
@@ -155,19 +155,19 @@ with sync_playwright() as p:
     ids = [t["id"] for t in nsf(pg3, "trades")]
     check("ok_fmt" in ids and "odd_fmt" not in ids, "only the readable one is added")
     pg3.reload(); ready(pg3); pg3.wait_for_timeout(500)
-    pg3.locator("nav").get_by_role("button", name="Dashboard").click(); pg3.wait_for_timeout(400)
+    go(pg3, "Dashboard"); pg3.wait_for_timeout(400)
     check(len(errs) == n_err and pg3.locator("main").count() == 1, f"the app opens fine afterwards ({errs[n_err:]})")
     # …and one that got in anyway (an older version, another device) can't crash the cockpit
     pg3.evaluate("""t => { const all = JSON.parse(localStorage.getItem('nsf_trades') || '[]'); localStorage.setItem('nsf_trades', JSON.stringify([t, ...all]));
       const s = JSON.parse(localStorage.getItem('nsf_settings') || '{}');  // a sized, funded account, so its cockpit works the trade out
       localStorage.setItem('nsf_settings', JSON.stringify({ ...s, accounts: { ...(s.accounts || {}), FundingPips: { size: 10000, phase: 'funded', program: 'fp-2step' } } })); }""", odd[0])
     pg3.reload(); ready(pg3); pg3.wait_for_timeout(600)
-    pg3.locator('[aria-label="World"]').first.get_by_role("button", name="Prop", exact=True).click(); pg3.wait_for_timeout(600)
+    set_world(pg3, "prop"); pg3.wait_for_timeout(600)
     check(len(errs) == n_err and pg3.locator("main").count() == 1 and pg3.get_by_text("Something broke on this screen").count() == 0, f"a badly dated trade already saved: the Prop dashboard still opens ({errs[n_err:]})")
-    pg3.locator('[aria-label="World"]').first.get_by_role("button", name="Personal", exact=True).click(); pg3.wait_for_timeout(300)
-    pg3.locator("nav").get_by_role("button", name="Settings").click(); pg3.wait_for_timeout(200)
+    set_world(pg3, "personal"); pg3.wait_for_timeout(300)
+    go(pg3, "Settings"); pg3.wait_for_timeout(200)
     pg3.keyboard.press("Escape"); pg3.wait_for_timeout(200)
-    pg3.locator("nav").get_by_role("button", name=re.compile("^Trades")).first.click(); pg3.wait_for_timeout(300)
+    go(pg3, "Trades"); pg3.wait_for_timeout(300)
     row = pg3.locator("[data-trade-id='pnl_test_0']")
     check("P&L only" in row.inner_text() and row.locator(".row-title").inner_text().startswith("Silver"), f"a trade without prices shows as P&L only, named as its market ({row.locator('.row-title').inner_text()!r})")
     open_trade(row, wait=200)   # the account's details: under More (JR2)
@@ -179,7 +179,7 @@ with sync_playwright() as p:
     ctx_d = b.new_context(viewport={"width": 1400, "height": 900}, accept_downloads=True)
     pg5 = ctx_d.new_page(); pg5.goto(BASE); reset(pg5)
     pg5.evaluate("t => localStorage.setItem('nsf_trades', JSON.stringify(t))", seed); pg5.reload(); pg5.wait_for_timeout(800)
-    pg5.locator("nav").get_by_role("button", name="Settings").click(); pg5.wait_for_timeout(300)   # Settings → Your data (LG6)
+    go(pg5, "Settings"); pg5.wait_for_timeout(300)   # Settings → Your data (LG6)
     pg5.get_by_role("button", name="Clear everything").click(); pg5.wait_for_timeout(100)
     check(len(nsf(pg5, "trades")) == 3, "first tap only arms the clear")
     with pg5.expect_download() as dl3:
@@ -199,7 +199,7 @@ with sync_playwright() as p:
       indexedDB.open = function () { const r = {}; setTimeout(() => { r.error = new Error('broken'); r.onerror && r.onerror(); }, 0); return r; }; })()""")
     pg6.evaluate("localStorage.setItem('test_idb_broken', '1')"); pg6.reload(); pg6.wait_for_timeout(1000)
     check(len(nsf(pg6, "trades")) == 3, "IndexedDB down at launch: the localStorage copy loads")
-    pg6.locator("nav").get_by_role("button", name="Trades").click(); pg6.wait_for_timeout(300)
+    go(pg6, "Trades"); pg6.wait_for_timeout(300)
     pg6.locator(".grade-group").first.get_by_role("button", name="Grade B").click(); pg6.wait_for_timeout(800)
     pg6.evaluate("localStorage.removeItem('test_idb_broken')"); pg6.reload(); ready(pg6); pg6.wait_for_timeout(500)
     check(any(t.get("grade") == "B" for t in nsf(pg6, "trades")), "the edit made meanwhile beats IndexedDB's older copy once it's back")
@@ -210,7 +210,7 @@ with sync_playwright() as p:
     # 5c2. Kite positions rebuilt after combining another version's copy are saved, not just shown
     ctx_k = b.new_context(viewport={"width": 1400, "height": 900})
     pk = ctx_k.new_page(); pk.goto(BASE); reset(pk); pk.reload(); ready(pk)
-    pk.locator("nav").get_by_role("button", name="Import").click()
+    go(pk, "Import")
     pk.set_input_files("input[type=file][accept*=csv]:not([data-month-files]):not([data-statement-files])", os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "fixtures", "fo_tradebook.csv"))
     pk.get_by_role("button", name="Import all").wait_for(timeout=30000); pk.get_by_role("button", name="Import all").click(); pk.wait_for_timeout(1500)
     pk.evaluate("window.__nsf.flush()"); pk.wait_for_timeout(300)

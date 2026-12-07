@@ -6,7 +6,7 @@ Made-up lines in Console's real layout; no real amounts."""
 import re
 import datetime as dt
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, NO_NUDGES, axe, check, finish, launch, nsf, ready, reset, tmp_path
+from _nsf import BASE, NO_NUDGES, axe, check, finish, launch, nsf, ready, reset, tmp_path, go
 
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 TODAY = dt.datetime.now(IST).date()
@@ -56,7 +56,7 @@ with sync_playwright() as p:
     pg = b.new_page(viewport={"width": 1440, "height": 1000})
     pg.on("pageerror", lambda e: errs.append(str(e)))
     seed(pg)
-    nav = lambda name: pg.locator("nav.sidebar").get_by_role("button", name=re.compile("^" + name)).first.click()
+    nav = lambda name: go(pg, name)
     strip = pg.locator("header [data-risk='strip']")
     check(strip.count() == 1, "desktop: the strip under the header")
     order = strip.evaluate("e => [...e.children].map(c => c.matches('[data-strip-capital]') ? 'Capital' : c.matches('[data-strip-room]') ? 'Room' : c.matches('[data-strip-risk]') ? 'At risk' : c.matches('[data-strip-day]') ? 'Today' : '?')")
@@ -130,7 +130,7 @@ with sync_playwright() as p:
     check(pg.locator("[data-not-sorted]").count() == 0, "nothing left to sort")
     axe(pg, "month close with the funds statement")
     # that ₹25K was for investing: one tap in Accounts & capital
-    pg.locator("nav.sidebar").get_by_role("button", name="Accounts & capital").click(); pg.wait_for_timeout(500)
+    go(pg, "Accounts & capital"); pg.wait_for_timeout(500)
     row = pg.get_by_role("dialog").locator(".list-row").filter(has_text="reference number 222")
     row.locator("[data-book-toggle]").click(); pg.wait_for_timeout(300)
     inv = [e for e in L().values() if e.get("book") == "investing"]
@@ -153,7 +153,7 @@ with sync_playwright() as p:
     check(pg.locator("[data-capital-set]").count() == 1, "✓ set")
 
     # ── Accounts & capital: the trading capital row ──
-    pg.locator("nav.sidebar").get_by_role("button", name="Accounts & capital").click(); pg.wait_for_timeout(500)
+    go(pg, "Accounts & capital"); pg.wait_for_timeout(500)
     row = pg.locator("[data-trading-capital]")
     check(row.get_attribute("data-trading-capital") == M0.isoformat(), "Accounts: trading capital, set from the 1st")
     row.locator("[data-recalculate]").click(); pg.wait_for_timeout(400)
@@ -187,7 +187,7 @@ with sync_playwright() as p:
     sets = [e for e in nsf(pg, "settings")["ledger"].values() if e["type"] == "capital-set"]
     sets = [e for e in sets if e["date"] == M0.isoformat()]
     check(len(sets) == 1 and sets[0]["amount"] == 900000, "Other…: your own figure, from the 1st")
-    pg.locator("nav.sidebar").get_by_role("button", name="Accounts & capital").click(); pg.wait_for_timeout(500)
+    go(pg, "Accounts & capital"); pg.wait_for_timeout(500)
     pg.locator("[data-recalculate]").click(); pg.wait_for_timeout(400)
     rp = pg.get_by_role("dialog", name=re.compile("Recalculate")).locator("[data-capital-panel]")
     check(rp.get_attribute("data-capital-lead") == "kite" and "v-primary" in (rp.locator("[data-capital-use]").get_attribute("class") or ""),
@@ -199,7 +199,7 @@ with sync_playwright() as p:
     pg.on("pageerror", lambda e: errs.append(str(e)))
     seed(pg, settings={**SETTINGS, "accounts": {"FP1": {"name": "FP 100K", "kind": "prop", "cur": "$", "size": 100000, "split": 80, "firm": "FundingPips", "phase": "funded"}},
                        "ledger": {**SETTINGS["ledger"], "p1": {"type": "payout", "date": d(9), "amount": 80000, "account": "FP1"}}})
-    pg.locator("nav.sidebar").get_by_role("button", name=re.compile("^Dashboard")).first.click(); pg.wait_for_timeout(300)
+    go(pg, "Dashboard"); pg.wait_for_timeout(300)
     pg.get_by_role("group", name="Period").get_by_role("button", name="All").click(); pg.wait_for_timeout(400)
     mc = pg.locator("section", has=pg.get_by_role("heading", name="Prop money"))
     check(mc.count() >= 1 and "Trading · your own accounts" not in txt(pg.locator("main")), "Personal: the money card is the prop line only")

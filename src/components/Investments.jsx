@@ -191,7 +191,7 @@ export function InvestmentsCard({ inv, disp, onOpen }) {
         {lev && <div className="between" style={{ fontSize: 14, gap: 12 }} data-mtf="card"><span className="faint">MTF interest · <span className="tnum">{m(inv.mtf.perDay)}</span> a day{inv.mtf.paid.actualThrough ? <> · actual through {fmtDay(inv.mtf.paid.actualThrough, { month: "short" })}{inv.mtf.paid.estimatedSince > 0 ? ", estimate since" : ""}</> : ""}</span><span style={{ textAlign: "right", whiteSpace: "nowrap" }}><span className="tnum" style={{ fontWeight: 650 }}>{m(inv.mtf.paid.month)}</span> <span className="faint" style={{ fontSize: 12 }}>this month</span></span></div>}
         {inv.mtf.charges && <div className="between" style={{ fontSize: 14, gap: 12 }} data-investments="charges"><span className="faint">Charges · DP and pledge</span><span className="tnum" style={{ fontWeight: 650 }}>{m(inv.mtf.charges.dp + inv.mtf.charges.pledge)}</span></div>}
         <CashRule inv={inv} m={(n) => m(n)} />
-        <Btn size="sm" variant="ghost" onClick={onOpen} style={{ alignSelf: "flex-start" }}>Holdings</Btn>
+        {onOpen && <Btn size="sm" variant="ghost" onClick={onOpen} style={{ alignSelf: "flex-start" }}>Holdings</Btn>}
       </div>
     </Card>
   );

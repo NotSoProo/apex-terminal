@@ -7,7 +7,7 @@ with payouts · DB8 best and worst, charges by account · DB9 the last result ·
 JR7 one period control · JR8 the bias line · LG4 whose number · LG6 import only imports · ST3 one 1R · VD3 no holes."""
 import datetime as dt, json, re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, check, finish, launch, nsf, ready, reset, open_trade, unlock_start
+from _nsf import BASE, check, finish, launch, nsf, ready, reset, open_trade, unlock_start, go, set_world
 
 T = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=5, minutes=30)).date()   # the app's day is India's
 TODAY = T.isoformat()
@@ -54,7 +54,7 @@ def seed(pg, extra=None):
     pg.reload(); ready(pg); pg.wait_for_timeout(400)
 
 def side(pg): return pg.inner_text("nav.sidebar")
-def nav(pg, name): pg.locator("nav.sidebar").get_by_role("button", name=re.compile("^" + re.escape(name) + r"\b")).first.click(); pg.wait_for_timeout(300)
+def nav(pg, name): go(pg, name)
 
 with sync_playwright() as p:
     b = launch(p)
@@ -63,7 +63,7 @@ with sync_playwright() as p:
     seed(pg)
 
     # ── ST1: Accounts & capital, Done saves what's typed ──
-    pg.locator("nav.sidebar").get_by_role("button", name="Accounts & capital").click(); pg.wait_for_timeout(300)
+    go(pg, "Accounts & capital"); pg.wait_for_timeout(300)
     dlg = pg.get_by_role("dialog", name="Accounts & capital")
     dlg.get_by_label("Kite risk per trade (%)").fill("2")
     unlock_start(dlg); dlg.get_by_label("Kite starting capital (₹)").fill("2100000")
@@ -73,7 +73,7 @@ with sync_playwright() as p:
     check(s["accounts"]["Kite"].get("risk") == 2, f"ST1: the Kite risk typed is saved by Done ({s['accounts']['Kite'].get('risk')})")
     check(s["accounts"]["Kite"].get("startCapital") == 2100000, f"ST1: the starting capital typed is saved by Done ({s['accounts']['Kite'].get('startCapital')})")
     # Escape with an edit: asked, Keep editing keeps it, a second Escape is keep editing too, Discard drops it
-    pg.locator("nav.sidebar").get_by_role("button", name="Accounts & capital").click(); pg.wait_for_timeout(300)
+    go(pg, "Accounts & capital"); pg.wait_for_timeout(300)
     dlg = pg.get_by_role("dialog", name="Accounts & capital")
     unlock_start(dlg); dlg.get_by_label("Kite starting capital (₹)").fill("1")
     pg.keyboard.press("Escape"); pg.wait_for_timeout(200)
@@ -85,7 +85,7 @@ with sync_playwright() as p:
     dlg.get_by_role("button", name="Discard").click(); pg.wait_for_timeout(300)
     check(pg.get_by_role("dialog", name="Accounts & capital").count() == 0 and nsf(pg, "settings")["accounts"]["Kite"]["startCapital"] == 2100000, "ST1: Discard closes without saving")
     # A bad value: Save in the bar keeps the dialog open and says why
-    pg.locator("nav.sidebar").get_by_role("button", name="Accounts & capital").click(); pg.wait_for_timeout(300)
+    go(pg, "Accounts & capital"); pg.wait_for_timeout(300)
     dlg = pg.get_by_role("dialog", name="Accounts & capital")
     dlg.get_by_label("Kite risk per trade (%)").fill("-3")
     dlg.get_by_role("button", name="Done").click(); pg.wait_for_timeout(300)
@@ -95,7 +95,7 @@ with sync_playwright() as p:
     check(nsf(pg, "settings")["accounts"]["Kite"]["risk"] == 1, "ST1: fixed, Done saves it")
     # An emptied starting capital isn't ₹0; a ledger entry typed on Kite's tab is saved as Kite's when you switch tabs,
     # never carried over to the next account
-    pg.locator("nav.sidebar").get_by_role("button", name="Accounts & capital").click(); pg.wait_for_timeout(300)
+    go(pg, "Accounts & capital"); pg.wait_for_timeout(300)
     dlg = pg.get_by_role("dialog", name="Accounts & capital")
     unlock_start(dlg); dlg.get_by_label("Kite starting capital (₹)").fill("")
     dlg.get_by_label("Amount (₹)").fill("50000")
@@ -138,7 +138,7 @@ with sync_playwright() as p:
     dlg.get_by_role("button", name="Cancel").click(); pg.wait_for_timeout(200)
 
     # Weekly review: Later with an answer typed asks; the answer survives switching weeks
-    pg.locator("nav.sidebar").get_by_role("button", name="Weekly review").click(); pg.wait_for_timeout(300)
+    go(pg, "Weekly review"); pg.wait_for_timeout(300)
     dlg = pg.get_by_role("dialog").filter(has_text="Weekly review")
     dlg.get_by_label("One rule to enforce next week").fill("No trades after two losses")
     weeks = dlg.get_by_role("group", name="Week").get_by_role("button")
@@ -162,6 +162,7 @@ with sync_playwright() as p:
     check(pg.get_by_role("dialog", name="Add a trade").count() == 0, "ST1: Discard closes quick add")
 
     # ── ST4: capital hidden → risk as a %, no "% of capital" beside rupees; shown → rupees ──
+    go(pg, "Dashboard")
     sd = side(pg)
     check("1%" in sd and "₹20.0K" not in sd and "₹21.0K" not in sd, f"ST4: hidden capital, risk per trade reads as a % ({sd[:160]!r})")
     hero = pg.locator("section.hero").inner_text()
@@ -176,7 +177,7 @@ with sync_playwright() as p:
     dlg = pg.get_by_role("dialog", name="Settings")
     check(f"1R today {one_r} (Kite at the open)" in dlg.inner_text(), f"ST3: Settings' 1R is the sidebar's ({one_r})")
     dlg.get_by_role("button", name="Close").click(); pg.wait_for_timeout(200)
-    pg.locator("nav.sidebar").get_by_role("button", name="Accounts & capital").click(); pg.wait_for_timeout(300)
+    go(pg, "Accounts & capital"); pg.wait_for_timeout(300)
     dlg = pg.get_by_role("dialog", name="Accounts & capital")
     check(f"1R today {one_r} (at the open)" in dlg.inner_text(), "ST3: Accounts' 1R is the sidebar's")
     dlg.get_by_role("button", name="Done").click(); pg.wait_for_timeout(200)
@@ -281,7 +282,7 @@ with sync_playwright() as p:
     pg.get_by_role("dialog", name="Settings").get_by_role("button", name="Close").click(); pg.wait_for_timeout(200)
 
     # ── Prop: DB10 $, LG2 the calculator on the account in view, DB6 a quiet period, DB11 the target ──
-    pg.locator("nav.sidebar").get_by_role("group", name="World").get_by_role("button", name="Prop").click(); pg.wait_for_timeout(400)
+    set_world(pg, "prop"); pg.wait_for_timeout(100)
     sw = pg.locator("header.topbar").get_by_role("group", name="Show amounts as").get_by_role("button").all_inner_texts()
     check(sw[0] == "$", f"DB10: Prop's amounts switch reads $ ({sw})")
     pg.get_by_role("button", name="FN Lite 50K").first.click(); pg.wait_for_timeout(400)
@@ -295,7 +296,7 @@ with sync_playwright() as p:
     nav(pg, "Calculator")
     pressed = pg.locator(".nsf-chip[aria-pressed='true']").all_inner_texts()
     check("FN Lite 50K" in pressed, f"LG2: the prop calculator opens on the account in view ({pressed})")
-    pg.locator("nav.sidebar").get_by_role("group", name="World").get_by_role("button", name="Personal").click(); pg.wait_for_timeout(300)
+    set_world(pg, "personal")
 
     # ── PH1 / PH3 / ST4 on a phone ──
     ph = b.new_page(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
@@ -320,11 +321,11 @@ with sync_playwright() as p:
     ph.locator("[data-strip-day]").click(); ph.wait_for_timeout(400)
     check(ph.get_by_role("group", name="Period").locator("[aria-pressed='true']").inner_text() == "Today", "PH1: tapping the day opens today")
     check(ph.evaluate("localStorage.getItem('nsf_period')") == saved, "PH1: …without changing the period the dashboard remembers")
-    hs = ph.evaluate("""() => ({ world: Math.min(...[...document.querySelectorAll('.topbar .world-switch button')].map(b => b.getBoundingClientRect().height)),
+    hs = ph.evaluate("""() => ({ book: Math.min(...[...document.querySelectorAll('.topbar [aria-label="Book view"] button')].map(b => b.getBoundingClientRect().height)),
       seg: Math.min(...[...document.querySelectorAll('[aria-label="Period"] button')].map(b => b.getBoundingClientRect().height)),
       icon: Math.min(...[...document.querySelectorAll('.topbar .nsf-icon-btn')].map(b => b.getBoundingClientRect().height)) })""")
     check(all(v >= 44 for v in hs.values()), f"PH3: 44px on the phone ({hs})")
-    ph.locator(".tabbar").get_by_role("button", name="Trades").click(); ph.wait_for_timeout(300)
+    go(ph, "Trades"); ph.wait_for_timeout(300)
     check(ph.evaluate("document.documentElement.scrollWidth") <= 390, "PH3/JR7: the journal's seven period buttons fit the phone")
     chips = ph.evaluate("Math.min(...[...document.querySelectorAll('main .nsf-chip')].map(b => b.getBoundingClientRect().height))")
     check(chips >= 44, f"PH3: chips 44px ({chips})")

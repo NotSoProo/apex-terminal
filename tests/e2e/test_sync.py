@@ -2,7 +2,7 @@
 uploads, pulls, automatic merging when both changed, the connect choices, cheap 'unchanged' checks and cloud backups."""
 import json
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, PASSCODE as PASS, Cloud, check, finish, launch, fast_sync_js, ready, open_settings as settings_any, open_trade, sheet
+from _nsf import BASE, PASSCODE as PASS, Cloud, check, finish, launch, fast_sync_js, ready, open_settings as settings_any, open_trade, sheet, go, set_world
 from _seed import build
 
 cloud = Cloud(gzip_replies=True)  # also exercises the app's unpacking of compressed replies
@@ -11,7 +11,7 @@ seed = build()
 init = "".join(f"localStorage.setItem({json.dumps(k)}, {json.dumps(json.dumps(v))});" for k, v in seed.items()) + fast_sync_js()
 
 def open_settings(pg):
-    pg.locator("nav").get_by_role("button", name="Settings").click(); pg.wait_for_timeout(150)
+    go(pg, "Settings"); pg.wait_for_timeout(150)
 
 def connect(pg, passcode):
     open_settings(pg)
@@ -25,7 +25,7 @@ def cloud_by_id(): return by_id(cloud.state["data"]["trades"])
 def grade(pg, nth, g):
     """Grade the nth trade on the Trades page; returns that trade's id."""
     before = by_id(trades(pg))
-    pg.locator("nav").get_by_role("button", name="Trades").click(); pg.wait_for_timeout(200)
+    go(pg, "Trades"); pg.wait_for_timeout(200)
     pg.locator(".grade-group").nth(nth).get_by_role("button", name=f"Grade {g}", exact=True).click(); pg.wait_for_timeout(100)
     after = trades(pg)
     changed = [t["id"] for t in after if before.get(t["id"], {}).get("grade") != t.get("grade")]
@@ -94,7 +94,7 @@ with sync_playwright() as p:
     check(json.dumps(sorted(by_id(trades(pa)))) == json.dumps(sorted(by_id(trades(pb)))), "A and B match before the next round")
     offline["A"] = True
     same = grade(pa, 0, "A"); settle(pa)
-    pb.locator("nav").get_by_role("button", name="Trades").click(); pb.wait_for_timeout(200)
+    go(pb, "Trades"); pb.wait_for_timeout(200)
     rid = pb.locator("[data-trade-row]").filter(has=pb.locator(".grade-group")).nth(0).get_attribute("data-trade-id")
     open_trade(pb.locator(f"[data-trade-id='{rid}']"), wait=200)   # by id: an open row drops its quick grade   # mood: under More (JR2)
     mood = "Hesitant" if by_id(trades(pb))[same].get("mood") == "Calm" else "Calm"
@@ -108,9 +108,9 @@ with sync_playwright() as p:
 
     # A deletion on B reaches A (A hadn't touched that trade)
     pb.reload(); pb.wait_for_timeout(700)
-    pb.locator("nav").get_by_role("button", name="Trades").click(); pb.wait_for_timeout(200)
+    go(pb, "Trades"); pb.wait_for_timeout(200)
     n_before = len(trades(pb))
-    pb.locator('[aria-label="World"]').get_by_role("button", name="Prop", exact=True).click(); pb.wait_for_timeout(300)  # a prop trade: the Prop world
+    set_world(pb, "prop"); pb.wait_for_timeout(300)  # a prop trade: the Prop world
     row = pb.locator("[data-trade-row]").filter(has_text="XAUUSD").first
     row.locator(".trade-toggle").click(); pb.wait_for_timeout(200)
     pb.locator(".trade.open").get_by_role("button", name="Delete").click(); settle(pb)
