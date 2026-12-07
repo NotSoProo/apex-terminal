@@ -194,13 +194,17 @@ export const withPledgedLog = (settings, day, amount) => {
   return { ...settings, pledgedLog: { ...(settings.pledgedLog || {}), ...(days.length ? {} : { [PLEDGED_FROM]: v }), [day]: v } };
 };
 
-/** The capital a trade's risk is measured against, in the trade's own currency: personal capital on the day it was
- *  entered for ₹ trades (Kite: plus that day's pledged margin, as its risk per trade is sized), the account size for
- *  prop trades. R is 1% of it. */
+/** The day's base (#84 3d, 3e): capital at the start of the day, less any money taken out that day; money put in that
+ *  day counts from the next. The daily limit, risk per trade and R all start from it. */
+export const dayBaseOf = (model, d) => { const start = model.startOf(d); return start + Math.min(0, model.on(d) - start); };
+
+/** The capital a trade's risk is measured against, in the trade's own currency: personal capital at the start of the
+ *  day it was entered for ₹ trades (dayBaseOf: a deposit that day counts from the next; Kite: plus that day's pledged
+ *  margin, as its risk per trade is sized), the account size for prop trades. R is 1% of it. */
 export const tradeCapital = (settings, model) => (t) => {
   if (!isUsd(t) || isOwnUsdTrade(t)) {
     const day = t.date || today();
-    return (model.of ? model.of(platformOf(t)) : model).on(day) + (!isUsd(t) && platformOf(t) === "Kite" ? pledgedOn(settings, day) : 0);
+    return dayBaseOf(model.of ? model.of(platformOf(t)) : model, day) + (!isUsd(t) && platformOf(t) === "Kite" ? pledgedOn(settings, day) : 0);
   }
   const a = accountsOf(settings).find(x => x.id === platformOf(t));
   return a?.kind === "prop" ? a.size : +settings.usdCapital || 0;
@@ -250,7 +254,7 @@ export const rUnits = (settings, model) => {
 /** Capital to size a new trade on, in the account's currency: personal capital now, or the prop account's size. */
 export const accountCapital = (settings, model, id) => {
   const a = accountsOf(settings).find(x => x.id === id);
-  if (!a || a.cur === "₹" || isOwnUsd(a)) { const m = model.of ? model.of(id) : model; return { cap: m.now(), dayStart: m.on(today()), cur: a?.cur || "₹" }; }
+  if (!a || a.cur === "₹" || isOwnUsd(a)) { const m = model.of ? model.of(id) : model; return { cap: m.now(), dayStart: dayBaseOf(m, today()), cur: a?.cur || "₹" }; }
   const cap = a.kind === "prop" ? a.size : +settings.usdCapital || 0;
   return { cap, dayStart: cap, cur: "$" };
 };

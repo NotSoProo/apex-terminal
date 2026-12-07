@@ -51,7 +51,7 @@ function Fig({ label, children, color, sub, ...rest }) {
   );
 }
 
-function MtfHolding({ x, settings, onMtf, m }) {
+function MtfHolding({ x, mtf, settings, onMtf, m }) {
   const since = settings?.mtf?.[x.sym]?.since || x.bought || "";
   return (
     <div className="inset" data-mtf-row={x.sym}>
@@ -72,13 +72,16 @@ function MtfHolding({ x, settings, onMtf, m }) {
           <Fig label="P&L" color={tone(x.pnl)} sub={`${pctText(x.pnlPct)} on your money`}>{signed(x.pnl, m)}</Fig>
           <Fig label="Interest paid" sub={`${m(x.perDay)} a day`}>{m(x.paid)}</Fig>
           <Fig label="Breakeven" sub="with the interest so far">{p2(x.breakeven)}</Fig>
-          <Fig label="Call at" sub={x.shortfall > 0 ? `short by ${m(x.shortfall)}: add cash or it may be squared off` : `${pctText(x.callFromHere)} from here · ${Math.round((x.toCall || 0) * 100)}% of the way`} color={x.toCall == null ? undefined : x.toCall >= 0.8 ? C.red : x.toCall >= 0.5 ? C.amber : undefined} data-mtf="call">{p2(x.callAt)}</Fig>
+          {x.needsPct
+            ? <Fig label="Call at" sub={<span style={{ color: C.amber }}>Set the stock's margin % below to see where the broker calls</span>} data-mtf="call" data-mtf-needs-pct>—</Fig>
+            : <Fig label="Call at" sub={x.pastCall ? (mtf.shortfall > 0 ? `past its call · the account is short by ${m(mtf.shortfall)}: add cash or it may be squared off` : `past its call · covered by ${m(mtf.free)} free in the account`) : `${pctText(x.callFromHere)} from here · ${Math.round((x.toCall || 0) * 100)}% of the way`}
+              color={x.toCall == null ? undefined : x.pastCall && !(mtf.shortfall > 0) ? C.amber : x.toCall >= 0.8 ? C.red : x.toCall >= 0.5 ? C.amber : undefined} data-mtf="call">{p2(x.callAt)}</Fig>}
           <Fig label="Margin gone at" sub={`${pctText(x.goneFromHere)} from here`} data-mtf="gone">{p2(x.goneAt)}</Fig>
         </div>
       ) : <p className="nsf-hint" style={{ margin: "8px 0 0" }}>Kite hasn't said the margin you put up yet: set its leverage, or wait for the next sync.</p>}
       <div className="mtf-row">
         <Input label="Bought on" type="date" value={since} max={new Date().toISOString().slice(0, 10)} onChange={e => onMtf?.(x.sym, { since: e.target.value || undefined })} wrapStyle={{ width: 150 }} />
-        <Input label="Broker's margin %" type="number" step="1" min="1" max="99" value={settings?.mtf?.[x.sym]?.callPct || ""} placeholder={x.callPct != null && !x.callPctSet ? String(Math.round(x.callPct)) : "25"} onChange={e => onMtf?.(x.sym, { callPct: +e.target.value > 0 && +e.target.value < 100 ? +e.target.value : undefined })} wrapStyle={{ width: 130 }} />
+        <Input label="Broker's margin %" type="number" step="1" min="1" max="99" value={settings?.mtf?.[x.sym]?.callPct || ""} placeholder="e.g. 25" aria-invalid={x.needsPct || undefined} onChange={e => onMtf?.(x.sym, { callPct: +e.target.value > 0 && +e.target.value < 100 ? +e.target.value : undefined })} wrapStyle={{ width: 130 }} />
         {!x.fromKite && <Input label="Leverage ×" type="number" step="0.1" min="1" value={settings?.mtf?.[x.sym]?.lev || ""} placeholder="4.4" onChange={e => onMtf?.(x.sym, { lev: +e.target.value > 1 ? +e.target.value : undefined })} wrapStyle={{ width: 100 }} />}
         <span className="nsf-hint" style={{ flex: "1 1 180px", alignSelf: "center" }}>{since ? <>Interest from {fmtDay(x.from || since)}, the day after you bought.</> : <span style={{ color: C.amber }}>Set when you bought it to count the interest before it was first synced.</span>}</span>
       </div>
@@ -111,7 +114,7 @@ function MtfView({ mtf, settings, onMtf, m }) {
         </div>
         {mtf.charges && <div className="nsf-hint" style={{ marginTop: 6 }} data-mtf="charges">Charges from the statement: DP <span className="tnum">{m(mtf.charges.dp)}</span> · pledge <span className="tnum">{m(mtf.charges.pledge)}</span>.</div>}
       </div>
-      {mtf.list.map(x => <MtfHolding key={x.sym} x={x} settings={settings} onMtf={onMtf} m={m} />)}
+      {mtf.list.map(x => <MtfHolding key={x.sym} x={x} mtf={mtf} settings={settings} onMtf={onMtf} m={m} />)}
       <p className="nsf-hint" style={{ margin: 0 }}>Your money is the margin Kite says you put up; P&amp;L on your money is what leverage multiplies. Margin gone at: the price where the loss equals your margin (Zerodha collects losses from your cash each day well before that).</p>
     </div>
   );
@@ -131,7 +134,7 @@ export function InvestmentsPanel({ inv, settings, onMtf }) {
       <div className="inset">
         <div className="nsf-stat-label">Investments · Kite holdings</div>
         <div className="tnum" style={{ fontSize: 22, fontWeight: 700, marginTop: 2 }}>{fmt(inv.value)}</div>
-        {inv.mtf.borrowed > 0 && <div className="nsf-hint" style={{ marginTop: 2 }} data-mtf="own">Yours <b className="tnum" style={{ color: C.text }}>{fmt(inv.yours)}</b> after <span className="tnum">{fmt(inv.mtf.borrowed)}</span> borrowed on MTF{inv.mtf.paidNow > 0 ? <> and <span className="tnum">{fmt(inv.mtf.paidNow)}</span> interest so far</> : ""}</div>}
+        {inv.mtf.borrowed > 0 && <div className="nsf-hint" style={{ marginTop: 2 }} data-mtf="own">Yours <b className="tnum" style={{ color: C.text }}>{fmt(inv.yours)}</b> after <span className="tnum">{fmt(inv.mtf.borrowed)}</span> borrowed on MTF{inv.owed > 0 ? <> and <span className="tnum">{fmt(inv.owed)}</span> interest not yet debited</> : ""}</div>}
         <div className="nsf-hint" style={{ marginTop: 4 }}>
           Invested <span className="tnum">{fmt(inv.invested)}</span> · P&amp;L <span className="tnum" style={{ color: tone(inv.pnl), whiteSpace: "nowrap" }}>{signed(inv.pnl, fmt)}{inv.pnlPct != null ? ` (${signed(inv.pnlPct, x => x.toFixed(1) + "%")})` : ""}</span> · today <span className="tnum" style={{ color: tone(inv.today), whiteSpace: "nowrap" }}>{signed(inv.today, fmt)}</span>
         </div>
@@ -174,7 +177,7 @@ export function InvestmentsCard({ inv, disp, onOpen }) {
         </div> : <div className="tnum" style={{ fontSize: 15, fontWeight: 700 }}>{m(inv.value)}</div>}>
       <div className="stack" style={{ gap: 8 }} data-investments="card">
         {lev && <div className="between" style={{ fontSize: 13, gap: 12 }} data-investments="sum">
-          <span className="faint">{n(inv.value)} holdings − {n(inv.mtf.borrowed)} borrowed{inv.mtf.paidNow > 0 ? <> − {n(inv.mtf.paidNow)} interest</> : ""}</span>
+          <span className="faint">{n(inv.value)} holdings − {n(inv.mtf.borrowed)} borrowed{inv.owed > 0 ? <> − {n(inv.owed)} interest not yet debited</> : ""}</span>
           {inv.exposure ? <span className="faint" style={{ whiteSpace: "nowrap" }} title="Holdings per rupee of yours"><span className="tnum">{inv.exposure.toFixed(1)}×</span> exposure</span> : null}
         </div>}
         {lev && inv.mtf.unknown > 0 && <div className="nsf-hint" style={{ color: C.amber }} data-investments="unknown">Not counting the loan on {inv.mtf.unknown} MTF holding{inv.mtf.unknown !== 1 ? "s" : ""}: Kite hasn't given its margin yet. Set its leverage in Holdings → MTF.</div>}

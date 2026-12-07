@@ -69,6 +69,14 @@ export const systemGrade = (t, settings = settingsNow()) => {
 };
 /** A trade's grade: yours if you picked one, the checklist's on the new review, else the one it was given */
 export const gradeOf = (t, settings = settingsNow()) => t?.gradeMine || !isV2(t, settings) ? t?.grade || null : systemGrade(t, settings).grade || t?.grade || null;
+/** The checklist's own grade (#84 3e), never one you picked: what the Strategy view (phase 7) counts, so the pooled
+ *  figures all rest on the same rule. null off the new review or with the checklist not done. */
+export const checklistGradeOf = (t, settings = settingsNow()) => isV2(t, settings) ? systemGrade(t, settings).grade || null : null;
+/** A checklist answer saved (#84 3e): the trade's checks, and the time it was first saved (checklistAt, kept from then
+ *  on; sync keeps the earliest of two devices'), so a grade can tell whether it was given before the exit or soon
+ *  after, not with hindsight */
+export const checklistStamp = (t, now = Date.now()) => t?.checklistAt ? {} : { checklistAt: new Date(now).toISOString() };
+export const withCheck = (t, key, value, now = Date.now()) => ({ checks: { ...(t?.checks || {}), [key]: value }, ...checklistStamp(t, now) });
 /** Saving a grade you picked: on the new review it overrides the checklist's (picking the checklist's own clears it) */
 export const pickGrade = (t, g, settings = settingsNow()) => {
   if (!isV2(t, settings)) return { grade: t.grade === g ? null : g };

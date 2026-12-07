@@ -106,7 +106,8 @@ with sync_playwright() as p:
     check(card.count() == 1 and lead.startswith("0 of 2 trades A+ or A") and "The B and C ones" in lead, f"by grade ({lead!r})")
     check(pg.locator("[data-review-says]").count() == 0, "the old card is gone")
     miss = txt(card.locator("[data-costliest]"))
-    check("Daily bias: missed once, −0.13R" in miss and "Key timing: missed once, +0.2R" in miss, f"costliest miss in R ({miss!r})")
+    # in each prop trade's own R (#84 3e): the risk planned at entry, entry to stop × size ($256 and $200)
+    check("Daily bias: missed once, −0.5R" in miss and "Key timing: missed once, +1R" in miss, f"costliest miss in R ({miss!r})")
     axe(pg, "by grade")
 
     # ── phone: the review fits; At risk on the strip ──

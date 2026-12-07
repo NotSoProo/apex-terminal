@@ -72,13 +72,18 @@ export const groupTrades = (trades, ids) => {
   const gid = newGroupId(), primaryId = members[0].id;
   const carry = {};
   for (const k of REVIEW) { const has = members.find(t => t[k] !== undefined && t[k] !== null && t[k] !== ""); if (has) carry[k] = has[k]; }
-  return trades.map(t => !set.has(t.id) ? t : t.id === primaryId ? { ...t, ...carry, groupId: gid, groupPrimary: true } : { ...t, groupId: gid, groupPrimary: undefined });
+  // #84 3e: when the checklist was first saved, the earliest of them; one order's planned risk isn't the whole trade's
+  const stamps = members.map(t => t.checklistAt).filter(v => typeof v === "string" && v).sort();
+  if (stamps.length) carry.checklistAt = stamps[0];
+  delete carry.plannedRisk;
+  return trades.map(t => !set.has(t.id) ? t : t.id === primaryId ? { ...t, ...carry, plannedRisk: undefined, groupId: gid, groupPrimary: true } : { ...t, groupId: gid, groupPrimary: undefined });
 };
 /** The group's orders back to separate trades */
 export const ungroup = (trades, groupId) => trades.map(t => {
   if (t.groupId !== groupId) return t;
   const rest = { ...t };
   delete rest.groupId; delete rest.groupPrimary;
+  delete rest.plannedRisk; // set on the joined trade, it isn't one order's (#84 3e): each goes back to its stop or 1%
   return rest;
 });
 

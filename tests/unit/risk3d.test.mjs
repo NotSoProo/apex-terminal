@@ -67,7 +67,12 @@ test("Room: the smaller of today's room and the week's, Kite's open trading posi
   const reentered = { syncedAt: NOW, positions: [{ sym: "CRUDEOIL", product: "NRML", qty: 1, overnight: 0, pnl: 500, m2m: -4500 }] };
   const t2 = [tr("2026-11-18", -5000)], c2 = capitalModel(t2, S);
   const sh2 = personalShellOf({ personalTrades: t2, viewTrades: t2, shownTrades: t2, settings: S, capital: c2, pledgedToday: 0 });
-  assert.equal(roomOf({ shell: sh2, weekly: null, kiteLive: reentered, atRisk: atRiskOf(t2), riskAmount: 10000 }).day, 25500, "30,000 − 5,000 + 500 if closed now: the open lot's own P&L, not Kite's m2m (which repeats the −5,000)");
+  assert.equal(roomOf({ shell: sh2, weekly: null, kiteLive: reentered, atRisk: atRiskOf(t2), riskAmount: 10000 }).day, 25000, "30,000 − 5,000: the open lot's +500 (its own P&L, not Kite's m2m, which repeats the −5,000) adds no room (#84 3e)");
+  // #84 3e: open gains never add room, for the week too: limit + min(0, closed) + min(0, open)
+  const winning = { syncedAt: NOW, positions: [{ sym: "CRUDEOIL", product: "NRML", qty: 1, overnight: 1, pnl: 9000, m2m: 6000 }] };
+  const wk = weeklyCeilingOf({ trades, settings: S, capital, kiteLive: winning });
+  const r3 = roomOf({ shell, weekly: wk, kiteLive: winning, atRisk: atRiskOf(trades), riskAmount: 9940 });
+  assert.deepEqual([r3.day, r3.week], [27820, 12000], "29,820 − 2,000 and 20,000 − 8,000: the open +6,000 today and +9,000 since entry cover nothing");
   const carriedIn = { syncedAt: NOW, positions: [{ sym: "CRUDEOIL", product: "NRML", qty: 1, overnight: 1, pnl: -4000, m2m: -1500 }] };
   assert.equal(roomOf({ shell: sh2, weekly: null, kiteLive: carriedIn, atRisk: atRiskOf(t2), riskAmount: 10000 }).day, 23500, "carried in untouched: today's move (m2m −1,500) counts");
   // carried 1 lot, closed today at −4,000 and bought back (now +500): only the new lot's move since yesterday's close
@@ -152,32 +157,49 @@ test("MTF: where the broker calls, how far toward it, the shortfall once past it
   assert.equal(lt.borrowed, 95113, "₹1,41,960 cost − ₹46,847 margin");
   assert.equal(lt.callAt.toFixed(2), "3251.73", "95,113 ÷ (39 × 0.75)");
   assert.equal(lt.toCall.toFixed(3), "0.129", "₹50 of the ₹388 from the buy to the call");
-  assert.equal(lt.shortfall, 0);
+  assert.deepEqual([lt.pastCall, lt.need], [false, 0]);
   assert.equal(lt.goneAt.toFixed(2), "2438.79", "margin gone: 3,640 − 46,847 ÷ 39");
   const both = [{ sym: "A", mtf: 10, mtfAvg: 1000, mtfMargin: 3000, last: 1100 }, { sym: "B", mtf: 10, mtfAvg: 1000, mtfMargin: 3000, last: 1400 }];
   const tie = investmentsOf({ holdings: both }, { settings: { mtf: { A: { callPct: 25 }, B: { callPct: 25 } } } }).mtf.list;
   assert.deepEqual(tie.map(x => [x.sym, x.toCall]), [["A", 0], ["B", 0]], "both above their buy: the one nearer its call (A, at 1,100) first");
-  const own = investmentsOf({ holdings }, { settings: {} }).mtf.list.find(x => x.sym === "LT");
-  assert.equal(own.callAt.toFixed(2), "3640.00", "no % set: the share you put up, so the call is at your buy");
-  assert.equal(own.toCall, 1, "below the buy: at the call");
-  const m = 46847 / 141960, value = 39 * 3590;
-  assert.equal(own.shortfall.toFixed(2), (m * value - (value - 95113)).toFixed(2), "what the broker would ask for");
+  // #84 3e: no % set, no call (a guess from what you put up can call early or late): Invest asks for it
+  const own = investmentsOf({ holdings }, { settings: {} }).mtf;
+  const ltOwn = own.list.find(x => x.sym === "LT");
+  assert.deepEqual([ltOwn.callAt, ltOwn.toCall, ltOwn.needsPct, own.needPct], [null, null, true, 2]);
+  // past its call: what it needs, and whether the account's free margin covers it (the call is the account's)
+  const fall = [{ sym: "LT", mtf: 39, mtfAvg: 3640, mtfMargin: 46847, last: 3000 }];
+  const set = { mtf: { LT: { callPct: 25 } } };
+  const need = 0.25 * 39 * 3000 - (39 * 3000 - 95113);
+  const covered = investmentsOf({ holdings: fall, margins: { net: 20000 }, marginsAt: NOW }, { settings: set }).mtf;
+  assert.equal(covered.list[0].pastCall, true);
+  assert.equal(covered.list[0].need.toFixed(2), need.toFixed(2), "25% of ₹1,17,000 − (₹1,17,000 − ₹95,113)");
+  assert.equal(covered.shortfall, 0, "₹20,000 free in the account covers it: no call");
+  const short = investmentsOf({ holdings: fall, margins: { net: 2000 }, marginsAt: NOW }, { settings: set }).mtf;
+  assert.equal(short.shortfall.toFixed(2), (need - 2000).toFixed(2), "only what free margin doesn't cover is short");
+  const old = investmentsOf({ holdings: fall, margins: { net: 20000 }, marginsAt: NOW - 86400e3 }, { settings: set }).mtf;
+  assert.equal(old.shortfall.toFixed(2), need.toFixed(2), "margins from yesterday's sync say nothing about what's free now: all short");
+  const debit = investmentsOf({ holdings: fall, margins: { net: -1000 }, marginsAt: NOW }, { settings: set }).mtf;
+  assert.equal(debit.shortfall.toFixed(2), (need + 1000).toFixed(2), "a debit in the account adds to it");
 });
 
-test("prop: the day's line from equity at the firm's reset where the firm does that", () => {
+test("prop: the day's loss level typed from the firm's dashboard on a day a position was open over the reset (#84 3e)", () => {
   const S = (extra = {}) => ({ accounts: { FundingPips: { size: 100000, phase: "funded", start: "2026-11-01", program: "fp-2step" }, FundedNext: { size: 100000, phase: "funded", start: "2026-11-01", program: "fn-lite" } }, ...extra });
   const acct = (s, id) => accountsOf(s).find(a => a.id === id);
   const plain = accountState(acct(S(), "FundingPips"), [], [], S(), NOW);
-  assert.equal(plain.roomToday, 5000, "5% of a $100k balance");
-  const day = srvToday("ny", NOW);
-  const s2 = S({ resetEquity: { FundingPips: { v: 103000, day } } });
-  const eq = accountState(acct(s2, "FundingPips"), [], [], s2, NOW);
-  assert.equal(eq.roomToday, 2150, "+$3k open at the reset: line at 103,000 − 5,150 = $97,850, $2,150 below the balance");
-  assert.equal(eq.dayBaseHigh, 103000);
-  const stale = S({ resetEquity: { FundingPips: { v: 103000, day: "2026-11-10" } } });
-  assert.equal(accountState(acct(stale, "FundingPips"), [], [], stale, NOW).roomToday, 5000, "an old day's figure doesn't count");
+  assert.equal(plain.roomToday, 5000, "nothing open over the reset: 5% of a $100k balance, exact");
+  assert.equal(plain.dayLine, 95000);
   const held = [{ id: "o1", platform: "FundingPips", status: "Open", direction: "Long", entry: "2000", qty: "1", date: "2026-11-16", entryTime: "10:00", stockName: "XAUUSD", market: "XAUUSD", cur: "$" }];
-  assert.equal(accountState(acct(S(), "FundingPips"), held, [], S(), NOW).resetEquityNeeded, true, "open over the reset, no equity given: says so");
-  const fn = S({ resetEquity: { FundedNext: { v: 103000, day } } });
-  assert.equal(accountState(acct(fn, "FundedNext"), [], [], fn, NOW).roomToday, 4000, "FundedNext's line is from the balance: 4% of size");
+  const open = accountState(acct(S(), "FundingPips"), held, [], S(), NOW);
+  assert.deepEqual([open.dayLevelNeeded, open.roomToday, open.roomNow, open.lossesToday], [true, null, null, null], "open over the reset, no level given: room unknown (—), not worked out from the balance");
+  const day = srvToday("ny", NOW);
+  const s2 = S({ dayLevel: { FundingPips: { v: 97850, day } } });
+  const lv = accountState(acct(s2, "FundingPips"), held, [], s2, NOW);
+  assert.equal(lv.dayLevelNeeded, false);
+  assert.equal(lv.roomToday, 2150, "the firm's level $97,850 (+$3k open at the reset): $2,150 below the $100k balance");
+  assert.equal(lv.dayLine, 97850);
+  assert.equal(Math.round(lv.dailyAmt), 5150, "5% of the $103,000 base the level comes from");
+  const stale = S({ dayLevel: { FundingPips: { v: 97850, day: "2026-11-10" } } });
+  assert.equal(accountState(acct(stale, "FundingPips"), held, [], stale, NOW).roomToday, null, "an old day's level doesn't count");
+  const fn = S({ dayLevel: { FundedNext: { v: 97000, day } } });
+  assert.equal(accountState(acct(fn, "FundedNext"), held.map(t => ({ ...t, platform: "FundedNext" })), [], fn, NOW).roomToday, 4000, "FundedNext's line is from the balance: 4% of size, never asked");
 });

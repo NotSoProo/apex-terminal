@@ -17,11 +17,12 @@ import { STUDENT } from "../lib/edition.js";
 import { memberName } from "../lib/members.js";
 import { CapitalToggle } from "./RiskBar.jsx";
 
-export function SettingsModal({ at = null, member = false, cloudCtl, settings, capitalNow, oneR = null, data = null, weekCapital, onSave, hideMode, setHideMode, onClose, onExport, backup, notify, openAccounts, capShown, setCapShown }) {
+export function SettingsModal({ at = null, member = false, cloudCtl, settings, capitalNow, oneR = null, data = null, weekCapital, dayCapital = 0, onSave, hideMode, setHideMode, onClose, onExport, backup, notify, openAccounts, capShown, setCapShown }) {
   const str = (v) => v == null || v === 0 ? "" : String(v);
   const exnessOn = !hiddenAccountIds(settings).length; // archived Exness isn't mentioned (#84)
   const [init] = useState(() => ({
     weeklyCeilingPct: str(settings.weeklyCeilingPct),
+    dailyDDLimit: String(+settings.dailyDDLimit > 0 ? +settings.dailyDDLimit : 3), monthlyDDLimit: String(+settings.monthlyDDLimit > 0 ? +settings.monthlyDDLimit : 10),
     defaultRiskPct: String(settings.defaultRiskPct ?? 1), maxRiskPct: String(settings.maxRiskPct ?? 2.5), addRiskPct: str(settings.addRiskPct),
     stopPresets: presetsOf(settings).join(", "),
     maxTradesDay: String(+settings.maxTradesDay > 0 ? +settings.maxTradesDay : 3),
@@ -36,6 +37,10 @@ export function SettingsModal({ at = null, member = false, cloudCtl, settings, c
   const up = (k) => (e) => setS({ ...s, [k]: e.target.value });
   const presets = s.stopPresets.split(",").map(x => parseFloat(x.trim())).filter(x => !isNaN(x) && x > 0).slice(0, 4);
   const riskBad = +s.defaultRiskPct > +s.maxRiskPct;
+  // The day's limit can't be bigger than the week's: the week would bind first, and the daily limit says nothing
+  const dayAmt = (+s.dailyDDLimit > 0 ? +s.dailyDDLimit : 3) / 100 * dayCapital, weekAmt = +s.weeklyCeilingPct > 0 ? +s.weeklyCeilingPct / 100 * weekCapital : 0;
+  const dayOverWeek = weekAmt > 0 && dayCapital > 0 && dayAmt > weekAmt + 0.5;
+  const capText = hideMode !== "hidden" && capShown;
   const per = +s.defaultRiskPct > 0 ? +s.defaultRiskPct : 1;
   const add = s.addRiskPct === "" ? per : +s.addRiskPct || 0;
   // Rupees beside a % of your capital only while your capital is shown (ST4); 1R is the sidebar's: at the open (ST3)
@@ -45,6 +50,9 @@ export function SettingsModal({ at = null, member = false, cloudCtl, settings, c
     const ch = (k) => s[k] !== init[k];
     const patch = {};
     if (ch("weeklyCeilingPct")) patch.weeklyCeilingPct = +s.weeklyCeilingPct || 0;
+    // loss limits (#84 3e): % of the day's base and of capital on the 1st; empty or 0 keeps the default
+    if (ch("dailyDDLimit")) patch.dailyDDLimit = +s.dailyDDLimit > 0 ? +s.dailyDDLimit : 3;
+    if (ch("monthlyDDLimit")) patch.monthlyDDLimit = +s.monthlyDDLimit > 0 ? +s.monthlyDDLimit : 10;
     if (ch("defaultRiskPct")) patch.defaultRiskPct = +s.defaultRiskPct || 1;
     if (ch("maxRiskPct")) patch.maxRiskPct = +s.maxRiskPct || 2.5;
     if (ch("addRiskPct")) patch.addRiskPct = s.addRiskPct === "" ? "" : Math.max(0, +s.addRiskPct || 0);
@@ -89,6 +97,13 @@ export function SettingsModal({ at = null, member = false, cloudCtl, settings, c
           <p className="nsf-hint" style={{ marginTop: -6 }}>Starting capital, deposits and withdrawals, prop accounts, payouts and fees live in Accounts &amp; capital.</p>
           <Input label={<>Weekly loss ceiling (%) <span className="opt">· optional</span></>} type="number" value={s.weeklyCeilingPct} onChange={up("weeklyCeilingPct")} placeholder="e.g. 2"
             hint={+s.weeklyCeilingPct > 0 && weekCapital > 0 ? (hideMode === "hidden" || !capShown ? "Of your capital on Monday" : `= ${fmt(weekCapital * s.weeklyCeilingPct / 100)} this week (of your capital on Monday)`) : "Leave empty to hide the card"} />
+          <div className="g2-fixed" style={{ gap: 14 }}>
+            <Input label="Daily loss limit (%)" type="number" value={s.dailyDDLimit} onChange={up("dailyDDLimit")} placeholder="3" data-daily-limit
+              hint={capText && dayCapital > 0 ? `= ${fmt(dayAmt)} today (of your capital at today's start, no pledged margin)` : "Of your capital at the day's start, no pledged margin"} />
+            <Input label="Monthly loss limit (%)" type="number" value={s.monthlyDDLimit} onChange={up("monthlyDDLimit")} placeholder="10" data-monthly-limit
+              hint="Past 40% of it risk per trade halves, past 70% it quarters" />
+          </div>
+          {dayOverWeek && <Alert color={C.amber} data-day-over-week>Your daily limit{capText ? ` (${fmt(dayAmt)})` : ""} is bigger than your weekly ceiling{capText ? ` (${fmt(weekAmt)})` : ""}. The week would stop you first.</Alert>}
         </>}
 
         <h3 className="sub-head">Risk per trade</h3>

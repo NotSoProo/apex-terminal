@@ -14,7 +14,7 @@ import { gradeOf, isV2, pickGrade, SETUPS_V2 } from "../lib/reviewV2.js";
 import { BIAS_MARKET_NAMES, BIAS_OPTS, biasArrow, instrumentOf, leanSides, sidesWith, tradeBias, withBias } from "../lib/bias.js";
 import { cmp, today, fmtDay, daysBetween, weekStart as weekOf } from "../lib/dates.js";
 import { px, amt } from "../lib/money.js";
-import { accountNetOf, chartOf, isUsd, platformOf, curOf, chargesOf, chargesInr, grossOf, netOf, shareOf, usdCostsOf, riskPctOf, rOf, fmtR, nameOf, closedDate, isClosed, isOpen, scalingFlagsOf, activeFlagsOf, allFlagsOf, flagLabel, flagText } from "../lib/trades.js";
+import { accountNetOf, chartOf, isUsd, platformOf, curOf, chargesOf, chargesInr, grossOf, netOf, shareOf, usdCostsOf, riskPctOf, rOf, fmtR, plannedRiskOf, isPropTrade, nameOf, closedDate, isClosed, isOpen, scalingFlagsOf, activeFlagsOf, allFlagsOf, flagLabel, flagText } from "../lib/trades.js";
 
 import { Icon, Btn, IconBtn, Chip, Badge, Card, Stat, Alert, Empty, Input, Select, Textarea, Toggle } from "../ui/kit.jsx";
 import { useDraft, useIsMobile, useIsWide, usePersisted } from "../ui/hooks.js";
@@ -448,6 +448,9 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, splitRow = false, c
   const stopDraft = useDraft(t.stopLoss, v => updateAndReflag(t.id, logged("stopLoss", v)));
   const targetDraft = useDraft(t.target, v => updateAndReflag(t.id, logged("target", v)));
   const plannedDraft = useDraft(t.plannedTarget, v => update(t.id, { plannedTarget: v }));
+  // A prop trade's 1R (#84 3e): from its first stop, else 1% of the account size; you can set it when there's no stop
+  const prop = isPropTrade(t), planned = prop ? plannedRiskOf(t) : null;
+  const riskDraft = useDraft(t.plannedRisk ?? "", v => update(t.id, { plannedRisk: +v > 0 ? +v : "" }));
   const chart = chartOf(t.chart);
   // Each time the trade opens, More is open if its review is done (you're there for the rest), folded while answers
   // are missing; set as it opens, never while you're answering
@@ -495,10 +498,10 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, splitRow = false, c
             </div>
           </div>
           <div style={{ textAlign: "right", flexShrink: 0 }}>
-            <div className="tnum" style={{ fontSize: 15, fontWeight: 650, color: tone(net) }} data-made={r == null ? "" : r.toFixed(2)}>{inR && r != null ? fmtR(r) : money(net, { signed: true })}</div>
+            <div className="tnum" style={{ fontSize: 15, fontWeight: 650, color: tone(net) }} data-made={r == null ? "" : r.toFixed(2)}>{inR && r != null && !prop ? fmtR(r) : money(net, { signed: true })}</div>
             {(riskPct != null || (r != null && !inR)) && disp?.mode !== "hidden" && (
               <div className="tnum" style={{ fontSize: 12, marginTop: 2, color: C.textM }} data-risked={yourRisk == null ? "" : yourRisk.toFixed(2)}>
-                {yourRisk != null && <span className="risked-part">risked {fmtR(yourRisk, false)}{r != null && !inR ? " → " : ""}</span>}{r != null && !inR && <span style={{ color: r >= 0 ? C.green : C.red }}>{fmtR(r)}</span>}
+                {yourRisk != null && <span className="risked-part">risked {prop ? `${+yourRisk.toFixed(2)}%` : fmtR(yourRisk, false)}{r != null && !inR ? " → " : ""}</span>}{r != null && !inR && <span style={{ color: r >= 0 ? C.green : C.red }}>{fmtR(r)}</span>}
               </div>
             )}
           </div>
@@ -533,9 +536,14 @@ const TradeRow = memo(function TradeRow({ t, open, onToggle, splitRow = false, c
           <div className="stack" style={{ gap: 12 }}>
             <div className="risk-fields">
               <Input label="Target" type="number" {...targetDraft} placeholder="Your target"
-                hint={rrOf(t.target) ? `${rrOf(t.target)}${r != null ? ` · made ${fmtR(r)}` : ""}` : r != null ? `Made ${fmtR(r)} (1R = 1% of capital)` : "Used to spot early exits"} />
+                hint={rrOf(t.target) ? `${rrOf(t.target)}${r != null ? ` · made ${fmtR(r)}` : ""}` : r != null ? `Made ${fmtR(r)} (1R = ${prop ? "the risk planned at entry" : "1% of capital"})` : "Used to spot early exits"} />
               <Input label="Planned target" type="number" {...plannedDraft} placeholder="Your plan"
                 hint={rrOf(t.plannedTarget) ? `${rrOf(t.plannedTarget)} planned` : "Reward:risk once the stop is in"} />
+              {prop && planned && planned.from !== "stop" && (
+                <Input label={<>Planned risk ($) <span className="opt">· 1R for this trade</span></>} type="number" {...riskDraft} placeholder={disp?.mode === "hidden" ? "1% of the account" : String(Math.round(plannedRiskOf({ ...t, plannedRisk: "" })?.amount || 0))}
+                  hint={planned.from === "set" ? "Yours. Clear it to go back to 1% of the account" : planned.from === "unsure" ? "The MT5 report had this stop only on the position, so it may have moved after the entry: 1% of the account until you set the risk you planned" : "No stop: 1% of the account size until you set it"} data-planned-risk />
+              )}
+              {prop && planned?.from === "stop" && <p className="nsf-hint" data-planned-risk-stop>1R = {amt(planned.amount, { ...disp, mode: disp?.mode === "hidden" ? "hidden" : "numbers" }, { cur })}, from the entry to the first stop</p>}
             </div>
             {overDef && (
               <Alert color={overMax ? C.red : C.amber}>

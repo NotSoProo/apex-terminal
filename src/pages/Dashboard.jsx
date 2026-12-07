@@ -11,7 +11,7 @@ import { Cockpit, CockpitMini, RunsCard } from "../components/Cockpit.jsx";
 import { PlanningCard, PlansCard } from "../components/Plans.jsx";
 import { accountName, accountsOf, firmOfAccount, PROP } from "../lib/accounts.js";
 import { ledgerOf, propMoney } from "../lib/capital.js";
-import { kiteBookOf, twrOf } from "../lib/kiteBook.js";
+import { kiteBookOf, twrDaily, twrDetailOf } from "../lib/kiteBook.js";
 import { ChargesSheet, FlowsSheet } from "../components/KiteBook.jsx";
 import { investmentsOf } from "../lib/investments.js";
 import { InvestmentsCard } from "../components/Investments.jsx";
@@ -20,7 +20,7 @@ import { cmp, pad2, today, addDays, weekStart, monthStart, shiftMonth, fmtDay, f
 import { fmt, fmtAbs, px, amt, axisAmt, pct } from "../lib/money.js";
 import { periodRange, periodName } from "../lib/periods.js";
 import { maxDrawdown, thinSeries } from "../lib/series.js";
-import { isUsd, multOf, shareOf, stopNowOf, platformOf, chargesOf, cleanStreakOf, closedAt, costsOf, grossOf, netOf, rOf, riskedROf, closedDate, isClosed, isOpen, activeFlagsOf, flagLabel } from "../lib/trades.js";
+import { isUsd, multOf, shareOf, stopNowOf, platformOf, chargesOf, cleanStreakOf, closedAt, costsOf, grossOf, netOf, rOf, riskedROf, isPropTrade, closedDate, isClosed, isOpen, activeFlagsOf, flagLabel } from "../lib/trades.js";
 import { isPlan, istStamp } from "../lib/plans.js";
 import { staleOf } from "../lib/needs.js";
 import { earlyExitStats } from "../lib/review.js";
@@ -47,7 +47,7 @@ function WeeklyCeiling({ trades, settings, disp, kiteLive, capital }) {
   const liveLine = showLive && (
     <div className="ceiling-live" role="note">
       <span>Open positions <span className="tnum" style={{ color: tone(floating) }}>{amt(floating, d, { signed: true })}</span> at {fmtClock(kiteLive.syncedAt)}</span>
-      <span>If closed now: <span className="tnum" style={{ color: colIf, fontWeight: 650 }}>{usedIf >= 1 ? `ceiling hit, over by ${amt(-roomIf, d)}` : `${Math.round(usedIf * 100)}% used · ${amt(roomIf, d)} room`}</span></span>
+      <span>With what's open: <span className="tnum" style={{ color: colIf, fontWeight: 650 }}>{usedIf >= 1 ? `ceiling hit, over by ${amt(-roomIf, d)}` : `${Math.round(usedIf * 100)}% used · ${amt(roomIf, d)} room`}</span></span>
     </div>
   );
   return (
@@ -608,8 +608,9 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
   });
   const setupRows = Object.entries(bySetup).sort((a, b) => b[1].pnl - a[1].pnl);
 
-  // ── R distribution: each trade's result in R (1% of the capital behind it), in steps of what you usually risk ──
-  const riskedRs = filtered.map(riskedROf).filter(r => r > 0).sort((a, b) => a - b);
+  // ── R distribution: each trade's result in its own R (1% of the capital behind it; prop, the risk planned at entry,
+  // #84 3e), in steps of what you usually risk in that same R (a prop trade risks its planned 1R by definition) ──
+  const riskedRs = filtered.map(t => isPropTrade(t) ? 1 : riskedROf(t)).filter(r => r > 0).sort((a, b) => a - b);
   const step = riskedRs.length ? Math.max(0.25, Math.round(riskedRs[Math.floor(riskedRs.length / 2)] * 4) / 4) : 1;
   const rl = (x) => `${x < 0 ? "−" : ""}${+Math.abs(x).toFixed(2)}`;
   const buckets = [[-Infinity, -2], [-2, -1], [-1, 0], [0, 1], [1, 2], [2, 3], [3, Infinity]].map(([a, b]) => ({
@@ -653,14 +654,14 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
   // an investing withdrawal beyond the investing money left in Kite: the rest was trading money withdrawn
   const wdAll = (book?.withdrawals || 0) - (book?.transfers || []).filter(f => f.kind === "out").reduce((x, f) => x + f.v, 0);
   const bookNet = totalNet - acctCharges;
-  // Return: time-weighted (TWR). Each day's net on that day's capital after its money in or out, the days chained, so
-  // deposits and withdrawals (and a capital you set) never move it. Prop: of the account size, as before.
-  const retPct = !filtered.length ? null : usdView ? (capBase > 0 ? totalNet / capBase * 100 : null) : (() => {
-    const daily = new Map();
-    for (const t of filtered) daily.set(closedDate(t), (daily.get(closedDate(t)) || 0) + net(t));
-    for (const c of book?.chargeList || []) daily.set(c.date, (daily.get(c.date) || 0) - c.amount);
-    return twrOf(capital, daily, rFrom, rTo);
-  })();
+  // Return: time-weighted (TWR, #84 3e). Each day's net on that day's base (a deposit counts from the next day), the
+  // days chained, so deposits and withdrawals (and a capital you set) never move it. A refunded charge counts back. A
+  // book's own return only once it has its own capital; a day with a result but no capital makes it "not computable"
+  // rather than quietly left out. Prop: of the account size, as before.
+  const ownBook = view.accounts.length === 1 && view.id !== "All";
+  const twr = !filtered.length || usdView ? null : ownBook && !allCapital.split ? { pct: null, days: 0, missing: 0, noOwn: true }
+    : twrDetailOf(capital, twrDaily(filtered, book?.chargeList || [], net), rFrom, rTo);
+  const retPct = !filtered.length ? null : usdView ? (capBase > 0 ? totalNet / capBase * 100 : null) : twr.pct;
   const tiles = [
     { label: "Win rate", value: winRate, fmtV: v => pct(v), color: winRate == null ? C.textD : winRate >= 55 ? C.green : winRate >= 40 ? undefined : C.amber, sub: filtered.length ? `${wins.length} won · ${losses.length} lost` : "—" }, // L reads as lakh (DB4)
     { label: "Profit factor", value: profitFactor === Infinity ? null : profitFactor, fmtV: v => profitFactor === Infinity ? "∞" : v == null ? "—" : v.toFixed(2), color: profitFactor == null ? C.textD : profitFactor >= 1.5 ? C.green : profitFactor >= 1 ? undefined : C.amber, sub: "Wins ÷ losses" },
@@ -713,6 +714,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
               {usdView ? <span>Commission &amp; swap <span className="tnum">{money(-totalCharges)}</span></span>
                 : <button type="button" className="link-btn hero-link" onClick={() => setSheet("charges")} data-hero-charges>Charges &amp; taxes <span className="tnum">{money(-(totalCharges + acctCharges))}</span> ›</button>}
               {/* TWR beside rupees gives your capital away while it's hidden (ST4) */}
+              {retPct == null && twr && (twr.missing > 0 || twr.noOwn) && disp.mode !== "hidden" && !disp.capHidden && <span className="faint" data-hero-return="none" title={twr.noOwn ? `Set ${view.label}'s own starting capital in Accounts & capital for its own return` : `${twr.missing} day${twr.missing > 1 ? "s" : ""} with a result had no capital to measure it on`}>{twr.noOwn ? "Return: needs its own capital" : "Return not computable"}</span>}
               {retPct != null && disp.mode !== "hidden" && !disp.capHidden && <span className="tnum" data-hero-return={usdView ? "capital" : "twr"} title={usdView ? undefined : "Time-weighted: deposits and withdrawals don't move it"} style={{ color: tone(retPct) }}>{retPct >= 0 ? "+" : "−"}{Math.abs(retPct).toFixed(2)}%{usdView ? ` of ${view.world === "prop" ? "account size" : "capital"}` : ""}</span>}
             </> : <span>No closed trades {pName}</span>}
             {book && (book.deposits > 0 || wdAll >= 1 || Math.abs(toInv) >= 1) && (

@@ -6,7 +6,8 @@ import { NotificationsModal } from "../components/Notify.jsx";
 import { SettingsModal } from "../components/Settings.jsx";
 import { STUDENT } from "../lib/edition.js";
 import { accountById } from "../lib/accounts.js";
-import { ledgerOf } from "../lib/capital.js";
+import { dayBaseOf, ledgerOf } from "../lib/capital.js";
+import { weekBaseOf } from "../lib/figures.js";
 import { today, weekStart } from "../lib/dates.js";
 import { reflagAll } from "../lib/flags.js";
 import { CapitalSheet } from "../components/KiteBook.jsx";
@@ -33,7 +34,7 @@ export function Overlays({ a }) {
         onClose={() => setReviewMode(null)} onWeekly={reviewMode.world === "prop" ? null : () => { setReviewMode(null); setModal("weekly"); }} />}
       {modal === "keys" && <KeysModal onClose={() => setModal(null)} />}
       {capSheet && <CapitalSheet sug={capSug} title={capSheet.title} eyebrow="Kite" onSet={setCapFromSheet} onClose={() => setCapSheet(null)} hidden={hideMode === "hidden"} />}
-      {modal === "settings" && <SettingsModal at={settingsAt} member={STUDENT || cloudInfo?.role === "member"} capShown={capShown} setCapShown={setCapShown} cloudCtl={cloudCtl} settings={settings} capitalNow={capital.now()} oneR={world === "personal" && risk.cur !== "$" ? { amount: risk.oneR, name: risk.name } : null} weekCapital={capital.on(weekStart())} onSave={(patch) => {
+      {modal === "settings" && <SettingsModal at={settingsAt} member={STUDENT || cloudInfo?.role === "member"} capShown={capShown} setCapShown={setCapShown} cloudCtl={cloudCtl} settings={settings} capitalNow={capital.now()} oneR={world === "personal" && risk.cur !== "$" ? { amount: risk.oneR, name: risk.name } : null} weekCapital={weekBaseOf(capital, weekStart())} dayCapital={dayBaseOf(capital, today())} onSave={(patch) => {
         if (!Object.keys(patch).length) return;
         setSettings(prev => ({ ...prev, ...patch }));
         // a new daily limit: the overtrading flags follow it now, not at the next load

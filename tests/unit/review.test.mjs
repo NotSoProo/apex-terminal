@@ -167,18 +167,22 @@ test("suggestions: same account, instrument and direction, entered minutes apart
 });
 
 test("early exits show what the trade actually made in your R", () => {
-  // a prop trade (no Indian charges): long 1.08 → 1.0795, 1 lot of 100,000 = −$50; 1R = 1% of a $4,000 account = $40
+  // a prop trade (no Indian charges): long 1.08 → 1.0795, 1 lot of 100,000 = −$50; its 1R is the risk planned at entry
+  // (#84 3e): 1.08 → 1.079 on 100,000 = $100. A Kite trade's stays 1% of capital ($40 here would be 1% of a $4,000 account)
   const t = T({ platform: "FundingPips", market: "EUR/USD", stockName: "EURUSD", entry: "1.08", stopLoss: "1.079", exitPrice: "1.0795", qty: "1", multiplier: 100000, pnl: -50 });
   setRUnit(() => 40);
   try {
-    assert.equal(flagText(t, "Cut before stop"), "Cut before stop (−1.25R)");
-    assert.equal(flagText(t, "Cut before stop (0.5R of 1R)"), "Cut before stop (−1.25R)", "texts saved before read the same");
-    assert.equal(flagText(t, "Cut before stop (out at 50% of the stop)"), "Cut before stop (−1.25R)");
+    assert.equal(flagText(t, "Cut before stop"), "Cut before stop (−0.5R)");
+    assert.equal(flagText(t, "Cut before stop (0.5R of 1R)"), "Cut before stop (−0.5R)", "texts saved before read the same");
+    assert.equal(flagText(t, "Cut before stop (out at 50% of the stop)"), "Cut before stop (−0.5R)");
     const win = { ...t, id: "w", exitPrice: "1.082", pnl: 200 };
-    assert.equal(flagText(win, "Closed early"), "Closed early (+5R)");
+    assert.equal(flagText(win, "Closed early"), "Closed early (+2R)");
+    const noStop = { ...t, id: "n", stopLoss: "" };
+    assert.equal(flagText(noStop, "Cut before stop"), "Cut before stop (−1.25R)", "no stop: 1% of the account stands in");
     assert.equal(flagText(t, "Overtrading (4 trades)"), "Overtrading (4 trades)", "other flags keep their text");
   } finally { setRUnit(null); }
-  assert.equal(flagText(t, "Cut before stop"), "Cut before stop", "no capital set: just the name");
+  assert.equal(flagText(t, "Cut before stop"), "Cut before stop (−0.5R)", "a prop trade's R needs no capital: its stop gives it");
+  assert.equal(flagText({ ...t, stopLoss: "" }, "Cut before stop"), "Cut before stop", "no stop and no account size: just the name");
 });
 
 test("overtrading: only the trades past your daily limit, in the order you took them (#50)", () => {

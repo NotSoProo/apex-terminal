@@ -60,7 +60,9 @@ export const NOTHING_FAILED = "None";
 // Every review field a trade carries, for copying a review onto combined orders. The ones no longer asked stay on
 // older trades: whyEntered and whatWentWrong show there as earlier notes; riskFollowed and entryTiming are only kept.
 export const REVIEW_KEYS = ["mistakes", "liquidity", "exitType", "dailyBias", "dailyNote", "ltfBias", "ltfNote", "failed", "plannedTarget", "whatLearned",
-  ...CHECKS.map(c => c.key), "riskFollowed", "entryTiming", "whyEntered", "whatWentWrong"];
+  ...CHECKS.map(c => c.key), "riskFollowed", "entryTiming", "whyEntered", "whatWentWrong",
+  // #84 3e: a prop trade's planned risk you set ($), and when its checklist was first saved
+  "plannedRisk", "checklistAt"];
 export const OLD_NOTES = [["whyEntered", "Why did you enter?"], ["whatWentWrong", "What went wrong or right?"]];
 
 // Prop firms report in USD (the old Exness account too)

@@ -235,7 +235,11 @@ export const buildTrades = (report, { account, tz = "ny" }) => {
     // entry isn't the original risk, so it's left out)
     const placed = list.map(p => report.orders.get(p.id) || {});
     const riskSide = (p) => p.sl && (long ? p.sl < p.openP : p.sl > p.openP) ? p.sl : null;
-    const sl = placed.find(o => o.sl)?.sl || list.map(riskSide).find(Boolean) || null;
+    const slOrder = placed.find(o => o.sl)?.sl || null;
+    const sl = slOrder || list.map(riskSide).find(Boolean) || null;
+    // #84 3e: a stop from the position, not the order, may have been added or trailed after the fill: it can't be the
+    // risk planned at entry, so a prop trade's R doesn't rest on it (trades.js plannedRiskOf) until you confirm a stop
+    const slFrom = sl && !slOrder ? "position" : null;
     const tp = placed.find(o => o.tp)?.tp || list.find(p => p.tp)?.tp || null;
     const lastComment = (exitRaw[exitRaw.length - 1]?.comment || "");
     const via = /\[tp\b/i.test(lastComment) ? "tp" : /\[sl\b/i.test(lastComment) ? "sl" : /\[so\b/i.test(lastComment) ? "stopout" : null;
@@ -253,7 +257,7 @@ export const buildTrades = (report, { account, tz = "ny" }) => {
       id: `mt5_${report.login}_${first.id}`, source: "mt5_import", platform: account, cur: "$", login: report.login,
       positions: list.map(p => p.id), mt5Symbol: first.raw, stockName: first.sym, market: first.sym, direction: long ? "Long" : "Short",
       entry: round(entry), exitPrice: round(exit), qty: round(vol, 2), multiplier: multiplierOf(list, long, entry, exit, vol, gross),
-      stopLoss: sl ? round(sl) : "", target: tp ? round(tp) : "", imp: { sl: sl ? round(sl) : "", tp: tp ? round(tp) : "" },
+      stopLoss: sl ? round(sl) : "", target: tp ? round(tp) : "", imp: { sl: sl ? round(sl) : "", tp: tp ? round(tp) : "", ...(slFrom ? { slFrom } : {}) },
       pnl: clean(gross, 2), commission: clean(comm, 2), swap: clean(swap, 2), status: "Closed",
       date: i0.date, entryTime: i0.time, exitDate: i1.date, exitTime: i1.time,
       srvOpen: srvOfUtc(start, tz), srvClose: srvOfUtc(end, tz),

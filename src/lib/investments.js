@@ -9,7 +9,7 @@
 import { mtfHoldings, mtfInterest } from "./mtf.js";
 import { ledgerOf } from "./capital.js";
 import { chargeAmt, investmentCharges } from "./kiteBook.js";
-import { today as todayOf } from "./dates.js";
+import { today as todayOf, istYmd as istDay } from "./dates.js";
 
 export const DPC_PER_DAY = 0.00035;   // delayed payment charge on a cash shortfall: 0.035% a day (12.775% a year)
 export const GST = 0.18;
@@ -26,16 +26,20 @@ export const investmentsOf = (kiteLive, { settings = null, fills = [] } = {}) =>
   const pledgedValue = hs.reduce((s, h) => s + Math.min(+h.pledged || 0, +h.qty) * (+h.last || +h.close || 0), 0);
   const cr = cashRule(m);
   const mtf = mtfOf(kiteLive, settings, fills);
-  // Yours: what the holdings would leave you if you sold everything today and repaid the MTF loan and the interest it
-  // has cost so far (on what you still hold). ownIn: your own money put in, what you paid less what's borrowed; the
-  // P&L after interest is on that, since that's the money at work. Exposure: holdings per rupee of yours.
-  const yours = value - mtf.borrowed - mtf.paidNow, ownIn = invested - mtf.borrowed, yoursPnl = value - invested - mtf.paidNow;
+  // Yours: your equity (#84 3e): what the holdings would leave you if you sold everything today and repaid the MTF loan
+  // and the interest still owed on it: accrued but not yet debited. Interest Kite has already debited left your cash
+  // then; taking it off again would count it twice. Debited: what the funds statement shows, through its last day;
+  // accrued: the estimate since (all of it, before any statement). ownIn: your own money put in, what you paid less
+  // what's borrowed; the P&L after interest is on that, since that's the money at work. Exposure: holdings per rupee
+  // of yours.
+  const owed = mtf.paid.actualThrough ? Math.max(0, mtf.paid.estimatedSince || 0) : mtf.paidNow;
+  const yours = value - mtf.borrowed - owed, ownIn = invested - mtf.borrowed, yoursPnl = value - invested - mtf.paidNow;
   return {
     holdings: hs, value, invested, pnl: value - invested, pnlPct: invested > 0 ? (value - invested) / invested * 100 : null, today,
     pledgedValue, pledgedCount: hs.filter(h => +h.pledged > 0).length, pledgedMargin: pledgedMarginOf(kiteLive), ...cr,
     // the part of the shortfall that's a debit is charged its own 0.05% (debitPerDay), not this as well
     interestPerDay: Math.max(0, cr.shortfall - cr.debit) * DPC_PER_DAY * (1 + GST), extraPerOrder: cr.shortfall > EXTRA_ORDER_ABOVE ? EXTRA_ORDER_FEE : 0, hasMargins: !!m,
-    mtf, own: value - mtf.borrowed, yours, ownIn, yoursPnl, yoursPct: ownIn > 0 ? yoursPnl / ownIn * 100 : null,
+    mtf, own: value - mtf.borrowed, yours, owed, ownIn, yoursPnl, yoursPct: ownIn > 0 ? yoursPnl / ownIn * 100 : null,
     exposure: mtf.borrowed > 0 && value - mtf.borrowed > 0 ? value / (value - mtf.borrowed) : null,
     syncedAt: kiteLive?.syncedAt || null, any: hs.length > 0 || pledgedMarginOf(kiteLive) > 0,
   };
@@ -61,25 +65,35 @@ const mtfOf = (kiteLive, settings, fills) => {
     const last = p.qty > 0 ? p.value / p.qty : 0, pnl = p.value - p.cost, i = paid.bySym[p.sym] || null, cost = i ? i.paid : 0;
     const on = (x) => p.margin > 0 ? x / p.margin * 100 : null;
     const goneAt = p.margin != null && p.qty > 0 ? p.avg - p.margin / p.qty : null;
-    // Call at (#84 3d): where the broker asks for cash or squares off, well before the margin is gone: the price at which
-    // your equity in the holding (its value less the loan) falls below the stock's MTF margin % of its value. Kite doesn't
-    // send that %: the one you set for the stock, else the share of the cost you put up (which calls a little early when
-    // you put up more than the minimum, never late).
+    // Call at (#84 3d): the price at which your equity in the holding (its value less the loan) falls below the stock's
+    // MTF margin % of its value. Kite doesn't send that %, and a guess from what you put up can call early or late, so
+    // there's no call until you set the stock's % (#84 3e: needsPct asks for it on Invest).
     const set = +settings?.mtf?.[p.sym]?.callPct;
-    const req = set > 0 && set < 100 ? set / 100 : p.margin != null && p.cost > 0 ? p.margin / p.cost : null;
-    const callAt = req != null && req < 1 && p.borrowed != null && p.qty > 0 ? p.borrowed / (p.qty * (1 - req)) : null;
+    const req = set > 0 && set < 100 ? set / 100 : null;
+    const callAt = req != null && p.borrowed != null && p.qty > 0 ? p.borrowed / (p.qty * (1 - req)) : null;
     // How far the price has come from your buy toward the call: the bar's 100% is the call
     const toCall = callAt == null || last <= 0 ? null : last <= callAt ? 1 : p.avg > callAt ? Math.min(1, Math.max(0, (p.avg - last) / (p.avg - callAt))) : 0;
-    const shortfall = callAt != null && last > 0 && last < callAt ? req * p.value - (p.value - p.borrowed) : 0;
+    // past the call, what this holding needs; whether that's a call depends on the whole account (below)
+    const need = callAt != null && last > 0 && last < callAt ? req * p.value - (p.value - p.borrowed) : 0;
     return { ...p, last, pnl, pnlPct: on(pnl), paid: cost, paidMonth: i ? i.month : 0, bought: i?.bought || null, from: i?.start || null,
       net: pnl - cost, netPct: on(pnl - cost), breakeven: p.qty > 0 ? p.avg + cost / p.qty : null,
       goneAt, goneFromHere: goneAt != null && last > 0 ? (goneAt - last) / last * 100 : null,
-      callAt, callPct: req != null ? req * 100 : null, callPctSet: set > 0 && set < 100, callFromHere: callAt != null && last > 0 ? (callAt - last) / last * 100 : null, toCall, shortfall };
+      callAt, callPct: req != null ? req * 100 : null, callPctSet: req != null, needsPct: req == null && p.borrowed != null,
+      callFromHere: callAt != null && last > 0 ? (callAt - last) / last * 100 : null, toCall, pastCall: need > 0, need };
   });
+  // The call is the whole account's (#84 3e): what the holdings past their call need, less the margin free in the
+  // account (Kite's available net: cash and pledged collateral not in use). Only what that doesn't cover is short.
+  // Free margin only from margins read today (an older figure can't say what's free now): else none, and all of it
+  // shows as short. A debit (negative net) adds to what's short.
+  const at = kiteLive?.marginsAt ?? (typeof kiteLive?.syncedAt === "number" ? kiteLive.syncedAt : Date.parse(kiteLive?.syncedAt));
+  const fresh = !!kiteLive?.margins && at > 0 && istDay(at) === todayOf();
+  const needs = list.reduce((s, p) => s + p.need, 0);
+  const net = fresh ? +kiteLive.margins.net || 0 : 0, free = Math.max(0, net);
+  const shortfall = needs > 0 ? Math.max(0, needs - net) : 0;
   list.sort((x, y) => (y.toCall ?? -1) - (x.toCall ?? -1) || (y.callFromHere ?? -Infinity) - (x.callFromHere ?? -Infinity)); // nearest the call (or deepest past it) first
   const known = list.filter(p => p.borrowed != null), sum = (xs, k) => xs.reduce((s, p) => s + (+p[k] || 0), 0);
   const margin = sum(known, "margin"), pnl = sum(known, "pnl"), paidNow = sum(known, "paid"), perDay = sum(known, "perDay");
-  return { list, any: list.length > 0, unknown: list.length - known.length,
+  return { list, any: list.length > 0, unknown: list.length - known.length, needs, free, shortfall, needPct: list.filter(p => p.needsPct).length,
     value: sum(list, "value"), cost: sum(known, "cost"), margin, borrowed: sum(known, "borrowed"), lev: margin > 0 ? sum(known, "cost") / margin : null,
     pnl, pnlPct: margin > 0 ? pnl / margin * 100 : null, perDay, perYear: perDay * 365, yearPct: margin > 0 ? perDay * 365 / margin * 100 : null,
     paidNow, net: pnl - paidNow, netPct: margin > 0 ? (pnl - paidNow) / margin * 100 : null, paid,
@@ -112,4 +126,33 @@ export const cashRule = (m) => {
   const debit = n(-signed(m.cash)) + (x && !same(signed(x.cash), signed(m.cash)) ? n(-signed(x.cash)) : 0);
   // pledged stocks fund the margin your cash doesn't (a debit too); what they fund beyond the half is the shortfall
   return { fo, cash, ownCash, liquid, stockMargin, collateralUsed, cashNeeded, shortfall: n(collateralUsed - cashNeeded), debit, debitPerDay: debit * DEBIT_RATE };
+};
+
+// ── Invest history (#84 3e) ──
+// One record a day, from the day's first Kite sync that read the holdings: each holding's quantity, last price and
+// previous close, what's borrowed on MTF and the MTF interest to date. settings.investLog { [day]: { h: { SYM: [qty,
+// last, close] }, loan, int } }: enough to value Invest on any recorded day and to measure its own return later
+// (phase 4), without your journal. The day's record is never rewritten by later syncs that day.
+export const investLogDays = (settings) => {
+  const log = settings?.investLog;
+  return log && typeof log === "object" && !Array.isArray(log) ? Object.keys(log).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d) && log[d] && typeof log[d] === "object").sort() : [];
+};
+const r2 = (v) => Math.round((+v || 0) * 100) / 100;
+/** settings with the day's Invest record, or the same settings when the day has one (or nothing is held) */
+export const withInvestLog = (settings, day, kiteLive, fills = []) => {
+  if (!Array.isArray(kiteLive?.holdings) || settings?.investLog?.[day]) return settings;
+  // only holdings read that day (holdingsAt): a sync that couldn't read them keeps yesterday's, never as today's
+  if (!(kiteLive.holdingsAt > 0) || istDay(kiteLive.holdingsAt) !== day) return settings;
+  const h = {};
+  for (const x of kiteLive.holdings) if (x && x.sym && +x.qty > 0) h[x.sym] = [+x.qty, r2(x.last || x.close), r2(x.close)];
+  if (!Object.keys(h).length && !investLogDays(settings).length) return settings;
+  const inv = investmentsOf(kiteLive, { settings, fills });
+  return { ...settings, investLog: { ...(settings.investLog || {}), [day]: { h, loan: r2(inv.mtf.borrowed), int: r2(inv.mtf.paid.total || 0) } } };
+};
+/** Invest's value on a recorded day: { value, loan, int, yours } (yours: value less the loan), or null */
+export const investOn = (settings, day) => {
+  const e = settings?.investLog?.[day];
+  if (!e || typeof e !== "object") return null;
+  const value = Object.values(e.h || {}).reduce((s, x) => s + (Array.isArray(x) ? (+x[0] || 0) * (+x[1] || 0) : 0), 0);
+  return { value, loan: +e.loan || 0, int: +e.int || 0, yours: value - (+e.loan || 0) };
 };

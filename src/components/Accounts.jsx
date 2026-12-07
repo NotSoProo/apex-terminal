@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useId, useState } from "react";
 import { accountsOf, DEFAULT_SPLIT, isMemberApp, isOwnUsd, newAccountId, worldOfAccount } from "../lib/accounts.js";
-import { LEDGER_LABEL, LEDGER_TYPES, ledgerOf, newLedgerId, pledgedOn, propMoney, withStartCapital } from "../lib/capital.js";
+import { dayBaseOf, LEDGER_LABEL, LEDGER_TYPES, ledgerOf, newLedgerId, pledgedOn, propMoney, withStartCapital } from "../lib/capital.js";
 import { notSorted, statementTwin } from "../lib/kiteBook.js";
 import { NotSorted } from "./KiteBook.jsx";
 import { addDays, fmtDay, today } from "../lib/dates.js";
@@ -124,7 +124,7 @@ function PersonalSection({ settings, accounts, used, ledger, capital, kiteLive, 
       {a && <AccountCapital key={a.id} account={a} model={capital.account(a.id)} start={isOwnUsd(a) ? +a.startCapital || 0 : capital.starts[a.id] || 0} locked={used.has(a.id)} onChange={onChange} notify={notify} />}
       {a?.id === "Kite" && kiteBook && <TradingCapital ledger={ledger} model={capital.account("Kite")} onRecalculate={kiteBook.onRecalculate} hidden={kiteBook.hidden} />}
       {a?.id === "Kite" && kiteBook && <NotSorted ledger={ledger} onSort={kiteBook.onSort} hidden={kiteBook.hidden} />}
-      {a && <AccountRisk key={"r" + a.id} settings={settings} account={a} capitalOpen={capital.of(a.id).on(today()) + (a.id === "Kite" ? pledgedOn(settings, today()) : 0)} onChange={onChange} notify={notify} />}
+      {a && <AccountRisk key={"r" + a.id} settings={settings} account={a} capitalOpen={dayBaseOf(capital.of(a.id), today()) + (a.id === "Kite" ? pledgedOn(settings, today()) : 0)} onChange={onChange} notify={notify} />}
       {a && <LedgerSection key={"l" + a.id} accounts={accounts} ledger={ledger} setEntry={setEntry} notify={notify} world="personal" account={a.id} />}
       </Pending.Provider>
     </section>

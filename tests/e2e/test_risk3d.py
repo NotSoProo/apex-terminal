@@ -1,6 +1,7 @@
 """#84 phase 3d, the money-maths fixes, on screen: starting capital locks once an account has trades; the strip's Room
 is the smaller of today's room and the week's and says when the week binds; a prop account held over the firm's reset
-asks for the equity then, and the day's line moves to it. Made-up figures only."""
+asks for the day's loss level from the firm's dashboard (#84 3e), shows — until then, and the day's line moves to it.
+Made-up figures only."""
 import datetime as dt, re
 from playwright.sync_api import sync_playwright
 from _nsf import BASE, check, finish, launch, nsf, ready, reset
@@ -43,7 +44,7 @@ with sync_playwright() as p:
     dlg.get_by_role("button", name="Done").click(); pg.wait_for_timeout(200)
     check(nsf(pg, "settings").get("totalCapital") == 1000000, "nothing changed by just unlocking")
 
-    # ── Prop: equity at the firm's reset ──
+    # ── Prop: the day's loss level from the firm's dashboard (#84 3e; was the equity at the reset in 3d) ──
     z = b.new_page(viewport={"width": 1440, "height": 1000}); z.on("pageerror", lambda e: errs.append(str(e)))
     z.goto(BASE); reset(z)
     z.evaluate("""([t, s]) => { localStorage.setItem('nsf_trades', JSON.stringify(t)); localStorage.setItem('nsf_world', JSON.stringify('prop'));
@@ -52,16 +53,17 @@ with sync_playwright() as p:
     z.locator('[aria-label="Account filter"]').get_by_role("button", name="FP 100K", exact=True).click(); z.wait_for_timeout(500)
     today = z.locator('#cockpit-fp1 [data-row="today"]')
     before = today.locator("[data-room]").inner_text()
-    ask = today.locator("[data-reset-equity]")
-    check(ask.count() == 1 and "open over the reset" in ask.inner_text(), f"held over the reset: it asks for the equity then ({ask.inner_text() if ask.count() else ''!r})")
-    ask.get_by_role("button", name="Add equity at the reset").click(); z.wait_for_timeout(150)
-    today.get_by_label(re.compile("Equity at the .* reset")).fill("103000")
-    today.locator("[data-reset-equity-edit]").get_by_role("button", name="Save").click(); z.wait_for_timeout(400)
+    ask = today.locator("[data-day-level]")
+    check(ask.count() == 1 and "open over the reset" in ask.inner_text(), f"held over the reset: it asks for the day's loss level ({ask.inner_text() if ask.count() else ''!r})")
+    check(before.strip().startswith("—"), f"…and the day's room is — until then, not worked out from the balance ({before!r})")
+    ask.get_by_role("button", name="Add the level").click(); z.wait_for_timeout(150)
+    today.get_by_label(re.compile("daily loss level")).fill("97850")
+    today.locator("[data-day-level-edit]").get_by_role("button", name="Save").click(); z.wait_for_timeout(400)
     s = nsf(z, "settings")
-    check((s.get("resetEquity") or {}).get("fp1", {}).get("v") == 103000, "the equity is saved for the account, on its firm day")
+    check((s.get("dayLevel") or {}).get("fp1", {}).get("v") == 97850, "the level is saved for the account, on its firm day")
     after = today.locator("[data-room]").inner_text()
-    # 5% of $103K = $5,150 below $103K: the line is $97,850, $2,150 under the $100K balance (it was $5,000)
-    check(re.search(r"5[,.]?0", before) and re.search(r"\$2\.1K|2,150", after), f"the day's room drops from $5,000 to $2,150 ({before!r} → {after!r})")
-    check("Day's line from equity" in today.inner_text(), "the card says the line is from the equity at the reset")
+    # the firm's level $97,850 is $2,150 under the $100K balance
+    check(re.search(r"\$2\.1K|2,150", after), f"the day's room is $2,150 ({after!r})")
+    check("Today's line" in today.inner_text(), "the card says the line is the firm's")
     check(z.get_by_text("Something broke on this screen").count() == 0, "the cockpit opens fine")
     finish(errs)

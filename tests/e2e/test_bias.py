@@ -177,7 +177,9 @@ with sync_playwright() as p:
     pg.reload(); ready(pg); pg.wait_for_timeout(600)
     nav(pg, "Dashboard")
     rem = pg.locator("[data-bias-reminder]")
-    check(rem.count() == 1 and "Nasdaq / S&P" in txt(rem.locator("[data-bias-due='weekly']")) and "BTC" in txt(rem), f"the Dashboard says which weekly is missing ({txt(rem)!r})")
+    # on a Monday no market has this week's weekly yet: it says "all 7 markets" rather than naming them
+    wk = txt(rem.locator("[data-bias-due='weekly']"))
+    check(rem.count() == 1 and ("Nasdaq / S&P" in wk or "all 7 markets" in wk) and "BTC" in txt(rem), f"the Dashboard says which weekly is missing ({txt(rem)!r})")
     check(rem.locator("[data-bias-due='monthly']").count() == 1, "and the month's monthly")
     check(pg.locator("nav.sidebar [data-bias-dot]").count() == 1, "a dot on Review")
     check(pg.locator("[role=dialog]").count() == 0, "no pop-up")
