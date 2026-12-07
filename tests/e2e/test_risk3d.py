@@ -4,7 +4,7 @@ asks for the day's loss level from the firm's dashboard (#84 3e), shows — unti
 Made-up figures only."""
 import datetime as dt, re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, check, finish, launch, nsf, ready, reset
+from _nsf import BASE, check, finish, launch, nsf, ready, reset, go
 
 D = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=5, minutes=30)).date()
 d = lambda days=0: (D + dt.timedelta(days=days)).isoformat()
@@ -35,7 +35,7 @@ with sync_playwright() as p:
     check("full-size losses" in (room.get_attribute("title") or ""), "its note says how many full-size losses it covers")
 
     # ── Starting capital: locked once Kite has trades, with a way to correct a mistake ──
-    pg.locator("nav.sidebar").get_by_role("button", name="Accounts & capital").click(); pg.wait_for_timeout(300)
+    go(pg, "Accounts & capital"); pg.wait_for_timeout(300)
     dlg = pg.get_by_role("dialog", name="Accounts & capital")
     field = dlg.get_by_label("Kite starting capital (₹)")
     check(field.is_disabled() and "Locked" in dlg.inner_text(), "Kite's starting capital is locked: it has trades")

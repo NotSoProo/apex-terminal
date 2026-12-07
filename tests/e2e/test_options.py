@@ -4,7 +4,7 @@ plans that keep the futures levels and link to the Kite option fill, and the old
 import datetime as dt, json, re
 from math import erf, exp, log, sqrt
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, PASSCODE as PASS, Cloud, axe, check, finish, launch, ready, reset, fast_sync_js, open_trade
+from _nsf import BASE, PASSCODE as PASS, Cloud, axe, check, finish, launch, ready, reset, fast_sync_js, open_trade, go
 from _seed import future_contract
 
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
@@ -65,7 +65,7 @@ with sync_playwright() as p:
       localStorage.setItem('nsf_calc_tradetype', JSON.stringify('options'));
       localStorage.setItem('nsf_calc_state', JSON.stringify({{ market: 'Nifty Options', multiplier: 65, entry: '120', sl: '90' }})); {fast_sync_js()} }}""")
     pg.reload(); ready(pg)
-    pg.locator("nav.sidebar").get_by_role("button", name="Calculator").click(); pg.wait_for_timeout(300)
+    go(pg, "Calculator"); pg.wait_for_timeout(300)
     pg.get_by_role("button", name="Position size", exact=True).click(); pg.wait_for_timeout(200)
     it = pg.get_by_role("group", name="Instrument type")
     check(it.get_by_role("button", name="Options").count() == 0, "position size no longer has an options type")
@@ -144,7 +144,7 @@ with sync_playwright() as p:
     check(len(plans) == 1 and pl.get("stockName") == "CRUDEOIL 8500 CE" and pl.get("isOption") and pl.get("multiplier") == LOT and pl.get("direction") == "Long", "plan saved as the option")
     check(pl.get("entry") == "495" and abs(float(pl.get("stopLoss", 0)) - sl_p) <= 0.15 and pl.get("confidence") == 3, "plan carries the premium levels")
     check(pl.get("under", {}).get("sl") == 8700 and pl.get("under", {}).get("target") == 9100 and pl.get("under", {}).get("dir") == "Long", "and the futures levels they came from")
-    pg.locator("nav.sidebar").get_by_role("button", name="Dashboard").click(); pg.wait_for_timeout(600)
+    go(pg, "Dashboard"); pg.wait_for_timeout(600)
     check("Future long: entry 8,800 · SL 8,700 · T 9,100 in 1d" in pg.inner_text("main"), "plan card shows the futures levels")
     sym = future_contract("CRUDEOIL", 1, kind="8500CE")
     at = dt.datetime.now(IST) + dt.timedelta(minutes=2); day, hm = at.date().isoformat(), at.strftime("%H:%M")
@@ -152,13 +152,13 @@ with sync_playwright() as p:
         {"key": "kite:MCX:801", "source": "kite", "sym": sym, "side": "buy", "qty": 100, "price": 496, "date": day, "time": hm, "ts": f"{day}T{hm}:00", "orderId": "o801", "exchange": "MCX", "segment": "COM"},
         {"key": "kite:MCX:802", "source": "kite", "sym": sym, "side": "sell", "qty": 100, "price": 600, "date": day, "time": hm, "ts": f"{day}T{hm}:40", "orderId": "o802", "exchange": "MCX", "segment": "COM"},
     ]
-    pg.locator("nav.sidebar").get_by_role("button", name="Settings").click(); pg.get_by_label("Passcode").fill(PASS); pg.get_by_role("button", name="Connect").click(); pg.wait_for_timeout(600)
+    go(pg, "Settings"); pg.get_by_label("Passcode").fill(PASS); pg.get_by_role("button", name="Connect").click(); pg.wait_for_timeout(600)
     pg.keyboard.press("Escape"); pg.wait_for_timeout(150)
-    pg.locator("nav.sidebar").get_by_role("button", name="Import").click(); pg.get_by_role("button", name="Sync Kite now").click(); pg.wait_for_timeout(1500)
+    go(pg, "Import"); pg.get_by_role("button", name="Sync Kite now").click(); pg.wait_for_timeout(1500)
     kt = [t for t in pg.evaluate("window.__nsf.data().trades") if t.get("source") == "kite_import"]
     pl = [t for t in pg.evaluate("window.__nsf.data().trades") if t.get("source") == "plan"][0]
     check(len(kt) == 1 and kt[0].get("planId") == pl["id"] and pl["status"] == "Filled", f"the Kite option fill ({sym}) linked itself to the plan")
-    pg.locator("nav.sidebar").get_by_role("button", name=re.compile("^Trades")).click(); pg.wait_for_timeout(300)
+    go(pg, "Trades"); pg.wait_for_timeout(300)
     row = pg.locator("[data-trade-row]").filter(has_text=sym).first
     open_trade(row)
     body = row.inner_text()
@@ -169,7 +169,7 @@ with sync_playwright() as p:
     ph.on("pageerror", lambda e: errs.append("phone: " + str(e)))
     ph.goto(BASE); ready(ph)
     ph.evaluate(f"localStorage.setItem('nsf_settings', JSON.stringify({{ totalCapital: {CAP} }}))"); ph.reload(); ready(ph)
-    ph.locator("nav.tabbar").get_by_role("button", name="Calc").click(); ph.get_by_role("button", name="Options", exact=True).click(); ph.wait_for_timeout(200)
+    go(ph, "Calculator"); ph.get_by_role("button", name="Options", exact=True).click(); ph.wait_for_timeout(200)
     setup(ph)
     check(ph.evaluate("document.documentElement.scrollWidth - window.innerWidth") <= 0, "no sideways scroll on a phone")
     check(ph.get_by_role("region", name="Option summary").count() == 1, "phone dock with the lots and levels")

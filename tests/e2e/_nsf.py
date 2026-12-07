@@ -120,20 +120,99 @@ def at_ist_noon(pg):
     """Run this page's clock from noon IST today, so suites that book trades "today" at set times hold at any hour"""
     pg.clock.set_system_time(dt.datetime.combine(ist_today(), dt.time(12, 0), tzinfo=IST))
 
-def open_offline(pg):
-    """Offline lives under More (#84): the rail on a computer, the header's ⋯ on a phone"""
-    rail = pg.locator("nav.sidebar [data-nav-offline]")
-    if rail.count(): rail.click()
-    else: pg.locator("header").get_by_role("button", name="More").click(); pg.wait_for_timeout(250); pg.locator('[data-more="offline"]').click()
+# ── Moving around the new layout (#84 4a) ──
+# The rail on a computer (nav.rail) and the dock on a phone (nav.dock) hold the five tabs; Offline, Tools, Students, Data,
+# Accounts and Settings sit in the rail, or in More (the header's ⋯) on a phone. A book's page has Dashboard · Trades
+# in its header; Review and Data say which books they show (Your books · Prop).
+def _stored(pg, key, default=None):
+    v = pg.evaluate("k => localStorage.getItem(k)", key)
+    return json.loads(v) if v else default
+
+def tab(pg, label):
+    """One of the five tabs: Today, Invest, Kite, Prop, Review (NSF² Learn: Today, Trades, Review)"""
+    pg.wait_for_selector("nav.rail, nav.dock", timeout=15000)
+    nav = pg.locator("nav.rail") if pg.locator("nav.rail").count() else pg.locator("nav.dock")
+    nav.get_by_role("button", name=re.compile("^" + re.escape(label))).first.click(); pg.wait_for_timeout(350)
+
+def more(pg, key):
+    """A row outside the tabs: offline, tools, data, accounts, settings; or a tool: calculator, options, prop"""
+    pg.wait_for_selector("nav.rail, nav.dock", timeout=15000)
+    rail = pg.locator("nav.rail")
+    if key in ("calculator", "options", "prop-calc"):
+        tool = "prop" if key == "prop-calc" else key
+        if rail.count(): rail.locator('[data-rail="tools"]').click(); pg.wait_for_timeout(300); pg.locator(f'[data-tools-page] [data-tool="{tool}"]').click()
+        else: pg.locator("header").get_by_role("button", name="More").click(); pg.wait_for_timeout(250); pg.locator(f'[data-more-menu] [data-tool="{tool}"]').click()
+    elif rail.count():
+        if key == "accounts": rail.get_by_role("button", name="Accounts & capital").click()
+        elif key == "settings": rail.get_by_role("button", name="Settings").click()
+        else: rail.locator(f'[data-rail="{key}"]').click()
+    else:
+        pg.locator("header").get_by_role("button", name="More").click(); pg.wait_for_timeout(250); pg.locator(f'[data-more="{key}"]').click()
     pg.wait_for_timeout(400)
 
+def book_view(pg, label):
+    """Dashboard or Trades on a book's page"""
+    pg.locator('header [aria-label="Book view"]').get_by_role("button", name=label, exact=True).click(); pg.wait_for_timeout(350)
+
+def open_book(pg, world=None):
+    """The page of the book in view: Prop; your ₹ books' remembered one (Kite, Offline, else Today)"""
+    world = world or _stored(pg, "nsf_world", "personal")
+    if world == "prop":
+        if pg.locator("nav.rail").count() and pg.locator("nav.rail").get_by_role("button", name=re.compile("^Prop")).count(): tab(pg, "Prop")
+        elif pg.locator("nav.dock").get_by_role("button", name=re.compile("^Prop")).count(): tab(pg, "Prop")
+        else: tab(pg, "Today")  # NSF² Learn
+        return
+    acct = (_stored(pg, "nsf_views", {}) or {}).get("personal")
+    if acct == "Kite": tab(pg, "Kite")
+    elif acct == "Offline": more(pg, "offline")
+    else: tab(pg, "Today")
+
+def go(pg, name):
+    """The old sidebar's pages, in the new layout: Dashboard, Trades, Calculator, Import, Review (Daily review), Weekly
+    review, Monthly review, Settings, Accounts & capital; or a tab or row by its name"""
+    pg.wait_for_selector("nav.rail, nav.dock", timeout=15000)
+    if name in ("Dashboard", "Trades"):
+        learn = pg.locator("nav.rail, nav.dock").first.get_by_role("button", name=re.compile("^Trades")).count() > 0
+        if learn: tab(pg, "Trades" if name == "Trades" else "Today"); return
+        if not pg.locator('header [aria-label="Book view"]').count(): open_book(pg)
+        book_view(pg, name)
+    elif name == "Calculator": more(pg, "prop-calc" if _stored(pg, "nsf_world", "personal") == "prop" else "calculator")
+    elif name in ("Import", "Data"): more(pg, "data")
+    elif name in ("Review", "Daily review"): tab(pg, "Review")
+    elif name in ("Weekly review", "Monthly review"):
+        tab(pg, "Review"); pg.locator("[data-open-weekly]" if name.startswith("Weekly") else "[data-open-monthly]").first.click(); pg.wait_for_timeout(300)
+    elif name == "Settings": open_settings(pg)
+    elif name.startswith("Accounts"): more(pg, "accounts")
+    elif name in ("Offline", "Tools"): more(pg, name.lower())
+    else: tab(pg, name)
+
+def set_world(pg, world):
+    """The old World switch: the same page, for your books (personal) or Prop"""
+    page = _stored(pg, "nsf_page", "dashboard")
+    if page in ("review", "import"):
+        pg.locator('header [aria-label="Books"]').get_by_role("button", name="Prop" if world == "prop" else "Your books", exact=True).click(); pg.wait_for_timeout(350)
+    elif page == "calculator": more(pg, "prop-calc" if world == "prop" else "calculator")
+    else:
+        open_book(pg, world)
+        if page == "trades": book_view(pg, "Trades")
+
+def open_offline(pg):
+    """Offline lives under More (#84): the rail on a computer, the header's ⋯ on a phone"""
+    more(pg, "offline")
+
 def open_settings(pg):
-    """Settings: the rail on a computer; on a phone the header's ⋯ (More) when it has Offline, else its Settings button"""
-    rail = pg.locator("nav.sidebar")
+    """Settings: the rail on a computer; on a phone the header's ⋯ (More)"""
+    rail = pg.locator("nav.rail")
     if rail.count(): rail.get_by_role("button", name="Settings").click()
-    elif pg.locator("header").get_by_role("button", name="More").count(): pg.locator("header").get_by_role("button", name="More").click(); pg.wait_for_timeout(250); pg.locator('[data-more="settings"]').click()
-    else: pg.locator("header").get_by_role("button", name="Settings").click()
+    else: pg.locator("header").get_by_role("button", name="More").click(); pg.wait_for_timeout(250); pg.locator('[data-more="settings"]').click()
     pg.wait_for_timeout(250)
+
+def add_trade(pg):
+    """The + in the header of Kite, Offline and Prop (a book's page: opened first when you're elsewhere)"""
+    btn = pg.locator("header [data-add-trade]")
+    if not btn.count(): open_book(pg); btn = pg.locator("header [data-add-trade]")
+    if not btn.count(): tab(pg, "Kite"); btn = pg.locator("header [data-add-trade]")
+    btn.first.click(); pg.wait_for_timeout(250)
 
 def nsf(pg, key):
     """The app's live data (trades, fills, ignored, settings, reviews) via its read-only test hook."""

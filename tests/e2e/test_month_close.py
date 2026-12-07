@@ -3,7 +3,7 @@ and removed, a typed exit replaced by the real one, month-end positions against 
 on the Dashboard), and the one question where Kite's record fits two stories. Made-up trades only."""
 import datetime as dt, re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, NO_NUDGES, axe, check, finish, launch, ready, reset, tmp_path
+from _nsf import BASE, NO_NUDGES, axe, check, finish, launch, ready, reset, tmp_path, go
 
 T = dt.date.today()
 def month_shift(d, k):
@@ -64,7 +64,7 @@ with sync_playwright() as p:
     cr3 = sorted([t for t in data(pg, "trades") if t["stockName"] == CR3], key=lambda t: t["date"])
     check([(t["status"], t["qty"], bool(t.get("carriedIn"))) for t in cr3] == [("Closed", "1000", False), ("Open", "500", True)], f"…and the journal follows it ({[(t['status'], t['qty']) for t in cr3]})")
     # typed exits are marked on the Trades page until a tradebook covers them
-    pg.locator("nav.sidebar").get_by_role("button", name=re.compile("^Trades")).first.click(); pg.wait_for_timeout(500)
+    go(pg, "Trades"); pg.wait_for_timeout(500)
     pg.get_by_role("button", name=re.compile("^All$")).first.click() if pg.get_by_role("button", name=re.compile("^All$")).count() else None
     check(pg.get_by_text("Typed exit", exact=True).count() >= 1, "a typed exit is marked as typed")
     # close the month from the bell (#77: not from the card)
@@ -104,7 +104,7 @@ with sync_playwright() as p:
     check(len(c2) == 1 and c2[0]["exitPrice"] == "5850" and c2[0]["exitDate"] == d(LM, 12), "the real exit, not the typed guess")
     ig = data(pg, "ignored")
     check(all(k not in ig for k in SILVER_KEYS) and "kite:MCX:g1" in ig, "restored and removed (both undoable)")
-    pg.locator("nav.sidebar").get_by_role("button", name=re.compile("^Dashboard")).first.click(); pg.wait_for_timeout(500)
+    go(pg, "Dashboard"); pg.wait_for_timeout(500)
     check(pg.locator("[data-kite-check]").count() == 0 and "Matches Kite" not in main(pg), "#77: no green Matches Kite on the card")
     check(f"Close {LMN}" not in main(pg), "nothing left to close")
     pg.close()

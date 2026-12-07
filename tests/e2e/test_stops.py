@@ -3,7 +3,7 @@ tap while in profit, moving the stop keeps the first one for R, fixing a mistake
 undone. At risk goes by the stop where it stands now. Made-up trades only."""
 import datetime as dt, re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, NO_NUDGES, axe, check, finish, launch, nsf, ready, reset
+from _nsf import BASE, NO_NUDGES, axe, check, finish, launch, nsf, ready, reset, go
 
 D = dt.date.today().isoformat()
 def tr(i, **k):
@@ -66,11 +66,11 @@ with sync_playwright() as p:
     check(f.locator("[data-stop-fix]").is_disabled(), "a first stop can't be past the entry: Fix only on the loss side")
     f.get_by_role("button", name="Cancel").click()
     # the calculator's open risk goes by the stop now: the silver at breakeven is neither at risk nor "no stop"
-    pg.locator("nav.tabbar").get_by_role("button", name=re.compile("^Calc")).first.click(); pg.wait_for_timeout(500)
+    go(pg, "Calculator"); pg.wait_for_timeout(500)
     pg.get_by_role("button", name="Offline", exact=True).first.click(); pg.wait_for_timeout(300)
     orisk = pg.locator("[data-open-risk]").inner_text()
     check("no stop" not in orisk and "Unknown" not in orisk, f"Calculator: a stop at breakeven counts as a stop, nothing at risk ({orisk!r})")
-    pg.locator("nav.tabbar").get_by_role("button", name=re.compile("^Dashboard")).first.click(); pg.wait_for_timeout(500)
+    go(pg, "Dashboard"); pg.wait_for_timeout(500)
     w = pg.evaluate("document.documentElement.scrollWidth - window.innerWidth")
     check(w <= 0, f"no sideways scroll ({w}px)")
     axe(pg, "open positions with stops")

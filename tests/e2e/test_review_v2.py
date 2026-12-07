@@ -4,7 +4,7 @@ shared, a trade off them keeps its own; the Dashboard's by-grade card and costli
 Made-up trades only."""
 import datetime as dt, re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, axe, check, finish, launch, nsf, ready, reset
+from _nsf import BASE, axe, check, finish, launch, nsf, ready, reset, go
 
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 D = dt.datetime.now(IST).date()
@@ -27,7 +27,7 @@ def seed(pg, trades=TRADES, settings=SETTINGS, world="prop"):
       localStorage.setItem('nsf_world', JSON.stringify(w)); }""", [trades, settings, world])
     pg.reload(); ready(pg); pg.wait_for_timeout(800)
 def nav(pg, name):
-    pg.locator("nav.sidebar").get_by_role("button", name=re.compile("^" + re.escape(name))).first.click(); pg.wait_for_timeout(350)
+    go(pg, name)
 def T(pg): return {t["id"]: t for t in nsf(pg, "trades")}
 def txt(loc): return re.sub(r"\s+", " ", loc.inner_text()) if loc.count() else ""
 
@@ -113,7 +113,7 @@ with sync_playwright() as p:
     # ── phone: the review fits; At risk on the strip ──
     ph = b.new_page(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True); ph.on("pageerror", lambda e: errs.append(str(e)))
     seed(ph)
-    ph.locator("nav.tabbar").get_by_role("button", name=re.compile("^Trades")).first.click(); ph.wait_for_timeout(400)
+    go(ph, "Trades"); ph.wait_for_timeout(400)
     ph.locator("[data-trade-id='eu'] .trade-toggle").click(); ph.wait_for_timeout(400)
     rvp = ph.locator("[data-trade-id='eu'] [data-review-v2]")
     bx = rvp.bounding_box()

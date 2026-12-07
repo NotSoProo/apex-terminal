@@ -3,7 +3,7 @@ straight from the tradebook rows. Uses the synthetic fixture; point NSF_TRADEBOO
 run the same checks on it locally (never commit real tradebooks: this repo is public)."""
 import datetime as dt, os, re
 from playwright.sync_api import sync_playwright
-from _nsf import (BASE, FIXTURES, amt, check, finish, fmt_abs, launch, axe, read_tradebook, round_trips,
+from _nsf import (BASE, FIXTURES, amt, check, finish, fmt_abs, launch, axe, read_tradebook, round_trips, go,
                   tradebook_totals, window_totals, reset)
 
 CSV = os.environ.get("NSF_TRADEBOOK") or os.path.join(FIXTURES, "fo_tradebook.csv")
@@ -29,7 +29,7 @@ with sync_playwright() as p:
     pg.goto(BASE); reset(pg)
     pg.evaluate("localStorage.setItem('nsf_settings', JSON.stringify({totalCapital: 5000000}))")
     pg.reload(); pg.wait_for_timeout(400)
-    pg.locator("nav").get_by_role("button", name="Import").click()
+    go(pg, "Import")
     pg.set_input_files("input[type=file][accept*=csv]:not([data-month-files]):not([data-statement-files])", CSV); pg.wait_for_timeout(500)
     pg.get_by_role("button", name="Import all").click(); pg.wait_for_timeout(800)
     tr = pg.evaluate("window.__nsf.data().trades")
@@ -39,7 +39,7 @@ with sync_playwright() as p:
     check(all(":NSE:" not in f["key"] for f in fills), "F&O fills keyed by NFO, the same as the Kite API")
 
     # ── All time: hero and charge breakdown ──
-    pg.locator("nav").get_by_role("button", name="Dashboard").click(); pg.wait_for_timeout(400)
+    go(pg, "Dashboard"); pg.wait_for_timeout(400)
     pg.locator('[aria-label="Period"]').get_by_role("button", name="All", exact=True).click()
     h = hero(pg); print(h.replace("\n", " | "))
     check("after charges & taxes" in h, "hero is labelled after charges & taxes")

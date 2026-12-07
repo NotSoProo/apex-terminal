@@ -26,9 +26,9 @@ self.addEventListener("fetch", (event) => {
     event.respondWith((async () => {
       try {
         const res = await Promise.race([fetch(req), new Promise((_, reject) => setTimeout(() => reject(new Error("slow network")), NAV_TIMEOUT_MS))]);
-        // A screen's own address (/personal/…, /prop/…) the server doesn't know (a deploy from before #84 phase 3b, rolled
-        // back to): the app this service worker installed with, which opens that screen
-        if (res.status === 404 && /^\/(personal|prop)\//.test(url.pathname)) return (await caches.match("/", { cacheName: CACHE })) || res;
+        // A screen's own address (/today, /kite/trades, /prop/…; #84 3b, 4a) the server doesn't know (an older deploy,
+        // rolled back to): the app this service worker installed with, which opens that screen
+        if (res.status === 404 && /^\/(today|kite|offline|prop|invest|review|tools|data|personal)(\/|$)/.test(url.pathname)) return (await caches.match("/", { cacheName: CACHE })) || res;
         return res;
       } catch {
         return (await caches.match("/", { cacheName: CACHE })) || Response.error();

@@ -4,9 +4,9 @@ Content Security Policy, and cloud calls still go to the network with the servic
 No connection here means the server is gone: the build is served from a server this test owns, which it shuts down
 before reloading. (Playwright's own offline switch, from 1.6x on, also fails what the service worker serves from its
 cache on a reload, which a real browser offline doesn't.)"""
-import functools, http.server, json, os, threading
+import re, functools, http.server, json, os, threading
 from playwright.sync_api import sync_playwright
-from _nsf import PASSCODE as PASS, Cloud, check, finish, launch, fast_sync_js
+from _nsf import PASSCODE as PASS, Cloud, check, finish, launch, fast_sync_js, go, set_world
 
 DIST = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "dist")
 class Static(http.server.SimpleHTTPRequestHandler):
@@ -40,19 +40,19 @@ with sync_playwright() as p:
     pg.reload()
     pg.wait_for_function("() => !!navigator.serviceWorker && navigator.serviceWorker.controller !== null", timeout=15000)
     check(True, "service worker installed and controlling the page")
-    fonts = pg.evaluate("""async () => { const f = await document.fonts.load('16px "Geist Variable"'); return f.map(x => x.status); }""")
-    check(fonts and all(s == "loaded" for s in fonts), f"Geist loads from this site {fonts}")
+    fonts = pg.evaluate("""async () => { const f = await document.fonts.load('16px "Inter Variable"'); return f.map(x => x.status); }""")
+    check(fonts and all(s == "loaded" for s in fonts), f"Inter loads from this site {fonts}")
 
     # Every page and the settings dialog, under the CSP
     for name in ["Trades", "Calculator", "Import", "Dashboard"]:
-        pg.locator("nav").get_by_role("button", name=name).click(); pg.wait_for_timeout(250)
-    pg.locator("nav").get_by_role("button", name="Settings").click(); pg.wait_for_timeout(200)
+        go(pg, name)
+    go(pg, "Settings"); pg.wait_for_timeout(200)
 
     # A screen's address the server answers 404 (a deploy from before the addresses, rolled back to): the app still opens
     pg.goto(BASE + "prop/old-deploy"); pg.wait_for_timeout(1200)
-    check(pg.locator("nav").get_by_role("button", name="Dashboard").count() >= 1 and pg.evaluate("!!window.__nsf"), "a 404 at /prop/…: the service worker serves the app instead")
+    check(pg.locator("nav").get_by_role("button", name=re.compile("^Today")).count() >= 1 and pg.evaluate("!!window.__nsf"), "a 404 at /prop/…: the service worker serves the app instead")
     pg.goto(BASE); pg.wait_for_timeout(800)
-    pg.locator("nav").get_by_role("button", name="Settings").click(); pg.wait_for_timeout(200)
+    go(pg, "Settings"); pg.wait_for_timeout(200)
 
     # Cloud calls pass through the service worker untouched
     pg.get_by_label("Passcode").fill(PASS); pg.get_by_role("button", name="Connect").click(); pg.wait_for_timeout(600)
@@ -63,15 +63,15 @@ with sync_playwright() as p:
     server.shutdown(); server.server_close()
     pg.reload(); pg.wait_for_timeout(1500)
     check(pg.evaluate("fetch('/favicon-32.png', { cache: 'no-store' }).then(() => 'reached', () => 'no connection')") == "no connection", "really no connection (a file the app doesn't keep can't be fetched)")
-    check(pg.locator("nav").get_by_role("button", name="Dashboard").count() >= 1, "app opens offline")
+    check(pg.locator("nav").get_by_role("button", name=re.compile("^Today")).count() >= 1, "app opens offline")
     check(pg.evaluate("window.__nsf && window.__nsf.data().trades.length") == 1, "with this device's data")
-    pg.locator("nav").get_by_role("button", name="Trades").click(); pg.wait_for_timeout(300)
+    set_world(pg, "personal"); go(pg, "Trades")
     check("Gold Mini" in pg.inner_text("main"), "trades page works offline")
     # a screen's own address, opened with no connection: the service worker serves the app, which opens that screen
     pg.goto(BASE + "prop/import"); pg.wait_for_timeout(1500)
-    check(pg.locator("h1.page-title").inner_text() == "Import" and pg.locator("[data-world=prop]").count() == 1, "/prop/import opens offline, on Prop's Import")
-    pg.goto(BASE + "personal/trades/Offline"); pg.wait_for_timeout(1500)
-    check(pg.locator("h1.page-title").inner_text() == "Trades" and "Gold Mini" in pg.inner_text("main"), "/personal/trades/Offline too, with the trades")
+    check(pg.locator("h1.page-title").inner_text() == "Data" and pg.locator("[data-world=prop]").count() == 1, "/prop/import (an old address) opens offline, on Prop's Data")
+    pg.goto(BASE + "offline/trades"); pg.wait_for_timeout(1500)
+    check(pg.locator("h1.page-title").inner_text() == "Offline" and "Gold Mini" in pg.inner_text("main"), "/offline/trades too, with the trades")
 
     check(pg.evaluate("window.__csp") == [], f"no Content Security Policy violations {pg.evaluate('window.__csp')}")
     check(not outside, f"no requests to other sites {outside[:3]}")

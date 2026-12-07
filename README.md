@@ -33,12 +33,23 @@ Live: <https://apex-terminal-chi.vercel.app> · deploys from `main` on Vercel (H
  Private Vercel Blob store: nsf/state.json, nsf/backups/YYYY-MM-DD.json, nsf/kite-session.json
 ```
 
-**Addresses (#84 phase 3b, `src/app/routes.js`).** Each screen has its own address: `/<world>/<page>`, and on the
-dashboard and journal (the pages with account chips) `/<world>/<page>/<account>` when it isn't the world's overview,
-e.g. `/prop/trades/a_fn`. Pages: `dashboard`, `trades`, `calculator`, `import`, `review`. An address opens its screen
-(a link, a refresh); `/` opens where you left off. Moving to another page or world is a step for Back and Forward;
-picking an account on the chips only updates the address. Vercel serves the app at `/personal/…` and `/prop/…`
-(`vercel.json` rewrites), and offline the service worker does. `#add` and Zerodha's `#kite=…` work on any address.
+**The frame (#84 phase 4a).** Five tabs: **Today · Invest · Kite · Prop · Review**, a rail on a computer
+(`src/app/Rail.jsx`) and a dock on a phone (`Dock` in the same file). Under them, or under the header's ⋯ on a phone
+(**More**, `src/components/MoreMenu.jsx`): Offline, Tools (Calculator, Options, Prop), Students (a link to NSF² Learn),
+Data, Accounts and Settings. The header (`src/app/Topbar.jsx`) has the screen's name (gold on your books, silver on
+Prop), the date, Dashboard · Trades on a book, Your books · Prop on Review and Data, + to add a trade on a book, and one
+**₹ / R / Hide** switch on every screen. The Personal · Prop switch is gone: Kite, Offline and Prop are each their own
+place. Books not rebuilt yet (Today, Kite, Offline, Prop, Review) keep their current screens inside the frame until
+phases 4b–4g; Invest shows the holdings and MTF panels. NSF² Learn has three tabs: Today, Trades, Review. Font: Inter
+(self-hosted, `@fontsource-variable/inter`).
+
+**Addresses (#84 phase 3b, new ones 4a, `src/app/routes.js`).** Each screen has its own address: `/today`, `/kite`,
+`/offline`, `/prop` (each with `/trades`, and on Prop `/<account>` when it isn't All prop, e.g. `/prop/trades/a_fn`),
+`/invest`, `/review`, `/data`, `/tools`, `/tools/calculator`, `/tools/prop`. An address opens its screen (a link, a
+refresh); `/` opens where you left off. Moving to another screen is a step for Back and Forward; picking an account on
+the chips only updates the address. The old `/personal/…` and `/prop/dashboard|import|calculator|review` addresses still
+open their screens and are put right. Vercel serves the app at each of these (`vercel.json` rewrites), and offline the
+service worker does. `#add` and Zerodha's `#kite=…` work on any address.
 
 Every device keeps a **full copy** of the data and works without the cloud. The cloud copy exists to move changes
 between devices and to keep daily backups.
@@ -48,7 +59,7 @@ between devices and to keep daily backups.
 | Path | What lives there |
 | --- | --- |
 | `src/lib/` | Pure logic, importable from Node for unit tests: the money figures every screen shows (`figures.js`: the shell's today and room today, the month's drawdown scale, discipline, at risk, risk per trade, a view's capital and 1R, prop states and totals, the weekly ceiling, Kite's book status; screens only display them), charges (`charges.js`), trade maths (`trades.js`), option pricing and the options calculator (`options.js`, `optcalc.js`), accounts and views (`accounts.js`), capital, ledger and prop money (`capital.js`), trade plans (`plans.js`), Kite CSV/positions engine (`kite.js`), MT5 report reader (`mt5.js`), prop programs, rules, the firm's clock and the cockpit (`prop.js`), your risk per trade per account and its changes (`risk.js`), behaviour flags (`flags.js`), what a review needs and early exits (`review.js`), one name per market (`instruments.js`), the bias and its card (`bias.js`), orders combined into one trade (`groups.js`), the "needs you" list (`needs.js`), sync merge (`merge.js`), cloud client (`cloud.js`), storage, dates, money formatting, periods, chart series |
-| `src/App.jsx`, `src/app/` | The app put together (#84 phase 3a): `App.jsx` runs the parts below in order and lays out the screen. `routes.js` (each screen's address, Back and Forward), `boot.js` (the first load, the new-version check), `useAppData` (your data and saving it on this device, backup files), `useNavState` (the page, sheet and quick-add form open), `useWorld` (Personal or Prop, the account in view, who the app is for), `useToast`, `useCloudSync` (upload, download, the merge, connecting, conflicts), `useKite` (login, the daily sync, the pledged/MTF log), `useTradeActions` (edits, plans, deletes, Kite fixes, stops, restore), `useFigures` (views, capital and R, the shell's figures, risk, prop states), `useNeeds` (the bell, Needs you, the review bar, Kite's book items), `useNavigation` (moving around, Offline under More, what a nudge opens), `useBookActions` (Kite's statement and capital, MT5 and pasted imports, prop accounts, payouts); then `Sidebar`, `Topbar`, `PageHost`, `TabBar`, `Overlays` |
+| `src/App.jsx`, `src/app/` | The app put together (#84 phase 3a): `App.jsx` runs the parts below in order and lays out the screen. `routes.js` (each screen's address, Back and Forward), `boot.js` (the first load, the new-version check), `useAppData` (your data and saving it on this device, backup files), `useNavState` (the page, sheet and quick-add form open), `useWorld` (Personal or Prop, the account in view, who the app is for), `useToast`, `useCloudSync` (upload, download, the merge, connecting, conflicts), `useKite` (login, the daily sync, the pledged/MTF log), `useTradeActions` (edits, plans, deletes, Kite fixes, stops, restore), `useFigures` (views, capital and R, the shell's figures, risk, prop states), `useNeeds` (the bell, Needs you, the review bar, Kite's book items), `useNavigation` (moving around, Offline under More, what a nudge opens), `useBookActions` (Kite's statement and capital, MT5 and pasted imports, prop accounts, payouts); then `Rail` (the rail and the phone's dock, phase 4a; tabs in `tabs.js`), `Topbar`, `PageHost`, `Overlays` |
 | `src/books/` | The books (#84 phase 3c): one folder per venue (`invest`, `kite`, `prop`, `offline`, `exness`), each saying what it is: label, world, currency, accounts, where it sits (tabs or More), an on/off switch (Exness: on while its account isn't archived), editions (NSF² Learn has Prop only) and where its data comes from. Plain facts, no imports: `lib/accounts.js` reads them for the accounts kept out of view while a book is off and those kept under More. Phase 4 builds each book's page from here |
 | `src/pages/` | Dashboard, Trades (journal), Calculator, Import, Review (the phone's Review tab) |
 | `src/components/` | Quick add, Accounts & capital, plans (card, editor, plan vs actual, planning stats), Settings (cloud, backups), weekly/monthly reviews, the daily review bar and the 🔔 (`Notify.jsx`), a trade's Finish block (`Finish.jsx`), review mode (`ReviewMode.jsx`), keyboard shortcuts (`Keys.jsx`), recovery screen, restore |

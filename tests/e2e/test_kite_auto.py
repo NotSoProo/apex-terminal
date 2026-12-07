@@ -1,7 +1,7 @@
 """Kite daily-sync flow against mocked /api/data, /api/kite/sync, /api/kite/start and a stand-in Zerodha login page."""
 import datetime as dt
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, PASSCODE as PASS, Cloud, check, finish, launch, FAST_SYNC
+from _nsf import BASE, PASSCODE as PASS, Cloud, check, finish, launch, FAST_SYNC, go
 from _seed import future_contract
 cloud_box = Cloud()
 class _CloudView:
@@ -43,14 +43,14 @@ with sync_playwright() as p:
     pg = ctx.new_page(); errs = []
     pg.on("pageerror", lambda e: errs.append(str(e)))
     pg.goto(BASE); pg.evaluate("t => localStorage.setItem('nsf_sync_timing', JSON.stringify(t))", {**FAST_SYNC["nsf_sync_timing"], "kite": 60000, "kiteLogin": 60000}); pg.reload(); pg.wait_for_timeout(300)
-    pg.locator("nav").get_by_role("button", name="Settings").click(); pg.wait_for_timeout(150)
+    go(pg, "Settings"); pg.wait_for_timeout(150)
     pg.get_by_label("Passcode").fill(PASS); pg.get_by_role("button", name="Connect").click(); pg.wait_for_timeout(400)
     pg.keyboard.press("Escape"); pg.wait_for_timeout(150)
     # no Kite used yet → no background calls, no banner
     n0 = kite["calls"]; pg.reload(); pg.wait_for_timeout(1200)
     check(kite["calls"] == n0, "no auto Kite sync before Kite was ever used")
     # first manual sync → login → back → synced
-    pg.locator("nav").get_by_role("button", name="Import").click(); pg.wait_for_timeout(150)
+    go(pg, "Import"); pg.wait_for_timeout(150)
     pg.get_by_role("button", name="Sync Kite now").click(); pg.wait_for_timeout(2500)
     check(len([t for t in pg.evaluate("window.__nsf.data().trades") if t["stockName"] == CRUDE]) == 1, "manual first sync works")
     # reopen later in the day → silent auto sync, no redirect, no toast spam

@@ -3,7 +3,7 @@ in R (1% of its own capital on the day of each trade), never in your ₹ totals;
 Made-up trades only (the MT5 report is the synthetic fixture)."""
 import datetime as dt, os, re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, FIXTURES, axe, check, finish, launch, nsf, reset, unlock_start
+from _nsf import BASE, FIXTURES, axe, check, finish, launch, nsf, reset, unlock_start, go, set_world
 
 D = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=5, minutes=30)).date()
 d = lambda days=0: (D + dt.timedelta(days=days)).isoformat()
@@ -17,7 +17,7 @@ SEED = [X(1), X(2, exitPrice="1.0799", pnl=-10, date=d(-1), exitDate=d(-1)),
          "entry": "72000", "exitPrice": "72100", "qty": "1", "multiplier": 10, "pnl": 1000, "date": d(-2), "exitDate": d(-2), "entryTime": "10:00", "exitTime": "11:00"}]
 
 def nav(pg, name, mobile=False):
-    (pg.locator("nav.tabbar") if mobile else pg.locator("nav.sidebar")).get_by_role("button", name=re.compile("^" + re.escape(name))).first.click(); pg.wait_for_timeout(350)
+    go(pg, name)
 def chip(pg, name): pg.locator('[aria-label="Account filter"]').get_by_role("button", name=name, exact=True).click(); pg.wait_for_timeout(500)
 
 with sync_playwright() as p:
@@ -108,12 +108,12 @@ with sync_playwright() as p:
     T = nsf(pg, "trades")
     added = [t for t in T if t["platform"] == "ExnessUSD" and t["source"] == "mt5_import"]
     check(len(added) > 0 and len([t for t in T if t["platform"] == "ExnessUSD"]) == before + len(added), f"its trades land on Exness ({len(added)})")
-    check(pg.locator('[aria-label="World"]').get_by_role("button", name="Personal").get_attribute("aria-pressed") == "true", "and you stay in Personal")
+    check(pg.locator("[data-world=personal]").count() == 1, "and you stay in Personal")
     check(not any(e.get("type") == "payout" for e in nsf(pg, "settings").get("ledger", {}).values()), "no prop payouts recorded for your own account")
     check(not any(t["platform"] == "FundingPips" for t in T), "nothing went to a prop account")
 
     # ── The Prop world doesn't see it ──
-    pg.locator('[aria-label="World"]').get_by_role("button", name="Prop", exact=True).click(); pg.wait_for_timeout(500)
+    set_world(pg, "prop"); pg.wait_for_timeout(500)
     nav(pg, "Trades")
     check("EURUSD" not in pg.inner_text("main") or pg.locator("[data-trade-row]").count() == 0, "Prop never lists Exness trades")
     pg.close()

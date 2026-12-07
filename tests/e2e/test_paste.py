@@ -4,7 +4,7 @@ FundedNext's table (fn_paste.txt, days only) and trade details (fn_details.txt, 
 them): the account picked by the firm, the details filling in the table's trades, the clock switch, the phone's Net PnL."""
 import os, re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, FIXTURES, axe, check, finish, launch, nsf, ready, reset
+from _nsf import BASE, FIXTURES, axe, check, finish, launch, nsf, ready, reset, add_trade, go
 
 PASTE = open(os.path.join(FIXTURES, "mt5_paste.txt")).read()
 FN_TABLE = open(os.path.join(FIXTURES, "fn_paste.txt")).read()
@@ -26,9 +26,9 @@ with sync_playwright() as p:
                        localStorage.setItem('nsf_world', JSON.stringify('prop'))""")
         pg.reload(); ready(pg); pg.wait_for_timeout(400)
         if mob:   # no Import tab on a phone (PH2): the + sheet's "Import instead"
-            pg.locator("nav.tabbar").get_by_role("button", name="Add a trade").click(); pg.wait_for_timeout(250)
+            add_trade(pg); pg.wait_for_timeout(250)
             pg.locator("[data-qa-import]").get_by_role("button", name="Import instead").click()
-        else: pg.locator("nav").get_by_role("button", name="Import").first.click()
+        else: go(pg, "Import")
         pg.wait_for_timeout(300)
 
         # ── Paste ──
@@ -52,12 +52,12 @@ with sync_playwright() as p:
         if not mob:
             # ── Grade one, then the MT5 report upgrades them in place ──
             nz = next(t for t in ts if t["stockName"] == "NZDUSD")
-            pg.locator("nav").get_by_role("button", name=re.compile("^Trades")).first.click(); pg.wait_for_timeout(300)
+            go(pg, "Trades"); pg.wait_for_timeout(300)
             pg.locator("[data-trade-row]").filter(has_text="NZDUSD").first.locator(".grade-group").get_by_role("button", name="Grade A", exact=True).click(); pg.wait_for_timeout(200)
             row = pg.locator("[data-trade-row]").filter(has_text="NZDUSD").first
             row.locator(".trade-toggle").click(); pg.wait_for_timeout(200)
             check("Pasted from the firm's dashboard" in pg.locator(".trade.open").inner_text(), "the trade says it was pasted")
-            pg.locator("nav").get_by_role("button", name="Import").first.click(); pg.wait_for_timeout(300)
+            go(pg, "Import"); pg.wait_for_timeout(300)
             pg.locator('input[type="file"][aria-label="Choose MT5 report"]').set_input_files(REPORT); pg.wait_for_timeout(800)
             prev = card(pg, "Login 9900123")
             check("7 match yours" in prev.inner_text() and re.search(r"New\s*0", prev.inner_text()), "the report recognises the 7 pasted trades")
@@ -86,9 +86,9 @@ with sync_playwright() as p:
                        localStorage.setItem('nsf_world', JSON.stringify('prop')); localStorage.setItem('nsf_views', JSON.stringify({ personal: 'All', prop: 'FundingPips' }))""")
         pg.reload(); ready(pg); pg.wait_for_timeout(400)
         if mob:   # no Import tab on a phone (PH2): the + sheet's "Import instead"
-            pg.locator("nav.tabbar").get_by_role("button", name="Add a trade").click(); pg.wait_for_timeout(250)
+            add_trade(pg); pg.wait_for_timeout(250)
             pg.locator("[data-qa-import]").get_by_role("button", name="Import instead").click()
-        else: pg.locator("nav").get_by_role("button", name="Import").first.click()
+        else: go(pg, "Import")
         pg.wait_for_timeout(300)
         c = card(pg, "Paste from your firm's dashboard")
         c.get_by_label("Trade history").fill(FN_TABLE); pg.wait_for_timeout(300)
@@ -148,9 +148,9 @@ with sync_playwright() as p:
         # In R: 1% of the account the trades go into (FN 100K), not of both 100K accounts added up
         pg.evaluate("localStorage.setItem('nsf_hide', JSON.stringify('R'))"); pg.reload(); ready(pg); pg.wait_for_timeout(400)
         if mob:
-            pg.locator("nav.tabbar").get_by_role("button", name="Add a trade").click(); pg.wait_for_timeout(250)
+            add_trade(pg); pg.wait_for_timeout(250)
             pg.locator("[data-qa-import]").get_by_role("button", name="Import instead").click()
-        else: pg.locator("nav").get_by_role("button", name="Import").first.click()
+        else: go(pg, "Import")
         pg.wait_for_timeout(300)
         c = card(pg, "Paste from your firm's dashboard")
         if c.get_by_label("Account", exact=True).count(): c.get_by_label("Account", exact=True).select_option(label="FN 100K")
@@ -165,13 +165,13 @@ with sync_playwright() as p:
             prev.get_by_label("Account size ($)").fill("50000"); pg.wait_for_timeout(200)
             check("+13.4R" in prev.inner_text(), "R follows the size typed in, the one the import will save (+$6,722.51 on 50K = +13.4R)")
             pg.evaluate("localStorage.setItem('nsf_hide', JSON.stringify('hidden'))"); pg.reload(); ready(pg); pg.wait_for_timeout(400)
-            pg.locator("nav").get_by_role("button", name="Import").first.click(); pg.wait_for_timeout(300)
+            go(pg, "Import"); pg.wait_for_timeout(300)
             pg.locator('input[type="file"][aria-label="Choose MT5 report"]').set_input_files(REPORT); pg.wait_for_timeout(800)
             prev = card(pg, "Login 9900123")
             body = prev.inner_text(); shown = [l for l in body.splitlines() if re.search(r"\$\d", l)]
             check("Adds up" in body and "payout" in body and "•••" in body and not shown, f"hidden: the report's balance, payouts and deposit hidden too ({shown[:3]!r})")
         if not mob:
-            pg.locator("nav").get_by_role("button", name=re.compile("^Trades")).first.click(); pg.wait_for_timeout(300)
+            go(pg, "Trades"); pg.wait_for_timeout(300)
             row = pg.locator("[data-trade-row]").filter(has_text="GBPUSD").first
             row.locator(".trade-toggle").click(); pg.wait_for_timeout(200)
             check("its day only" in pg.locator(".trade.open").inner_text(), "a table-only trade says it has its day only")

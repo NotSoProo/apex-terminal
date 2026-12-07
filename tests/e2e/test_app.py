@@ -1,19 +1,19 @@
 """End-to-end checks against the built app (vite preview on :4173)."""
 import os, re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, FIXTURES, axe, check, finish, launch, open_offline, open_settings, read_tradebook, round_trips, reset, unlock_start
+from _nsf import BASE, FIXTURES, axe, check, finish, launch, open_offline, open_settings, read_tradebook, round_trips, reset, unlock_start, add_trade, go
 CSV = os.path.join(FIXTURES, "mcx_tradebook.csv")
 EXPECTED = sorted(round(t["pnl"]) for t in round_trips(read_tradebook(CSV)))
 errors = []
 
 def navto(pg, label):
-    # On a phone Import has no tab (PH2): it's in the + sheet ("Import instead") and in Settings → Your data
-    if label == "Import" and pg.locator("nav.tabbar").count():
-        pg.locator("nav.tabbar").get_by_role("button", name="Add a trade").click(); pg.wait_for_timeout(250)
+    """The old sidebar's pages, in the new layout (#84 4a): Import is Data, Calculator is under Tools. On a phone Import
+    is also the + sheet's "Import instead" (PH2), the way taken here"""
+    if label == "Import" and pg.locator("nav.dock").count():
+        add_trade(pg); pg.wait_for_timeout(250)
         pg.locator("[data-qa-import]").get_by_role("button", name="Import instead").click(); pg.wait_for_timeout(250)
         return
-    pg.evaluate("l => { const b = [...document.querySelectorAll('nav button')].find(b => b.textContent.trim().startsWith(l) || (l==='Calculator' && b.textContent.trim()==='Calc')); b.click(); }", label)
-    pg.wait_for_timeout(250)
+    go(pg, label)
 
 with sync_playwright() as p:
     b = launch(p)
@@ -161,7 +161,7 @@ with sync_playwright() as p:
             check(pg.get_by_role("dialog", name="Notifications").count() == 1, f"[{tag}] the bell opens notifications")
             pg.get_by_role("dialog").get_by_role("button", name="Weekly review").click()
         else:
-            pg.get_by_role("button", name="Weekly review").first.click()
+            go(pg, "Weekly review")
         pg.wait_for_timeout(150)
         check(pg.get_by_role("dialog").count() == 1, f"[{tag}] weekly review opens")
         if not mobile: axe(pg, "weekly review")

@@ -2,8 +2,24 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "regions": ["bom1"],
   "rewrites": [
-    { "source": "/personal/:path*", "destination": "/index.html" },
-    { "source": "/prop/:path*", "destination": "/index.html" }
+    { "source": "/today", "destination": "/index.html" },
+    { "source": "/today/:path*", "destination": "/index.html" },
+    { "source": "/kite", "destination": "/index.html" },
+    { "source": "/kite/:path*", "destination": "/index.html" },
+    { "source": "/offline", "destination": "/index.html" },
+    { "source": "/offline/:path*", "destination": "/index.html" },
+    { "source": "/prop", "destination": "/index.html" },
+    { "source": "/prop/:path*", "destination": "/index.html" },
+    { "source": "/invest", "destination": "/index.html" },
+    { "source": "/invest/:path*", "destination": "/index.html" },
+    { "source": "/review", "destination": "/index.html" },
+    { "source": "/review/:path*", "destination": "/index.html" },
+    { "source": "/tools", "destination": "/index.html" },
+    { "source": "/tools/:path*", "destination": "/index.html" },
+    { "source": "/data", "destination": "/index.html" },
+    { "source": "/data/:path*", "destination": "/index.html" },
+    { "source": "/personal", "destination": "/index.html" },
+    { "source": "/personal/:path*", "destination": "/index.html" }
   ],
   "headers": [
     {

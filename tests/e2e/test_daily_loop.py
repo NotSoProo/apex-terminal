@@ -4,7 +4,7 @@ JR1 one name per market · JR2 Finish first, the rest under More · JR3 / BI1 re
 JR4 Next at hand · JR5 the trades start near the top · PH2 Review in the phone's tab bar · AX1 keys."""
 import datetime as dt, re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, check, finish, launch, nsf, open_settings, open_trade, ready, reset
+from _nsf import BASE, check, finish, launch, nsf, open_settings, open_trade, ready, reset, go, add_trade
 from _seed import future_contract
 
 T = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=5, minutes=30)).date()   # the app's day is India's
@@ -36,7 +36,7 @@ def seed(pg):
     pg.goto(BASE); reset(pg)
     pg.evaluate("v => { for (const [k, x] of Object.entries(v)) localStorage.setItem(k, JSON.stringify(x)); }", {"nsf_trades": SEED, "nsf_settings": SETTINGS})
     pg.reload(); ready(pg); pg.wait_for_timeout(400)
-def nav(pg, name): pg.locator("nav.sidebar").get_by_role("button", name=re.compile("^" + re.escape(name))).first.click(); pg.wait_for_timeout(350)
+def nav(pg, name): go(pg, name)
 def T_(pg, i): return next(t for t in nsf(pg, "trades") if t["id"] == i)
 
 with sync_playwright() as p:
@@ -56,7 +56,7 @@ with sync_playwright() as p:
     summ = k2.locator("[data-bias-summary]").inner_text() if k2.locator("[data-bias-summary]").count() else ""
     check(summ.startswith("Oil · M ↑"), f"JR1/#51: a bias set on 'CRUDE OIL' shows on the Kite CRUDEOIL trade, as Oil ({summ!r})")
     k2.locator(".trade-toggle").click(); pg.wait_for_timeout(200)
-    pg.locator("nav.sidebar").get_by_role("button", name="Weekly review").click(); pg.wait_for_timeout(400)
+    go(pg, "Weekly review"); pg.wait_for_timeout(400)
     wkb = pg.get_by_role("dialog").locator("[data-bias-card]")
     syms = [wkb.locator("[data-bias-sym]").nth(i).get_attribute("data-bias-sym") for i in range(wkb.locator("[data-bias-sym]").count())]
     check(syms == ["NIFTY", "DXY", "EURUSD", "XAUUSD", "USOIL", "NASSPX", "BTC"], f"JR1/#75: the seven bias markets, each once, on the weekly review's Bias card ({syms})")
@@ -210,7 +210,7 @@ with sync_playwright() as p:
     seed(ph)
     tabs = ph.locator(".tabbar").inner_text().split("\n")
     check("Review" in tabs and "Import" not in tabs, f"PH2: Review where Import was ({tabs})")
-    ph.locator(".tabbar").get_by_role("button", name="Review").click(); ph.wait_for_timeout(400)
+    go(ph, "Review"); ph.wait_for_timeout(400)
     pgtxt = ph.inner_text("[data-review-page]")
     check("Daily review" in pgtxt and "Weekly review" in pgtxt and "Monthly review" in pgtxt, "PH2: today's review, the weekly and the monthly in one place")
     ph.locator("[data-start-review]").click(); ph.wait_for_timeout(400)
@@ -224,7 +224,7 @@ with sync_playwright() as p:
     ph.wait_for_timeout(300)
     check(ph.locator("[data-review-pos]").inner_text().startswith("2 of"), f"BI1: a swipe moves on ({ph.locator('[data-review-pos]').inner_text()})")
     ph.keyboard.press("Escape"); ph.wait_for_timeout(200)
-    ph.locator(".tabbar").get_by_role("button", name="Trades").click(); ph.wait_for_timeout(400)
+    go(ph, "Trades"); ph.wait_for_timeout(400)
     top = ph.evaluate("document.querySelector('[data-trade-row]').getBoundingClientRect().top + scrollY")
     check(top < 560, f"JR5: on a phone the first trade starts at {top:.0f}px (was about 750)")
     small = ph.evaluate("[...document.querySelectorAll('.journal-bar button')].map(b => [b.getAttribute('aria-label') || b.textContent.trim().slice(0, 20), Math.round(b.getBoundingClientRect().height)]).filter(([, h]) => h < 44)")
@@ -250,11 +250,11 @@ with sync_playwright() as p:
     pos = ph.evaluate(f"(() => {{ const bar = document.querySelector('.topbar').getBoundingClientRect().bottom; return Math.round(document.querySelector(\"[data-trade-id='{nxt}']\").getBoundingClientRect().top - bar); }})()")
     check(nxt and 0 <= pos <= 20 and ph.locator("[data-trade-id='k1'].open").count() == 0, f"#52: the trade tapped below an open one starts at the top, {pos}px under the top bar (was its bottom)")
     ph.evaluate(f"document.querySelector(\"[data-trade-id='{nxt}'] .trade-toggle\").click()"); ph.wait_for_timeout(200)
-    ph.locator("nav.tabbar").get_by_role("button", name="Dashboard").click(); ph.wait_for_timeout(300)
+    go(ph, "Dashboard"); ph.wait_for_timeout(300)
     open_settings(ph); ph.wait_for_timeout(150)  # the header's ⋯ → Settings since #84
     ph.locator("[data-to-import]").click(); ph.wait_for_timeout(400)
     check(ph.locator("main").get_by_text("Kite tradebook").count() >= 1, "PH2: Import from Settings → Your data")
-    ph.locator(".tabbar").get_by_role("button", name="Add a trade").click(); ph.wait_for_timeout(300)
+    add_trade(ph); ph.wait_for_timeout(300)
     check(ph.locator("[data-qa-import]").count() == 1, "PH2: …and from the + sheet")
     ph.close()
     finish(errs)

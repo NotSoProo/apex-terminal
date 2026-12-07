@@ -2,7 +2,7 @@
 until tapped, 2.5% per trade plus 2.5% per add, trades with adds allowed their share, and prop accounts untouched."""
 import datetime as dt, json, re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, check, finish, launch, nsf, ready, reset
+from _nsf import BASE, check, finish, launch, nsf, ready, reset, go, set_world
 
 T = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=5, minutes=30)).date()   # the app's day is India's
 d = (T - dt.timedelta(days=1)).isoformat()
@@ -33,7 +33,7 @@ with sync_playwright() as p:
     # ── Capital hidden (the default): risk per trade as a %, never rupees beside it (ST4) ──
     sd = side()
     check("1%" in sd and "₹12.0K" not in sd and "1R = 1% of Kite at the open" in sd, f"capital hidden: risk per trade in sight as 1% ({sd[:200]!r})")
-    pg.locator("nav").get_by_role("button", name="Settings").click(); pg.wait_for_timeout(200)
+    go(pg, "Settings"); pg.wait_for_timeout(200)
     dlg = pg.get_by_role("dialog", name="Settings")
     check("₹12.00L" not in dlg.inner_text() and "Of Kite's capital at the open · 1R = 1%" in dlg.inner_text(), "capital hidden in Settings too: the risk hint has no rupees")
     dlg.get_by_role("button", name="Cancel").click(); pg.wait_for_timeout(200)
@@ -41,7 +41,7 @@ with sync_playwright() as p:
     check("₹12.0K" in side() and "1R today ₹12.0K · Kite at the open" in side(), "shown: 1% of ₹12L, with its base")
 
     # ── Set 2.5% per trade in Settings ──
-    pg.locator("nav").get_by_role("button", name="Settings").click(); pg.wait_for_timeout(200)
+    go(pg, "Settings"); pg.wait_for_timeout(200)
     dlg = pg.get_by_role("dialog", name="Settings")
     dlg.get_by_label("Max risk (%)").fill("2.5")
     dlg.get_by_label("Risk per trade (%)").fill("2.5"); pg.wait_for_timeout(100)
@@ -70,7 +70,7 @@ with sync_playwright() as p:
     pg.evaluate(f"window.__nsf.flush()"); pg.wait_for_timeout(200)
     pg.evaluate(f"(async () => {{ indexedDB.deleteDatabase('nsf'); localStorage.setItem('nsf_trades', {json.dumps(json.dumps(SEED))}); }})()"); pg.wait_for_timeout(300)
     pg.reload(); ready(pg); pg.wait_for_timeout(500)
-    pg.locator("nav").get_by_role("button", name=re.compile("^Trades")).first.click(); pg.wait_for_timeout(400)
+    go(pg, "Trades"); pg.wait_for_timeout(400)
     single = pg.locator("[data-trade-row]").filter(has_text="SINGLE").inner_text()
     added = pg.locator("[data-trade-row]").filter(has_text="ADDED").inner_text()
     check("3.0% risk" in single, "one entry at 3%: over the 2.5% risk per trade")
@@ -81,7 +81,7 @@ with sync_playwright() as p:
     check(row.locator("[data-made]").get_attribute("data-made") not in ("", None), "what it made, in R, without needing anything else")
 
     # ── Each account its own risk, changed from today: older trades keep the risk of their day ──
-    pg.locator("nav.sidebar").get_by_role("button", name="Accounts & capital").click(); pg.wait_for_timeout(300)
+    go(pg, "Accounts & capital"); pg.wait_for_timeout(300)
     acc = pg.get_by_role("dialog", name="Accounts & capital")
     acc.get_by_label("Kite risk per trade (%)").fill("2"); acc.get_by_role("button", name="Save risk").click(); pg.wait_for_timeout(300)
     kite = nsf(pg, "settings")["accounts"]["Kite"]
@@ -99,17 +99,17 @@ with sync_playwright() as p:
     check(re.search(r"Risk per trade · Kite\n₹2[34]\.\dK\n", rs) and "(2%)" in rs and re.search(r"Offline: ₹1[12]\.\dK \(1%\)", rs), f"sidebar: Kite's 2%, with Offline's own 1% under it ({rs[:160]!r})")
     middle = pg.locator("[data-trade-row]").filter(has_text="MIDDLE").inner_text()
     check("% risk" not in middle, "a 2.2% trade from yesterday is still within the 2.5% of its day")
-    pg.locator("nav.sidebar").get_by_role("button", name="Calculator").click(); pg.wait_for_timeout(300)
+    go(pg, "Calculator"); pg.wait_for_timeout(300)
     check(pg.get_by_role("button", name="Kite 2%").get_attribute("aria-pressed") == "true" and pg.get_by_text(re.compile(r"Risk per trade · ₹2[34]\.\dK · 2R")).count() == 1, "the calculator sizes at Kite's own 2%")
     pg.get_by_role("group", name="Account", exact=True).get_by_role("button", name="Offline").click(); pg.wait_for_timeout(200)
     check(pg.get_by_role("button", name="Offline 1%").get_attribute("aria-pressed") == "true", "…and at Offline's 1% on Offline")
 
     # ── Prop: each account (each phase) its own, 1% unless set; a change is dated too ──
-    pg.locator('[aria-label="World"]').get_by_role("button", name="Prop", exact=True).click(); pg.wait_for_timeout(300)
+    set_world(pg, "prop"); pg.wait_for_timeout(300)
     check("Risk per trade" not in side(), "no personal risk card in the Prop world")
-    pg.locator("nav").get_by_role("button", name="Calculator").first.click(); pg.wait_for_timeout(300)
+    go(pg, "Calculator"); pg.wait_for_timeout(300)
     check(pg.get_by_text("Risk per trade · $1.0K").count() == 1, "prop calculator still 1% of the account, not your 2.5%")
-    pg.locator("nav.sidebar").get_by_role("button", name="Accounts & capital").click(); pg.wait_for_timeout(300)
+    go(pg, "Accounts & capital"); pg.wait_for_timeout(300)
     acc = pg.get_by_role("dialog", name="Accounts & capital")
     acc.locator("#acct-FundingPips").get_by_role("button", name="Edit").click(); pg.wait_for_timeout(200)
     acc.get_by_label("Your risk per trade (%)").fill("2"); acc.get_by_role("button", name="Save account").click(); pg.wait_for_timeout(300)
@@ -124,7 +124,7 @@ with sync_playwright() as p:
     m.goto(BASE); reset(m)
     m.evaluate(f"localStorage.setItem('nsf_settings', {json.dumps(json.dumps({**SETTINGS, 'defaultRiskPct': 2.5}))})")
     m.reload(); ready(m); m.wait_for_timeout(400)
-    m.locator("header").get_by_role("button", name="Personal", exact=True).click(); m.wait_for_timeout(300)
+    set_world(m, "personal")
     strip = m.locator('[data-risk="strip"]')
     st = strip.text_content()
     check(strip.count() == 1 and re.search(r"(At risk|Risk)\s*—", st) and re.search(r"Room\s*₹", st), f"phone strip on ₹, capital hidden: room in ₹ (the switch decides), nothing open at risk ({st!r})")
@@ -143,7 +143,7 @@ with sync_playwright() as p:
     st = m.locator('[data-risk="strip"]').text_content()
     check("₹" not in st.split("\n₹")[0].replace("₹ •", "") or "•••" in st, f"phone, Hide mode, no capital: no rupees on the strip ({st!r})")
     m.evaluate("localStorage.setItem('nsf_hide', JSON.stringify('numbers'))"); m.evaluate(f"localStorage.setItem('nsf_settings', {json.dumps(json.dumps({**SETTINGS, 'defaultRiskPct': 2.5}))})"); m.reload(); ready(m); m.wait_for_timeout(400)
-    m.locator("header").get_by_role("button", name="Prop", exact=True).click(); m.wait_for_timeout(300)
+    set_world(m, "prop")
     check(m.locator('[data-risk="strip"]').count() == 0, "phone: no strip in the Prop world")
     b.close()
 finish(errs)

@@ -1,10 +1,11 @@
 import { useState, useCallback } from "react";
 import { accountIdsOf, bookById } from "../books/index.js";
-import { accountsOf, PERSONAL, PROP, worldOfTrade, WORLDS } from "../lib/accounts.js";
+import { accountsOf, PERSONAL, PROP, worldOfTrade } from "../lib/accounts.js";
 import { cmp } from "../lib/dates.js";
 import { toReview } from "../lib/review.js";
 import { isPlan } from "../lib/plans.js";
 import { closedDate, closedAt } from "../lib/trades.js";
+import { store } from "../lib/storage.js";
 import { PAGES } from "./boot.js";
 
 // Moving around: pages, Offline under More, review mode, and what a nudge opens (from App.jsx, #84 3a)
@@ -22,12 +23,31 @@ export function useNavigation({ page, setPage, setModal, world, setWorld, accoun
   const onOffline = world === offline.world && account === offlineAcct;
   const openOffline = () => {
     setWorld(offline.world); setViews(v => ({ ...(v && typeof v === "object" ? v : {}), [offline.world]: offlineAcct }));
-    if (page !== "dashboard" && page !== "trades") go("dashboard");
+    if (page !== "dashboard" && page !== "trades") go("dashboard"); else window.scrollTo({ top: 0 });
   };
-  const moreItems = [
-    offlineOn && { id: offline.id, label: offline.label, icon: "book", sub: offline.blurb, current: onOffline, onPick: openOffline },
-    { id: "settings", label: "Settings", icon: "sliders", onPick: () => setModal("settings") },
-  ].filter(Boolean);
+  // The tabs and the rail's rows (#84 4a): each opens its screen; a book's page keeps whether you were on its dashboard
+  // or its journal only when you're already on that book
+  const openScreen = ({ world: w, page: p, account: acc }) => {
+    if (w) setWorld(w);
+    if (w && acc) setViews(v => ({ ...(v && typeof v === "object" ? v : {}), [w]: acc }));
+    go(p);
+  };
+  const [calcAt, setCalcAt] = useState(0); // the calculator opened on a tab (Options from More), remounted to read it
+  const openTab = (tab) => {
+    if (tab === "today") openScreen({ world: "personal", page: "dashboard", account: PERSONAL });
+    else if (tab === "kite") openScreen({ world: "personal", page: "dashboard", account: "Kite" });
+    else if (tab === "offline") openOffline();
+    else if (tab === "prop") openScreen({ world: "prop", page: "dashboard" });
+    else if (tab === "invest") openScreen({ world: "personal", page: "invest" });
+    else if (tab === "review") go("review");
+    else if (tab === "tools") go("tools");
+    else if (tab === "data") go("import");
+  };
+  const openTool = (id) => {
+    if (id === "prop") return openScreen({ world: "prop", page: "calculator" });
+    store.set("nsf_calc_tab", id === "options" ? "options" : "size"); setCalcAt(Date.now());
+    openScreen({ world: "personal", page: "calculator" });
+  };
   const openDay = () => { go("dashboard"); setDashStart("today"); setDashAt(Date.now()); };
   // Settings, opened at a section (Import's "Settings → Your data")
   const [settingsAt, setSettingsAt] = useState(null);
@@ -79,8 +99,5 @@ export function useNavigation({ page, setPage, setModal, world, setWorld, accoun
     else if (item.kind === "capital-over") openCapital("now");
     else if (item.kind === "not-sorted") openAccounts("kite-book");
   };
-  // The World switch: Personal · Prop. Prop-only apps (NSF² Learn, a former member's device) have no switch.
-  const worldTabs = propOnly ? null : WORLDS;
-  const pickWorld = (w) => setWorld(w);
-  return { pageInfo, dashAt, dashStart, go, offlineOn, onOffline, openOffline, moreItems, openDay, settingsAt, setSettingsAt, openSettingsAt, journalPreset, reviewMode, setReviewMode, journalReviewing, setJournalReviewing, openReview, accFocus, setAccFocus, openAccounts, onNeed, worldTabs, pickWorld };
+  return { openTab, openTool, openScreen, calcAt, pageInfo, dashAt, dashStart, go, offlineOn, onOffline, openOffline, openDay, settingsAt, setSettingsAt, openSettingsAt, journalPreset, reviewMode, setReviewMode, journalReviewing, setJournalReviewing, openReview, accFocus, setAccFocus, openAccounts, onNeed };
 }

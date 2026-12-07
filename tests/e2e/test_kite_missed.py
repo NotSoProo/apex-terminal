@@ -3,7 +3,7 @@ Kite closed on a day the sync missed, and one Kite holds that the journal doesn'
 long sold on a missed day). Two CSVs at once (one per segment) settle both, and the ask goes. Made-up trades only."""
 import datetime as dt, re, time
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, NO_NUDGES, axe, check, finish, launch, ready, reset, tmp_path
+from _nsf import BASE, NO_NUDGES, axe, check, finish, launch, ready, reset, tmp_path, go
 
 # Today in India, as the app counts it (CI runs on UTC); today's gold sell at 10:17, or a few minutes ago when the run is
 # earlier in the morning: a fill later than the sync would be in the future, and this failed when CI ran before 10:17 IST
@@ -85,7 +85,7 @@ with sync_playwright() as p:
     gl = sorted([t for t in ts if t["stockName"] == GOLD], key=lambda t: t["date"])
     check(len(gl) == 2 and gl[0]["exitDate"] == day(9) and gl[0]["exitPrice"] == "138202" and gl[1]["status"] == "Open" and gl[1]["direction"] == "Short",
           "gold: the long closed on its day, the short open as in Kite")
-    pg.locator("nav.sidebar").get_by_role("button", name=re.compile("^Dashboard")).first.click(); pg.wait_for_timeout(500)
+    go(pg, "Dashboard"); pg.wait_for_timeout(500)
     check("Kite missed" not in pg.inner_text("main"), "nothing left to ask on the Dashboard")
     pg.close()
 

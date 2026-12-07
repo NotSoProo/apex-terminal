@@ -38,6 +38,16 @@ const ICONS = {
   zap: <path d="M13 2 3 14h9l-1 8 10-12h-9z" />,
   link: <path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7" />,
   cloud: <path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" />,
+  // the new layout's tabs and rail (#84 4a)
+  today: <><rect x="3.5" y="5" width="17" height="15.5" rx="3.5" /><path d="M3.5 10h17M8 3v4M16 3v4" /></>,
+  bars: <path d="M4 20h16M7 16v-5M12 16V7M17 16V8" />,
+  kite: <><path d="M12 2.8l6.5 7.2L12 21.2 5.5 10z" /><path d="M5.5 10h13M12 2.8v18.4" /></>,
+  bank: <path d="M3 20.5h18M3.5 9.5 12 4l8.5 5.5M6.5 10.5v7M10.5 10.5v7M13.5 10.5v7M17.5 10.5v7" />,
+  checklist: <><path d="M10 6.5h10M10 12h10M10 17.5h10M3.8 6.6l1.4 1.4 2.6-2.8M3.8 12.1l1.4 1.4 2.6-2.8" /><circle cx="5.5" cy="17.5" r="1.3" /></>,
+  ledger: <><rect x="5" y="3.5" width="14" height="17" rx="3" /><path d="M9 8.5h6M9 12.5h6M9 16.5h3" /></>,
+  students: <><path d="M2.5 9.5 12 5l9.5 4.5L12 14z" /><path d="M6.5 11.6V16c0 1.4 2.5 3 5.5 3s5.5-1.6 5.5-3v-4.4M21.5 9.5v5" /></>,
+  data: <><ellipse cx="12" cy="6" rx="7.5" ry="2.8" /><path d="M4.5 6v12c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8V6M4.5 12c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8" /></>,
+  options: <path d="M3 19h18M4 15.5h6l8.5-9M14.5 6.5h4v4" />,
   cloudOff: <><path d="M2 2l20 20" /><path d="M5.8 5.8A7 7 0 0 0 9 19h8.5a4.5 4.5 0 0 0 1.3-.2M21.5 15.5A4.5 4.5 0 0 0 17.5 10h-1.8A7 7 0 0 0 10 5.1" /></>,
 };
 // NSF² mark: an "N" drawn as two candles joined by a rising stroke, with the "squared" dot
@@ -233,5 +243,21 @@ export function Modal({ title, eyebrow, onClose, children, footer, width = 560, 
         ) : footer && <div className="dialog-foot"><CloseCtx.Provider value={tryClose}>{footer}</CloseCtx.Provider></div>}
       </div>
     </div>
+  );
+}
+
+/** A limit (#84 4a): 100% is the limit, notched at 50% and 80%; grey under 50% used, orange 50–80%, red over 80%.
+ *  used and ifHit are shares (0–1+); ifHit draws the hatched stretch to where it would reach if every open stop hits.
+ *  label says what the bar shows, for screen readers (the figures sit beside it in text). */
+export function LimitBar({ used = 0, ifHit = null, label, className, style }) {
+  const u = Math.max(0, +used || 0), h = ifHit == null ? null : Math.max(u, +ifHit || 0);
+  const worst = Math.max(u, h ?? 0);
+  const pc = (x) => `${Math.min(100, x * 100)}%`;
+  return (
+    <span className={cx("lbar", worst > 0.8 ? "r" : worst >= 0.5 ? "o" : null, className)} role="img" aria-label={label} style={style} data-lbar={Math.round(u * 100)}>
+      <i className="f" style={{ width: pc(u) }} />
+      {h != null && h > u && <i className="h" style={{ left: pc(u), width: `calc(${pc(h)} - ${pc(u)})` }} />}
+      <i className="q" style={{ left: "50%" }} /><i className="q" style={{ left: "80%" }} />
+    </span>
   );
 }
