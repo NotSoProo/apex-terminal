@@ -5,7 +5,7 @@ import { withPledgedLog } from "../lib/capital.js";
 import { kiteSyncedToday } from "../lib/needs.js";
 import { today } from "../lib/dates.js";
 import { carryFills, rebuildKite } from "../lib/kite.js";
-import { pledgedMarginOf } from "../lib/investments.js";
+import { pledgedMarginOf, withInvestLog } from "../lib/investments.js";
 import { mtfHoldings, withMtfLog } from "../lib/mtf.js";
 import { usePersisted } from "../ui/hooks.js";
 
@@ -90,9 +90,11 @@ export function useKite({ latest, degraded, propOnly, notify, setModal, pushPoli
     setSettings(s => {
       // only from today's sync (#84 3d): yesterday's snapshot, still on the device, must never become today's figure
       const p = margins && kiteSyncedToday({ syncedAt: kiteLive.marginsAt ?? kiteLive.syncedAt }) ? withPledgedLog(s, today(), pledgedMarginOf(kiteLive)) : s;
-      return holdings ? withMtfLog(p, today(), mtfHoldings(kiteLive, p)) : p;
+      const q = holdings ? withMtfLog(p, today(), mtfHoldings(kiteLive, p)) : p;
+      // Invest's day (#84 3e): the day's first sync that read the holdings records them, the loan and the interest
+      return holdings && kiteSyncedToday(kiteLive) ? withInvestLog(q, today(), kiteLive, latest.current?.data?.fills || []) : q;
     });
-  }, [kiteLive, mtfSet, setSettings]);
+  }, [kiteLive, mtfSet, setSettings, latest]);
   // Your MTF buys, for when each MTF holding started paying interest
   const mtfBuys = useMemo(() => fills.filter(f => f.side === "buy" && String(f.product || "").toUpperCase() === "MTF"), [fills]);
   return { kiteBusy, kiteNeedsLogin, kiteSnooze, setKiteSnooze, applyKiteFills, kiteLogin, kiteSync, mtfBuys };

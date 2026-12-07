@@ -43,7 +43,7 @@ test("the shell: today, room today against the daily limit, all time, open trade
   assert.equal(shell.todayNet, -3000, "−5,000 + 2,000 (the $ trade isn't your ₹)");
   assert.equal(shell.todayCount, 2);
   assert.equal(shell.roomToday, 29100, "3% of ₹10.7L at today's open = 32,100, less today's 3,000");
-  assert.equal(shellOf(TRADES, SET, 200000).shell.roomToday, 35100, "pledged margin adds to the base: 3% of ₹12.7L = 38,100, less 3,000");
+  assert.equal(shellOf(TRADES, SET, 200000).shell.roomToday, 29100, "pledged margin never widens the daily limit (#84 3e): still 3% of ₹10.7L, less 3,000");
   assert.equal(shellOf([...TRADES, tr("2026-11-18", 8000)]).shell.roomToday, 32100, "a day in profit: the whole limit");
   assert.equal(shell.allTimePersonal, 67000);
   assert.equal(shell.dayLimit, 3);

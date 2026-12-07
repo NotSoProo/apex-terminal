@@ -123,10 +123,14 @@ with sync_playwright() as p:
     check("−8.9% on your money" in row and "−₹2.0K" in row, f"P&L on your money: what leverage multiplies ({row[:240]!r})")
     gone = pg.locator("[data-mtf-row=ITC] [data-mtf=gone]").inner_text()
     check("337.50" in gone and "−23.3% from here" in gone, f"where the loss equals your margin: ₹450 − ₹22.5K/200 ({gone!r})")
-    # #84 3d: where the broker calls, before the margin is gone. With no % set, the share put up (25%): the call is at the
-    # ₹450 buy, and at ₹440 the holding is short by 25% × ₹88K − (₹88K − ₹67.5K) = ₹1.5K
+    # #84 3e: no call until the stock's margin % is set (a guess from what you put up can call early or late)
     call = pg.locator("[data-mtf-row=ITC] [data-mtf=call]").inner_text()
-    check("450.00" in call and "1.5K" in call and "squared off" in call, f"call at the buy, and the shortfall said ({call!r})")
+    check("margin %" in call and "450.00" not in call, f"no % set: it asks for the stock's margin %, no call shown ({call!r})")
+    # #84 3d: where the broker calls, before the margin is gone. At 25%: the call is at the ₹450 buy, and at ₹440 the
+    # holding needs 25% × ₹88K − (₹88K − ₹67.5K) = ₹1.5K; with nothing free in the account (no net margin) it's all short
+    pg.locator("[data-mtf-row=ITC]").get_by_label("Broker's margin %").fill("25"); pg.wait_for_timeout(400)
+    call = pg.locator("[data-mtf-row=ITC] [data-mtf=call]").inner_text()
+    check("450.00" in call and "1.5K" in call and "squared off" in call, f"call at the buy, and the account's shortfall said ({call!r})")
     check("set when you bought it" in row.lower(), "asks when it was bought, to count the interest before it was synced")
     log = pg.evaluate("window.__nsf.data().settings.mtfLog") or {}
     check(any(v.get("ITC") == 67500 for v in log.values()), f"the sync recorded what's borrowed ({log})")
@@ -147,7 +151,7 @@ with sync_playwright() as p:
     paid = days * 27
     yours = 338000 - 67500 - paid
     own = pg.locator("[data-mtf=own]").inner_text()
-    check(f"Yours ₹{yours / 1e5:.2f}L after ₹67.5K borrowed on MTF and ₹{paid} interest so far" in own, f"your own money: the holdings less the loan and its interest ({own!r})")
+    check(f"Yours ₹{yours / 1e5:.2f}L after ₹67.5K borrowed on MTF and ₹{paid} interest not yet debited" in own, f"your own money: the holdings less the loan and its interest ({own!r})")
     pg.keyboard.press("Escape"); pg.wait_for_timeout(300)
     head = pg.locator("[data-investments=yours]").inner_text()
     check(head.split() == [f"₹{yours / 1e5:.2f}L", "yours"], f"dashboard card leads with yours, not the ₹3.38L ({head!r})")

@@ -66,9 +66,9 @@ export const floatingOf = (settings, acct, now = Date.now()) => {
   const tz = acct.tz || "ny";
   return srvToday(tz, f.at) === srvToday(tz, now) ? { v: +f.v, at: f.at, src: f.src || "typed" } : null;
 };
-/** The equity you typed for the firm's last reset (#84 3d): { v, at }, today's on the firm's clock only */
-export const resetEquityOf = (settings, acct, now = Date.now()) => {
-  const f = settings?.resetEquity?.[acct?.id];
+/** The day's loss level you typed from the firm's dashboard (#84 3e): { v, day } in $, today's on the firm's clock only */
+export const dayLevelOf = (settings, acct, now = Date.now()) => {
+  const f = settings?.dayLevel?.[acct?.id];
   if (!f || !Number.isFinite(+f.v) || !(+f.v > 0) || !f.day) return null;
   return f.day === srvToday(acct.tz || "ny", now) ? { v: +f.v, day: f.day } : null;
 };
@@ -367,17 +367,20 @@ export const accountState = (acct, trades, ledger, settings, now = Date.now()) =
   const todayRec = days.get(today);
   const dayStart = todayRec ? todayRec.start : bal;
   const todayPnl = todayRec ? todayRec.pnl : 0;
-  // Equity at the firm's reset (#84 3d): FundingPips and BrightFunded set the day's line from the higher of balance and
-  // equity at the reset, so an open profit carried through it raises the line. MT5's report doesn't keep that figure:
-  // you type it (resetEquityOf); until then the line is from the balance, and resetEquityNeeded says a position was open
-  // over the reset.
-  const eqAt = r.resetEquity ? resetEquityOf(settings, acct, now) : null;
-  const dayBaseHigh = eqAt && eqAt.v > dayStart ? eqAt.v : dayStart;
-  const dailyAmt = dailyAmtFor(dayBaseHigh);
-  const roomToday = dailyAmt == null ? null : dailyAmt + todayPnl - (dayBaseHigh - dayStart);
+  // The day's loss level (#84 3e): FundingPips and BrightFunded set it from the higher of balance and equity at the
+  // reset, so a position open over the reset can move it, by an amount MT5's report doesn't keep. On such a day you type
+  // the level the firm's dashboard shows (dayLevelOf); until you do, the day's room is unknown (null, shown —) rather
+  // than worked out from the balance. With nothing open over the reset, the balance is the base and the line is exact.
+  // A level you typed counts whenever it's today's.
+  const level = r.resetEquity && r.daily ? dayLevelOf(settings, acct, now) : null;
   const heldOverReset = mine.some(x => x.day === today && x.open && x.open < today)
     || trades.some(t => isOpen(t) && platformOf(t) === acct.id && firmOpenDay(t, tz) && firmOpenDay(t, tz) < today);
-  const resetEquityNeeded = !!(r.resetEquity && r.daily && !eqAt && heldOverReset);
+  const dayLevelNeeded = !!(r.resetEquity && r.daily && !level && heldOverReset);
+  // The day's allowance from the level: a % of the size (BrightFunded), else the level is base × (1 − daily %)
+  const levelAmt = level ? (r.dailyBase === "initial" ? r.daily / 100 * size : level.v * r.daily / (100 - r.daily)) : null;
+  const dayBaseHigh = level ? level.v + levelAmt : dayStart;
+  const dailyAmt = level ? levelAmt : dailyAmtFor(dayStart);
+  const roomToday = dailyAmt == null || dayLevelNeeded ? null : level ? dayStart + todayPnl - level.v : dailyAmt + todayPnl;
   const myPct = myStopPct(acct);
   const myAmt = myPct ? myPct / 100 * size : null;
   const myRoom = myAmt == null ? null : myAmt + Math.min(0, todayPnl);
@@ -461,7 +464,7 @@ export const accountState = (acct, trades, ledger, settings, now = Date.now()) =
 
   return {
     tz, today, rules: r, size, balance: bal, pnl: bal - size + paidOut, trades: mine.length,
-    dayStart, dayBaseHigh, resetEquity: eqAt, resetEquityNeeded, todayPnl, todayCount: todayRec?.n || 0, dailyAmt, roomToday, roomNow, floating, floatingStale: !!closedSince, myPct, myAmt, myRoom, myRoomNow,
+    dayStart, dayBaseHigh, dayLevel: level, dayLevelNeeded, dayLine: dailyAmt == null || dayLevelNeeded ? null : level ? level.v : dayStart - dailyAmt, todayPnl, todayCount: todayRec?.n || 0, dailyAmt, roomToday, roomNow, floating, floatingStale: !!closedSince, myPct, myAmt, myRoom, myRoomNow,
     maxFloor, roomMax, peak, riskPct, riskAmt,
     lossesToday: count(roomNow), lossesMine: count(myRoomNow), lossesMax: count(roomMax),
     tgtAmt, progress, tradingDays, daysLeft, ready,

@@ -172,13 +172,31 @@ export const rMultipleOf = (t) => {
   if (!(+t.stopLoss > 0) || !(sd > 0) || !t.exitPrice) return null;
   return (t.direction === "Short" ? +t.entry - +t.exitPrice : +t.exitPrice - +t.entry) / sd;
 };
-// R, your unit: 1% of the capital behind a trade (capital.js rUnits: its account's capital on the day it was entered, or
-// a prop account's size), handed in by the app the way the fees are. Risking 2.5% of capital is risking 2.5R.
+// R, your unit: 1% of the capital behind a trade (capital.js rUnits: its account's capital at the start of the day it was
+// entered, or a prop account's size), handed in by the app the way the fees are. Risking 2.5% of capital is risking 2.5R.
+// The ₹ / R / Hide switch shows amounts in this unit.
 let unitOf = () => 0;
 export const setRUnit = (fn) => { unitOf = typeof fn === "function" ? fn : () => 0; };
 export const rUnitOf = (t) => { const u = unitOf(t); return u > 0 ? u : null; };
-/** What a trade made, in R: its net P&L over 1% of the capital behind it. No stop needed. */
-export const rOf = (t) => { const u = rUnitOf(t); return u ? netOf(t) / u : null; };
+// ── A trade's R (#84 3e) ──
+// Kite, Offline and Exness: 1% of the capital behind the trade (rUnitOf), as before. Prop: the risk planned at entry,
+// from the entry to the first stop (stopLoss; a stop moved later is stopNow and never changes it) times the size. A
+// prop trade with no stop, or one whose $ per point isn't known, counts 1% of the account size; you can set its
+// planned risk yourself (plannedRisk, in $), which then wins.
+export const isPropTrade = (t) => isUsd(t) && !isOwnUsdTrade(t);
+/** A prop trade's planned risk in $: { amount, from: "set" | "stop" | "default" }; null off prop or with no account size */
+export const plannedRiskOf = (t) => {
+  if (!t || !isPropTrade(t)) return null;
+  if (+t.plannedRisk > 0) return { amount: +t.plannedRisk, from: "set" };
+  const r = riskOf(t);
+  if (r != null && r > 0) return { amount: r, from: "stop" };
+  const u = rUnitOf(t);
+  return u ? { amount: u, from: "default" } : null;
+};
+/** What 1R is for this trade, in its own money: the planned risk on prop, 1% of capital elsewhere */
+export const tradeRUnitOf = (t) => isPropTrade(t) ? plannedRiskOf(t)?.amount || null : rUnitOf(t);
+/** What a trade made, in R: its net P&L over its 1R (tradeRUnitOf) */
+export const rOf = (t) => { const u = tradeRUnitOf(t); return u ? netOf(t) / u : null; };
 /** What it risked, in R: the money at its stop over the same 1% (null without a stop) */
 export const riskedROf = (t) => { const r = yourRiskOf(t), u = rUnitOf(t); return r != null && u ? r / u : null; };
 /** "+6R" · "−1.25R" · "+12.3R": two decimals under 10R (one above), trailing zeros dropped */

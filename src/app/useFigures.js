@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from "react";
 import { accountById, isOwnUsd, viewOf } from "../lib/accounts.js";
-import { capitalModel, pledgedOn, rUnits } from "../lib/capital.js";
+import { capitalModel, dayBaseOf, pledgedOn, rUnits } from "../lib/capital.js";
 import { DISPLAY_MODES } from "../lib/constants.js";
 import { today } from "../lib/dates.js";
 import { combineGroups } from "../lib/groups.js";
@@ -51,7 +51,7 @@ export function useFigures({ settings, trades, hidden, account, world, kiteLive,
   const capHidden = !capShown;
   const disp = useMemo(() => ({ mode: hideMode, cur: view.cur, cap: viewCap, capHidden: view.world !== "prop" && capHidden }), [hideMode, view.cur, viewCap, view.world, capHidden]);
   // The header and sidebar always speak about your own money
-  const capOpen = capital.on(today());
+  const capOpen = dayBaseOf(capital, today());
   const pdisp = useMemo(() => ({ mode: hideMode, cur: "₹", cap: capOpen + pledgedToday, capHidden }), [hideMode, capOpen, pledgedToday, capHidden]);
   // Prop trades in the journal's lists: R of each one's account size (set per account in the journal)
   const udisp = useMemo(() => ({ mode: hideMode, cur: "$", cap: 0 }), [hideMode]);

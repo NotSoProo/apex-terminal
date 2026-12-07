@@ -2,7 +2,7 @@
 // Made-up lines in Console's ledger format; no real amounts. No browser.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyStatement, mtfHeldBack, kiteBookOf, notSorted, parseStatement, planStatement, setCapital, sortEntry, sortLine, suggestCapital, twrOf, capitalDue, overKite, investmentCharges } from "../../src/lib/kiteBook.js";
+import { applyStatement, mtfHeldBack, kiteBookOf, notSorted, parseStatement, planStatement, setCapital, sortEntry, sortLine, suggestCapital, twrOf, twrDaily, twrDetailOf, capitalDue, overKite, investmentCharges } from "../../src/lib/kiteBook.js";
 import { capitalModel, ledgerOf } from "../../src/lib/capital.js";
 import { chargesOf, netOf } from "../../src/lib/trades.js";
 
@@ -152,19 +152,41 @@ test("TWR: a deposit or a withdrawal never moves it", () => {
   const trades = [T("a", "2026-04-01", 10000), T("b", "2026-04-03", 22000)];
   const net = (t) => +t.exitPrice - +t.entry;
   const daily = new Map(trades.map(t => [t.exitDate, net(t)]));
-  const model = { on: (d) => d <= "2026-04-01" ? 100000 : d < "2026-04-02" ? 110000 : 210000 };
+  // (mock models: no money moves on a day with a result here, so a day's start is its capital)
+  const M = (on) => ({ on, startOf: on });
+  const model = M((d) => d <= "2026-04-01" ? 100000 : d < "2026-04-02" ? 110000 : 210000);
   // capital on day 3 = 110,000 + 100,000 deposit = 210,000; 22,000 / 210,000 ≈ 10.476%
   const twr = twrOf(model, daily, "2026-04-01", "2026-04-30");
   assert.ok(Math.abs(twr - ((1.1 * (1 + 22000 / 210000)) - 1) * 100) < 1e-9);
   // the deposit itself adds nothing: the same days without it give each day the same return
-  const flat = { on: (d) => d <= "2026-04-01" ? 100000 : 110000 };
+  const flat = M((d) => d <= "2026-04-01" ? 100000 : 110000);
   const daily2 = new Map([["2026-04-01", 10000], ["2026-04-03", 11000]]);
   assert.ok(Math.abs(twrOf(flat, daily2, "2026-04-01", "2026-04-30") - 21) < 1e-9, "10% then 10%: 21%, whatever came in between");
   assert.ok(Math.abs(twrOf(model, new Map([["2026-04-01", 10000], ["2026-04-03", 21000]]), "2026-04-01", "2026-04-30") - 21) < 1e-9, "across the deposit: still 21%");
   // a withdrawal: 10% on ₹1,00,000, ₹60,000 out, 10% on the ₹50,000 left
-  const w = { on: (d) => d <= "2026-04-01" ? 100000 : 50000 };
+  const w = M((d) => d <= "2026-04-01" ? 100000 : 50000);
   assert.ok(Math.abs(twrOf(w, new Map([["2026-04-01", 10000], ["2026-04-03", 5000]]), "2026-04-01", "2026-04-30") - 21) < 1e-9, "across the withdrawal: 21%");
   assert.equal(twrOf(w, new Map(), "2026-04-01", "2026-04-30"), null);
+});
+
+test("TWR (#84 3e): a deposit counts from the next day, a refund counts back, a day without capital is not computable", () => {
+  const T = (id, d, gross) => ({ id, platform: "Kite", source: "manual", market: "MCX Crude Oil", stockName: "CRUDEOIL26APRFUT", direction: "Long", status: "Closed", entry: "1000", exitPrice: String(1000 + gross), qty: "1", multiplier: 1, date: d, exitDate: d, segment: "COM", lotFee: 0 });
+  // ₹1,00,000; on 2 Apr ₹1,00,000 deposited and a trade made ₹10,000 the same day: 10% of the day's start, not 5%
+  const s = { totalCapital: 100000, ledger: { d1: { type: "deposit", date: "2026-04-02", amount: 100000, account: "Kite" } } };
+  const trades = [T("a", "2026-04-02", 10000)], n = netOf(trades[0]);
+  const m = capitalModel(trades, s);
+  assert.ok(Math.abs(twrOf(m, twrDaily(trades), "2026-04-01", "2026-04-30") - n / 100000 * 100) < 1e-9, "the deposit counts from 3 Apr");
+  // money taken out that day lowers the base at once
+  const w = { totalCapital: 100000, ledger: { w1: { type: "withdrawal", date: "2026-04-02", amount: 50000, account: "Kite" } } };
+  assert.ok(Math.abs(twrOf(capitalModel(trades, w), twrDaily(trades), "2026-04-01", "2026-04-30") - n / 50000 * 100) < 1e-9, "a withdrawal that day: on ₹50,000");
+  // a refunded charge counts back: −₹590 Kite Connect, then +₹590 refunded, adds to nothing
+  const charges = [{ date: "2026-04-05", amount: 590 }, { date: "2026-04-06", amount: 590, refund: true }];
+  const daily = twrDaily([], charges);
+  assert.deepEqual([daily.get("2026-04-05"), daily.get("2026-04-06")], [-590, 590]);
+  // a day with a result and no capital: not computable, never quietly left out
+  const none = capitalModel(trades, { totalCapital: 0 });
+  const d = twrDetailOf(none, twrDaily(trades), "2026-04-01", "2026-04-30");
+  assert.deepEqual([d.pct, d.missing], [null, 1]);
 });
 
 test("TWR on the real capital model: money added in the middle sits in that day's capital", () => {

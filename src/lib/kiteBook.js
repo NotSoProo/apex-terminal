@@ -330,17 +330,30 @@ export const investmentCharges = (ledger, settings) => {
 };
 
 // ── Time-weighted return ──
-/** TWR in % over the days in [from, to]: each day's net (trades closed + account charges) on that day's capital
- *  after its money in or out (model.on), the days chained by multiplying. daily: Map day → net. null with no days. */
-export const twrOf = (model, daily, from, to) => {
-  let g = 1, n = 0;
+/** TWR over the days in [from, to] (#84 3e): each day's net (trades closed + account charges, a refund counting back)
+ *  on that day's base, the capital at its start less any money taken out that day (a deposit counts from the next
+ *  day, as the daily limit's base does), the days chained by multiplying. { pct, days, missing }: pct null with no
+ *  days, or when a day with a result had no capital to measure it on (missing: how many), since leaving such a day
+ *  out would quietly show a return that isn't yours. daily: Map day → net. */
+export const twrDetailOf = (model, daily, from, to) => {
+  let g = 1, days = 0, missing = 0;
   for (const [d, v] of [...daily.entries()].sort((a, b) => cmp(a[0], b[0]))) {
     if (d < from || d > to || !v) continue;
-    const c = model.on(d);
-    if (!(c > 0)) continue;
-    g *= 1 + v / c; n++;
+    const start = model.startOf(d), c = start + Math.min(0, model.on(d) - start);
+    if (!(c > 0)) { missing++; continue; }
+    g *= 1 + v / c; days++;
   }
-  return n ? (g - 1) * 100 : null;
+  return { pct: days && !missing ? (g - 1) * 100 : null, days, missing };
+};
+/** TWR in %, or null (no days, or not computable: twrDetailOf) */
+export const twrOf = (model, daily, from, to) => twrDetailOf(model, daily, from, to).pct;
+/** One book's (or every ₹ book's) daily net for TWR: closed trades by the day they closed, and Kite's account charges
+ *  (chargeAmt: a refund of one counts back, never as a cost) */
+export const twrDaily = (trades, charges = [], net = netOf) => {
+  const daily = new Map();
+  for (const t of trades) if (isClosed(t)) daily.set(closedDate(t), (daily.get(closedDate(t)) || 0) + net(t));
+  for (const c of charges) daily.set(c.date, (daily.get(c.date) || 0) - chargeAmt(c));
+  return daily;
 };
 
 // ── Setting the month's trading capital ──

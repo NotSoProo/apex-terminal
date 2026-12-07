@@ -126,6 +126,8 @@ export const needsYouItems = ({ trades, kiteLive, reviews, propStates = [], ledg
     else if (st.roomNow != null && st.roomNow < st.riskAmt) items.push({ kind: "view", account: acct.id, text: `${acct.name}: one more loss breaks the daily limit${st.floating && st.floating.v < 0 ? ", with what's open" : ""}`, action: "View", level: "red" });
     else if (st.ready) items.push({ kind: "view", account: acct.id, text: `${acct.name} reached its target`, action: "Pass it", level: "green" });
     // a FundedNext cycle settled (#78): the rupees, once they reach you
+    // a position open over the firm's reset (#84 3e): the day's loss level from the firm's dashboard, until then room —
+    if (st.dayLevelNeeded && !st.breached) items.push({ kind: "view", account: acct.id, text: `${acct.name}: open over the reset. Add today's daily loss level from ${acct.firm || "the firm"}'s dashboard`, action: "Add", level: "amber" });
     if (st.awaiting) items.push({ kind: "view", account: acct.id, text: `${acct.name} cycle settled: add the ₹ when it reaches your bank`, action: "Add ₹" });
   }
   // Open trades past your limits on one idea, and prop accounts every open stop would take past the daily limit

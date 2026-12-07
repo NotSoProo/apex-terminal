@@ -77,8 +77,8 @@ function RoomNow({ acct, st, m, onSet }) {
   );
   return (
     <span className="v room-v">
-      <button type="button" className="room-btn tnum" onClick={() => onSet && setEdit(f ? String(f.v) : "")} disabled={!onSet} aria-label={`Room today ${m(Math.max(0, st.roomNow))}: tap to add what's open now`} data-room>
-        {m(Math.max(0, st.roomNow))} <span className="faint" style={{ fontSize: 12, fontWeight: 500 }}>room</span>
+      <button type="button" className="room-btn tnum" onClick={() => onSet && setEdit(f ? String(f.v) : "")} disabled={!onSet} aria-label={`Room today ${st.roomNow == null ? "not known yet" : m(Math.max(0, st.roomNow))}: tap to add what's open now`} data-room>
+        {st.roomNow == null ? "—" : m(Math.max(0, st.roomNow))} <span className="faint" style={{ fontSize: 12, fontWeight: 500 }}>room</span>
       </button>
       {!f && st.floatingStale && <span className="room-note" data-floating-stale>a trade closed since your open figure: tap to update</span>}
       {f && <span className="room-note" data-floating>{f.v < 0 ? <>incl. <span className="tnum">{m(f.v, { signed: true })}</span> open</> : <>open <span className="tnum">{m(f.v, { signed: true })}</span>, counts once closed</>} · {istTime(f.at)}</span>}
@@ -86,24 +86,24 @@ function RoomNow({ acct, st, m, onSet }) {
   );
 }
 
-// Equity at the firm's reset (#84 3d): a position open over the reset raises the day's line at FundingPips and
-// BrightFunded (the higher of balance and equity). MT5's report doesn't keep the figure, so it's typed; until then the
-// line is worked out from the balance and this says so.
-function ResetEquity({ acct, st, m, onSet }) {
+// The day's loss level (#84 3e): a position open over the reset moves FundingPips' and BrightFunded's line (the higher
+// of balance and equity then) by an amount MT5's report doesn't keep, so on such a day you type the level the firm's
+// dashboard shows. Until then the day's room is —. A typed level counts for the firm's day it was typed on.
+function DayLevel({ acct, st, m, onSet }) {
   const [edit, setEdit] = useState(null);
-  const e = st.resetEquity;
+  const e = st.dayLevel;
   const save = () => { const v = String(edit).trim(); onSet?.(acct.id, v === "" ? null : Math.round(+v * 100) / 100); setEdit(null); };
   if (edit != null) return (
-    <form className="room-edit" onSubmit={ev => { ev.preventDefault(); if (String(edit).trim() === "" || +edit > 0) save(); }} data-reset-equity-edit>
-      <input className="nsf-input tnum" type="number" inputMode="decimal" step="any" autoFocus aria-label={`Equity at the ${resetIst(st.tz)} IST reset ($)`} placeholder="Equity at the reset" value={edit} onChange={ev => setEdit(ev.target.value)} onKeyDown={ev => { if (ev.key === "Escape") setEdit(null); }} />
+    <form className="room-edit" onSubmit={ev => { ev.preventDefault(); if (String(edit).trim() === "" || +edit > 0) save(); }} data-day-level-edit>
+      <input className="nsf-input tnum" type="number" inputMode="decimal" step="any" autoFocus aria-label={`Today's daily loss level from ${acct.firm || "the firm"}'s dashboard ($)`} placeholder="Daily loss level" value={edit} onChange={ev => setEdit(ev.target.value)} onKeyDown={ev => { if (ev.key === "Escape") setEdit(null); }} />
       <Btn size="sm" variant="accent" type="submit">Save</Btn>
       {e && <Btn size="sm" variant="quiet" type="button" onClick={() => { onSet?.(acct.id, null); setEdit(null); }}>Clear</Btn>}
     </form>
   );
   return (
-    <span className="s" data-reset-equity style={{ color: e ? C.textM : C.amber }}>
-      {e ? <>Day's line from equity <span className="tnum">{m(e.v)}</span> at the reset · </> : <>A position was open over the reset: the day's line is worked out from the balance until you give the equity then · </>}
-      <button type="button" className="link-btn" onClick={() => onSet && setEdit(e ? String(e.v) : "")} disabled={!onSet}>{e ? "change" : "Add equity at the reset"}</button>
+    <span className="s" data-day-level style={{ color: e ? C.textM : C.amber }}>
+      {e ? <>Today's line <span className="tnum">{m(e.v)}</span>, from {acct.firm || "the firm"}'s dashboard · </> : <>A position was open over the reset, so today's line isn't known: add the daily loss level {acct.firm || "the firm"}'s dashboard shows · </>}
+      <button type="button" className="link-btn" onClick={() => onSet && setEdit(e ? String(e.v) : "")} disabled={!onSet}>{e ? "change" : "Add the level"}</button>
     </span>
   );
 }
@@ -153,7 +153,7 @@ export function Cockpit({ acct, st, disp, actions, stops = null }) {
       </Card>
     );
   }
-  const todayRed = st.dailyAmt != null && (st.roomNow < st.riskAmt || (stops && stops.share >= 1));
+  const todayRed = st.dailyAmt != null && ((st.roomNow != null && st.roomNow < st.riskAmt) || (stops && stops.share >= 1));
   const tone2 = st.breached ? C.red : st.ready ? C.green : st.myRoomNow != null && st.myRoomNow <= 0 ? C.amber : undefined;
   return (
     <div id={`cockpit-${acct.id}`}>
@@ -161,7 +161,7 @@ export function Cockpit({ acct, st, disp, actions, stops = null }) {
       <div className="stack" style={{ gap: 10, marginBottom: 6 }}>
         {st.maxBreach && <Alert color={C.red} role="alert"><b>Closed trades alone took this account below its max-loss line</b> ({m(st.maxFloor)}) on {day(st.maxBreach.day)}. If {acct.firm || "the firm"} hasn't failed it, check the rules below match your account.</Alert>}
         {!st.maxBreach && st.dailyBreach && <Alert color={C.red} role="alert"><b>Closed trades broke the daily limit on {day(st.dailyBreach.day)}</b> (down {m(-st.dailyBreach.low)} at its lowest, against {m(st.dailyBreach.amt)}). If the account is still live, check the rules below match it.</Alert>}
-        {!st.breached && st.myRoomNow != null && st.myRoomNow <= 0 && <Alert color={C.amber}><b>Your daily stop is hit</b> ({m(st.todayPnl + Math.min(0, st.floating?.v || 0), { signed: true })} today{st.floating?.v < 0 ? ", with what's open" : ""}). Done for today; the firm's limit is {m(Math.max(0, st.roomNow))} away.</Alert>}
+        {!st.breached && st.myRoomNow != null && st.myRoomNow <= 0 && <Alert color={C.amber}><b>Your daily stop is hit</b> ({m(st.todayPnl + Math.min(0, st.floating?.v || 0), { signed: true })} today{st.floating?.v < 0 ? ", with what's open" : ""}). Done for today{st.roomNow != null ? <>; the firm's limit is {m(Math.max(0, st.roomNow))} away</> : ""}.</Alert>}
         {st.awaiting && !paying && (
           <Alert color={C.green} icon="check"><b>Cycle settled on {day(st.awaiting.day)}</b>: {m(st.awaiting.usd)} profit (your {st.split}% ≈ {m(st.awaiting.usd * st.split / 100)}), and the account is back at {m(st.size)}. Add the ₹ when it reaches your bank.{" "}
             {actions.payout && <button type="button" className="link-btn" onClick={() => setPaying(st.awaiting.day)} data-awaiting>Payout received</button>}</Alert>
@@ -182,11 +182,11 @@ export function Cockpit({ acct, st, disp, actions, stops = null }) {
         <div className="cockpit-row" data-row="today" style={{ "--room": todayRed ? C.red : C.text }}>
           <span className="k">Today · resets {resetIst(st.tz)} IST</span>
           <RoomNow acct={acct} st={st} m={m} onSet={actions.floating} />
-          {(st.resetEquityNeeded || st.resetEquity) && <ResetEquity acct={acct} st={st} m={m} onSet={actions.resetEquity} />}
-          <TodayBar st={st} stops={stops} red={todayRed} />
+          {(st.dayLevelNeeded || st.dayLevel) && <DayLevel acct={acct} st={st} m={m} onSet={actions.dayLevel} />}
+          {st.roomNow != null && <TodayBar st={st} stops={stops} red={todayRed} />}
           {todayRed && !st.breached && <span className="s today-why" role="status" data-today-why>{stops && stops.share >= 1 ? <>If every open stop hits: <b className="tnum">{m(stops.used - st.dailyAmt)}</b> past the limit</> : <>One more loss at your size breaks the limit</>}</span>}
           <span className="s">
-            <b style={{ color: st.lossesToday === 0 ? C.red : C.text }}>{plural(st.lossesToday, "loss")}</b> at your {st.riskPct}% before the firm's {r.daily}% limit
+            <b style={{ color: st.lossesToday === 0 ? C.red : C.text }}>{st.lossesToday == null ? "—" : plural(st.lossesToday, "loss")}</b> at your {st.riskPct}% before the firm's {r.daily}% limit
             {st.myAmt != null && <> · your stop ({+st.myPct.toFixed(2)}%): <b className="tnum" style={{ color: st.lossesMine === 0 ? C.amber : C.text }}>{m(Math.max(0, st.myRoomNow))} left</b></>}
             {st.todayCount ? <> · today <span className="tnum" style={{ color: tone(st.todayPnl) }}>{m(st.todayPnl, { signed: true })}</span></> : null}
           </span>

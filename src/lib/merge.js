@@ -137,12 +137,22 @@ export const mergeMap = (base, local, remote, pick) => {
   return out;
 };
 
+// When a trade's checklist was first saved (#84 3e): the earliest either device has, never a later one, so a review
+// done in time on the phone stays in time after the laptop saves its own first answer
+const earliestStamps = (trades, local, remote) => {
+  const at = new Map();
+  for (const t of [...local, ...remote]) {
+    const v = t?.checklistAt;
+    if (typeof v === "string" && v && (!at.has(t.id) || v < at.get(t.id))) at.set(t.id, v);
+  }
+  return at.size ? trades.map(t => at.has(t.id) && t.checklistAt !== at.get(t.id) ? { ...t, checklistAt: at.get(t.id) } : t) : trades;
+};
 const laterReview = (l, r) => String(r?.completedAt || "") > String(l?.completedAt || "") ? r : l;
 const arr = (v) => Array.isArray(v) ? v : [];
 const obj = (v) => isObj(v) ? v : {};
 
 // Settings kept as maps of records, by id or by date: how many levels down a record sits (bias: week → instrument)
-const KEYED = { accounts: 1, ledger: 1, mtfLog: 1, pledgedLog: 1, mtf: 1, bias: 2, optionPresets: 1, propSizes: 1, groupDismissed: 1 };
+const KEYED = { accounts: 1, ledger: 1, mtfLog: 1, pledgedLog: 1, investLog: 1, mtf: 1, bias: 2, optionPresets: 1, propSizes: 1, groupDismissed: 1 };
 const addMissing = (cloud, device, depth) => {
   const out = { ...cloud };
   for (const [id, v] of Object.entries(device)) {
@@ -195,7 +205,8 @@ export const mergeData = (base, local, remote, { keepLocal = false } = {}) => {
   const lk = local.kiteLive, rk = remote.kiteLive;
   const merged = mergeRecords(b ? arr(b.trades) : null, arr(local.trades), arr(remote.trades), t => t.id, tradeUnchanged, keepLocal);
   const sets = mergeSets(b ? arr(b.ignored) : null, arr(local.ignored), arr(remote.ignored), keepLocal);
-  const { trades, ignored } = b && !keepLocal ? dropGone(merged, sets, arr(b.trades), arr(local.trades), arr(remote.trades)) : { trades: merged, ignored: sets };
+  const gone = b && !keepLocal ? dropGone(merged, sets, arr(b.trades), arr(local.trades), arr(remote.trades)) : { trades: merged, ignored: sets };
+  const { ignored } = gone, trades = earliestStamps(gone.trades, arr(local.trades), arr(remote.trades));
   return {
     trades,
     fills: mergeRecords(b ? arr(b.fills) : null, arr(local.fills), arr(remote.fills), f => f.key, deepEqual, keepLocal),

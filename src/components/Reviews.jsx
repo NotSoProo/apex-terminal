@@ -2,6 +2,7 @@ import { useState, useId } from "react";
 import { BiasCard } from "./BiasCard.jsx";
 import { today, addDays, weekStart, shiftMonth, fmtDay, istDayOfMonth, istWeekday } from "../lib/dates.js";
 import { overDefault, riskLimits, tradeCapital } from "../lib/capital.js";
+import { bookReturnsOf } from "../lib/figures.js";
 import { amt, fmt, pct } from "../lib/money.js";
 import { curOf, fmtR, isOwnUsdTrade, isUsd, netInr, netOf, riskPctOf, rOf, closedDate, isClosed, activeFlagsOf, flagLabel } from "../lib/trades.js";
 import { isPremium, pendingFlags, reviewGaps } from "../lib/review.js";
@@ -12,29 +13,31 @@ import { Icon, Btn, CloseButton, Segmented, Stat, Alert, Empty, Textarea, Modal 
 import { C, tone } from "../ui/theme.js";
 import { labelOf } from "../lib/instruments.js";
 
-// Money is your own (every ₹ account; prop P&L shown on its own, in $). Discipline counts every trade.
-const periodStats = (closed, capital, from, to) => {
+// Money is your own (every ₹ account; prop P&L shown on its own, in $). Discipline counts every trade. The return is
+// time-weighted, each ₹ book on its own capital (#84 3e).
+const periodStats = (closed, capital, from, to, settings) => {
   const own = closed.filter(t => !isUsd(t)), prop = closed.filter(t => isUsd(t) && !isOwnUsdTrade(t)); // Exness ($, yours) in neither
   const net = own.reduce((a, t) => a + netOf(t), 0);
   const propNet = prop.reduce((a, t) => a + netOf(t), 0);
   const wins = closed.filter(t => netOf(t) > 0).length;
-  const rs = closed.map(rOf).filter(r => r != null); // your R: 1% of the capital behind each trade
+  const rs = closed.map(rOf).filter(r => r != null); // each trade's own R: 1% of capital (₹, Exness), its planned risk (prop)
   const clean = closed.filter(t => activeFlagsOf(t).length === 0).length;
-  const cap = capital.periodBase(from, to);
   return {
     net, propNet, propN: prop.length, n: closed.length,
     winRate: closed.length ? wins / closed.length * 100 : null,
     avgR: rs.length ? rs.reduce((a, b) => a + b, 0) / rs.length : null,
     adherence: closed.length ? clean / closed.length * 100 : null,
-    returnPct: cap > 0 && own.length ? net / cap * 100 : null,
+    books: own.length && settings ? bookReturnsOf({ trades: closed, settings, capital, from, to }) : [],
   };
 };
+const signedPct = (v) => `${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(2)}%`;
+const returnsText = (books) => books.map(b => `${books.length > 1 || b.id !== "All" ? `${b.name} ` : ""}${b.pct != null ? signedPct(b.pct) : "not computable"}`).join(" · ");
 const ReviewStats = ({ st, disp, period }) => (
   <div className="g4" style={{ gap: 8, marginBottom: 16 }}>
     <div className="inset"><Stat size="sm" label="Net P&L · your money" value={amt(st.net, disp, { signed: true })} color={tone(st.net)}
-      sub={<>{st.returnPct != null && disp.mode !== "hidden" && !disp.capHidden ? `${st.returnPct >= 0 ? "+" : "−"}${Math.abs(st.returnPct).toFixed(2)}% of capital` : null}{st.propN ? <>{st.returnPct != null && disp.mode !== "hidden" && !disp.capHidden ? " · " : ""}prop {disp.mode === "hidden" ? "•••" : `${st.propNet >= 0 ? "+" : "−"}${fmt(Math.abs(st.propNet), "$")}`}</> : null}</>} /></div>
+      sub={<>{st.books.length && disp.mode !== "hidden" && !disp.capHidden ? <span data-review-twr title="Time-weighted: deposits and withdrawals don't move it">{returnsText(st.books)}</span> : null}{st.propN ? <>{st.books.length && disp.mode !== "hidden" && !disp.capHidden ? " · " : ""}prop {disp.mode === "hidden" ? "•••" : `${st.propNet >= 0 ? "+" : "−"}${fmt(Math.abs(st.propNet), "$")}`}</> : null}</>} /></div>
     <div className="inset"><Stat size="sm" label="Trades · win rate" value={`${st.n} · ${pct(st.winRate)}`} /></div>
-    <div className="inset"><Stat size="sm" label="Avg result" value={st.avgR == null ? "—" : `${st.avgR >= 0 ? "+" : "−"}${Math.abs(st.avgR).toFixed(2)}R`} color={st.avgR == null ? C.textD : tone(st.avgR)} sub={st.avgR == null ? "Set your capital to see R" : "a trade, 1R = 1% of capital"} /></div>
+    <div className="inset"><Stat size="sm" label="Avg result" value={st.avgR == null ? "—" : `${st.avgR >= 0 ? "+" : "−"}${Math.abs(st.avgR).toFixed(2)}R`} color={st.avgR == null ? C.textD : tone(st.avgR)} sub={st.avgR == null ? "Set your capital to see R" : "a trade, in its own R"} /></div>
     <div className="inset"><Stat size="sm" label={`Adherence · ${period}`} value={pct(st.adherence)} color={st.adherence == null ? C.textD : st.adherence >= 80 ? C.green : C.amber} /></div>
   </div>
 );
@@ -60,13 +63,13 @@ const reviewFooter = (formId, label) => <>
   <Btn variant="primary" size="lg" type="submit" form={formId} style={{ flex: 2 }}>{label}</Btn>
 </>;
 
-export function MonthlyReviewModal({ trades, disp, capital, reviews, onSave, onClose }) {
+export function MonthlyReviewModal({ trades, settings, disp, capital, reviews, onSave, onClose }) {
   const formId = useId();
   const thisMonth = today().slice(0, 7);
   const [month, setMonth] = useState(istDayOfMonth() <= 10 ? shiftMonth(thisMonth, -1) : thisMonth);
   const monthName = (m) => new Date(+m.slice(0, 4), +m.slice(5) - 1, 1).toLocaleDateString("en-GB", { month: "long", year: "numeric" });
   const closed = trades.filter(t => isClosed(t) && closedDate(t).startsWith(month));
-  const st = periodStats(closed, capital, month + "-01", `${month}-${String(new Date(+month.slice(0, 4), +month.slice(5), 0).getDate()).padStart(2, "0")}`);
+  const st = periodStats(closed, capital, month + "-01", `${month}-${String(new Date(+month.slice(0, 4), +month.slice(5), 0).getDate()).padStart(2, "0")}`, settings);
   const mistakeCounts = {};
   closed.forEach(t => { for (const m of mistakesOf(t)) mistakeCounts[m] = (mistakeCounts[m] || 0) + 1; }); // every mistake on a trade
   const topMistake = Object.entries(mistakeCounts).sort((a, b) => b[1] - a[1])[0];
@@ -95,7 +98,7 @@ export function WeeklyReviewModal({ trades, settings, setSettings, disp, capital
   const we = addDays(ws, 6);
   const key = "week_" + ws;
   const closed = trades.filter(t => isClosed(t) && closedDate(t) >= ws && closedDate(t) <= we);
-  const st = periodStats(closed, capital, ws, we);
+  const st = periodStats(closed, capital, ws, we, settings);
 
   const flagCounts = {};
   closed.forEach(t => activeFlagsOf(t).forEach(f => { const b = flagLabel(f); flagCounts[b] = (flagCounts[b] || 0) + 1; }));

@@ -87,10 +87,11 @@ with sync_playwright() as p:
     check(made == ["-0.98", "2.00"], f"+$20 on $1,000 = +2R; −$10 on $1,020 ≈ −0.98R ({made})")
     check("$" in rows.first.inner_text() and "₹" not in rows.first.inner_text(), "amounts in $")
     side = pg.inner_text("nav.sidebar")
-    check("Risk per trade · Exness" in side and "1%" in side and "$50.1" not in side, f"sidebar, capital hidden: Exness's 1% ({side[:80]!r})")
+    check("Risk per trade · Exness" in side and "1%" in side and "$10.1" not in side, f"sidebar, capital hidden: Exness's 1% ({side[:80]!r})")
     pg.locator("[data-risk=strip]").get_by_role("button", name="Show capital").click(); pg.wait_for_timeout(150)
     side = pg.inner_text("nav.sidebar")
-    check("$50.1" in side, f"sidebar: Exness's 1% of its capital ({side[:80]!r})")
+    # today's $4,000 deposit counts from tomorrow (#84 3e): 1% of the $1,010 at the day's start
+    check("$10.1" in side, f"sidebar: Exness's 1% of its capital at the day's start ({side[:80]!r})")
     check(side != side0, "the sidebar follows the Exness chip")
 
     # ── MT5 report from Personal → Import goes to Exness, and you stay in Personal ──

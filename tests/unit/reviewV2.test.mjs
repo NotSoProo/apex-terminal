@@ -71,13 +71,14 @@ test("reviewed: setup, the six, the stop, how you entered and the exit; notes op
 test("costliest miss: what the trades that missed a row made, in R", () => {
   setRUnit(() => 1000);
   const trades = [
-    ...Array.from({ length: 10 }, (_, i) => T({ id: `c${i}`, pnl: i % 2 ? 495 : -500, checks: { ...ALL, closing: false } })),   // 10 misses, −0.025R
-    ...Array.from({ length: 5 }, (_, i) => T({ id: `k${i}`, pnl: -480, checks: { ...ALL, keytime: false } })),                 // 5 misses, −2.4R
+    // prop trades: 1R is the risk planned at entry (#84 3e), 1.1 → 1.102 on 100,000 = $200
+    ...Array.from({ length: 10 }, (_, i) => T({ id: `c${i}`, pnl: i % 2 ? 495 : -500, checks: { ...ALL, closing: false } })),   // 10 misses, −0.125R
+    ...Array.from({ length: 5 }, (_, i) => T({ id: `k${i}`, pnl: -480, checks: { ...ALL, keytime: false } })),                 // 5 misses, −12R
   ];
   const m = costliestMisses(trades, S);
   assert.deepEqual(m.map(x => [x.key, x.n]), [["keytime", 5], ["closing", 10]]);
-  assert.equal(+m[0].r.toFixed(2), -2.4);
-  assert.equal(+m[1].r.toFixed(3), -0.025);
+  assert.equal(+m[0].r.toFixed(2), -12);
+  assert.equal(+m[1].r.toFixed(3), -0.125);
   setRUnit(null);
 });
 

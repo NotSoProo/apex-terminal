@@ -2,13 +2,13 @@
 // only display them and tests check them directly (tests/unit/figures.test.mjs). Moved from src/app/useFigures.js,
 // src/app/useNeeds.js and the Dashboard's weekly ceiling as they were: the same sums, the same rules.
 import { accountsOf, isOwnUsd, PERSONAL } from "./accounts.js";
-import { ledgerOf } from "./capital.js";
+import { dayBaseOf, ledgerOf } from "./capital.js";
 import { riskOn } from "./risk.js";
 import { cmp, today, weekStart, addDays, istYmd, isTradingDay } from "./dates.js";
 import { pledgedMarginOf } from "./investments.js";
 import { stopLocked } from "./thesis.js";
 import { accountState } from "./prop.js";
-import { notSorted, overKite, suggestCapital } from "./kiteBook.js";
+import { kiteBookOf, notSorted, overKite, suggestCapital, twrDaily, twrDetailOf } from "./kiteBook.js";
 import { kiteSyncedToday } from "./needs.js";
 import { isUsd, netOf, yourRiskNowOf, closedDate, isClosed, isOpen, activeFlagsOf, platformOf, cleanStreakOf, resultRunOf } from "./trades.js";
 
@@ -34,12 +34,11 @@ export const viewCapitalOf = (capital, view, ownUsdView) =>
  *  "now" (ST3); the Personal and Kite views add today's pledged margin, the base Kite's risk is sized on. A prop view: the
  *  accounts' sizes. */
 export const viewCapOf = ({ view, viewCapital, ownUsdView, pledgedToday }) =>
-  ownUsdView ? viewCapital.on(today()) : view.cur === "₹" ? viewCapital.on(today()) + (view.id === PERSONAL || view.id === "Kite" ? pledgedToday : 0)
+  ownUsdView ? dayBaseOf(viewCapital, today()) : view.cur === "₹" ? dayBaseOf(viewCapital, today()) + (view.id === PERSONAL || view.id === "Kite" ? pledgedToday : 0)
     : view.accounts.filter(a => a.kind === "prop" && (!a.archived || view.accounts.length === 1)).reduce((s, a) => s + (a.size || 0), 0);
 
-/** The day's base (#84 3d): capital at the start of the day, less any money taken out that day; money put in that day
- *  counts from the next */
-export const dayBaseOf = (capital, d) => { const start = capital.startOf(d); return start + Math.min(0, capital.on(d) - start); };
+// The day's base (#84 3d): capital.js, where R's capital is worked out too
+export { dayBaseOf };
 /** The week's base (#84 3d): capital at Monday's start, less any money taken out since; money put in counts from next
  *  Monday */
 export const weekBaseOf = (capital, ws, d = today()) => {
@@ -86,16 +85,15 @@ export const drawdownOf = ({ closed, capital, settings, day = today() }) => {
 
 /** The shell's figures (your own money: every ₹ account): today, room today, the month's drawdown scale, and the
  *  discipline of what you're looking at */
-export const personalShellOf = ({ personalTrades, viewTrades, shownTrades, settings, capital, pledgedToday }) => {
+export const personalShellOf = ({ personalTrades, viewTrades, shownTrades, settings, capital }) => {
   const closed = personalTrades.filter(isClosed);
   const t = today();
   const todayNet = closed.filter(x => x.exitDate === t).reduce((a, x) => a + netOf(x), 0);
   const todayCount = closed.filter(x => x.exitDate === t).length;
-  // Room left today: your daily loss limit less today's losses (PH1), a % of the same base as R (capital at the open
-  // plus pledged margin), so a 3% limit is 3R before the day's first loss
-  // The base is the day's start (#84 3d): a withdrawal today lowers it at once, a deposit today counts from tomorrow,
-  // so money put in after a loss never opens room the day didn't have
-  const dayLimit = settings.dailyDDLimit || 3, dayBase = dayBaseOf(capital, t) + pledgedToday;
+  // Room left today: your daily loss limit less today's losses (PH1), a % of the day's base (#84 3d): a withdrawal today
+  // lowers it at once, a deposit today counts from tomorrow, so money put in after a loss never opens room the day
+  // didn't have. No pledged margin (#84 3e): borrowed collateral sizes trades but never widens a loss limit.
+  const dayLimit = +settings.dailyDDLimit > 0 ? +settings.dailyDDLimit : 3, dayBase = dayBaseOf(capital, t);
   const roomToday = dayBase > 0 ? dayBase * dayLimit / 100 + Math.min(0, todayNet) : null;
   const allTimePersonal = closed.reduce((a, x) => a + netOf(x), 0);
   const dd = drawdownOf({ closed, capital, settings, day: t });
@@ -140,11 +138,11 @@ export const riskOf = ({ settings, ddScale, viewCapital, capital, view, ownUsdVi
   const scale = ddScale, pledgedNow = pledgedToday != null ? pledgedToday : pledgedMarginOf(kiteLive);
   const lines = accountsOf(settings).filter(a => a.kind === "broker" && a.cur === "₹" && !a.archived).map(a => {
     const { per, add } = riskOn(settings, a);
-    const pledged = a.id === "Kite" ? pledgedNow : 0, cap = capital.of(a.id).on(today()) + pledged;
+    const pledged = a.id === "Kite" ? pledgedNow : 0, cap = dayBaseOf(capital.of(a.id), today()) + pledged;
     return { id: a.id, name: a.name, base: per, pct: per * scale, add: add * scale, amount: cap * per * scale / 100, addAmount: cap * add * scale / 100, oneR: cap / 100 };
   });
   if (ownUsdView) {
-    const a = view.accounts[0], { per, add } = riskOn(settings, a), cap = viewCapital.on(today());
+    const a = view.accounts[0], { per, add } = riskOn(settings, a), cap = dayBaseOf(viewCapital, today());
     return { id: a.id, name: a.name, base: per, pct: per, add, amount: cap * per / 100, addAmount: cap * add / 100, oneR: cap / 100, cur: "$", drawdown: false, others: [], account: a.name,
       capital: viewCapital.now(), pledged: 0, allTime: viewCapital.pnl };
   }
@@ -210,8 +208,10 @@ export const dayMoveOf = (p) => {
 export const roomOf = ({ shell, weekly, kiteLive, atRisk, riskAmount }) => {
   const live = tradingPositions(kiteLive);
   const dayFloat = live.reduce((s, p) => s + dayMoveOf(p), 0);
-  const day = shell.dayLimitAmt == null ? null : shell.dayLimitAmt + Math.min(0, shell.todayNet + dayFloat);
-  const week = weekly ? weekly.limit + Math.min(0, weekly.pnl + weekly.floating) : null;
+  // Open gains never add room (#84 3e): limit + min(0, closed) + min(0, open), so a winner still open can't cover a
+  // loss already booked, for the day and the week alike
+  const day = shell.dayLimitAmt == null ? null : shell.dayLimitAmt + Math.min(0, shell.todayNet) + Math.min(0, dayFloat);
+  const week = weekly ? weekly.limit + Math.min(0, weekly.pnl) + Math.min(0, weekly.floating) : null;
   if (day == null && week == null) return null;
   const binds = week != null && (day == null || week < day) ? "week" : "day";
   const amount = binds === "week" ? week : day;
@@ -249,4 +249,20 @@ export const kiteBookStatusOf = ({ world, propOnly, settings, kiteLive, tview, f
   const overBy = on ? overKite({ capitalNow: capital.account("Kite").now(), suggestion: now, pledged: pledgedMarginOf(kiteLive) }) : 0;
   const unsorted = on ? notSorted(ledger).length : 0;
   return { on, ledger, now, overBy, unsorted };
+};
+
+/** Each ₹ book's time-weighted return over [from, to] (#84 3e), kept apart: [{ id, name, pct, days, missing }]. A book
+ *  has its own return only once it has its own capital; until then your ₹ books show as one ("Your ₹ books"). Kite's
+ *  account charges (AMC, Kite Connect…) are Kite's. Books without a closed trade or charge in the period are left out. */
+export const bookReturnsOf = ({ trades, settings, capital, from, to }) => {
+  const kiteCharges = kiteBookOf(ledgerOf(settings), from, to).chargeList || [];
+  const own = trades.filter(t => isClosed(t) && !isUsd(t) && closedDate(t) >= from && closedDate(t) <= to);
+  const row = (id, name, model, list, charges) => {
+    if (!list.length && !charges.length) return null;
+    return { id, name, ...twrDetailOf(model, twrDaily(list, charges), from, to) };
+  };
+  if (!capital.split) return [row(PERSONAL, "Your ₹ books", capital, own, kiteCharges)].filter(Boolean);
+  return accountsOf(settings).filter(a => a.kind === "broker" && a.cur === "₹")
+    .map(a => row(a.id, a.name, capital.account(a.id), own.filter(t => platformOf(t) === a.id), a.id === "Kite" ? kiteCharges : []))
+    .filter(Boolean);
 };

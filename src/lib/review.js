@@ -5,7 +5,7 @@
 // out; on a prop trade on one of the bias markets, the day's bias (#51). Or when you skipped it in the daily review
 // (counted, never silent). The review always asks for the stop (it
 // shows what you risked, and lets the app see an exit before it) but a trade without one can still be finished.
-import { activeFlagsOf, allFlagsOf, closedDate, flagLabel, isClosed, remember, rMultipleOf, rUnitOf, yourRiskOf } from "./trades.js";
+import { activeFlagsOf, allFlagsOf, closedDate, flagLabel, isClosed, remember, rMultipleOf, tradeRUnitOf, yourRiskOf } from "./trades.js";
 import { needsDailyBias } from "./bias.js";
 import { gapsV2, gradeOf, isV2 } from "./reviewV2.js";
 
@@ -100,7 +100,7 @@ export const earlyExitStats = (trades) => {
       held = tgt ?? 2;
     } else if (t.afterExit === "stop") { st.toStop++; held = -1; }
     else st.neither++;
-    const money = (held - moved) * risk, unit = rUnitOf(t);
+    const money = (held - moved) * risk, unit = tradeRUnitOf(t);
     st.diffMoney += money;
     if (unit) st.diffR += money / unit;
   }
