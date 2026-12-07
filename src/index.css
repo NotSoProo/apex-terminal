@@ -336,6 +336,8 @@ input[type=number] { -moz-appearance: textfield; }
   .topbar { padding: 14px 12px 8px 22px; padding-top: calc(14px + env(safe-area-inset-top, 0px)); }
   .page-title { font-size: 30px; line-height: 36px; }
   .content { padding: 12px 16px calc(var(--tabbar-h) + 32px + env(safe-area-inset-bottom, 0px)); }
+  /* a field or button scrolled into view (focus, a form opening) stops above the floating dock, not under it */
+  html { scroll-padding-bottom: calc(var(--tabbar-h) + 12px + env(safe-area-inset-bottom, 0px)); }
 }
 
 /* The phone's dock: the five tabs, floating */

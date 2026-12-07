@@ -42,7 +42,7 @@ def main():
             results.append((s, r.returncode == 0, summary, time.time() - t0))
             print(f"{'ok  ' if r.returncode == 0 else 'FAIL'} {s:22} {summary}  ({time.time() - t0:.0f}s)", flush=True)
             if r.returncode != 0:
-                keep = [l for l in out.splitlines() if l.startswith(("FAIL", " -", "Traceback", "  File", "page errors", "playwright")) or "Error" in l]
+                keep = [l for l in out.splitlines() if l.startswith(("FAIL", " -", "  - ", "Call log", "Traceback", "  File", "page errors", "playwright")) or "Error" in l]
                 print("\n".join("     " + l for l in keep[-40:]))
                 if os.environ.get("GITHUB_ACTIONS"):  # also as annotations, readable from the PR without the full log
                     for l in [l for l in keep if l.startswith(("FAIL", "playwright"))][:10]:

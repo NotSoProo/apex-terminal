@@ -9,15 +9,19 @@ from playwright.sync_api import sync_playwright
 from _nsf import PASSCODE as PASS, Cloud, check, finish, launch, fast_sync_js, go, set_world
 
 DIST = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "dist")
+# the screens vercel.json serves the app at, read from it so this server can't drift from it
+with open(os.path.join(os.path.dirname(DIST), "vercel.json")) as f:
+    ROOTS = {r["source"].strip("/").split("/")[0] for r in json.load(f).get("rewrites", []) if r.get("destination") == "/index.html"}
 class Static(http.server.SimpleHTTPRequestHandler):
     extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map, ".js": "text/javascript", ".css": "text/css",
                       ".woff2": "font/woff2", ".svg": "image/svg+xml", ".webmanifest": "application/manifest+json"}
     def log_message(self, *a): pass
-    # as vercel.json's rewrites: each screen's address (/personal/…, /prop/…, #84 phase 3b) is the app's page
+    # as vercel.json's rewrites: each screen's address (/today, /kite, /prop/…, old /personal/…; #84 3b, 4a) is the app's page
     def translate_path(self, path):
         clean = path.split("?", 1)[0].split("#", 1)[0]
         if clean.startswith("/prop/old-deploy"): return super().translate_path("/no-such-file")  # a deploy without the rewrites: 404
-        return super().translate_path("/index.html" if clean.startswith(("/personal/", "/prop/")) else path)
+        root = clean.strip("/").split("/", 1)[0]
+        return super().translate_path("/index.html" if root in ROOTS else path)
 server = http.server.ThreadingHTTPServer(("localhost", 0), functools.partial(Static, directory=DIST))
 threading.Thread(target=server.serve_forever, daemon=True).start()
 BASE = f"http://localhost:{server.server_address[1]}/"
