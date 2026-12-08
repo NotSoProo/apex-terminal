@@ -100,7 +100,10 @@ with sync_playwright() as p:
     # ── Dashboard › Breakdown: by grade, costliest miss ──
     nav(pg, "Dashboard")
     pg.get_by_role("group", name="Period").first.get_by_role("button", name="All", exact=True).click(); pg.wait_for_timeout(300)
-    pg.get_by_role("group", name="Dashboard section").get_by_role("button", name="Breakdown").click(); pg.wait_for_timeout(400)
+    if pg.locator("[data-book-insights]").count():  # a book's page: its breakdown is in All insights (#84 4b, 4c)
+        pg.locator("[data-book-insights]").click(); pg.wait_for_timeout(600)
+    else:
+        pg.get_by_role("group", name="Dashboard section").get_by_role("button", name="Breakdown").click(); pg.wait_for_timeout(400)
     card = pg.locator("[data-grade-card]")
     lead = txt(card.locator("[data-grade-lead]"))
     check(card.count() == 1 and lead.startswith("0 of 2 trades A+ or A") and "The B and C ones" in lead, f"by grade ({lead!r})")

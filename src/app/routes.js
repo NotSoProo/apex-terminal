@@ -8,6 +8,7 @@ import { store } from "../lib/storage.js";
 //   /kite, /offline   a book's page                                                  /kite/trades   its journal
 //                     /kite/insights  every analysis card for the book (#84 4b)
 //   /prop             the prop accounts together; /prop/<account> one of them       /prop/trades[/<account>]
+//                     /prop/insights[/<account>]  every analysis card (#84 4c)
 //   /invest           holdings and MTF
 //   /review           the day's review, the week and the month
 //   /tools            the tools; /tools/calculator (with Options), /tools/prop
@@ -36,7 +37,7 @@ export const pathOf = ({ world, page, account }) => {
   if (page === "tools") return "/tools";
   if (page === "calculator") return world === "prop" ? "/tools/prop" : "/tools/calculator";
   const trades = page === "trades" ? "/trades" : "";
-  if (world === "prop") return `/prop${trades}${account && account !== PROP ? `/${enc(account)}` : ""}`;
+  if (world === "prop") return `/prop${page === "insights" ? "/insights" : trades}${account && account !== PROP ? `/${enc(account)}` : ""}`;
   const book = BOOK_PATHS[account];
   // All insights is a book's (Kite, Offline); elsewhere the page in view is the dashboard
   return book ? `/${book}${page === "insights" ? "/insights" : trades}` : `/today${trades}`;
@@ -67,6 +68,8 @@ export function parsePath(pathname) {
     }
     case "prop": {
       if (only(1)) return { world: "prop", page: "dashboard", account: null };
+      // All insights on Prop, or on one account (#84 4c)
+      if (a === "insights") { const acct = b ? dec(b) : null; return acct === undefined ? null : { world: "prop", page: "insights", account: acct }; }
       if (OLD_PAGES.includes(a)) {
         // /prop/trades[/<account>] is the same on both; /prop/dashboard, /prop/calculator… are the old ones
         if (a === "trades") { const acct = b ? dec(b) : null; return acct === undefined ? null : { world: "prop", page: "trades", account: acct }; }
@@ -128,9 +131,9 @@ export function useRoute({ page, setPage, world, setWorld, account, setViews, se
     seen.current = backs;
     if (window.location.pathname === here) return;
     try {
-      // The first screen, Back or Forward (the step is already there), a prop account picked on the same page, or a
-      // screen the app moved to by itself
-      const sameScreen = prev && prev.page === page && prev.world === world && (world === "prop" || prev.path === here);
+      // The first screen, Back or Forward (the step is already there), a prop account picked on the journal's chips, or
+      // a screen the app moved to by itself. On Prop's page an account is a screen of its own (#84 4c): a step
+      const sameScreen = prev && prev.page === page && prev.world === world && ((world === "prop" && page !== "dashboard") || prev.path === here);
       if (!prev || popped || sameScreen) history.replaceState(history.state, "", here + window.location.hash);
       else history.pushState(null, "", here);
     } catch { /* a sandboxed frame: the screen still works, the address just doesn't follow */ }

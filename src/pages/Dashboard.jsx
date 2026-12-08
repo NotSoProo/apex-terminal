@@ -99,7 +99,7 @@ function AnimatedNumber({ value, format }) {
 }
 
 // besideBar: the daily review bar is on screen, so "nothing to review" would contradict it (DB1)
-function NeedsYou({ items, onAction, besideBar = false }) {
+export function NeedsYou({ items, onAction, besideBar = false }) {
   return (
     <Card title="Needs you" sub={items.length ? null : "All caught up."}>
       {items.length > 0 && (
@@ -707,9 +707,9 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
       {/* The sections up top, where they're seen without scrolling; the act-now cards stay on Overview (DB5) */}
       {!quiet && !insights && <Segmented label="Dashboard section" className="dash-tabs" options={[["overview", "Overview"], ["discipline", "Discipline"], ["breakdown", "Breakdown"]]} value={tab} onChange={setTab} />}
 
-      {single && <Cockpit acct={single.acct} st={single.st} disp={disp} actions={propActions} stops={dailyIfStopsHit((allTrades || trades).filter(t => isOpen(t) && platformOf(t) === single.acct.id), single.st)} />}
+      {single && !insights && <Cockpit acct={single.acct} st={single.st} disp={disp} actions={propActions} stops={dailyIfStopsHit((allTrades || trades).filter(t => isOpen(t) && platformOf(t) === single.acct.id), single.st)} />}
       {propWorld && !single && view.kind === "prop" && view.accounts.length === 1 && (() => { const a = view.accounts[0]; return a.archived ? <p className="nsf-hint">{a.name} is {a.status === "failed" ? "a failed" : a.status === "passed" ? "a passed" : "an archived"} account. Its trades and history stay here.</p> : null; })()}
-      {propWorld && overview && !single && liveProps.length > 0 && (
+      {propWorld && overview && !single && !insights && liveProps.length > 0 && (
         <section aria-label="Prop accounts" className="cockpit-grid">
           {liveProps.map(x => <CockpitMini key={x.acct.id} acct={x.acct} st={x.st} disp={disp} onOpen={setAccount} />)}
         </section>

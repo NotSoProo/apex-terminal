@@ -5,7 +5,7 @@ closed, open and every-stop-hit; red with a one-line reason when one more loss o
 Bias edge: one sentence, three bars of average R, the market and LTF split a tap away."""
 import datetime as dt, re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, axe, check, finish, launch, nsf, ready, reset
+from _nsf import BASE, axe, check, finish, launch, nsf, ready, reset, prop_account
 
 UTC = dt.timezone.utc
 def srv_now():  # FundingPips' server clock (New York close: UTC+2, +3 in US summer time); approximate DST by month
@@ -34,7 +34,7 @@ with sync_playwright() as p:
 
     # ── The room: closed −$1,000 of a $5,000 limit; EURUSD open with a $200 stop ──
     seed(pg, [CLOSED, OPEN], {"totalCapital": 1000000, "reviewSince": "2000-01-01", "accounts": ACCT})
-    pg.locator('[aria-label="Account filter"]').get_by_role("button", name="FP 100K", exact=True).click(); pg.wait_for_timeout(500)
+    prop_account(pg, "FP 100K")
     row = pg.locator('[data-row="today"]')
     room = row.locator("[data-room]")
     check(room.count() == 1 and "$4.0K" in txt(room), f"one number: $5,000 less the $1,000 closed ({txt(room)!r})")
@@ -70,13 +70,13 @@ with sync_playwright() as p:
     # yesterday's (server day) is gone
     old = int((dt.datetime.now(UTC) - dt.timedelta(days=1, hours=2)).timestamp() * 1000)
     seed(pg, [CLOSED, OPEN], {"totalCapital": 1000000, "reviewSince": "2000-01-01", "accounts": ACCT, "floating": {"FP": {"v": -1500, "at": old, "src": "typed"}}})
-    pg.locator('[aria-label="Account filter"]').get_by_role("button", name="FP 100K", exact=True).click(); pg.wait_for_timeout(500)
+    prop_account(pg, "FP 100K")
     check("$4.0K" in txt(pg.locator('[data-row="today"] [data-room]')), "yesterday's open figure doesn't count today")
 
     # phone: the room and the box fit
     ph = b.new_page(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True); ph.on("pageerror", lambda e: errs.append(str(e)))
     seed(ph, [CLOSED, OPEN], {"totalCapital": 1000000, "reviewSince": "2000-01-01", "accounts": ACCT})
-    ph.locator('[aria-label="Account filter"]').get_by_role("button", name="FP 100K", exact=True).click(); ph.wait_for_timeout(500)
+    prop_account(ph, "FP 100K")
     ph.locator('[data-row="today"] [data-room]').click(); ph.wait_for_timeout(200)
     ow = ph.evaluate("document.documentElement.scrollWidth - window.innerWidth")
     bx = ph.get_by_label("Open P&L now ($)").bounding_box()
@@ -96,7 +96,10 @@ with sync_playwright() as p:
     seed(pg, trades, {"totalCapital": 1000000, "reviewSince": "2000-01-01", "accounts": ACCT, "bias": bias})
     pg.get_by_role("group", name="Period").first.get_by_role("button", name="All", exact=True).click()
     pg.wait_for_timeout(300)
-    pg.get_by_role("group", name="Dashboard section").get_by_role("button", name="Breakdown").click(); pg.wait_for_timeout(400)
+    if pg.locator("[data-book-insights]").count():  # a book's page: its breakdown is in All insights (#84 4b, 4c)
+        pg.locator("[data-book-insights]").click(); pg.wait_for_timeout(600)
+    else:
+        pg.get_by_role("group", name="Dashboard section").get_by_role("button", name="Breakdown").click(); pg.wait_for_timeout(400)
     card = pg.locator("[data-bias-edge]")
     lead = txt(card.locator("[data-bias-lead]"))
     check(card.count() == 1 and "Against your daily: −1R a trade (1 trade)" in lead and "With all three: +0.75R" in lead, f"one sentence ({lead!r})")

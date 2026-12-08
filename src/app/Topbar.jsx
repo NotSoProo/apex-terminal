@@ -1,7 +1,7 @@
 import { RiskStrip } from "../components/RiskBar.jsx";
 import { Bell } from "../components/Notify.jsx";
 import { SYNC_LABELS } from "../lib/cloud.js";
-import { PROP } from "../lib/accounts.js";
+import { PROP, viewOf } from "../lib/accounts.js";
 import { DISPLAY_MODES, DISPLAY_NAMES } from "../lib/constants.js";
 import { amt } from "../lib/money.js";
 import { Btn, Icon, IconBtn, Segmented } from "../ui/kit.jsx";
@@ -19,7 +19,7 @@ const BOOKS = ["today", "kite", "offline", "prop", "prop-trades"];
 // every screen, the bell, + where trades are added, and on a phone More (⋯). Your ₹ books keep the strip under it.
 export function Topbar({ a }) {
   const { hideMode, setHideMode, sync, capShown, setCapShown, view, ownUsdView, pdisp, cycleDisplay, shell, atRisk, ownToday, risk, room, kiteFresh, propShell, propDisp, setModal, setQuickAdd, openDay, bellItems, propOnly, world, page, go, isMobile, dateLabel, setWorld,
-    kiteLive, kiteBusy, kiteSync, kiteLogin, kiteToday, cloud } = a;
+    kiteLive, kiteBusy, kiteSync, kiteLogin, kiteToday, cloud, setAccount } = a;
   const tab = currentTab(a);
   const title = propOnly && tab === "prop" ? "Today" : TITLES[tab] || "NSF²";
   const book = BOOKS.includes(tab);
@@ -29,8 +29,12 @@ export function Topbar({ a }) {
   // Review and Data still work one world at a time until their new screens (4f): which books they show
   const pickWorld = !propOnly && (page === "review" || page === "import");
   // Kite and Offline are one page each (#84 4b): its status sits on the page, its journal and insights a step down
-  const ownPage = (tab === "kite" || tab === "offline") && isBookPage(a);
-  const sub = ownPage && page !== "dashboard" ? (page === "insights" ? "All insights" : "Trades") : null;
+  const ownPage = (tab === "kite" || tab === "offline" || tab === "prop") && isBookPage(a);
+  // a step down from the book's page: its journal, its insights; on Prop one account's page too (#84 4c)
+  // (with one live prop account, all of Prop is that account: no step back to make)
+  const oneProp = tab === "prop" && ownPage && view.accounts?.length === 1 && view.id !== PROP && viewOf(a.settings, PROP, "prop").id !== view.id;
+  const sub = !ownPage ? null : page !== "dashboard" ? `${page === "insights" ? "All insights" : "Trades"}${oneProp ? ` · ${view.label}` : ""}` : oneProp ? view.label : null;
+  const back = () => page !== "dashboard" ? go("dashboard") : setAccount(PROP);
   const strip = world === "personal" && ["dashboard", "trades", "calculator", "insights"].includes(page) && !(ownPage && page === "dashboard");
   const hasSwitch = (book && !propOnly && !ownPage) || pickWorld;
   const switches = hasSwitch ? <>
@@ -40,7 +44,7 @@ export function Topbar({ a }) {
   return (
     <header className={cx("topbar", strip && "has-strip")}>
       <div className="topbar-title">
-        {sub && <IconBtn icon="chevL" label={`Back to ${title}`} className="topbar-back" onClick={() => go("dashboard")} data-book-back />}
+        {sub && <IconBtn icon="chevL" label={page !== "dashboard" && oneProp ? `Back to ${view.label}` : `Back to ${title}`} className="topbar-back" onClick={back} data-book-back />}
         <div style={{ minWidth: 0 }}>
           <h1 className={cx("page-title", TONE[tab])}>{title}</h1>
           <div className="page-date">{sub || dateLabel}</div>

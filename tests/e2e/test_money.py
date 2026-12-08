@@ -2,7 +2,7 @@
 Cloud sync and Kite are mocked (see _nsf.Cloud); a TradingView snapshot is served as a tiny PNG."""
 import base64, datetime as dt, json, re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, PASSCODE as PASS, Cloud, check, finish, launch, ready, reset, fast_sync_js, open_offline, open_trade, unlock_start, go, set_world, tab
+from _nsf import BASE, PASSCODE as PASS, Cloud, check, finish, launch, ready, reset, fast_sync_js, open_offline, open_trade, unlock_start, go, set_world, tab, prop_account
 from _seed import future_contract
 
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
@@ -40,7 +40,7 @@ def chip(pg, name):
     if name == "Personal": world(pg, "Personal"); tab(pg, "Today"); pg.wait_for_timeout(500); return
     if name == "Kite": world(pg, "Personal"); tab(pg, "Kite"); pg.wait_for_timeout(500); return
     if name == "Offline": open_offline(pg); pg.wait_for_timeout(300); return  # under More since #84
-    pg.locator('[aria-label="Account filter"]').get_by_role("button", name=name, exact=True).click(); pg.wait_for_timeout(700)
+    prop_account(pg, name); pg.wait_for_timeout(200)  # Prop's page opens an account (#84 4c)
 def card(pg, title): return pg.locator("section.nsf-card").filter(has=pg.get_by_role("heading", name=title, exact=True)).first
 
 with sync_playwright() as p:
@@ -112,8 +112,11 @@ with sync_playwright() as p:
     custom = [k for k, v in accts.items() if v.get("name") == "Tradeify 50K"]
     check(accts["FundingPips"]["size"] == 50000 and len(custom) == 1 and accts[custom[0]]["kind"] == "prop", "account size edited and a prop account added")
     dlg.get_by_role("button", name="Done").click(); pg.wait_for_timeout(500)
-    sd = side()
-    check("Prop money · all time" in sd and "Tradeify 50K" in sd and "+₹31.0K" in sd, f"the Prop world's sidebar: ₹31K payouts less fees, then the active accounts ({sd[:240]!r})")
+    # Prop's page (#84 4c): its money, all time, and its accounts
+    pg.get_by_role("group", name="Period").get_by_role("button", name="All", exact=True).click(); pg.wait_for_timeout(300)
+    sd = pg.inner_text("[data-book-money]") + "\n" + pg.inner_text(".bk-accts")
+    check("+₹31.0K" in sd and "Tradeify 50K" in sd, f"Prop's page: ₹31K payouts less fees, then the active accounts ({sd[:240]!r})")
+    pg.get_by_role("group", name="Period").get_by_role("button", name="Month", exact=True).click(); pg.wait_for_timeout(300)
     world(pg, "Personal")
     check("₹11.65L" in pg.locator("[data-risk=strip] [data-strip-capital]").inner_text(), "the strip's capital follows deposits and withdrawals")
     # weekly ceiling: 2% of the capital at Monday's start = (10L + 20K − 50K) × 2% = 19.4K; the ₹2L deposit made this
@@ -126,9 +129,9 @@ with sync_playwright() as p:
     check("FundingPips $800 profit" in money and "$640" in money, "unpaid prop profit and your 80% share")
     # Prop account view: dollars, % of its own size
     world(pg, "Prop"); chip(pg, "FundingPips")
-    hero = pg.inner_text(".hero")
-    check("+$1.3K" in pg.inner_text(".hero-value") and "2.60% of account size" in hero, f"prop P&L in $ and % of the $50K account ({hero!r})")
-    check(card(pg, "Weekly loss ceiling").count() == 0, "no weekly ceiling on a prop account")
+    hero = pg.inner_text(".bk-dash")
+    check("+$1.3K" in pg.inner_text("[data-book-net]") and "2.60% of account size" in hero, f"prop P&L in $ and % of the $50K account ({hero!r})")
+    check(pg.locator("[data-week-ceiling]").count() == 0, "no weekly ceiling on a prop account")
     chip(pg, "Personal")
     check("−₹5.0K" in pg.inner_text(".hero-value"), "Personal hero leaves the prop P&L out")
 
@@ -149,7 +152,9 @@ with sync_playwright() as p:
     tr = [t for t in trades(pg) if t.get("platform") == custom[0]]
     check(len(tr) == 1 and tr[0].get("cur") == "$" and tr[0].get("commission") == -5, "trade on the custom account carries its currency and commission")
     chip(pg, "All prop")
-    check("+$2.2K" in pg.inner_text(".hero-value"), "All prop adds both prop accounts in $, after commission (1,300 + 995)")
+    pg.get_by_role("group", name="Period").get_by_role("button", name="All", exact=True).click(); pg.wait_for_timeout(300)
+    check("+$2.2K" in pg.inner_text("[data-book-net]"), "All prop adds both prop accounts in $, after commission (1,300 + 995)")
+    pg.get_by_role("group", name="Period").get_by_role("button", name="Month", exact=True).click(); pg.wait_for_timeout(300)
     # archive it: gone from the pickers, its trade stays
     nav(pg, "Accounts & capital")
     dlg.locator(".list-row").filter(has_text="Tradeify 50K").get_by_role("button", name="Archive").click(); dlg.get_by_role("button", name="Done").click(); pg.wait_for_timeout(200)

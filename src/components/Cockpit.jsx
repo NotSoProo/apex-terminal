@@ -137,8 +137,9 @@ function PayoutForm({ acct, cycle, settles = null, onSave, onCancel }) {
   );
 }
 
-export function Cockpit({ acct, st, disp, actions, stops = null }) {
-  const [paying, setPaying] = useState(false); // false, true, or the settlement's day it's for (from the prompt)
+export function Cockpit({ acct, st, disp, actions, stops = null, startPaying = false }) {
+  // false, true, or the settlement's day it's for (from the prompt, or Prop's "Enter ₹", #84 4c)
+  const [paying, setPaying] = useState(startPaying);
   const program = programOf(acct);
   const r = st?.rules;
   const d = { ...disp, cur: "$", cap: acct.size };

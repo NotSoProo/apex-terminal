@@ -7,7 +7,7 @@ Capital moves with your P&L: the weekly ceiling and % returns use the capital at
 import re, json, sys, datetime as dt
 from decimal import Decimal, ROUND_HALF_UP
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, launch, open_offline, reset, go, set_world, tab
+from _nsf import BASE, launch, open_offline, reset, go, set_world, tab, prop_account
 TODAY = dt.date.today()
 D = lambda k: (TODAY - dt.timedelta(days=k)).isoformat()
 CAP = 1_000_000
@@ -141,13 +141,15 @@ def pick(pg, acct):
         pg.locator("[data-book-insights]").click(); pg.wait_for_timeout(500); return
     if acct == "Personal" and not pg.locator('[aria-label="Account filter"]').count(): tab(pg, "Today"); return
     if acct == "Personal": acct = "All"
+    if acct in PROP:  # Prop's page (#84 4c): an account's figures are in its All insights
+        prop_account(pg, acct); pg.locator("[data-book-insights]").click(); pg.wait_for_timeout(500); return
     pg.locator('[aria-label="Account filter"]').get_by_role("button", name=acct, exact=True).click()
 
 def sweep(pg, trades, label):
     for acct in ["Personal", "Kite", "Offline", "FundingPips"]:
         pick(pg, acct)
         # All insights reads the financial year, not the calendar one (#84 4b)
-        for period in ["Today", "Week", "Month", "3M"] + ([] if acct in ("Kite", "Offline") else ["YTD"]) + ["All"]:
+        for period in ["Today", "Week", "Month", "3M"] + ([] if acct in ("Kite", "Offline") + PROP else ["YTD"]) + ["All"]:
             pg.locator('[aria-label="Period"]').get_by_role("button", name=period, exact=True).click()
             exp = expected(trades, period, acct)
             if exp["Trades"] == "0":   # nothing closed: one line, not a page of dashes (DB6)

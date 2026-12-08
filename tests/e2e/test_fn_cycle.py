@@ -4,7 +4,7 @@ received" saves the rupees without moving the balance, and on a FundingPips acco
 A cycle not in profit runs on. Made-up trades only."""
 import datetime as dt, re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, axe, check, finish, launch, nsf, ready, reset
+from _nsf import BASE, axe, check, finish, launch, nsf, ready, reset, prop_account
 
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 TODAY = dt.datetime.now(IST).date()
@@ -35,7 +35,7 @@ def seed(pg):
         "ledger": {"l_mt5_9_1": {"type": "payout", "account": "FP", "date": day(23), "amount": 0, "usd": 2000, "note": "From the MT5 report"}}}])
     pg.reload(); ready(pg); pg.wait_for_timeout(800)
 def txt(loc): return re.sub(r"\s+", " ", loc.inner_text()) if loc.count() else ""
-def chip(pg, name): pg.locator('[aria-label="Account filter"]').get_by_role("button", name=name, exact=True).click(); pg.wait_for_timeout(500)
+def chip(pg, name): prop_account(pg, name)  # Prop's page opens an account (#84 4c); the journal keeps its chips
 def ledger(pg): return list((nsf(pg, "settings").get("ledger") or {}).values())
 
 with sync_playwright() as p:

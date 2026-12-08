@@ -4,7 +4,7 @@ asks for the day's loss level from the firm's dashboard (#84 3e), shows — unti
 Made-up figures only."""
 import datetime as dt, re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, check, finish, launch, nsf, ready, reset, go
+from _nsf import BASE, check, finish, launch, nsf, ready, reset, go, prop_account
 
 D = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=5, minutes=30)).date()
 d = lambda days=0: (D + dt.timedelta(days=days)).isoformat()
@@ -50,7 +50,7 @@ with sync_playwright() as p:
     z.evaluate("""([t, s]) => { localStorage.setItem('nsf_trades', JSON.stringify(t)); localStorage.setItem('nsf_world', JSON.stringify('prop'));
       localStorage.setItem('nsf_settings', JSON.stringify(s)); }""", [PROP, PROP_SETTINGS])
     z.reload(); ready(z); z.wait_for_timeout(700)
-    z.locator('[aria-label="Account filter"]').get_by_role("button", name="FP 100K", exact=True).click(); z.wait_for_timeout(500)
+    prop_account(z, "FP 100K")
     today = z.locator('#cockpit-fp1 [data-row="today"]')
     before = today.locator("[data-room]").inner_text()
     ask = today.locator("[data-day-level]")
