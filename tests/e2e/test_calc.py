@@ -7,7 +7,7 @@ Capital moves with your P&L: the weekly ceiling and % returns use the capital at
 import re, json, sys, datetime as dt
 from decimal import Decimal, ROUND_HALF_UP
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, launch, open_offline, reset, go, set_world
+from _nsf import BASE, launch, open_offline, reset, go, set_world, tab
 TODAY = dt.date.today()
 D = lambda k: (TODAY - dt.timedelta(days=k)).isoformat()
 CAP = 1_000_000
@@ -134,13 +134,20 @@ def read_dash(pg):
 def pick(pg, acct):
     """Personal and Prop are two worlds: pick the world, then the account (Personal's overview chip is "All")."""
     set_world(pg, "prop" if acct in PROP else "personal")
-    if acct == "Offline": open_offline(pg); return  # under More since #84
-    pg.locator('[aria-label="Account filter"]').get_by_role("button", name="All" if acct == "Personal" else acct, exact=True).click()
+    # Kite and Offline are a page each (#84 4b): their figures are in All insights
+    if acct in ("Kite", "Offline"):
+        if acct == "Offline": open_offline(pg)  # under More since #84
+        else: tab(pg, "Kite")
+        pg.locator("[data-book-insights]").click(); pg.wait_for_timeout(500); return
+    if acct == "Personal" and not pg.locator('[aria-label="Account filter"]').count(): tab(pg, "Today"); return
+    if acct == "Personal": acct = "All"
+    pg.locator('[aria-label="Account filter"]').get_by_role("button", name=acct, exact=True).click()
 
 def sweep(pg, trades, label):
     for acct in ["Personal", "Kite", "Offline", "FundingPips"]:
         pick(pg, acct)
-        for period in ["Today", "Week", "Month", "3M", "YTD", "All"]:
+        # All insights reads the financial year, not the calendar one (#84 4b)
+        for period in ["Today", "Week", "Month", "3M"] + ([] if acct in ("Kite", "Offline") else ["YTD"]) + ["All"]:
             pg.locator('[aria-label="Period"]').get_by_role("button", name=period, exact=True).click()
             exp = expected(trades, period, acct)
             if exp["Trades"] == "0":   # nothing closed: one line, not a page of dashes (DB6)

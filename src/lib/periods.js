@@ -1,8 +1,10 @@
 import { today, addDays, weekStart, monthStart } from "./dates.js";
 
 export const PERIODS = [["today", "Today"], ["week", "Week"], ["month", "Month"], ["3m", "3M"], ["ytd", "YTD"], ["all", "All"], ["custom", "Custom"]];
-const PERIOD_NAMES = { today: "today", week: "this week", month: "this month", "3m": "last 3 months", ytd: "this year", all: "all time" };
-const periodStartOf = (p) => ({ today: today(), week: weekStart(), month: monthStart(), "3m": addDays(today(), -90), ytd: today().slice(0, 4) + "-01-01", all: "0000" })[p] || monthStart();
+// FY: the Indian financial year so far (April–March), the books' period (#84 4b)
+export const INSIGHT_PERIODS = [["today", "Today"], ["week", "Week"], ["month", "Month"], ["3m", "3M"], ["fy", "FY"], ["all", "All"], ["custom", "Custom"]];
+const PERIOD_NAMES = { today: "today", week: "this week", month: "this month", "3m": "last 3 months", ytd: "this year", fy: "this financial year", all: "all time" };
+const periodStartOf = (p) => ({ today: today(), week: weekStart(), month: monthStart(), "3m": addDays(today(), -90), ytd: today().slice(0, 4) + "-01-01", fy: fyRange().from, all: "0000" })[p] || monthStart();
 // Indian financial year (April–March) containing a date, shifted by `back` years
 export const fyRange = (back = 0) => {
   const d = today(), y = +d.slice(0, 4) - (d.slice(5, 7) < "04" ? 1 : 0) - back;

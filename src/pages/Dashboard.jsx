@@ -18,9 +18,9 @@ import { InvestmentsCard } from "../components/Investments.jsx";
 import { CHARGE_PARTS, segOf } from "../lib/charges.js";
 import { cmp, pad2, today, addDays, weekStart, monthStart, shiftMonth, fmtDay, fmtClock } from "../lib/dates.js";
 import { fmt, fmtAbs, px, amt, axisAmt, pct } from "../lib/money.js";
-import { periodRange, periodName } from "../lib/periods.js";
+import { INSIGHT_PERIODS, periodRange, periodName } from "../lib/periods.js";
 import { maxDrawdown, thinSeries } from "../lib/series.js";
-import { isUsd, multOf, shareOf, stopNowOf, platformOf, chargesOf, cleanStreakOf, closedAt, costsOf, grossOf, netOf, rOf, riskedROf, isPropTrade, closedDate, isClosed, isOpen, activeFlagsOf, flagLabel } from "../lib/trades.js";
+import { yourRiskNowOf, isUsd, multOf, shareOf, stopNowOf, platformOf, chargesOf, cleanStreakOf, closedAt, costsOf, grossOf, netOf, rOf, riskedROf, isPropTrade, closedDate, isClosed, isOpen, activeFlagsOf, flagLabel } from "../lib/trades.js";
 import { isPlan, istStamp } from "../lib/plans.js";
 import { staleOf } from "../lib/needs.js";
 import { earlyExitStats } from "../lib/review.js";
@@ -31,6 +31,7 @@ import { Icon, Btn, IconBtn, Segmented, Badge, Card, Stat, Meter, Empty, Input }
 import { C, F_MONO, cx, tone } from "../ui/theme.js";
 import { codeOf, instrumentKey, labelOf, marketOf } from "../lib/instruments.js";
 import { weeklyCeilingOf } from "../lib/figures.js";
+import { ideasOf } from "../lib/bookPage.js";
 
 // Your own money (every ₹ account), against a % of your capital as it stood on Monday
 function WeeklyCeiling({ trades, settings, disp, kiteLive, capital }) {
@@ -191,7 +192,7 @@ function LoggedTwin({ pair, onFold, onDelete }) {
 const pxOk = (v) => String(v).trim() !== "" && Number.isFinite(+v) && +v >= 0;
 // A month not yet checked with Kite shows in the bell (needs.js), not on the card (#77)
 // Where Kite's later record fits two stories and no tradebook settles it, one question each (kite.js reconcileKite)
-function KiteQuestions({ questions, onAnswer, onUpload }) {
+export function KiteQuestions({ questions, onAnswer, onUpload }) {
   return (
     <Card title={questions.length === 1 ? "A question about a Kite trade" : `${questions.length} questions about Kite trades`} id="kite-questions"
       sub="Kite's record and an exit you typed disagree. Your answer settles it; the tradebook for those days settles it exactly.">
@@ -222,7 +223,7 @@ const slText = (t) => {
   const tag = now === e ? "breakeven" : stopLocked(t) ? "locked" : "moved";
   return ` · SL ${px(now, u)} ${tag}${first > 0 ? ` (first ${px(first, u)})` : ""}`;
 };
-function OpenPositions({ trades, settings, disp, onCloseManual, onEditManual, onSettle, onSetStop, kiteLive, onKiteSync, kiteBusy, early, twins = [], onFoldLogged, onDeleteTrade, missed = null, onUpload }) {
+export function OpenPositions({ trades, settings, disp, onCloseManual, onEditManual, onSettle, onSetStop, kiteLive, onKiteSync, kiteBusy, early, twins = [], onFoldLogged, onDeleteTrade, missed = null, onUpload, ideas = false }) {
   const open = trades.filter(isOpen);
   const [closing, setClosing] = useState(null);
   const [stopping, setStopping] = useState(null); // the position you're adding a stop to
@@ -244,13 +245,15 @@ function OpenPositions({ trades, settings, disp, onCloseManual, onEditManual, on
   const missedLive = new Set((missed?.items || []).filter(i => i.kind === "extra").map(i => i.t.stockName));
   const missedHere = stale.some(t => miss.has(t.id)) || extra.some(p => missedLive.has(p.sym));
   const LIMIT = 8;
-  const shown = showAll ? ordered : ordered.slice(0, LIMIT);
+  // A book page shows every position, grouped by the idea it leans on (#84 4b)
+  const shown = showAll || ideas ? ordered : ordered.slice(0, LIMIT);
+  const liveOf = (t) => { const lp = platformOf(t) === "Kite" ? liveBySym.get(t.stockName) : null; return lp ? lp.pnl : t.floatingPnl != null ? +t.floatingPnl : null; };
   return (
     <Card title={`Open positions · ${count}`} sub={missedHere ? `Kite missed trades since ${fmtDay(missed.from)}. Upload the tradebook to put them on their real days.` : stale.length ? `${stale.length} can't still be open — close ${stale.length === 1 ? "it" : "them"} to count the P&L.` : "Floating P&L isn't counted in your stats until the trade closes."}
       toneColor={stale.length ? C.amber : undefined}
       aside={onKiteSync && <Btn size="sm" variant="ghost" icon="refresh" onClick={onKiteSync} disabled={kiteBusy}>{kiteBusy ? "Syncing…" : "Sync Kite"}</Btn>}>
       <div id="open-positions">
-        {shown.map(t => {
+        {(() => { const row = (t) => {
           const qtyOpen = t.openQty || +t.qty || 0;
           const lp = platformOf(t) === "Kite" ? liveBySym.get(t.stockName) : null;
           const fl = lp ? lp.pnl : t.floatingPnl != null ? +t.floatingPnl : null;
@@ -301,7 +304,22 @@ function OpenPositions({ trades, settings, disp, onCloseManual, onEditManual, on
               )}
             </div>
           );
-        })}
+        };
+        if (!ideas) return shown.map(row);
+        return ideasOf(shown).map(g => {
+          const known = g.trades.map(liveOf).filter(v => v != null), mtm = known.reduce((x, v) => x + v, 0);
+          const risks = g.trades.filter(t => !stopLocked(t)).map(yourRiskNowOf), toStops = risks.filter(r => r != null).reduce((x, r) => x + r, 0);
+          return (
+            <div key={g.key} className="idea" data-idea={g.key}>
+              <div className="idea-head">
+                <span><b>{g.name}</b> <span className="faint">{g.side}</span><span className="faint"> · {g.trades.length} position{g.trades.length !== 1 ? "s" : ""}</span></span>
+                <span className="tnum">{known.length > 0 && <b style={{ color: tone(mtm) }}>{amt(mtm, disp, { signed: true })}</b>}{toStops > 0 && <span className="faint"> · {amt(toStops, disp)} to stop{risks.length !== 1 ? "s" : ""}</span>}</span>
+              </div>
+              {g.trades.map(row)}
+            </div>
+          );
+        });
+        })()}
         {ordered.length > shown.length && (
           <div style={{ textAlign: "center", paddingTop: 10 }}><Btn size="sm" variant="ghost" onClick={() => setShowAll(true)}>Show all {ordered.length}</Btn></div>
         )}
@@ -409,11 +427,12 @@ function MoneyCard({ pm, pName, disp, openAccounts }) {
   );
 }
 
-export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, settings, setSettings, disp, view, capital, allCapital = capital, setAccount, needs = [], plans, onCloseManual, onEditManual, onSettle, missed = null, kiteQuestions = [], onAnswerKite, onNeed, go, onAdd, openAccounts, propStates = [], propActions, twins, onFoldLogged, onDeleteTrade, onSetStop, onSetDelta, exposureLive = null, mtfBuys = [], reviewBar = false, startPeriod = null }) {
+export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, settings, setSettings, disp, view, capital, allCapital = capital, setAccount, needs = [], plans, onCloseManual, onEditManual, onSettle, missed = null, kiteQuestions = [], onAnswerKite, onNeed, go, onAdd, openAccounts, propStates = [], propActions, twins, onFoldLogged, onDeleteTrade, onSetStop, onSetDelta, exposureLive = null, mtfBuys = [], reviewBar = false, startPeriod = null, insights = false }) {
   // startPeriod: opened on a period for this visit only (the phone strip's Today), leaving the remembered one alone
   const [savedPeriod, setSavedPeriod] = usePersisted("nsf_period", "month");
   const [period, setPeriodNow] = useState(() => startPeriod || savedPeriod);
-  const setPeriod = (p) => { setPeriodNow(p); setSavedPeriod(p); };
+  // All insights (#84 4b) opens on its book's period and keeps its own choice off Today's
+  const setPeriod = (p) => { setPeriodNow(p); if (!insights) setSavedPeriod(p); };
   const [range, setRange] = usePersisted("nsf_range", { from: monthStart(), to: today() });
   // Opens on Overview each visit: open positions and what needs you live there (DB5)
   const [tab, setTab] = useState("overview");
@@ -680,12 +699,13 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
   return (
     <div className="stack" style={{ gap: 16 }}>
       <div className="toolbar">
-        <AccountBar account={view.id} setAccount={setAccount} settings={settings} world={view.world} />
-        <PeriodTabs value={period} onChange={setPeriod} />
+        {/* All insights (#84 4b) is one book's: its page picked it */}
+        {!insights && <AccountBar account={view.id} setAccount={setAccount} settings={settings} world={view.world} />}
+        <PeriodTabs value={period} onChange={setPeriod} options={insights ? INSIGHT_PERIODS : undefined} />
       </div>
       {period === "custom" && <RangeBar range={range} setRange={setRange} />}
       {/* The sections up top, where they're seen without scrolling; the act-now cards stay on Overview (DB5) */}
-      {!quiet && <Segmented label="Dashboard section" className="dash-tabs" options={[["overview", "Overview"], ["discipline", "Discipline"], ["breakdown", "Breakdown"]]} value={tab} onChange={setTab} />}
+      {!quiet && !insights && <Segmented label="Dashboard section" className="dash-tabs" options={[["overview", "Overview"], ["discipline", "Discipline"], ["breakdown", "Breakdown"]]} value={tab} onChange={setTab} />}
 
       {single && <Cockpit acct={single.acct} st={single.st} disp={disp} actions={propActions} stops={dailyIfStopsHit((allTrades || trades).filter(t => isOpen(t) && platformOf(t) === single.acct.id), single.st)} />}
       {propWorld && !single && view.kind === "prop" && view.accounts.length === 1 && (() => { const a = view.accounts[0]; return a.archived ? <p className="nsf-hint">{a.name} is {a.status === "failed" ? "a failed" : a.status === "passed" ? "a passed" : "an archived"} account. Its trades and history stay here.</p> : null; })()}
@@ -754,7 +774,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
       </div>
       </>}
 
-      {showTab === "overview" && (() => {
+      {!insights && showTab === "overview" && (() => {
         const runs = propWorld && overview;
         // Your Kite holdings on Personal and Kite (kiteLive only comes for those)
         const inv = !propWorld && kiteLive ? investmentsOf(kiteLive, { settings, fills: mtfBuys }) : null;
@@ -785,7 +805,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
         );
       })()}
 
-      {showTab === "overview" && (() => {
+      {(insights || showTab === "overview") && (() => {
         // In a quiet period, the cards with nothing to show stay out (DB6); a card left without a partner spans the row (VD3)
         const showEq = !quiet || (eqWhole && equityData.length > 0), showCal = !quiet || monthDays.length > 0, showWeeks = !quiet || weeks.some(x => x.n);
         const showStreaks = chrono.length > 0; // no closed trades at all: no "0 wins" card
@@ -883,7 +903,8 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
         );
       })()}
 
-      {showTab === "discipline" && filtered.length > 0 && (
+      {insights && filtered.length > 0 && <h2 className="sec-h" data-insights-section="discipline">Am I following my rules?</h2>}
+      {(insights || showTab === "discipline") && filtered.length > 0 && (
         <div className="g2" style={{ alignItems: "start" }}>
           <Card title="Adherence" sub={`Trades with no active behaviour flags · ${pName}`}>
             <div className="g2-fixed" style={{ marginBottom: 14 }}>
@@ -983,7 +1004,8 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
         </div>
       )}
 
-      {showTab === "breakdown" && filtered.length > 0 && (
+      {insights && filtered.length > 0 && <h2 className="sec-h" data-insights-section="breakdown">What works and what it costs</h2>}
+      {(insights || showTab === "breakdown") && filtered.length > 0 && (
         <div className="g2" style={{ alignItems: "start" }}>
           <Card className="span-all" title="Setup performance" sub={`Net P&L by setup · ${pName}`}>
             <div className="g3" style={{ gap: 8 }}>

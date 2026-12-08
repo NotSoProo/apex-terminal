@@ -10,6 +10,8 @@ const ICONS = {
   x: <path d="M18 6 6 18M6 6l12 12" />,
   chevL: <path d="m15 18-6-6 6-6" />,
   chevR: <path d="m9 18 6-6-6-6" />,
+  upRight: <><path d="M7 17 17 7" /><path d="M9 7h8v8" /></>,
+  downRight: <><path d="m7 7 10 10" /><path d="M17 9v8H9" /></>,
   chevD: <path d="m6 9 6 6 6-6" />,
   grid: <><rect x="3" y="3" width="7" height="9" rx="1.5" /><rect x="14" y="3" width="7" height="5" rx="1.5" /><rect x="14" y="12" width="7" height="9" rx="1.5" /><rect x="3" y="16" width="7" height="5" rx="1.5" /></>,
   list: <path d="M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01" />,

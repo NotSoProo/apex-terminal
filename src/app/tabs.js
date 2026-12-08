@@ -16,3 +16,6 @@ export const pickTab = (a, id) => id === "prop-trades" ? a.openScreen({ world: "
  *  on screen for a count) */
 export const reviewCountOf = (a) => a.reviewing && !a.barShown ? (a.reviewItem?.count || 0) + (a.otherReview || 0) : 0;
 
+
+// A book with its own page (#84 4b): Kite and Offline. Your books together (Today) keep the dashboard until 4d.
+export const isBookPage = (a) => a.world === "personal" && (a.view.id === "Kite" || a.view.id === "Offline");

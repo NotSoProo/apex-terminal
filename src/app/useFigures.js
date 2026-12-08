@@ -88,5 +88,5 @@ export function useFigures({ settings, trades, hidden, account, world, kiteLive,
   // The prop accounts together, on each firm's clock; today for what you're looking at (all prop, a firm, an account)
   const propShell = useMemo(() => propShellOf(propStates, view), [propStates, view]);
   const propDisp = useMemo(() => ({ mode: hideMode, cur: "$", cap: propShell.balance }), [hideMode, propShell.balance]);
-  return { capShown, setCapShown, view, shownTrades, tview, capital, rUnit, propStates, viewTrades, personalTrades, ownUsdView, viewCapital, pledgedToday, viewCap, capHidden, disp, pdisp, udisp, usdCapOf, tradeDisp, cycleDisplay, shell, atRisk, ownToday, risk, weekly, room, kiteFresh, propShell, propDisp };
+  return { capShown, setCapShown, view, shownTrades, tview, capital, rUnit, propStates, viewTrades, personalTrades, ownUsdView, viewCapital, pledgedToday, viewCap, capHidden, disp, pdisp, udisp, usdCapOf, tradeDisp, cycleDisplay, shell, atRisk, personalAtRisk, ownToday, risk, weekly, room, kiteFresh, propShell, propDisp };
 }

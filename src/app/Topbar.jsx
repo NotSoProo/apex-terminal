@@ -6,7 +6,7 @@ import { DISPLAY_MODES, DISPLAY_NAMES } from "../lib/constants.js";
 import { amt } from "../lib/money.js";
 import { Btn, Icon, IconBtn, Segmented } from "../ui/kit.jsx";
 import { C, cx, tone, syncColor } from "../ui/theme.js";
-import { currentTab } from "./tabs.js";
+import { currentTab, isBookPage } from "./tabs.js";
 
 // Each screen's name, as the tabs and the rail call it (#84 4a)
 const TITLES = { today: "Today", invest: "Invest", kite: "Kite", offline: "Offline", prop: "Prop", "prop-trades": "Trades", review: "Review", tools: "Tools", data: "Data" };
@@ -18,7 +18,8 @@ const BOOKS = ["today", "kite", "offline", "prop", "prop-trades"];
 // The header (#84 4a): the screen's name and the day; on a book, Dashboard · Trades; the one ₹ / R / Hide switch on
 // every screen, the bell, + where trades are added, and on a phone More (⋯). Your ₹ books keep the strip under it.
 export function Topbar({ a }) {
-  const { hideMode, setHideMode, sync, capShown, setCapShown, view, ownUsdView, pdisp, cycleDisplay, shell, atRisk, ownToday, risk, room, kiteFresh, propShell, propDisp, setModal, setQuickAdd, openDay, bellItems, propOnly, world, page, go, isMobile, dateLabel, setWorld } = a;
+  const { hideMode, setHideMode, sync, capShown, setCapShown, view, ownUsdView, pdisp, cycleDisplay, shell, atRisk, ownToday, risk, room, kiteFresh, propShell, propDisp, setModal, setQuickAdd, openDay, bellItems, propOnly, world, page, go, isMobile, dateLabel, setWorld,
+    kiteLive, kiteBusy, kiteSync, kiteLogin, kiteToday, cloud } = a;
   const tab = currentTab(a);
   const title = propOnly && tab === "prop" ? "Today" : TITLES[tab] || "NSF²";
   const book = BOOKS.includes(tab);
@@ -27,23 +28,31 @@ export function Topbar({ a }) {
   const amountsOpts = propOnly || prop ? DISPLAY_MODES.map(([k, l]) => [k, k === "numbers" ? "$" : l]) : DISPLAY_MODES;
   // Review and Data still work one world at a time until their new screens (4f): which books they show
   const pickWorld = !propOnly && (page === "review" || page === "import");
-  const strip = world === "personal" && ["dashboard", "trades", "calculator"].includes(page);
-  const hasSwitch = (book && !propOnly) || pickWorld;
+  // Kite and Offline are one page each (#84 4b): its status sits on the page, its journal and insights a step down
+  const ownPage = (tab === "kite" || tab === "offline") && isBookPage(a);
+  const sub = ownPage && page !== "dashboard" ? (page === "insights" ? "All insights" : "Trades") : null;
+  const strip = world === "personal" && ["dashboard", "trades", "calculator", "insights"].includes(page) && !(ownPage && page === "dashboard");
+  const hasSwitch = (book && !propOnly && !ownPage) || pickWorld;
   const switches = hasSwitch ? <>
-    {book && !propOnly && <Segmented label="Book view" className="book-switch" options={[["dashboard", "Dashboard"], ["trades", "Trades"]]} value={page === "trades" ? "trades" : "dashboard"} onChange={go} />}
+    {book && !propOnly && !ownPage && <Segmented label="Book view" className="book-switch" options={[["dashboard", "Dashboard"], ["trades", "Trades"]]} value={page === "trades" ? "trades" : "dashboard"} onChange={go} />}
     {pickWorld && <Segmented label="Books" className="book-switch" options={[["personal", "Your books"], ["prop", "Prop"]]} value={world} onChange={setWorld} />}
   </> : null;
   return (
     <header className={cx("topbar", strip && "has-strip")}>
       <div className="topbar-title">
+        {sub && <IconBtn icon="chevL" label={`Back to ${title}`} className="topbar-back" onClick={() => go("dashboard")} data-book-back />}
         <div style={{ minWidth: 0 }}>
           <h1 className={cx("page-title", TONE[tab])}>{title}</h1>
-          <div className="page-date">{dateLabel}</div>
+          <div className="page-date">{sub || dateLabel}</div>
         </div>
         {/* on a computer the switches sit beside the name, so the page starts higher */}
         {!isMobile && switches}
       </div>
       <div className="topbar-tools">
+        {tab === "kite" && ownPage && <KiteChip live={kiteLive} fresh={kiteFresh} busy={kiteBusy} login={kiteToday} onSync={cloud?.enabled ? kiteSync : null} onLogin={kiteLogin} compact={isMobile} />}
+        {ownPage && (isMobile
+          ? <IconBtn icon="upload" label="Bring in trades" onClick={() => go("import")} data-bring-in />
+          : <Btn variant="quiet" icon="upload" onClick={() => go("import")} data-bring-in>Bring in</Btn>)}
         {adds && (isMobile
           ? <IconBtn icon="plus" label="Add a trade" onClick={() => setQuickAdd({ prefill: null })} data-add-trade />
           : <Btn variant={prop ? "silver" : "primary"} icon="plus" onClick={() => setQuickAdd({ prefill: null })} data-add-trade>New trade <kbd style={{ marginLeft: 6 }}>N</kbd></Btn>)}
@@ -58,7 +67,7 @@ export function Topbar({ a }) {
         <Bell count={bellItems.length} onOpen={() => setModal("notifications")} />
         {isMobile && <IconBtn icon="more" label="More" onClick={() => setModal("more")} aria-haspopup="dialog" data-more-btn />}
       </div>
-      {((isMobile && hasSwitch) || (!isMobile && book && (shell.resultRun || prop))) && (
+      {((isMobile && hasSwitch) || (!isMobile && book && !ownPage && (shell.resultRun || prop))) && (
         <div className="row topbar-sub" style={{ flexBasis: "100%", gap: 12, flexWrap: "wrap" }}>
           {isMobile && switches}
           {!isMobile && (
@@ -83,5 +92,19 @@ export function Topbar({ a }) {
       {strip && <RiskStrip risk={risk} capital={risk.capital} shown={capShown} setShown={setCapShown} hideMode={hideMode} atRisk={atRisk}
         today={ownUsdView ? ownToday : { net: shell.todayNet, count: shell.todayCount }} room={ownUsdView ? null : room} fresh={ownUsdView ? null : kiteFresh} rCap={ownUsdView ? null : pdisp.cap} onOpenDay={openDay} />}
     </header>
+  );
+}
+
+// Kite's sync on its page (#84 4b): when it last synced (amber once it's stale in market hours), a tap to sync now; the
+// day's login when it's needed
+function KiteChip({ live, fresh, busy, login, onSync, onLogin, compact }) {
+  if (login) return <Btn variant="primary" size={compact ? "sm" : "md"} icon="refresh" onClick={onLogin} data-kite-login>Log in{compact ? "" : " to Kite"}</Btn>;
+  if (!onSync && !live?.syncedAt) return null;
+  const at = fresh?.asOf ? new Date(fresh.asOf).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Kolkata" }) : null;
+  return (
+    <button type="button" className={cx("kite-chip", fresh?.stale && "stale")} onClick={onSync || undefined} disabled={!onSync || busy} data-kite-chip
+      aria-label={`Kite ${at ? `last synced ${at}${fresh?.stale ? ", stale" : ""}` : "not synced yet"}${onSync ? ". Sync now" : ""}`}>
+      <span className="pip" aria-hidden="true" />{!compact && <span className="tnum">{busy ? "Syncing…" : at || "Not synced"}</span>}<Icon name="refresh" size={14} />
+    </button>
   );
 }
