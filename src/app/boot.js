@@ -11,6 +11,7 @@ import { setAccountFees, setAccountShares, setOwnUsdAccounts } from "../lib/trad
 export const PAGES = {
   dashboard: { label: "Dashboard", icon: "grid" },
   trades: { label: "Trades", icon: "list" },
+  insights: { label: "Insights", icon: "bars" }, // #84 4b: a book's analysis cards
   calculator: { label: "Calculator", icon: "calc" },
   import: { label: "Import", icon: "upload" },
   review: { label: "Review", icon: "review" }, // today's review, the weekly and the monthly in one place (PH2)

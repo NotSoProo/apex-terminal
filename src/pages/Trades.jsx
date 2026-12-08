@@ -38,7 +38,7 @@ const lineUp = (id, behavior = "auto") => {
 export function Journal({ preset, trades, view, capital, setTrades, reflag, settings, setSettings, disp, udisp, plans, onDelete, onEdit, onAdd, onBias, go, onReviewMode = null, onReviewFilter = null }) {
   // The dashboard's period control, remembered on its own (JR7); opened for a review or for stops, it shows every date
   const [savedPeriod, setSavedPeriod] = usePersisted("nsf_trades_period", "all");
-  const [period, setPeriodNow] = useState(() => preset?.reviewOnly || preset?.noStopOnly ? "all" : savedPeriod);
+  const [period, setPeriodNow] = useState(() => preset?.reviewOnly || preset?.noStopOnly || preset?.focus ? "all" : savedPeriod);
   const setPeriod = (p) => { setPeriodNow(p); setSavedPeriod(p); };
   const aim = useRef(0); // which "Next to review" tap the page is still lining up for
   const [range, setRange] = usePersisted("nsf_trades_range", { from: "", to: "" });
@@ -52,7 +52,8 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
   const [noStopOnly, setNoStopOnly] = useState(!!preset?.noStopOnly);
   const [overRiskOnly, setOverRiskOnly] = useState(false);
   const [since, setSince] = useState(preset?.since || "");
-  const [expanded, setExpanded] = useState(null);
+  // opened on one trade (a book page's Trades, #84 4b): that one open, lined up under the header
+  const [expanded, setExpanded] = useState(preset?.focus || null);
   // Laptop (1100px and wider): the list beside the trade you're on, unless you've turned it off (then trades open in
   // place, as on a phone)
   const wide = useIsWide(), isMobileNow = useIsMobile();
@@ -73,7 +74,7 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
   // A trade you tap open starts at the top of the screen, just under the top bar (#52). Closing the one above it shrinks
   // the page over where you're looking, and the phone keeps the same scroll position, so without this you'd land at the
   // bottom of the trade you tapped.
-  const tapped = useRef(null);
+  const tapped = useRef(preset?.focus || null);
   const toggle = useCallback((id) => { tapped.current = id; setExpanded(e => e === id ? null : id); }, []);
   useLayoutEffect(() => {
     const id = tapped.current;

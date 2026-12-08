@@ -151,8 +151,17 @@ def more(pg, key):
     pg.wait_for_timeout(400)
 
 def book_view(pg, label):
-    """Dashboard or Trades on a book's page"""
-    pg.locator('header [aria-label="Book view"]').get_by_role("button", name=label, exact=True).click(); pg.wait_for_timeout(350)
+    """Dashboard or Trades on a book's page: Today and Prop switch in the header; Kite and Offline are one page each
+    (#84 4b), their journal a step down from the page's Trades and back with the header's back step"""
+    if pg.locator('header [aria-label="Book view"]').count():
+        pg.locator('header [aria-label="Book view"]').get_by_role("button", name=label, exact=True).click(); pg.wait_for_timeout(350); return
+    on_sub = pg.locator("[data-book-back]").count() > 0
+    if label == "Dashboard":
+        if on_sub: pg.locator("[data-book-back]").click(); pg.wait_for_timeout(350)
+        return
+    if on_sub and _stored(pg, "nsf_page", "") == "trades": return
+    if on_sub: pg.locator("[data-book-back]").click(); pg.wait_for_timeout(350)
+    pg.locator("[data-book-all-trades]").click(); pg.wait_for_timeout(350)
 
 def open_book(pg, world=None):
     """The page of the book in view: Prop; your ₹ books' remembered one (Kite, Offline, else Today)"""
@@ -174,7 +183,7 @@ def go(pg, name):
     if name in ("Dashboard", "Trades"):
         learn = pg.locator("nav.rail, nav.dock").first.get_by_role("button", name=re.compile("^Trades")).count() > 0
         if learn: tab(pg, "Trades" if name == "Trades" else "Today"); return
-        if not pg.locator('header [aria-label="Book view"]').count(): open_book(pg)
+        if not pg.locator('header [aria-label="Book view"], [data-book], [data-book-back]').count(): open_book(pg)
         book_view(pg, name)
     elif name == "Calculator": more(pg, "prop-calc" if _stored(pg, "nsf_world", "personal") == "prop" else "calculator")
     elif name in ("Import", "Data"): more(pg, "data")

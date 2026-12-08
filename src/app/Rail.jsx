@@ -7,7 +7,7 @@ import { PropSide } from "../components/Cockpit.jsx";
 import { RiskSummary } from "../components/RiskBar.jsx";
 import { Icon } from "../ui/kit.jsx";
 import { C, cx, syncColor } from "../ui/theme.js";
-import { currentTab, pickTab, reviewCountOf, tabsOf } from "./tabs.js";
+import { currentTab, isBookPage, pickTab, reviewCountOf, tabsOf } from "./tabs.js";
 
 // The rail on a computer: the tabs, then Offline, Tools, Students, Data, then sync and Settings at the bottom
 export function Rail({ a }) {
@@ -41,9 +41,10 @@ export function Rail({ a }) {
       <div className="rail-foot">
         {/* Until the book pages carry it (4b, 4c): your risk and limits, or the prop accounts. Focusable, since it scrolls on a
             short screen with many prop accounts */}
-        <div className="side-summary" tabIndex={0} role="region" aria-label="Summary">
+        {/* Kite's and Offline's pages carry it in their status (4b); Prop's until 4c */}
+        {!(isBookPage(a) && page === "dashboard") && <div className="side-summary" tabIndex={0} role="region" aria-label="Summary">
           {world === "prop" ? <PropSide settings={settings} trades={tview} view={view} propStates={propStates} disp={propDisp} adherence={shell.adherence} streak={shell.streak}
-            onView={(id) => { setAccount(id); if (page !== "dashboard" && page !== "trades") go("dashboard"); }} /> : <>
+            onView={(id) => { setAccount(id); if (!["dashboard", "trades", "insights"].includes(page)) go("dashboard"); }} /> : <>
             <RiskSummary risk={risk} shown={capShown} hideMode={hideMode} />
             {/* One line, and only once there's something to count (ST2, ST5) */}
             {shell.adherence != null && (
@@ -53,7 +54,7 @@ export function Rail({ a }) {
               </div>
             )}
           </>}
-        </div>
+        </div>}
         <button type="button" className="rail-sync" data-sync-row onClick={() => setModal("settings")} title={sync.msg || undefined}>
           <span className="rail-pip" aria-hidden="true" style={{ background: sync.state === "off" ? "var(--text-3)" : syncColor(sync.state) }} />
           <span>{SYNC_LABELS[sync.state]}{sync.state === "ok" && cloud.syncedAt ? <> <span className="tnum">{fmtClock(cloud.syncedAt)}</span></> : ""}

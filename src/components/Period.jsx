@@ -4,8 +4,8 @@ import { Chip, Input, Segmented } from "../ui/kit.jsx";
 
 // One period control for the dashboard and the journal: the same choices in the same order (JR7). Each page keeps
 // its own choice.
-export function PeriodTabs({ value, onChange, label = "Period" }) {
-  return <Segmented label={label} options={PERIODS} value={value} onChange={onChange} className="seg-auto period-tabs" />;
+export function PeriodTabs({ value, onChange, label = "Period", options = PERIODS }) {
+  return <Segmented label={label} options={options} value={value} onChange={onChange} className="seg-auto period-tabs" />;
 }
 
 // The dates of a Custom period, with the ranges people pick most a tap away

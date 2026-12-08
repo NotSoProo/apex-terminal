@@ -43,8 +43,21 @@ place. Books not rebuilt yet (Today, Kite, Offline, Prop, Review) keep their cur
 phases 4b–4g; Invest shows the holdings and MTF panels. NSF² Learn has three tabs: Today, Trades, Review. Font: Inter
 (self-hosted, `@fontsource-variable/inter`).
 
-**Addresses (#84 phase 3b, new ones 4a, `src/app/routes.js`).** Each screen has its own address: `/today`, `/kite`,
-`/offline`, `/prop` (each with `/trades`, and on Prop `/<account>` when it isn't All prop, e.g. `/prop/trades/a_fn`),
+**Kite and Offline: a page each (#84 phase 4b, `src/pages/Book.jsx`, figures in `src/lib/bookPage.js`).** Top to
+bottom: **Status** (capital, hidden until tapped; Room and which limit binds; At risk to the stops; Today; Risk per trade;
+the week ceiling's bar, with what it would be if every stop hit and how many full-size losses are left) → **Dashboard**
+(Week · Month · FY · All: the net after charges with its time-weighted return and the gross, the curve with its peak and
+how far below it you are, then Won against the win rate that breaks even and Payoff) → **Live** (open positions under
+the idea they lean on, the exposure card, plans) → **Trades** (this week's, by day; on a computer a table with the trade
+you pick beside it, j / k to move, r to review; on a phone a tap opens it in the journal) → **Money** (the net, charges as
+a share of gross, deposits and withdrawals, Ledger) → **All insights** (`/kite/insights`: every analysis card for the
+book on one screen, until its own screen in 4f). No Dashboard · Trades switch on these two: the journal and All insights
+are a step down, with the header's back step. The header has Kite's sync time (a tap syncs; the day's login when it's
+needed), Bring in, and +. Nothing in how money is counted changed: the same sums as before, shown in new places.
+
+**Addresses (#84 phase 3b, new ones 4a, `src/app/routes.js`).** Each screen has its own address: `/today` (with `/trades`),
+`/kite` and `/offline` (each with `/trades` and `/insights`), `/prop` (with `/trades`, and `/<account>` when it isn't All
+prop, e.g. `/prop/trades/a_fn`),
 `/invest`, `/review`, `/data`, `/tools`, `/tools/calculator`, `/tools/prop`. An address opens its screen (a link, a
 refresh); `/` opens where you left off. Moving to another screen is a step for Back and Forward; picking an account on
 the chips only updates the address. The old `/personal/…` and `/prop/dashboard|import|calculator|review` addresses still

@@ -6,6 +6,7 @@ import { store } from "../lib/storage.js";
 // account } (Personal or Prop, the page, the account in view); the address names the screen the way the tabs do:
 //   /today            your ₹ books together (until the new Today lands, phase 4d)   /today/trades  their journal
 //   /kite, /offline   a book's page                                                  /kite/trades   its journal
+//                     /kite/insights  every analysis card for the book (#84 4b)
 //   /prop             the prop accounts together; /prop/<account> one of them       /prop/trades[/<account>]
 //   /invest           holdings and MTF
 //   /review           the day's review, the week and the month
@@ -18,9 +19,9 @@ import { store } from "../lib/storage.js";
 // - The addresses before the new layout (/personal/dashboard/Kite, /prop/calculator…) still open their screen.
 // Vercel serves the app for these (vercel.json); offline, the service worker does (sw.js).
 export const ROUTE_ROOTS = ["today", "kite", "offline", "prop", "invest", "review", "tools", "data", "personal"];
-export const PAGES_ALL = ["dashboard", "trades", "calculator", "import", "review", "invest", "tools"];
+export const PAGES_ALL = ["dashboard", "trades", "insights", "calculator", "import", "review", "invest", "tools"];
 // The pages whose address names the account in view; the others leave the account each world remembers as it is
-export const ACCOUNT_PAGES = ["dashboard", "trades"];
+export const ACCOUNT_PAGES = ["dashboard", "trades", "insights"];
 // Your ₹ books with a page of their own; any other personal account shows as your books together (/today)
 const BOOK_PATHS = { Kite: "kite", Offline: "offline" };
 const BOOK_OF_PATH = { kite: "Kite", offline: "Offline" };
@@ -37,7 +38,8 @@ export const pathOf = ({ world, page, account }) => {
   const trades = page === "trades" ? "/trades" : "";
   if (world === "prop") return `/prop${trades}${account && account !== PROP ? `/${enc(account)}` : ""}`;
   const book = BOOK_PATHS[account];
-  return book ? `/${book}${trades}` : `/today${trades}`;
+  // All insights is a book's (Kite, Offline); elsewhere the page in view is the dashboard
+  return book ? `/${book}${page === "insights" ? "/insights" : trades}` : `/today${trades}`;
 };
 
 // The addresses before phase 4a: /<world>/<page>[/<account>]
@@ -61,7 +63,7 @@ export function parsePath(pathname) {
       : only(2) && a === "trades" ? { world: "personal", page: "trades", account: null } : null;
     case "kite": case "offline": {
       const account = BOOK_OF_PATH[root];
-      return only(1) ? { world: "personal", page: "dashboard", account } : only(2) && a === "trades" ? { world: "personal", page: "trades", account } : null;
+      return only(1) ? { world: "personal", page: "dashboard", account } : only(2) && (a === "trades" || a === "insights") ? { world: "personal", page: a, account } : null;
     }
     case "prop": {
       if (only(1)) return { world: "prop", page: "dashboard", account: null };

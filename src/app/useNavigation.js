@@ -23,7 +23,7 @@ export function useNavigation({ page, setPage, setModal, world, setWorld, accoun
   const onOffline = world === offline.world && account === offlineAcct;
   const openOffline = () => {
     setWorld(offline.world); setViews(v => ({ ...(v && typeof v === "object" ? v : {}), [offline.world]: offlineAcct }));
-    if (page !== "dashboard" && page !== "trades") go("dashboard"); else window.scrollTo({ top: 0 });
+    if (!["dashboard", "trades", "insights"].includes(page)) go("dashboard"); else window.scrollTo({ top: 0 });
   };
   // The tabs and the rail's rows (#84 4a): each opens its screen; a book's page keeps whether you were on its dashboard
   // or its journal only when you're already on that book
@@ -48,11 +48,18 @@ export function useNavigation({ page, setPage, setModal, world, setWorld, accoun
     store.set("nsf_calc_tab", id === "options" ? "options" : "size"); setCalcAt(Date.now());
     openScreen({ world: "personal", page: "calculator" });
   };
-  const openDay = () => { go("dashboard"); setDashStart("today"); setDashAt(Date.now()); };
+  // The strip's Today: that view's dashboard on today. From Kite's or Offline's journal or insights, your ₹ books' (the book's
+  // page has no day of its own, #84 4b); Exness keeps its own
+  const openDay = () => {
+    if (world === "personal" && (account === "Kite" || account === offlineAcct)) setViews(v => ({ ...(v && typeof v === "object" ? v : {}), personal: PERSONAL }));
+    go("dashboard"); setDashStart("today"); setDashAt(Date.now());
+  };
   // Settings, opened at a section (Import's "Settings → Your data")
   const [settingsAt, setSettingsAt] = useState(null);
   const openSettingsAt = (section) => { setSettingsAt(section); setModal("settings"); };
   const [journalPreset, setJournalPreset] = useState(null);
+  // One trade in the book's journal, open (a book page's Trades on a phone, #84 4b)
+  const openTrade = (id) => { setJournalPreset({ focus: id, at: Date.now() }); go("trades"); };
   // Review mode: the trades still to review in a world, in the order they closed, fixed when it opens
   const [reviewMode, setReviewMode] = useState(null);
   const [journalReviewing, setJournalReviewing] = useState(false); // the journal shows Needs review: it is the review
@@ -99,5 +106,5 @@ export function useNavigation({ page, setPage, setModal, world, setWorld, accoun
     else if (item.kind === "capital-over") openCapital("now");
     else if (item.kind === "not-sorted") openAccounts("kite-book");
   };
-  return { openTab, openTool, openScreen, calcAt, pageInfo, dashAt, dashStart, go, offlineOn, onOffline, openOffline, openDay, settingsAt, setSettingsAt, openSettingsAt, journalPreset, reviewMode, setReviewMode, journalReviewing, setJournalReviewing, openReview, accFocus, setAccFocus, openAccounts, onNeed };
+  return { openTrade, openTab, openTool, openScreen, calcAt, pageInfo, dashAt, dashStart, go, offlineOn, onOffline, openOffline, openDay, settingsAt, setSettingsAt, openSettingsAt, journalPreset, reviewMode, setReviewMode, journalReviewing, setJournalReviewing, openReview, accFocus, setAccFocus, openAccounts, onNeed };
 }

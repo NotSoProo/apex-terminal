@@ -2,7 +2,7 @@
 Cloud sync and Kite are mocked (see _nsf.Cloud); a TradingView snapshot is served as a tiny PNG."""
 import base64, datetime as dt, json, re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, PASSCODE as PASS, Cloud, check, finish, launch, ready, reset, fast_sync_js, open_offline, open_trade, unlock_start, go, set_world
+from _nsf import BASE, PASSCODE as PASS, Cloud, check, finish, launch, ready, reset, fast_sync_js, open_offline, open_trade, unlock_start, go, set_world, tab
 from _seed import future_contract
 
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
@@ -36,7 +36,9 @@ def plans(pg): return [t for t in trades(pg) if t.get("source") == "plan"]
 def nav(pg, name): go(pg, name)
 def world(pg, name): set_world(pg, name.lower())
 def chip(pg, name):
-    if name == "Personal": world(pg, "Personal"); name = "All"
+    # your ₹ books together are Today; Kite and Offline a page each (#84 4b)
+    if name == "Personal": world(pg, "Personal"); tab(pg, "Today"); pg.wait_for_timeout(500); return
+    if name == "Kite": world(pg, "Personal"); tab(pg, "Kite"); pg.wait_for_timeout(500); return
     if name == "Offline": open_offline(pg); pg.wait_for_timeout(300); return  # under More since #84
     pg.locator('[aria-label="Account filter"]').get_by_role("button", name=name, exact=True).click(); pg.wait_for_timeout(700)
 def card(pg, title): return pg.locator("section.nsf-card").filter(has=pg.get_by_role("heading", name=title, exact=True)).first
@@ -293,8 +295,8 @@ with sync_playwright() as p:
     check("money in and out · offline" in dlg.inner_text().lower(), "the Offline tab: its own money in and out")
     dlg.get_by_role("button", name="Done").click(); pg.wait_for_timeout(300)
     nav(pg, "Dashboard"); chip(pg, "Offline")
-    rs = pg.inner_text("nav.sidebar [data-risk=summary]")
-    check("Risk per trade · Offline" in rs and "₹3.0K" in rs, f"on the Offline chip, risk per trade is 1% of Offline's capital at today's start, ₹3.00L (its trades here are all today's) ({rs[:80]!r})")
+    rs = pg.inner_text("[data-book-status] [data-strip-per]")
+    check("₹3.0K" in rs, f"on Offline's page, risk per trade is 1% of Offline's capital at today's start, ₹3.00L (its trades here are all today's) ({rs[:80]!r})")
     chip(pg, "Personal")
     rs = pg.inner_text("nav.sidebar [data-risk=summary]")
     check("Risk per trade · Kite" in rs and "Offline: ₹3.0K (1%)" in rs, f"on Personal, each account's own: Kite, with Offline's under it ({rs[:120]!r})")

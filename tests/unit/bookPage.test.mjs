@@ -1,0 +1,116 @@
+// A book's page (#84 4b, src/lib/bookPage.js): its periods, the dashboard's figures (net, curve and peak, Won against
+// break-even, Payoff), the week's trades by day, positions by idea, and the book's money in and out. The clock is fixed
+// at Wednesday 18 Nov 2026, noon in India. Made-up trades with no charges, so every expected figure is worked by hand.
+import assert from "node:assert/strict";
+import { mock, test } from "node:test";
+mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-11-18T06:30:00Z") });
+const { BOOK_PERIODS, bookPeriodName, bookRange, dashOf, flowsOf, ideasOf, weekDaysOf } = await import("../../src/lib/bookPage.js");
+const { parsePath, pathOf, tabOf } = await import("../../src/app/routes.js");
+const { periodRange, periodName } = await import("../../src/lib/periods.js");
+
+let n = 0;
+const tr = (day, pnl, k = {}) => ({ id: `t${++n}`, source: "manual", platform: "Kite", market: "MCX Gold Mini", stockName: "Gold Mini", direction: "Long",
+  entry: "72000", exitPrice: "72100", qty: "1", multiplier: 10, pnl, status: "Closed", date: day, exitDate: day, segment: "COM", entryTime: "10:00",
+  behaviourFlags: [], combinedCharges: { totalInr: 0 }, ...k });
+
+test("the periods: week from Monday, the month, the financial year from April, all time", () => {
+  assert.deepEqual(BOOK_PERIODS.map(([k]) => k), ["week", "month", "fy", "all"]);
+  // open-ended, as the dashboard's periods always were: a trade dated later (a typo) still counts
+  assert.deepEqual(bookRange("week"), ["2026-11-16", "9999"]);
+  assert.deepEqual(bookRange("month"), ["2026-11-01", "9999"]);
+  assert.deepEqual(bookRange("fy"), ["2026-04-01", "9999"]);
+  assert.deepEqual(bookRange("all"), ["0000", "9999"]);
+  assert.deepEqual(bookRange("nonsense"), ["2026-11-01", "9999"], "anything else is the month");
+  assert.equal(bookPeriodName("month"), "November");
+  assert.equal(bookPeriodName("fy"), "FY 2026–27");
+  assert.equal(bookPeriodName("week"), "this week");
+  // All insights reads the same FY
+  assert.equal(periodRange("fy")[0], "2026-04-01");
+  assert.equal(periodName("fy"), "this financial year");
+});
+
+test("the dashboard: net, the curve with its peak and how far below it, Won against break-even, Payoff", () => {
+  // +6,000, −2,000, +4,000 (peak +8,000), −3,000, 0: net +5,000, 3,000 below the peak
+  const list = [tr("2026-11-02", 6000), tr("2026-11-03", -2000), tr("2026-11-05", 4000, { entryTime: "09:00" }), tr("2026-11-05", -3000, { entryTime: "11:00", exitTime: "12:00" }),
+    tr("2026-11-10", 0), tr("2026-10-30", 50000), tr("2026-11-11", 900, { status: "Open", exitDate: "" })];
+  const d = dashOf(list, "2026-11-01", "2026-11-18");
+  assert.equal(d.n, 5, "October's and the open one are out; the scratch is in");
+  assert.equal(d.net, 5000);
+  assert.equal(d.gross, 5000);
+  assert.equal(d.charges, 0);
+  assert.deepEqual(d.curve.map(c => c.v), [0, 6000, 4000, 8000, 5000, 5000], "starts at 0 on the period's first day");
+  assert.equal(d.curve[0].date, "2026-11-01");
+  assert.deepEqual(d.peak, { v: 8000, date: "2026-11-05", i: 3 }, "the peak's index is its point on the curve");
+  assert.equal(d.belowPeak, 3000);
+  assert.equal(d.wins, 2); assert.equal(d.losses, 2);
+  assert.equal(d.winRate, 40, "2 wins of 5 trades: a scratch is a trade, not a win (as All insights counts it)");
+  assert.equal(d.avgWin, 5000); assert.equal(d.avgLoss, 2500);
+  assert.equal(d.payoff, 2);
+  // break-even at a 2 : 1 payoff: 2,500 ÷ (5,000 + 2,500)
+  assert.ok(Math.abs(d.breakEven - 100 / 3) < 1e-9);
+  assert.equal(d.first, "2026-11-02"); assert.equal(d.last, "2026-11-10");
+});
+
+test("Kite's account charges: in the net, the charges and the curve on their day, never in Won or Payoff", () => {
+  const list = [tr("2026-11-02", 6000), tr("2026-11-05", -2000)];
+  // AMC −1,000 on the 3rd, a refund of 300 on the 5th (after that day's trade), one outside the period
+  const d = dashOf(list, "2026-11-01", "9999", [{ date: "2026-11-03", v: -1000 }, { date: "2026-11-05", v: 300 }, { date: "2026-10-30", v: -50 }]);
+  assert.equal(d.net, 3300);
+  assert.equal(d.charges, 700, "the trades' own (none here) and the account's, less the refund");
+  assert.deepEqual(d.curve.map(c => c.v), [0, 6000, 5000, 3000, 3300]);
+  assert.equal(d.belowPeak, 2700, "below the peak by the charges too, as the net is");
+  assert.equal(d.winRate, 50); assert.equal(d.payoff, 3);
+  assert.equal(d.n, 2, "a charge isn't a trade");
+  assert.equal(d.last, "2026-11-05");
+});
+
+test("the dashboard with nothing closed, only wins, and all time", () => {
+  const none = dashOf([tr("2026-10-01", 100)], "2026-11-01", "2026-11-18");
+  assert.equal(none.n, 0); assert.equal(none.winRate, null); assert.deepEqual(none.curve, []); assert.equal(none.belowPeak, 0);
+  const wins = dashOf([tr("2026-11-02", 100), tr("2026-11-03", 300)], "2026-11-01", "2026-11-18");
+  assert.equal(wins.payoff, null, "no loss: no payoff"); assert.equal(wins.breakEven, null); assert.equal(wins.belowPeak, 0);
+  const all = dashOf([tr("2026-10-02", -100), tr("2026-11-03", 300)], "0000", "2026-11-18");
+  assert.equal(all.curve[0].date, "2026-10-02", "all time starts at the first trade, not year 0");
+  assert.deepEqual(all.peak, { v: 200, date: "2026-11-03", i: 2 });
+});
+
+test("this week's trades by day, newest first, with each day's net", () => {
+  const list = [tr("2026-11-13", 999), tr("2026-11-16", -1000, { entryTime: "09:00" }), tr("2026-11-16", 400, { entryTime: "14:00", exitTime: "15:00" }),
+    tr("2026-11-18", 2500), tr("2026-11-17", 0, { status: "Open", exitDate: "" })];
+  const days = weekDaysOf(list);
+  assert.deepEqual(days.map(x => [x.day, x.net, x.trades.length]), [["2026-11-18", 2500, 1], ["2026-11-16", -600, 2]], "last Friday's and the open one are out");
+  assert.equal(days[1].trades[0].entryTime, "14:00", "newest first within the day");
+});
+
+test("open positions by the idea they lean on; one on no idea is its own", () => {
+  const o = (k) => tr("2026-11-18", 0, { status: "Open", exitDate: "", exitPrice: "", ...k });
+  const mini = o({ stockName: "GOLDM26DECFUT", market: "GOLDM26DECFUT" }), petal = o({ stockName: "GOLDPETAL26NOVFUT", market: "GOLDPETAL26NOVFUT" });
+  const crude = o({ stockName: "CRUDEOILM26DECFUT", market: "CRUDEOILM26DECFUT", direction: "Short" });
+  const put = o({ stockName: "NIFTY26DEC24000PE", market: "NIFTY26DEC24000PE" });
+  const odd = o({ stockName: "TATAMOTORS", market: "TATAMOTORS", direction: "Short" });
+  const g = ideasOf([mini, crude, petal, put, odd]);
+  assert.deepEqual(g.map(x => [x.name, x.side, x.trades.length]), [["Gold", "Long", 2], ["Crude", "Short", 1], ["Nifty", "Short", 1], [g[3].name, "Short", 1]]);
+  assert.equal(g[2].thesis, "NIFTY", "a bought put leans the Nifty down");
+  assert.equal(g[3].thesis, null);
+});
+
+test("a book's money in and out: trading deposits and withdrawals in the period, newest first", () => {
+  const L = [{ date: "2026-11-06", type: "deposit", account: "Kite", amount: 100000 }, { date: "2026-11-09", type: "withdrawal", account: "Offline", amount: 20000 },
+    { date: "2026-11-10", type: "deposit", account: "Offline", amount: 5000, note: "top-up" }, { date: "2026-10-20", type: "deposit", account: "Offline", amount: 1 },
+    { date: "2026-11-11", type: "deposit", account: "Offline", amount: 7000, book: "investing" }, { date: "2026-11-12", type: "charge", account: "Offline", amount: 50 }];
+  assert.deepEqual(flowsOf(L, "Offline", "2026-11-01", "2026-11-18"), [
+    { date: "2026-11-10", kind: "deposit", v: 5000, note: "top-up" }, { date: "2026-11-09", kind: "withdrawal", v: -20000, note: "" }]);
+  assert.deepEqual(flowsOf([{ date: "2026-11-06", type: "deposit", amount: 3 }], "Kite", "2026-11-01", "2026-11-18").map(f => f.v), [3], "no account: Kite's");
+});
+
+test("All insights has its own address under each book", () => {
+  assert.equal(pathOf({ world: "personal", page: "insights", account: "Kite" }), "/kite/insights");
+  assert.equal(pathOf({ world: "personal", page: "insights", account: "Offline" }), "/offline/insights");
+  assert.equal(pathOf({ world: "personal", page: "insights", account: "All" }), "/today", "your books together have no All insights: their dashboard");
+  assert.equal(parsePath("/today/insights"), null);
+  assert.equal(pathOf({ world: "prop", page: "insights", account: "Prop" }), "/prop", "prop has none yet: its page");
+  assert.deepEqual(parsePath("/kite/insights"), { world: "personal", page: "insights", account: "Kite" });
+  assert.deepEqual(parsePath("/offline/insights"), { world: "personal", page: "insights", account: "Offline" });
+  assert.equal(parsePath("/kite/insights/x"), null);
+  assert.equal(tabOf({ world: "personal", page: "insights", account: "Kite" }), "kite");
+});

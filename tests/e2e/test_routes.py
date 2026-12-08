@@ -24,7 +24,8 @@ def seed(pg, at=""):
     pg.goto(ROOT + at if at else BASE); ready(pg); pg.wait_for_timeout(700)
 
 def title(pg): return pg.locator("h1.page-title").inner_text()
-def chip(pg): return pg.locator('[aria-label="Account filter"] [aria-pressed="true"]').inner_text()
+# the account in view: a book's page (#84 4b) is its book; elsewhere the pressed chip
+def chip(pg): return pg.locator("[data-book]").get_attribute("data-book") if pg.locator("[data-book]").count() else pg.locator('[aria-label="Account filter"] [aria-pressed="true"]').inner_text()
 def back(pg): pg.go_back(); pg.wait_for_timeout(500)
 def fwd(pg): pg.go_forward(); pg.wait_for_timeout(500)
 
