@@ -108,9 +108,49 @@ test("All insights has its own address under each book", () => {
   assert.equal(pathOf({ world: "personal", page: "insights", account: "Offline" }), "/offline/insights");
   assert.equal(pathOf({ world: "personal", page: "insights", account: "All" }), "/today", "your books together have no All insights: their dashboard");
   assert.equal(parsePath("/today/insights"), null);
-  assert.equal(pathOf({ world: "prop", page: "insights", account: "Prop" }), "/prop", "prop has none yet: its page");
+
   assert.deepEqual(parsePath("/kite/insights"), { world: "personal", page: "insights", account: "Kite" });
   assert.deepEqual(parsePath("/offline/insights"), { world: "personal", page: "insights", account: "Offline" });
   assert.equal(parsePath("/kite/insights/x"), null);
   assert.equal(tabOf({ world: "personal", page: "insights", account: "Kite" }), "kite");
+});
+
+const { propRowsOf } = await import("../../src/lib/bookPage.js");
+test("Prop's accounts: each against the line nearest to breaking, most used first; ended apart; the next payout", () => {
+  const st = (k) => ({ size: 100000, rules: { max: 10, daily: 5 }, dailyAmt: 5000, dayLine: null, dayStart: null, roomNow: 5000, roomMax: 10000, balance: 100000, funded: false, ...k });
+  const A = (id, k = {}) => ({ id, name: id, status: "active", phase: "p1", size: 100000, ...k });
+  const rows = propRowsOf([
+    { acct: A("calm"), st: st({ roomNow: 4500, roomMax: 9800 }) },                                   // daily 10% used: binds? 4,500 < 9,800 → daily
+    { acct: A("deep"), st: st({ roomNow: 4000, roomMax: 3800 }) },                                   // overall 62% used, binds (3,800 < 4,000)
+    { acct: A("hot"), st: st({ roomNow: 2000, roomMax: 9000 }) },                                    // daily 60% used
+    { acct: A("broke"), st: st({ roomNow: -100, roomMax: 5000, breached: true }) },                  // a broken limit first of all
+    { acct: A("unset"), st: null },
+    { acct: A("done", { status: "passed" }), st: st({}) },
+    { acct: A("payer", { phase: "funded" }), st: st({ funded: true, nextPayout: "2026-11-24" }) },
+    { acct: A("cycler", { phase: "funded" }), st: st({ funded: true, cycle: { end: "2026-12-02" } }) },
+  ], "2026-11-18");
+  assert.deepEqual(rows.rows.map(r => r.acct.id), ["broke", "deep", "hot", "calm", "payer", "cycler", "unset"]);
+  const deep = rows.rows[1];
+  assert.equal(deep.binds, "overall"); assert.equal(deep.line.left, 3800); assert.ok(Math.abs(deep.line.used - 0.62) < 1e-9);
+  assert.equal(rows.rows[2].binds, "daily"); assert.ok(Math.abs(rows.rows[2].line.used - 0.6) < 1e-9);
+  assert.equal(rows.rows[0].line.left, 0, "past the line: nothing left, never negative");
+  assert.deepEqual(rows.ended.map(x => x.acct.id), ["done"]);
+  assert.equal(rows.nearest.acct.id, "broke");
+  assert.equal(rows.nextPayout.acct.id, "payer", "the soonest to come");
+  const both = propRowsOf([{ acct: A("later", { phase: "funded" }), st: st({ funded: true, nextPayout: "2026-11-20" }) },
+    { acct: A("now", { phase: "funded" }), st: st({ funded: true, nextPayout: "2026-11-10" }) }], "2026-11-18");
+  assert.equal(both.nextPayout.acct.id, "now", "one open now comes before one still to come");
+  assert.equal(propRowsOf([{ acct: A("u"), st: st({ dayLevelNeeded: true, roomNow: null }) }]).rows[0].dayUnknown, true, "the day's line not known: said");
+  assert.equal(propRowsOf([{ acct: A("p", { phase: "funded" }), st: st({ funded: true, nextPayout: "2026-11-01" }) }], "2026-11-18").nextPayout.payout, "2026-11-01", "one open now");
+  // a typed daily level (#84 3e): the bar's 100% is what the line leaves below the day's start
+  const lv = propRowsOf([{ acct: A("lv"), st: st({ dailyAmt: 5000, dayStart: 101000, dayLine: 97000, roomNow: 1000, roomMax: 9000 }) }]).rows[0];
+  assert.equal(lv.line.lim, 4000); assert.ok(Math.abs(lv.line.used - 0.75) < 1e-9);
+});
+
+test("All insights on Prop has its address, for all of it and for one account", () => {
+  assert.equal(pathOf({ world: "prop", page: "insights", account: "Prop" }), "/prop/insights");
+  assert.equal(pathOf({ world: "prop", page: "insights", account: "a_fn" }), "/prop/insights/a_fn");
+  assert.deepEqual(parsePath("/prop/insights"), { world: "prop", page: "insights", account: null });
+  assert.deepEqual(parsePath("/prop/insights/a_fn"), { world: "prop", page: "insights", account: "a_fn" });
+  assert.equal(tabOf({ world: "prop", page: "insights", account: "a_fn" }), "prop");
 });

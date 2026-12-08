@@ -55,9 +55,19 @@ book on one screen, until its own screen in 4f). No Dashboard · Trades switch o
 are a step down, with the header's back step. The header has Kite's sync time (a tap syncs; the day's login when it's
 needed), Bring in, and +. Nothing in how money is counted changed: the same sums as before, shown in new places.
 
+**Prop: its page (#84 phase 4c, `src/pages/PropPage.jsx`).** The same layout as Kite's: **Do now** (a settled cycle
+waiting for the ₹ that reached your bank, with Enter ₹) → **Status** (prop money, payouts − fees this financial year;
+the account nearest to breaking a line and what's left; the next payout; what's pending in funded; the nearest
+account's line as a bar) → **Dashboard** (the net after commission and swap with its % of account size) → **Accounts**
+(nearest to breach first, each against the line that binds, daily or overall; a tap opens the row with its cockpit and
+Open goes to the account's own page, `/prop/<account>`; passed and failed fold into "ended") → **Live** → **Trades** (the
+account beside each) → **Money** (payouts − fees, the challenges) → **All insights** (`/prop/insights[/<account>]`). An
+account's page has its cockpit on top, and the header's back step returns to all of Prop. The order of the accounts
+is `propRowsOf` in `src/lib/bookPage.js`. NSF² Learn keeps its dashboard until 4g. Money is counted as before.
+
 **Addresses (#84 phase 3b, new ones 4a, `src/app/routes.js`).** Each screen has its own address: `/today` (with `/trades`),
-`/kite` and `/offline` (each with `/trades` and `/insights`), `/prop` (with `/trades`, and `/<account>` when it isn't All
-prop, e.g. `/prop/trades/a_fn`),
+`/kite` and `/offline` (each with `/trades` and `/insights`), `/prop` (with `/trades` and `/insights`, and `/<account>` when it
+isn't All prop, e.g. `/prop/trades/a_fn`),
 `/invest`, `/review`, `/data`, `/tools`, `/tools/calculator`, `/tools/prop`. An address opens its screen (a link, a
 refresh); `/` opens where you left off. Moving to another screen is a step for Back and Forward; picking an account on
 the chips only updates the address. The old `/personal/…` and `/prop/dashboard|import|calculator|review` addresses still

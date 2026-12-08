@@ -3,19 +3,18 @@ make_mt5.py), matching a trade added by hand, the cockpit, payouts, re-imports, 
 passing a phase."""
 import os, re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, FIXTURES, axe, check, finish, launch, nsf, ready, reset, go, set_world
+from _nsf import BASE, FIXTURES, axe, check, finish, launch, nsf, ready, reset, go, set_world, prop_account
 
 REPORT = os.path.join(FIXTURES, "mt5_report.xlsx")
 HTML = os.path.join(FIXTURES, "mt5_report.html")
 
 def world(pg, name): set_world(pg, name.lower())
 def nav(pg, name): go(pg, name)
-def chip(pg, name): pg.locator('[aria-label="Account filter"]').get_by_role("button", name=name, exact=True).click(); pg.wait_for_timeout(500)
+def chip(pg, name): prop_account(pg, name)  # Prop's page opens an account (#84 4c); the journal keeps its chips
 def card(pg, title): return pg.locator("section.nsf-card").filter(has=pg.get_by_role("heading", name=title, exact=True)).first
 def trades(pg): return [t for t in nsf(pg, "trades") if t.get("source") != "plan"]
 def accounts(pg): return nsf(pg, "settings").get("accounts", {})
 def money(s): return float(re.sub(r"[^\d.]", "", s))
-def side(pg): return pg.inner_text("nav.sidebar [data-prop=side]")
 
 with sync_playwright() as p:
     b = launch(p)
@@ -89,10 +88,11 @@ with sync_playwright() as p:
     ck = pg.locator("#cockpit-FundingPips")
     c = ck.inner_text()
     check("Phase 1 · Student" in c and "#9900123" in c, "cockpit names the program, phase and login")
-    sd = side(pg)
-    check("FundingPips 100K · Prop money · all time" in sd and "This account" in sd and "4.7% made of 8%" in sd and "to max loss" in sd, f"sidebar: this account's money and where it stands (the target counts the $2K payout out) ({sd[:200]!r})")
-    check("+$6.7K" not in sd, "no challenge P&L in the sidebar: it isn't money until it's paid out")
-    check("Today · FundingPips 100K" in pg.inner_text(".topbar"), "the header's today follows the chip")
+    # the account's own page (#84 4c): its cockpit on top, its money below
+    check(pg.locator('[data-prop-page="FundingPips"]').count() == 1 and "FundingPips 100K" in pg.inner_text("header .page-date"), "the account's own page, named in the header")
+    check("4.7% made" in ck.locator('[data-row="target"]').inner_text(), "where it stands: the target counts the $2K payout out")
+    money = pg.inner_text("[data-book-money]")
+    check("+$6.7K" not in money, "no challenge P&L in its money: it isn't money until it's paid out")
     tgt = ck.locator('[data-row="target"]').inner_text()
     check("Target · 8%" in tgt and "59%" in tgt and "$3.2K to go" in tgt, f"target progress: 4,722.51 of 8,000 ({tgt!r})")
     mx = ck.locator('[data-row="max"]').inner_text()
@@ -104,7 +104,7 @@ with sync_playwright() as p:
     if pg.locator("[data-empty-period]").count():   # nothing closed this month: one line (DB6); all time has the figures
         check("last on" in pg.locator("[data-empty-period]").inner_text(), "a quiet month says when the last trade was")
         pg.locator("[data-empty-period]").get_by_role("button", name="Show all time").click(); pg.wait_for_timeout(400)
-    check(pg.locator(".hero-value").count() == 1 and "commission" in pg.inner_text(".hero"), "account P&L after commission & swap")
+    check(pg.locator("[data-book-net]").count() == 1 and "commission" in pg.inner_text(".bk-dash"), "account P&L after commission & swap")
     pg.locator('[aria-label="Period"]').get_by_role("button", name="Month", exact=True).click(); pg.wait_for_timeout(200)
     axe(pg, "prop cockpit")
 
@@ -162,30 +162,29 @@ with sync_playwright() as p:
 
     # ── Passing a phase ──
     nav(pg, "Dashboard")
+    if not pg.locator("#cockpit-FundingPips").count(): chip(pg, "FundingPips 100K")
     pg.locator("#cockpit-FundingPips").get_by_role("button", name=re.compile("^Passed")).click(); pg.wait_for_timeout(400)
     acc = accounts(pg)
     nxt = [k for k, v in acc.items() if v.get("phase") == "p2"]
     check(acc["FundingPips"].get("status") == "passed" and acc["FundingPips"].get("archived") and len(nxt) == 1 and acc[nxt[0]].get("run") == "FundingPips",
           "passed: archived, and Phase 2 opened in the same challenge")
-    check(pg.locator('[aria-label="Account filter"] [aria-pressed="true"]').inner_text().startswith("FundingPips 100K P2"), "the Phase 2 account is selected")
+    check(pg.locator(f'[data-prop-page="{nxt[0]}"]').count() == 1, "the Phase 2 account's page opens")
     check(acc[nxt[0]].get("risk") == 1, f"Phase 2 starts with Phase 1's risk per trade ({acc[nxt[0]].get('risk')})")
     chip(pg, "All prop")
     runs = card(pg, "Challenges").inner_text()
     check("FundingPips 2-Step" in runs and "Phase 1 ✓" in runs and "Phase 2" in runs, f"the challenge with both phases ({runs[:120]!r})")
-    sd = side(pg)
-    check("Prop money · all time" in sd and "+₹1.60L" in sd and "+$6.5K" not in sd, f"sidebar on All prop: what reached you in ₹, not challenge P&L ({sd[:200]!r})")
-    rows = [pg.locator(".prop-row").nth(i).get_attribute("data-account") for i in range(pg.locator(".prop-row").count())]
+    pg.get_by_role("group", name="Period").get_by_role("button", name="All", exact=True).click(); pg.wait_for_timeout(300)
+    money = pg.inner_text("[data-book-money]")
+    check("+₹1.60L" in money and "+$6.5K" not in money, f"Prop's money, all time: what reached you in ₹, not challenge P&L ({money[:200]!r})")
+    pg.get_by_role("group", name="Period").get_by_role("button", name="Month", exact=True).click(); pg.wait_for_timeout(300)
+    rows = [pg.locator(".acct-row").nth(i).get_attribute("data-account") for i in range(pg.locator(".acct-row").count())]
     check(nxt[0] in rows and "FundingPips" not in rows, f"active accounts only: Phase 2 listed, the passed Phase 1 isn't ({rows})")
-    # ── The chips are your active accounts only ──
-    chips = pg.locator('[aria-label="Account filter"]')
-    labels = chips.get_by_role("button").all_inner_texts()
-    check("FundingPips" not in labels and "FundingPips 100K" not in labels and "FundingPips 100K P2" in labels, f"no firm chip, no passed phase: active accounts only ({labels})")
-    check(pg.locator(".cockpit-mini").filter(has_text="FundingPips 100K P2").count() == 1 and pg.locator(".cockpit-mini").filter(has_text=re.compile("^FundingPips 100K\\n")).count() == 0 and card(pg, "Challenges").count() == 1, "cockpits for live accounts only, and the challenge")
-    # Hide mode hides account sizes too, on the Challenges card and the cockpits (U2)
+    check(card(pg, "Challenges").count() == 1, "and the challenge")
+    # Hide mode hides account sizes too, on the Challenges card and the accounts (U2)
     pg.get_by_role("button", name="Hide", exact=True).click(); pg.wait_for_timeout(200)
-    shown = card(pg, "Challenges").inner_text() + "\n" + "\n".join(pg.locator(".cockpit-mini").all_inner_texts())
+    shown = card(pg, "Challenges").inner_text() + "\n" + "\n".join(pg.locator(".acct-row").all_inner_texts())
     sizes = re.findall(r"\$[\d,.]+[KM]?", shown)
-    check(not sizes, f"hidden: no dollar amounts on the Challenges card or the cockpits {sizes[:4]}")
+    check(not sizes, f"hidden: no dollar amounts on the Challenges card or the accounts {sizes[:4]}")
     pg.get_by_role("button", name="$", exact=True).click(); pg.wait_for_timeout(200)   # Prop's amounts switch reads $ (DB10)
     check(re.search(r"\$[\d,.]+K", card(pg, "Challenges").inner_text()) is not None, "back on $: the sizes show again")
     # An archived account reads as clearly as the rest: not dimmed below the contrast line (U4)
@@ -195,14 +194,15 @@ with sync_playwright() as p:
     check(arch.count() >= 1 and arch.first.evaluate("e => getComputedStyle(e).opacity") == "1", f"the passed Phase 1 is listed as archived, at full opacity ({arch.count()})")
     axe(pg, "Accounts & capital with an archived account")
     pg.keyboard.press("Escape"); pg.wait_for_timeout(300)
-    pg.locator(f'.prop-row[data-account="{nxt[0]}"]').click(); pg.wait_for_timeout(400)
-    check(chips.locator('[aria-pressed="true"]').inner_text().startswith("FundingPips 100K P2"), "an account line in the sidebar opens the account")
+    pg.locator(f'.acct-row[data-account="{nxt[0]}"] .acct-head').click(); pg.wait_for_timeout(300)
+    pg.locator(f'[data-open-account="{nxt[0]}"]').click(); pg.wait_for_timeout(400)
+    check(pg.locator(f'[data-prop-page="{nxt[0]}"]').count() == 1, "an account's row opens the account")
 
     # ── Stays where you left it; Personal untouched ──
     pg.reload(); ready(pg); pg.wait_for_timeout(500)
     check(pg.locator(".shell").get_attribute("data-world") == "prop", "the world is remembered")
     world(pg, "Personal")
-    top = pg.inner_text(".hero-value") if pg.locator(".hero-value").count() else pg.inner_text("[data-empty-period]")
+    top = pg.inner_text(".hero-value") if pg.locator(".hero-value").count() else pg.inner_text("main")
     check("$" not in top, "Personal shows no prop money")
 
     # ── A FundingPips Zero account: the cushion, profitable days and the payout clock from the first trade ──

@@ -10,7 +10,7 @@ from the funded accounts, the daily limit on every account) and its taps. Person
 delta, read in R while your capital is hidden; its delta in one tap. A phone."""
 import datetime as dt, json, re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, at_ist_noon, axe, check, finish, launch, ist_today, nsf, ready, reset, go
+from _nsf import BASE, at_ist_noon, axe, check, finish, launch, ist_today, nsf, ready, reset, go, prop_account
 from _seed import future_contract
 
 T = ist_today()
@@ -58,7 +58,7 @@ def txt(loc): return re.sub(r"\s+", " ", loc.inner_text()) if loc.count() else "
 def row(pg, key): return pg.locator(f"[data-exposure-row='{key}']")
 def daily(pg, acct): return txt(pg.locator(f"[data-exposure-daily='{acct}']"))
 def T_(pg, i): return next(t for t in nsf(pg, "trades") if t["id"] == i)
-def chip(pg, name): pg.locator('[aria-label="Account filter"]').get_by_role("button", name=name, exact=True).click(); pg.wait_for_timeout(500)
+def chip(pg, name): prop_account(pg, name)  # Prop's page opens an account (#84 4c); the journal keeps its chips
 
 with sync_playwright() as p:
     b = launch(p)

@@ -291,7 +291,7 @@ with sync_playwright() as p:
     made = pg.locator("[data-made]").inner_text()
     check(re.search(r"7\.4% made of 8%", made) is not None, f"DB11: the target as what's made of it ({made!r})")
     pg.locator("[data-empty-period]").get_by_role("button", name="Show all time").click(); pg.wait_for_timeout(300)
-    check(pg.locator("section.hero").count() == 1, "DB6: Show all time brings the figures back")
+    check(pg.locator("section.hero, [data-book-net]").count() == 1, "DB6: Show all time brings the figures back")
     pg.get_by_role("group", name="Period").get_by_role("button", name="Month").click(); pg.wait_for_timeout(200)
     nav(pg, "Calculator")
     pressed = pg.locator(".nsf-chip[aria-pressed='true']").all_inner_texts()

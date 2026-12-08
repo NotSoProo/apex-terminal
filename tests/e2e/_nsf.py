@@ -354,3 +354,21 @@ def unlock_start(scope):
     btn = scope.locator("[data-start-unlock]")
     if btn.count():
         btn.first.click()  # the field turns editable; fill() waits for that
+
+
+def prop_account(pg, name):
+    """One prop account (by its name), or "All prop": the journal's chips where they are, else Prop's page (#84 4c),
+    where a row opens with its cockpit and Open goes to the account's page; the header's back step is all of Prop"""
+    chips = pg.locator('[aria-label="Account filter"]')
+    if chips.count():
+        chips.get_by_role("button", name=name, exact=True).click(); pg.wait_for_timeout(500); return
+    if pg.locator("[data-prop-page]").count() and pg.locator('[data-prop-page="Prop"]').count() == 0 and pg.locator("[data-book-back]").count():
+        pg.locator("[data-book-back]").click(); pg.wait_for_timeout(500)
+    if name in ("All prop", "All", "Prop"): return
+    row = pg.locator(".acct-row").filter(has=pg.locator(".acct-name .rt", has_text=re.compile(f"^{re.escape(name)}$")))
+    if row.count():
+        if row.first.locator(".acct-head").get_attribute("aria-expanded") != "true": row.first.locator(".acct-head").click(); pg.wait_for_timeout(300)
+        row.first.locator("[data-open-account]").click(); pg.wait_for_timeout(500); return
+    if pg.locator("[data-ended]").count():
+        if pg.locator("[data-ended]").get_attribute("aria-expanded") != "true": pg.locator("[data-ended]").click(); pg.wait_for_timeout(200)
+        pg.locator(".acct-ended .bk-row").filter(has_text=name).first.click(); pg.wait_for_timeout(500)

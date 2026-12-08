@@ -71,6 +71,9 @@ export const dashOf = (trades, from, to, extra = []) => {
   };
 };
 
+/** The latest day a trade closed, for a quiet period's "last on" (DB6) */
+export const lastClosedOf = (trades) => trades.reduce((m, t) => isClosed(t) && closedDate(t) > m ? closedDate(t) : m, "") || null;
+
 /** This week's closed trades in a book, by day, newest first: [{ day, net, trades (newest first) }] */
 export const weekDaysOf = (trades, d = today()) => {
   const ws = weekStart(d), we = addDays(ws, 7);
@@ -110,3 +113,34 @@ export const flowsOf = (ledger, account, from, to) => ledger
   .filter(e => isTradingFlow(e) && (e.account || "Kite") === account && e.date >= from && e.date <= to && e.amount > 0)
   .map(e => ({ date: e.date, kind: e.type, v: e.type === "deposit" ? e.amount : -e.amount, note: e.note || "" }))
   .sort((a, b) => cmp(b.date, a.date));
+
+/**
+ * Prop's accounts (#84 4c), each against the line it's nearest to breaking: the day's (what today's limit leaves, open
+ * losses counted, as the cockpit's bar) or the overall (the max-loss line). Active accounts most used first (a broken
+ * limit first of all), then those whose size isn't set; ended ones (passed, failed) apart.
+ * propStates: [{ acct, st }] (lib/figures.js propStatesOf). → { rows, ended, nearest, nextPayout }
+ */
+export const propRowsOf = (propStates, d = today()) => {
+  const rows = [], ended = [];
+  for (const { acct, st } of propStates) {
+    if (acct.status && acct.status !== "active") { ended.push({ acct, st }); continue; }
+    if (!st) { rows.push({ acct, st: null, used: -1 }); continue; }
+    const dailyLim = st.dailyAmt == null ? null : st.dayLine != null && st.dayStart != null && st.dayStart - st.dayLine > 0 ? st.dayStart - st.dayLine : st.dailyAmt;
+    const maxLim = st.size * (st.rules?.max || 0) / 100;
+    const share = (left, lim) => lim > 0 && left != null ? Math.max(0, Math.min(1, 1 - left / lim)) : null;
+    const daily = dailyLim != null && st.roomNow != null ? { left: Math.max(0, st.roomNow), lim: dailyLim, used: share(st.roomNow, dailyLim) } : null;
+    const overall = { left: Math.max(0, st.roomMax), lim: maxLim, used: share(st.roomMax, maxLim) };
+    // the line that binds: the one with less left
+    const binds = daily && daily.left < overall.left ? "daily" : "overall";
+    const line = binds === "daily" ? daily : overall;
+    const payout = st.funded ? st.cycle?.end || st.nextPayout || null : null;
+    // the day's line not known (a position open over the reset, no level typed, #84 3e): said so, never shown as safe
+    rows.push({ acct, st, binds, line, daily, overall, used: st.breached ? 2 : line.used ?? 0, payout, dayUnknown: !!st.dayLevelNeeded });
+  }
+  rows.sort((a, b) => b.used - a.used || (a.line?.left ?? Infinity) - (b.line?.left ?? Infinity));
+  const nearest = rows.find(r => r.st) || null;
+  // the next payout: one open now first (the earliest opened), else the soonest to come
+  const due = rows.filter(r => r.payout).sort((a, b) => cmp(a.payout, b.payout));
+  const nextPayout = due.find(r => r.payout <= d) || due[0] || null;
+  return { rows, ended, nearest, nextPayout };
+};

@@ -4,9 +4,9 @@ import { ExposureCard } from "../components/Exposure.jsx";
 import { PlansCard } from "../components/Plans.jsx";
 import { ChargesSheet } from "../components/KiteBook.jsx";
 import { KiteQuestions, OpenPositions } from "./Dashboard.jsx";
-import { BOOK_PERIODS, bookPeriodName, bookRange, dashOf, flowsOf, ideasOf, weekDaysOf } from "../lib/bookPage.js";
+import { BOOK_PERIODS, bookPeriodName, bookRange, dashOf, flowsOf, ideasOf, lastClosedOf, weekDaysOf } from "../lib/bookPage.js";
 import { ledgerOf } from "../lib/capital.js";
-import { fmtDay } from "../lib/dates.js";
+import { fmtDay, today } from "../lib/dates.js";
 import { chargeAmt, kiteBookOf, twrDaily, twrDetailOf } from "../lib/kiteBook.js";
 import { labelOf } from "../lib/instruments.js";
 import { amt, px } from "../lib/money.js";
@@ -46,6 +46,7 @@ export function BookPage({ a }) {
   const [from, to] = bookRange(p);
   const pName = bookPeriodName(p);
   const trades = viewTrades;
+  const scope = useMemo(() => (t) => view.has(t), [view]);
   // Kite's own book: the period's account charges come off its net, as before (#77), on the curve on their day; money in
   // and out beside it
   const book = useMemo(() => kite ? kiteBookOf(ledgerOf(settings), from, to) : null, [kite, settings, from, to]);
@@ -60,27 +61,6 @@ export function BookPage({ a }) {
   const showPct = hideMode !== "hidden" && !disp.capHidden;
   const [sheet, setSheet] = useState(false);
 
-  // ── Trades this week ──
-  const days = useMemo(() => weekDaysOf(trades), [trades]);
-  const weekList = useMemo(() => days.flatMap(x => x.trades), [days]);
-  const weekNet = days.reduce((s, x) => s + x.net, 0);
-  const reviewIds = useMemo(() => toReview(tview.filter(t => !isPlan(t) && view.has(t)), reviewSince).map(t => t.id), [tview, view, reviewSince]);
-  const reviewSet = new Set(reviewIds);
-  const [selId, setSel] = useState(null); // "none": the panel closed
-  const sel = selId === "none" ? null : weekList.find(t => t.id === selId) || weekList[0] || null;
-  // j / k move, r reviews, Enter opens it in Trades (a computer, the week's table)
-  useEffect(() => {
-    if (!wide || !weekList.length) return;
-    const onKey = (e) => {
-      if (e.metaKey || e.ctrlKey || e.altKey || e.target.closest?.("input, textarea, select, [contenteditable], [role=dialog]") || document.querySelector("[role=dialog]")) return;
-      const at = weekList.findIndex(t => t.id === sel?.id), i = Math.max(0, at);
-      if (e.key === "j" || e.key === "k") { e.preventDefault(); const n = at < 0 ? weekList[0] : weekList[Math.min(weekList.length - 1, Math.max(0, i + (e.key === "j" ? 1 : -1)))]; setSel(n.id); document.querySelector(`[data-week-trade="${n.id}"]`)?.scrollIntoView({ block: "nearest" }); }
-      else if (e.key === "r" && sel) { e.preventDefault(); openReview(world, [sel.id]); }
-      else if (e.key === "Enter" && sel && e.target === document.body) { e.preventDefault(); openTrade(sel.id); }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [wide, weekList, sel, openReview, openTrade, world]);
 
   // ── Live ──
   const open = trades.filter(isOpen);
@@ -110,7 +90,6 @@ export function BookPage({ a }) {
   const wkRoom = room?.week ?? wk?.room;
   const wkLosses = wk && risk.amount > 0 && wkRoom != null ? Math.max(0, wkRoom) / risk.amount : null;
 
-  const curveCol = net >= 0 ? C.green : C.red;
   return (
     <div className="bk" data-book={view.id}>
       <section className="bk-card bk-status" aria-label="Status" data-book-status>
@@ -142,26 +121,62 @@ export function BookPage({ a }) {
         )}
       </section>
 
+      <DashBlock dash={dash} money={money} p={p} pName={pName} setPeriod={setPeriod} anyClosed={trades.some(isClosed)} lastDay={lastClosedOf(trades)} label="Net after charges" sub={showPct && (twr?.pct != null || twr?.noOwn || twr?.missing > 0) ? <>
+        {twr?.pct != null && <span className="tnum hi" data-hero-return="twr" title="Time-weighted: deposits and withdrawals don't move it">{twr.pct >= 0 ? "+" : "−"}{Math.abs(twr.pct).toFixed(2)}%</span>}
+        {twr.pct == null && <span className="faint" data-hero-return="none" title={twr.noOwn ? `Set ${view.label}'s own starting capital in Accounts & capital for its own return` : `${twr.missing} day${twr.missing > 1 ? "s" : ""} with a result had no capital to measure it on`}>{twr.noOwn ? "Return: needs its own capital" : "Return not computable"}</span>}
+      </> : null} />
+
+      {(hasLive || kiteQuestions.length > 0 || openPlans.length > 0 || notTaken.length > 0) && <>
+        <div className="bk-sh"><h2>Live</h2><small className="tnum">{ideaCount ? `${ideaCount} idea${ideaCount !== 1 ? "s" : ""} · ` : ""}{posCount} position{posCount !== 1 ? "s" : ""}</small>
+          {toStops > 0 && <span className="lb bk-sh-x"><b className="tnum hi">{money(toStops)}</b> to stops</span>}</div>
+        <div className="stack" style={{ gap: 12 }}>
+          {kiteQuestions.length > 0 && <KiteQuestions questions={kiteQuestions} onAnswer={answerKite} onUpload={() => go("import")} />}
+          {hasLive && <OpenPositions ideas trades={trades} settings={settings} disp={d} onCloseManual={closeManualTrade} onEditManual={editTrade} onSettle={settleKitePosition} onSetStop={setStop} kiteLive={kite ? kiteLive : null} onKiteSync={kite && cloud.enabled ? kiteSync : null} kiteBusy={kiteBusy} early={earlyExitStats(trades.filter(isClosed))} twins={twins.filter(x => !x.sure)} onFoldLogged={(x) => foldLogged([x])} onDeleteTrade={deleteTrade} missed={missed} onUpload={() => go("import")} />}
+          {hasLive && <ExposureCard trades={trades} allTrades={tview} view={view} settings={settings} capital={capital} kiteLive={kiteLive} disp={d} onSetStop={setStop} onSetDelta={setDelta} />}
+          <PlansCard plans={openPlans} notTaken={notTaken} settings={settings} hidden={hideMode === "hidden"} onEdit={plans.edit} onEnter={plans.enter} onCancel={plans.cancel} onReopen={plans.reopen} onRemove={plans.remove} />
+        </div>
+      </>}
+
+      <WeekTrades trades={trades} scope={scope} tview={tview} reviewSince={reviewSince} money={money} wide={wide} openReview={openReview} openTrade={openTrade} world={world} go={go} />
+
+      <div className="bk-sh"><h2>Money</h2><small>{pName.charAt(0).toUpperCase() + pName.slice(1)}</small><button type="button" className="bk-sh-x gold" onClick={() => openAccounts(kite ? "kite-book" : "ledger")} data-book-ledger>Ledger<Icon name="chevR" size={16} /></button></div>
+      <MoneyRows net={net} gross={dash.gross} charges={dash.charges} money={money} n={dash.n} onCharges={() => setSheet(true)} acct={acctCharges}
+        // trading money into investments and back; an investing withdrawal beyond the investing money left is trading money
+        // withdrawn (as the old dashboard counted it)
+        flows={[...flowsOf(ledgerOf(settings), view.id, from, to), ...(book?.transfers || []).filter(f => f.kind === "out").map(f => ({ date: f.date, kind: "withdrawal", v: f.v, note: "beyond the investing money" }))].sort((x, y) => y.date.localeCompare(x.date))}
+        toInv={(book?.transfers || []).filter(f => f.kind !== "out").reduce((s, f) => s + f.v, 0)} />
+      {sheet && <ChargesSheet trades={dash.trades} settings={settings} book={book} money={money} pName={pName} onClose={() => setSheet(false)} />}
+
+      <button type="button" className="bk-card bk-link" onClick={() => go("insights")} data-book-insights>
+        <span className="bk-ic gold" aria-hidden="true"><Icon name="bars" size={17} /></span>All insights on {view.label}<Icon name="chevR" size={18} />
+      </button>
+    </div>
+  );
+}
+
+// The dashboard (#84 4b, 4c): the period, the net with what sits beside it (a return, a % of account size) and the gross,
+// the curve with its peak, then Won against break-even and Payoff
+export function DashBlock({ dash, money, p, pName, setPeriod, anyClosed, label, sub, lastDay = null }) {
+  const curveCol = dash.net >= 0 ? C.green : C.red;
+  return <>
       <div className="bk-sh"><h2>Dashboard</h2><Segmented label="Period" className="bk-period" options={BOOK_PERIODS} value={p} onChange={setPeriod} /></div>
       {!dash.n ? (
         <section className="bk-card empty-period" data-empty-period aria-label={`No closed trades ${pName}`}>
-          <span><b>No closed trades {p === "month" ? `in ${pName}` : pName}</b></span>
-          {p !== "all" && trades.some(isClosed) && <Btn size="sm" variant="ghost" onClick={() => setPeriod("all")}>Show all time</Btn>}
+          <span><b>No closed trades {p === "month" ? `in ${pName}` : pName}</b>{lastDay && <span className="faint"> · last on {fmtDay(lastDay, { day: "numeric", month: "short", year: lastDay.slice(0, 4) !== today().slice(0, 4) ? "numeric" : undefined })}</span>}</span>
+          {p !== "all" && anyClosed && <Btn size="sm" variant="ghost" onClick={() => setPeriod("all")}>Show all time</Btn>}
         </section>
       ) : <>
         <section className="bk-card bk-dash" aria-label={`Net P&L ${pName}`}>
           <div className="bk-dash-main">
-            <p className="lb">Net after charges · {pName}</p>
-            <p className="bk-hero tnum" style={{ color: tone(net) }} data-book-net>{money(net, { signed: true })}</p>
+            <p className="lb">{label} · {pName}</p>
+            <p className="bk-hero tnum" style={{ color: tone(dash.net) }} data-book-net>{money(dash.net, { signed: true })}</p>
             <p className="bk-hero-sub">
-              {showPct && twr?.pct != null && <span className="tnum hi" data-hero-return="twr" title="Time-weighted: deposits and withdrawals don't move it">{twr.pct >= 0 ? "+" : "−"}{Math.abs(twr.pct).toFixed(2)}%</span>}
-              {showPct && twr && twr.pct == null && (twr.noOwn || twr.missing > 0) && <span className="faint" data-hero-return="none" title={twr.noOwn ? `Set ${view.label}'s own starting capital in Accounts & capital for its own return` : `${twr.missing} day${twr.missing > 1 ? "s" : ""} with a result had no capital to measure it on`}>{twr.noOwn ? "Return: needs its own capital" : "Return not computable"}</span>}
-              {showPct && (twr?.pct != null || twr?.noOwn || twr?.missing > 0) && <span className="mu"> · </span>}
+              {sub}{sub && <span className="mu"> · </span>}
               <span>gross <span className="tnum">{money(dash.gross, { signed: true })}</span></span>
             </p>
             <div className="bk-peak"><span className="lb">{dash.belowPeak >= 0.5 ? <>now <b className="tnum hi">{money(dash.belowPeak)}</b> below the peak</> : "at the peak"}</span><span className="lb mu tnum">{fmtDay(dash.first, { day: "numeric", month: "short" })}–{fmtDay(dash.last, { day: "numeric", month: "short" })}</span></div>
           </div>
-          <div className="bk-curve" role="img" aria-label={`Net after charges ${pName}${dash.belowPeak >= 0.5 ? `, now ${money(dash.belowPeak)} below the peak` : ", at the peak"}`}>
+          <div className="bk-curve" role="img" aria-label={`${label} ${pName}${dash.belowPeak >= 0.5 ? `, now ${money(dash.belowPeak)} below the peak` : ", at the peak"}`}>
             {dash.curve.length > 1 && (
               <ResponsiveContainer width="100%" height="100%" initialDimension={{ width: 320, height: 160 }}>
                 <AreaChart data={dash.curve.map((c, i) => ({ i, v: c.v }))} margin={{ top: 18, right: 8, bottom: 4, left: 4 }} accessibilityLayer={false}>
@@ -192,18 +207,34 @@ export function BookPage({ a }) {
           </div>
         </div>
       </>}
+  </>;
+}
 
-      {(hasLive || kiteQuestions.length > 0 || openPlans.length > 0 || notTaken.length > 0) && <>
-        <div className="bk-sh"><h2>Live</h2><small className="tnum">{ideaCount ? `${ideaCount} idea${ideaCount !== 1 ? "s" : ""} · ` : ""}{posCount} position{posCount !== 1 ? "s" : ""}</small>
-          {toStops > 0 && <span className="lb bk-sh-x"><b className="tnum hi">{money(toStops)}</b> to stops</span>}</div>
-        <div className="stack" style={{ gap: 12 }}>
-          {kiteQuestions.length > 0 && <KiteQuestions questions={kiteQuestions} onAnswer={answerKite} onUpload={() => go("import")} />}
-          {hasLive && <OpenPositions ideas trades={trades} settings={settings} disp={d} onCloseManual={closeManualTrade} onEditManual={editTrade} onSettle={settleKitePosition} onSetStop={setStop} kiteLive={kite ? kiteLive : null} onKiteSync={kite && cloud.enabled ? kiteSync : null} kiteBusy={kiteBusy} early={earlyExitStats(trades.filter(isClosed))} twins={twins.filter(x => !x.sure)} onFoldLogged={(x) => foldLogged([x])} onDeleteTrade={deleteTrade} missed={missed} onUpload={() => go("import")} />}
-          {hasLive && <ExposureCard trades={trades} allTrades={tview} view={view} settings={settings} capital={capital} kiteLive={kiteLive} disp={d} onSetStop={setStop} onSetDelta={setDelta} />}
-          <PlansCard plans={openPlans} notTaken={notTaken} settings={settings} hidden={hideMode === "hidden"} onEdit={plans.edit} onEnter={plans.enter} onCancel={plans.cancel} onReopen={plans.reopen} onRemove={plans.remove} />
-        </div>
-      </>}
-
+// This week's trades by day (#84 4b, 4c): a table with the picked trade beside it on a computer (j / k move, r reviews,
+// Enter opens it in Trades); rows on a phone that open the trade. acctName: which account each is on (Prop)
+export function WeekTrades({ trades, scope, tview, reviewSince, money, wide, openReview, openTrade, world, go, acctName = null }) {
+  // ── Trades this week ──
+  const days = useMemo(() => weekDaysOf(trades), [trades]);
+  const weekList = useMemo(() => days.flatMap(x => x.trades), [days]);
+  const weekNet = days.reduce((s, x) => s + x.net, 0);
+  const reviewIds = useMemo(() => toReview(tview.filter(t => !isPlan(t) && scope(t)), reviewSince).map(t => t.id), [tview, scope, reviewSince]);
+  const reviewSet = new Set(reviewIds);
+  const [selId, setSel] = useState(null); // "none": the panel closed
+  const sel = selId === "none" ? null : weekList.find(t => t.id === selId) || weekList[0] || null;
+  // j / k move, r reviews, Enter opens it in Trades (a computer, the week's table)
+  useEffect(() => {
+    if (!wide || !weekList.length) return;
+    const onKey = (e) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || e.target.closest?.("input, textarea, select, [contenteditable], [role=dialog]") || document.querySelector("[role=dialog]")) return;
+      const at = weekList.findIndex(t => t.id === sel?.id), i = Math.max(0, at);
+      if (e.key === "j" || e.key === "k") { e.preventDefault(); const n = at < 0 ? weekList[0] : weekList[Math.min(weekList.length - 1, Math.max(0, i + (e.key === "j" ? 1 : -1)))]; setSel(n.id); document.querySelector(`[data-week-trade="${n.id}"]`)?.scrollIntoView({ block: "nearest" }); }
+      else if (e.key === "r" && sel) { e.preventDefault(); openReview(world, [sel.id]); }
+      else if (e.key === "Enter" && sel && e.target === document.body) { e.preventDefault(); openTrade(sel.id); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [wide, weekList, sel, openReview, openTrade, world]);
+  return <>
       <div className="bk-sh"><h2>Trades</h2><small className="tnum">{weekList.length} this week</small>
         {reviewIds.length > 0 && <button type="button" className="bk-sh-x gold" onClick={() => openReview(world, reviewIds)} data-book-review><span className="pip" aria-hidden="true" />{reviewIds.length} to review</button>}</div>
       <div className={cx("bk-trades", wide && weekList.length > 0 && "split")}>
@@ -220,7 +251,7 @@ export function BookPage({ a }) {
                     <tr key={t.id} className={cx(sel?.id === t.id && "sel")} data-week-trade={t.id} tabIndex={0} onClick={() => setSel(t.id)} onFocus={() => setSel(t.id)}
                       onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); openTrade(t.id); } }} aria-label={`${labelOf(t)}, ${t.direction || ""}, ${money(netOf(t), { signed: true })}${sel?.id === t.id ? ", shown beside" : ""}`}>
                       <td className="tnum dim">{t.entryTime || "—"}</td>
-                      <td className="l b">{labelOf(t)}{reviewSet.has(t.id) && <span className="pip" role="img" aria-label="needs review" />}</td>
+                      <td className="l b">{labelOf(t)}{reviewSet.has(t.id) && <span className="pip" role="img" aria-label="needs review" />}{acctName && <span className="bk-acct">{acctName(t)}</span>}</td>
                       <td className="l dim">{t.direction || "—"}</td>
                       <td className="tnum">{(+t.qty || 0).toLocaleString("en-IN")}</td>
                       <td className="l">{t.setupTag ? <span className="tag">{t.setupTag}</span> : <span className="mu">—</span>}</td>
@@ -238,7 +269,7 @@ export function BookPage({ a }) {
                 <button key={t.id} type="button" className="bk-row" data-week-trade={t.id} onClick={() => openTrade(t.id)}>
                   {sideIcon(t)}
                   <span className="f1"><span className="rt">{labelOf(t)} <span className="dim">{t.direction}</span>{reviewSet.has(t.id) && <span className="pip" role="img" aria-label="needs review" />}</span>
-                    <span className="rs">{fmtDay(closedDate(t), { weekday: "short" })}{t.setupTag ? <> <span className="tag">{t.setupTag}</span></> : null}{gradeOf(t) ? <> <span className="tag gold">{gradeOf(t)}</span></> : null}</span></span>
+                    <span className="rs">{acctName ? `${acctName(t)} · ` : ""}{fmtDay(closedDate(t), { weekday: "short" })}{t.setupTag ? <> <span className="tag">{t.setupTag}</span></> : null}{gradeOf(t) ? <> <span className="tag gold">{gradeOf(t)}</span></> : null}</span></span>
                   <span className="x tnum b" style={{ color: tone(netOf(t)) }}>{money(netOf(t), { signed: true })}</span>
                 </button>
               ))}
@@ -250,20 +281,7 @@ export function BookPage({ a }) {
         </div>
         {wide && sel && <TradeAside t={sel} money={money} review={reviewSet.has(sel.id)} onReview={() => openReview(world, [sel.id])} onOpen={() => openTrade(sel.id)} onClose={() => setSel("none")} />}
       </div>
-
-      <div className="bk-sh"><h2>Money</h2><small>{pName.charAt(0).toUpperCase() + pName.slice(1)}</small><button type="button" className="bk-sh-x gold" onClick={() => openAccounts(kite ? "kite-book" : "ledger")} data-book-ledger>Ledger<Icon name="chevR" size={16} /></button></div>
-      <MoneyRows net={net} gross={dash.gross} charges={dash.charges} money={money} n={dash.n} onCharges={() => setSheet(true)} acct={acctCharges}
-        // trading money into investments and back; an investing withdrawal beyond the investing money left is trading money
-        // withdrawn (as the old dashboard counted it)
-        flows={[...flowsOf(ledgerOf(settings), view.id, from, to), ...(book?.transfers || []).filter(f => f.kind === "out").map(f => ({ date: f.date, kind: "withdrawal", v: f.v, note: "beyond the investing money" }))].sort((x, y) => y.date.localeCompare(x.date))}
-        toInv={(book?.transfers || []).filter(f => f.kind !== "out").reduce((s, f) => s + f.v, 0)} />
-      {sheet && <ChargesSheet trades={dash.trades} settings={settings} book={book} money={money} pName={pName} onClose={() => setSheet(false)} />}
-
-      <button type="button" className="bk-card bk-link" onClick={() => go("insights")} data-book-insights>
-        <span className="bk-ic gold" aria-hidden="true"><Icon name="bars" size={17} /></span>All insights on {view.label}<Icon name="chevR" size={18} />
-      </button>
-    </div>
-  );
+  </>;
 }
 
 function MoneyRows({ net, gross, charges, flows, toInv, money, n, acct, onCharges }) {
