@@ -42,7 +42,7 @@ with sync_playwright() as p:
     go(pg, "Import"); rail.locator('[data-rail="offline"]').click(); pg.wait_for_timeout(500)
     check(pg.locator('[data-book="Offline"]').count() == 1 and pg.url.endswith("/offline"), "from another page, Offline opens its page (#84 4b)")
     go(pg, "Today")
-    check(chips(pg) == ["All", "Kite"] and pressed(pg) == "All", "Today: your ₹ books together, the Offline chip gone")
+    check(pg.locator("[data-today]").count() == 1 and pg.locator('[aria-label="Account filter"]').count() == 0, "Today: every book at a glance, no chips (#84 4d)")
     rail.locator('[data-rail="tools"]').click(); pg.wait_for_timeout(400)
     tiles = pg.locator("[data-tools-page] [data-tool]").all_inner_texts()
     check([t.strip() for t in tiles] == ["Calculator", "Options", "Prop"], f"Tools: Calculator, Options, Prop ({tiles})")

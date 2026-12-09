@@ -20,5 +20,7 @@ export const reviewCountOf = (a) => a.reviewing && !a.barShown ? (a.reviewItem?.
 // A book with its own page: Kite and Offline (#84 4b), Prop (4c; NSF² Learn keeps its dashboard until 4g). Your books
 // together (Today) keep the dashboard until 4d.
 // Prop with nothing set up and nothing traded keeps the dashboard's first steps (add an account, import a report).
+// Today (#84 4d): your books at a glance, on the personal world's "all" view
 export const isBookPage = (a) => a.world === "personal" ? a.view.id === "Kite" || a.view.id === "Offline"
   : a.world === "prop" && !a.propOnly && a.view.kind === "prop" && ((a.viewTrades || []).length > 0 || (a.propStates || []).some(x => x.st));
+export const isTodayPage = (a) => a.world === "personal" && !a.propOnly && a.view.id === "All" && (a.page === "dashboard" || a.page === "insights");

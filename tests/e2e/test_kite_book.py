@@ -6,7 +6,7 @@ Made-up lines in Console's real layout; no real amounts."""
 import re
 import datetime as dt
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, NO_NUDGES, axe, check, finish, launch, nsf, ready, reset, tmp_path, go
+from _nsf import BASE, NO_NUDGES, axe, check, finish, launch, nsf, ready, reset, tmp_path, go, insights
 
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 TODAY = dt.datetime.now(IST).date()
@@ -21,7 +21,8 @@ T = lambda i, day, exit_: {"id": i, "source": "manual", "platform": "Kite", "dir
                            "entry": "6000", "exitPrice": exit_, "qty": "1", "multiplier": 100, "date": day, "exitDate": day, "segment": "COM", "exactCharges": {"total": 0}}
 TRADES = [T("a", d(2), "6100"), T("b", d(12), "6050")]
 FILLS = [{"key": "f1", "source": "kite", "sym": "CRUDEOIL26FUT", "exchange": "MCX", "side": "buy", "qty": 100, "price": 6000, "date": d(2)}]
-SETTINGS = {"totalCapital": 1000000, "ledger": {"h1": {"type": "deposit", "date": d(5), "amount": 50000, "account": "Kite"}}}
+# Kite's own starting capital: its page's return is its own (#84 4b)
+SETTINGS = {"totalCapital": 1000000, "accounts": {"Kite": {"startCapital": 1000000}}, "ledger": {"h1": {"type": "deposit", "date": d(5), "amount": 50000, "account": "Kite"}}}
 
 HEAD = "particulars,posting_date,cost_center,voucher_type,debit,credit,net_balance"
 # Console's statement: one ledger for equity and commodity, margin blocked and given back, and the MTF loan ledger apart
@@ -57,6 +58,7 @@ with sync_playwright() as p:
     pg.on("pageerror", lambda e: errs.append(str(e)))
     seed(pg)
     nav = lambda name: go(pg, name)
+    nav("Trades")  # the strip: the journal's header (Today has its own tiles, #84 4d)
     strip = pg.locator("header [data-risk='strip']")
     check(strip.count() == 1, "desktop: the strip under the header")
     order = strip.evaluate("e => [...e.children].map(c => c.matches('[data-strip-capital]') ? 'Capital' : c.matches('[data-strip-room]') ? 'Room' : c.matches('[data-strip-risk]') ? 'At risk' : c.matches('[data-strip-day]') ? 'Today' : '?')")
@@ -72,7 +74,7 @@ with sync_playwright() as p:
     check(pg.evaluate("JSON.parse(localStorage.getItem('nsf_cap_shown'))") is False, "hidden again, and that's remembered too")
 
     # ── The top card: TWR, charges, money in and out; no "Matches Kite" ──
-    nav("Dashboard"); pg.wait_for_timeout(300)
+    insights(pg, "Kite")  # Kite's top card, all time (#84 4b)
     pg.get_by_role("group", name="Period").get_by_role("button", name="All").click(); pg.wait_for_timeout(400)
     hero = pg.locator(".hero")
     check(pg.locator("[data-hero-return]").count() == 0, "capital hidden: no % beside rupees (ST4)")
@@ -199,10 +201,8 @@ with sync_playwright() as p:
     pg.on("pageerror", lambda e: errs.append(str(e)))
     seed(pg, settings={**SETTINGS, "accounts": {"FP1": {"name": "FP 100K", "kind": "prop", "cur": "$", "size": 100000, "split": 80, "firm": "FundingPips", "phase": "funded"}},
                        "ledger": {**SETTINGS["ledger"], "p1": {"type": "payout", "date": d(9), "amount": 80000, "account": "FP1"}}})
-    go(pg, "Dashboard"); pg.wait_for_timeout(300)
-    pg.get_by_role("group", name="Period").get_by_role("button", name="All").click(); pg.wait_for_timeout(400)
-    mc = pg.locator("section", has=pg.get_by_role("heading", name="Prop money"))
-    check(mc.count() >= 1 and "Trading · your own accounts" not in txt(pg.locator("main")), "Personal: the money card is the prop line only")
+    # Today (#84 4d): the prop money in Prop's tile, no trading money card beside your ₹ books
+    check(pg.locator("[data-today-prop]").count() == 1 and "Trading · your own accounts" not in txt(pg.locator("main")), "Today: the prop money on Prop's tile only")
     pg.close()
 
     # ── Phone: one line at 390px, never wrapping or scrolling sideways ──
@@ -212,7 +212,7 @@ with sync_playwright() as p:
         seed(ph, trades=TRADES + [{**TRADES[0], "id": "td", "date": TODAY.isoformat(), "exitDate": TODAY.isoformat(), "exitPrice": "6123"},
                                   {"id": "o", "source": "manual", "platform": "Kite", "direction": "Long", "status": "Open", "market": "MCX", "stockName": "SILVER26FUT", "entry": "90000", "stopLoss": "89456", "qty": "1", "multiplier": 30, "date": TODAY.isoformat()},
                                   {"id": "o2", "source": "manual", "platform": "Kite", "direction": "Long", "status": "Open", "market": "MCX", "stockName": "GOLD26FUT", "entry": "90000", "qty": "1", "multiplier": 1, "date": TODAY.isoformat()}])
-        ph.locator("[data-strip-capital]").click(); ph.wait_for_timeout(200)
+        go(ph, "Trades"); ph.locator("[data-strip-capital]").click(); ph.wait_for_timeout(200)
         s = ph.locator("[data-risk='strip']")
         mids = s.evaluate("e => [...e.children].map(c => { const r = c.getBoundingClientRect(); return Math.round(r.top + r.height / 2); })")
         over = s.evaluate("e => e.scrollWidth - e.clientWidth")
@@ -220,7 +220,7 @@ with sync_playwright() as p:
         check(ph.evaluate("document.documentElement.scrollWidth - window.innerWidth") <= 0, f"[{w}px] no sideways scroll")
         if w == 390: axe(ph, "[phone] the strip")
         ph.locator("[data-strip-day]").click(); ph.wait_for_timeout(400)
-        check(ph.get_by_role("group", name="Period").get_by_role("button", name="Today").get_attribute("aria-pressed") == "true", f"[{w}px] Today opens today")
+        check(ph.locator("[data-today]").count() == 1, f"[{w}px] Today opens Today (#84 4d)")
         ph.close()
 
     b.close()

@@ -2,7 +2,7 @@
 choice otherwise), undone with "Keep both"; and the one-tap "Delete this copy" when you logged it some other way."""
 import time
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, NO_NUDGES, check, finish, launch, ready, reset
+from _nsf import BASE, NO_NUDGES, check, finish, launch, ready, reset, tab
 
 SYM = "CRUDEOIL26DECFUT"
 CARRY = {"key": f"carry:MCX:{SYM}:2026-10-22", "source": "kite_carry", "sym": SYM, "side": "sell", "qty": 500, "price": 6050, "date": "2026-10-22",
@@ -18,6 +18,7 @@ def seed(pg, trades):
       localStorage.setItem('nsf_kite_live', JSON.stringify({ syncedAt: at, positions: [] })); localStorage.setItem('nsf_world', JSON.stringify('personal')); eval(nudges); }""",
                 [[CARRY], trades, int(time.time() * 1000), NO_NUDGES])
     pg.reload(); ready(pg); pg.wait_for_timeout(900)
+    tab(pg, "Kite")  # open positions: Kite's page (#84 4b)
 data = lambda pg, k: pg.evaluate(f"window.__nsf.data().{k}")
 
 with sync_playwright() as p:

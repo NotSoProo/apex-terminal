@@ -2,7 +2,7 @@
 sizing and the over-risk checks stay on the whole position, and the share is an account setting you can change."""
 import re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, NO_NUDGES, check, finish, launch, ready, reset, open_trade, go
+from _nsf import BASE, NO_NUDGES, check, finish, launch, ready, reset, open_trade, go, insights
 import datetime as dt
 
 D = (dt.date.today() - dt.timedelta(days=1)).isoformat()  # yesterday: on the 1st, last month, so the Dashboard shows all time
@@ -36,7 +36,7 @@ with sync_playwright() as p:
 
     # Capital takes your half
     data = pg.evaluate("window.__nsf.data()")
-    nav("Dashboard"); pg.wait_for_timeout(900)
+    insights(pg, "Offline"); pg.wait_for_timeout(300)  # Offline's figures (#84 4b–4d)
     hero = pg.inner_text(".hero-value").strip()
     check(hero == "+₹7.5K", f"Net P&L: your half ({hero})")
 
@@ -62,7 +62,7 @@ with sync_playwright() as p:
     field.fill("100"); field.press("Enter"); pg.wait_for_timeout(300)
     check(pg.evaluate("window.__nsf.data().settings.accounts.Offline.share") == 100, "saved on the account")
     dlg.get_by_role("button", name="Done").click(); pg.wait_for_timeout(300)
-    nav("Dashboard"); pg.wait_for_timeout(900)
+    insights(pg, "Offline"); pg.wait_for_timeout(300)
     check(pg.inner_text(".hero-value").strip() == "+₹15.0K", "all yours: the full ₹15K")
     b.close()
 finish(errs)

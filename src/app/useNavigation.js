@@ -4,7 +4,7 @@ import { accountsOf, PERSONAL, PROP, worldOfTrade } from "../lib/accounts.js";
 import { cmp } from "../lib/dates.js";
 import { toReview } from "../lib/review.js";
 import { isPlan } from "../lib/plans.js";
-import { closedDate, closedAt } from "../lib/trades.js";
+import { closedDate, closedAt, platformOf } from "../lib/trades.js";
 import { store } from "../lib/storage.js";
 import { PAGES } from "./boot.js";
 
@@ -75,6 +75,14 @@ export function useNavigation({ page, setPage, setModal, world, setWorld, accoun
   };
   const [accFocus, setAccFocus] = useState(null); // the account the Accounts screen opens on
   const openAccounts = useCallback((id = null) => { setAccFocus(typeof id === "string" ? id : null); setModal("accounts"); }, [setModal]);
+  // A card on a book's page: there already, scroll to it; else open the book's page first
+  const toCard = (id, book, block) => {
+    const scroll = () => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block });
+    const target = book === "prop" ? { world: "prop", acc: null } : { world: "personal", acc: book === "offline" ? offlineAcct : "Kite" };
+    const there = page === "dashboard" && world === target.world && (target.acc == null || account === target.acc);
+    if (there && document.getElementById(id)) { scroll(); return; }
+    openScreen({ world: target.world, page: "dashboard", account: target.acc }); setTimeout(scroll, 150);
+  };
   const onNeed = (item) => {
     // Review nudges cover the whole world, so the journal opens on its overview
     if (item.kind === "review") {
@@ -89,14 +97,21 @@ export function useNavigation({ page, setPage, setModal, world, setWorld, accoun
     else if (item.kind === "account") openAccounts(item.account);
     else if (item.kind === "ledger") openAccounts("ledger");
     else if (item.kind === "view") setAccount(item.account);
-    else if (item.kind === "close") document.getElementById("open-positions")?.scrollIntoView({ behavior: "smooth", block: "center" });
+    // the open positions, the Kite questions and the exposure card are on a book's page (#84 4b): from Today or another
+    // page, that book's first
+    else if (item.kind === "close") toCard("open-positions", world === "prop" ? "prop" : item.account === offlineAcct ? "offline" : "kite", "center");
     else if (item.kind === "kite-missed") go("import");
     else if (item.kind === "month-close") { go("import"); setTimeout(() => document.getElementById("month-close")?.scrollIntoView({ behavior: "smooth", block: "start" }), 120); }
-    else if (item.kind === "kite-question") { go("dashboard"); setTimeout(() => document.getElementById("kite-questions")?.scrollIntoView({ behavior: "smooth", block: "center" }), 120); }
+    else if (item.kind === "kite-question") toCard("kite-questions", "kite", "center");
     // the Exposure card: the account a daily-limit alert is about, else every account in the world (on prop, the funded
     // ones together)
     else if (item.kind === "exposure") {
-      setAccount(item.account || (world === "prop" ? PROP : PERSONAL)); go("dashboard");
+      // your ₹ pot's card: on Kite's page while Kite has something open, else on Offline's
+      if (world !== "prop" && !item.account) {
+        const openOn = (id) => tview.some(t => !isPlan(t) && t.status === "Open" && platformOf(t) === id);
+        toCard("exposure", openOn("Kite") || !openOn(offlineAcct) ? "kite" : "offline", "start"); return;
+      }
+      setAccount(item.account || PROP); go("dashboard");
       setTimeout(() => document.getElementById("exposure")?.scrollIntoView({ behavior: "smooth", block: "start" }), 150);
     }
     else if (item.kind === "weekly") setModal("weekly");

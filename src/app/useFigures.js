@@ -8,7 +8,7 @@ import { firmDaysKey } from "../lib/prop.js";
 import { isPlan } from "../lib/plans.js";
 import { isUsd, platformOf, setRUnit } from "../lib/trades.js";
 import { usePersisted } from "../ui/hooks.js";
-import { atRiskOf, isOwnUsdView, kiteFreshnessOf, personalShellOf, propShellOf, propStatesOf, riskOf, roomOf, todayOf, viewCapOf, viewCapitalOf, weeklyCeilingOf } from "../lib/figures.js";
+import { atRiskOf, isOwnUsdView, kiteFreshnessOf, marketLineAt, personalShellOf, propShellOf, propStatesOf, riskOf, roomOf, todayOf, viewCapOf, viewCapitalOf, weeklyCeilingOf } from "../lib/figures.js";
 
 // What every screen shows: the view, capital and R, the shell's figures, risk, prop states (from App.jsx, #84 3a). The
 // sums themselves are in lib/figures.js (3c); this keeps each one worked out only when what it reads changes.
@@ -85,8 +85,9 @@ export function useFigures({ settings, trades, hidden, account, world, kiteLive,
   const [nowMin, setNowMin] = useState(() => Math.floor(Date.now() / 60e3));
   useEffect(() => { const t = setInterval(() => setNowMin(Math.floor(Date.now() / 60e3)), 60e3); return () => clearInterval(t); }, []);
   const kiteFresh = useMemo(() => kiteFreshnessOf(kiteLive, nowMin * 60e3), [kiteLive, nowMin]);
+  const marketLine = useMemo(() => marketLineAt(nowMin * 60e3), [nowMin]); // Today's header (#84 4d)
   // The prop accounts together, on each firm's clock; today for what you're looking at (all prop, a firm, an account)
   const propShell = useMemo(() => propShellOf(propStates, view), [propStates, view]);
   const propDisp = useMemo(() => ({ mode: hideMode, cur: "$", cap: propShell.balance }), [hideMode, propShell.balance]);
-  return { capShown, setCapShown, view, shownTrades, tview, capital, rUnit, propStates, viewTrades, personalTrades, ownUsdView, viewCapital, pledgedToday, viewCap, capHidden, disp, pdisp, udisp, usdCapOf, tradeDisp, cycleDisplay, shell, atRisk, personalAtRisk, ownToday, risk, weekly, room, kiteFresh, propShell, propDisp };
+  return { capShown, setCapShown, view, shownTrades, tview, capital, rUnit, propStates, viewTrades, personalTrades, ownUsdView, viewCapital, pledgedToday, viewCap, capHidden, disp, pdisp, udisp, usdCapOf, tradeDisp, cycleDisplay, shell, atRisk, personalAtRisk, ownToday, risk, weekly, room, kiteFresh, marketLine, propShell, propDisp };
 }

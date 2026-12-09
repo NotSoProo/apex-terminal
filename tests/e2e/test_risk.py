@@ -29,6 +29,7 @@ with sync_playwright() as p:
     pg.goto(BASE); reset(pg)
     pg.evaluate(f"localStorage.setItem('nsf_settings', {json.dumps(json.dumps(SETTINGS))})")
     pg.reload(); ready(pg); pg.wait_for_timeout(500)
+    go(pg, "Trades")  # the strip: the journal's header (Today has its own tiles, #84 4d)
 
     # ── Capital hidden (the default): risk per trade as a %, never rupees beside it (ST4) ──
     sd = side()
@@ -124,7 +125,7 @@ with sync_playwright() as p:
     m.goto(BASE); reset(m)
     m.evaluate(f"localStorage.setItem('nsf_settings', {json.dumps(json.dumps({**SETTINGS, 'defaultRiskPct': 2.5}))})")
     m.reload(); ready(m); m.wait_for_timeout(400)
-    set_world(m, "personal")
+    set_world(m, "personal"); go(m, "Trades")
     strip = m.locator('[data-risk="strip"]')
     st = strip.text_content()
     check(strip.count() == 1 and re.search(r"(At risk|Risk)\s*—", st) and re.search(r"Room\s*₹", st), f"phone strip on ₹, capital hidden: room in ₹ (the switch decides), nothing open at risk ({st!r})")

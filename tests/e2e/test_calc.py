@@ -7,7 +7,7 @@ Capital moves with your P&L: the weekly ceiling and % returns use the capital at
 import re, json, sys, datetime as dt
 from decimal import Decimal, ROUND_HALF_UP
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, launch, open_offline, reset, go, set_world, tab, prop_account
+from _nsf import BASE, book_view, launch, open_offline, reset, go, set_world, tab, prop_account, insights
 TODAY = dt.date.today()
 D = lambda k: (TODAY - dt.timedelta(days=k)).isoformat()
 CAP = 1_000_000
@@ -135,10 +135,7 @@ def pick(pg, acct):
     """Personal and Prop are two worlds: pick the world, then the account (Personal's overview chip is "All")."""
     set_world(pg, "prop" if acct in PROP else "personal")
     # Kite and Offline are a page each (#84 4b): their figures are in All insights
-    if acct in ("Kite", "Offline"):
-        if acct == "Offline": open_offline(pg)  # under More since #84
-        else: tab(pg, "Kite")
-        pg.locator("[data-book-insights]").click(); pg.wait_for_timeout(500); return
+    if acct in ("Kite", "Offline"): insights(pg, acct); return
     if acct == "Personal" and not pg.locator('[aria-label="Account filter"]').count(): tab(pg, "Today"); return
     if acct == "Personal": acct = "All"
     if acct in PROP:  # Prop's page (#84 4c): an account's figures are in its All insights
@@ -146,7 +143,7 @@ def pick(pg, acct):
     pg.locator('[aria-label="Account filter"]').get_by_role("button", name=acct, exact=True).click()
 
 def sweep(pg, trades, label):
-    for acct in ["Personal", "Kite", "Offline", "FundingPips"]:
+    for acct in ["Kite", "Offline", "FundingPips"]:  # Today has no figures of its own: each book on its page (#84 4d)
         pick(pg, acct)
         # All insights reads the financial year, not the calendar one (#84 4b)
         for period in ["Today", "Week", "Month", "3M"] + ([] if acct in ("Kite", "Offline") + PROP else ["YTD"]) + ["All"]:
@@ -159,30 +156,63 @@ def sweep(pg, trades, label):
             got = read_dash(pg)
             for k in exp:
                 check(got[k] == exp[k], f"[{label}] {acct} · {period} · {k}: app {got[k]!r} vs expected {exp[k]!r}")
-    pick(pg, "Personal")
+    pick(pg, "Kite")
     pg.locator('[aria-label="Period"]').get_by_role("button", name="Month", exact=True).click()
     pg.wait_for_timeout(900)
 
 def secondary(pg, trades, label):
     personal = personal_of(trades)
+    kite = [t for t in personal if t["platform"] == "Kite"]  # Kite's All insights: its calendar, weeks and curve (#84 4b)
+    # calendar cell for today (screen-reader text carries the full amount)
+    day_net = sum(net(t) for t in kite if t["date"] == TODAY.isoformat())
+    cal = pg.locator(".cal-day.today .sr-only").inner_text()
+    check(amt(day_net, signed=True, full=False) in cal, f"[{label}] Kite's calendar today {amt(day_net, signed=True, full=False)} in {cal!r}")
+    # week by week: this week
+    wbw = pg.locator('section[aria-labelledby]').filter(has_text="Week by week").first.inner_text()
+    wk_all = sum(net(t) for t in kite if t["date"] >= PSTART["Week"])
+    check(amt(wk_all, signed=True) in wbw, f"[{label}] Kite's week-by-week this week {amt(wk_all, signed=True)}")
+    # max drawdown under the equity curve: deepest fall of cumulative net from an earlier high (the start counts as 0)
+    times = {t["id"]: t.get("entryTime") or "" for t in pg.evaluate("window.__nsf.data().trades")}  # order within a day
+    when = lambda t: (t["date"], times.get(t["id"], t.get("entryTime", "")))
+    eq, peak, dd = 0.0, 0.0, 0.0
+    for t in sorted(kite, key=when):
+        eq += net(t); peak = max(peak, eq); dd = max(dd, peak - eq)
+    # the equity curve follows the period picked (Month here): its All time switch shows the whole history (DB2)
+    pg.get_by_role("group", name="Equity curve range").get_by_role("button", name="All time").click(); pg.wait_for_timeout(300)
+    line = pg.locator('[data-stat="Max drawdown"]')
+    if dd > 0.5:
+        check(line.count() == 1 and amt(-dd) in line.inner_text(), f"[{label}] Kite's max drawdown {amt(-dd)} in {line.inner_text() if line.count() else None!r}")
+    else:
+        check(line.count() == 0, f"[{label}] no drawdown line when equity never fell")
+    pg.get_by_role("group", name="Equity curve range").get_by_role("button", name="This month").click(); pg.wait_for_timeout(200)
+
+    # the weekly ceiling (your own money, this week): 2% of the capital on Monday (starting capital + P&L before it), on
+    # Kite's page status, which is about all your ₹ money
+    wk = sum(net(t) for t in personal if t["date"] >= PSTART["Week"])
+    limit = (CAP + sum(net(t) for t in personal if t["date"] < PSTART["Week"])) * 0.02
+    tab(pg, "Kite"); book_view(pg, "Dashboard")
+    card = pg.locator("[data-book-status] [data-week-ceiling]").inner_text()
+    check(f"{amt(limit)}" not in card, f"[{label}] capital hidden: the ceiling reads in R, never rupees beside its % (ST4)")
+    pg.locator("[data-book-status] [data-strip-capital]").click(); pg.wait_for_timeout(150)
+    card = pg.locator("[data-book-status] [data-week-ceiling]").inner_text()
+    used = f"{round(max(0, -wk) / limit * 100)}% used"
+    check(amt(limit) in card and used in card, f"[{label}] ceiling {amt(limit)}, {used!r} in {card!r}")
+    if wk >= 0: check("0% used" in card, f"[{label}] a week in profit uses none of the ceiling ({card!r})")
+    # nothing open here, so the week's room is the ceiling less the week's loss (a week in profit adds no room)
+    room = pg.locator("[data-book-status] [data-strip-room]")
+    if room.get_attribute("data-binds") == "week":
+        check(amt(limit - max(0, -wk)) in room.inner_text(), f"[{label}] room {amt(limit - max(0, -wk))}: the ceiling less the week's loss ({room.inner_text()!r})")
+    else:
+        check(room.get_attribute("data-binds") == "day", f"[{label}] room: the day's limit binds ({room.inner_text()!r})")
+    pg.locator("[data-book-status] [data-strip-capital]").click(); pg.wait_for_timeout(150)
+
+    # the journal's header: Today's net, the strip, and the rail's risk per trade (always in sight: 1% of the capital at
+    # the start of today, halved or quartered in drawdown mode); the capital itself (now) hidden until tapped
+    go(pg, "Trades")
     today_net = sum(net(t) for t in personal if t["date"] == TODAY.isoformat())
     hdr = pg.inner_text("header")
     check(amt(today_net, signed=True) in hdr, f"[{label}] header Today net {amt(today_net, signed=True)} in {hdr!r}")
-    # weekly ceiling (your own money, this week): 2% of the capital on Monday (starting capital + P&L before it)
-    wk = sum(net(t) for t in personal if t["date"] >= PSTART["Week"])
-    limit = (CAP + sum(net(t) for t in personal if t["date"] < PSTART["Week"])) * 0.02
-    card = pg.locator('section[aria-labelledby]').filter(has_text="Weekly loss ceiling").first.inner_text()
-    check(f"{amt(limit)}" not in card, f"[{label}] capital hidden: the ceiling reads in R, never rupees beside its % (ST4)")
     pg.locator("[data-risk=strip]").get_by_role("button", name="Show capital").click(); pg.wait_for_timeout(150)
-    card = pg.locator('section[aria-labelledby]').filter(has_text="Weekly loss ceiling").first.inner_text()
-    if wk < 0:
-        exp = f"{round(max(0, -wk) / limit * 100)}% used"
-        check(exp in card, f"[{label}] ceiling {exp!r} in {card!r}")
-        check(amt(limit + wk) in card, f"[{label}] ceiling room {amt(limit + wk)} in card")
-    else:
-        check(amt(wk, signed=True) in card, f"[{label}] ceiling banked {amt(wk, signed=True)}")
-    # sidebar: risk per trade always in sight (1% of the capital at the start of today, the base each trade is judged
-    # on, halved or quartered in drawdown mode); the capital itself (now) hidden until tapped
     side = pg.inner_text("nav.sidebar")
     cap_now = CAP + sum(net(t) for t in personal)
     cap_start = CAP + sum(net(t) for t in personal if (t.get("exitDate") or t["date"]) < TODAY.isoformat())
@@ -194,32 +224,8 @@ def secondary(pg, trades, label):
     pg.locator("[data-risk=strip]").get_by_role("button", name=re.compile("Tap to hide")).click(); pg.wait_for_timeout(150)
     side = pg.inner_text("nav.sidebar")
     check(fmt_abs(cap_now) not in pg.inner_text("[data-risk=strip]") and "•••" in pg.inner_text("[data-risk=strip]") and fmt_abs(cap_start * rpct / 100) not in side, f"[{label}] hidden again, the rupee risk with it")
-    # calendar cell for today (screen-reader text carries the full amount)
-    day_net = sum(net(t) for t in personal if t["date"] == TODAY.isoformat())
-    cal = pg.locator(".cal-day.today .sr-only").inner_text()
-    check(amt(day_net, signed=True, full=False) in cal, f"[{label}] calendar today {amt(day_net, signed=True, full=False)} in {cal!r}")
-    # week by week: this week
-    wbw = pg.locator('section[aria-labelledby]').filter(has_text="Week by week").first.inner_text()
-    wk_all = sum(net(t) for t in personal if t["date"] >= PSTART["Week"])
-    check(amt(wk_all, signed=True) in wbw, f"[{label}] week-by-week this week {amt(wk_all, signed=True)}")
-    # max drawdown under the equity curve: deepest fall of cumulative net from an earlier high (the start counts as 0)
-    times = {t["id"]: t.get("entryTime") or "" for t in pg.evaluate("window.__nsf.data().trades")}  # order within a day
-    added_time = next((v for k, v in times.items() if k.startswith("m_")), "")  # the quick-add trade's id is the app's
-    when = lambda t: (t["date"], added_time if t["id"] == "added" else times.get(t["id"], t.get("entryTime", "")))
-    eq, peak, dd = 0.0, 0.0, 0.0
-    for t in sorted(personal, key=when):
-        eq += net(t); peak = max(peak, eq); dd = max(dd, peak - eq)
-    # the equity curve follows the period picked (Month here): its All time switch shows the whole history (DB2)
-    pg.get_by_role("group", name="Equity curve range").get_by_role("button", name="All time").click(); pg.wait_for_timeout(300)
-    line = pg.locator('[data-stat="Max drawdown"]')
-    if dd > 0.5:
-        check(line.count() == 1 and amt(-dd) in line.inner_text(), f"[{label}] max drawdown {amt(-dd)} in {line.inner_text() if line.count() else None!r}")
-    else:
-        check(line.count() == 0, f"[{label}] no drawdown line when equity never fell")
-    pg.get_by_role("group", name="Equity curve range").get_by_role("button", name="This month").click(); pg.wait_for_timeout(200)
     # trades page totals: Personal in ₹; the Prop world in $ (never mixed)
-    go(pg, "Trades"); pg.wait_for_timeout(400)
-    pick(pg, "Personal"); pg.wait_for_timeout(300)
+    pg.locator('[aria-label="Account filter"]').get_by_role("button", name="All", exact=True).click(); pg.wait_for_timeout(300)
     txt = pg.inner_text("main")
     allnet = sum(net(t) for t in personal)
     check(f"{len(personal)} trades · {amt(allnet, signed=True)}" in txt, f"[{label}] trades page '{len(personal)} trades · {amt(allnet, signed=True)}'")
@@ -228,8 +234,7 @@ def secondary(pg, trades, label):
     exp = f"{len(props)} trade{'s' if len(props) != 1 else ''} · {amt(sum(net(t) for t in props), signed=True, cur='$')}"
     check(exp in pg.inner_text("main"), f"[{label}] prop trades '{exp}'")
     check("₹" not in pg.inner_text("main"), f"[{label}] the Prop world shows no rupees")
-    pick(pg, "Personal")
-    go(pg, "Dashboard"); pg.wait_for_timeout(500)
+    set_world(pg, "personal"); tab(pg, "Today")
 
 with sync_playwright() as p:
     b = launch(p)
@@ -254,11 +259,12 @@ with sync_playwright() as p:
     after = SEED + [{**ADDED, "id": "added", "exitPrice": str(ADDED["exitPrice"]), "entry": str(ADDED["entry"]), "qty": str(ADDED["qty"]), "platform": "Offline"}]
     sweep(pg, after, "after add"); secondary(pg, after, "after add")
 
-    # R mode: 1R = 1% of the selected account's capital, so the hero shows the month's % of capital, in R
+    # R mode: 1R = 1% of the selected account's capital, so the hero shows the month's % of capital, in R (Kite's All insights)
+    pick(pg, "Kite"); pg.locator('[aria-label="Period"]').get_by_role("button", name="Month", exact=True).click(); pg.wait_for_timeout(600)
     pg.get_by_role("group", name="Show amounts as").get_by_role("button", name="R", exact=True).click(); pg.wait_for_timeout(900)
-    own = personal_of(after)
+    own = [t for t in personal_of(after) if t["platform"] == "Kite"]
     month = sum(net(t) for t in own if t["date"] >= PSTART["Month"])
-    p_ = abs(month) / (CAP + sum(net(t) for t in own if t["date"] < PSTART["Month"])) * 100  # of the capital on the 1st
+    p_ = abs(month) / (CAP + sum(net(t) for t in personal_of(after) if t["date"] < PSTART["Month"])) * 100  # of all your ₹ capital on the 1st
     exp = ("−" if month < 0 else "+") + (jsfix(p_, 2) if p_ < 10 else jsfix(p_, 1)) + "R"
     check(pg.inner_text(".hero-value").strip() == exp, f"R mode hero {pg.inner_text('.hero-value')!r} vs {exp!r}")
     pg.get_by_role("group", name="Show amounts as").get_by_role("button", name="Hide", exact=True).click(); pg.wait_for_timeout(300)
@@ -266,10 +272,9 @@ with sync_playwright() as p:
     pg.get_by_role("group", name="Show amounts as").get_by_role("button", name="₹", exact=True).click(); pg.wait_for_timeout(300)
 
     # delete the added trade → everything returns to the seed numbers
-    go(pg, "Trades"); pg.wait_for_timeout(300)
+    tab(pg, "Today"); go(pg, "Trades"); pg.wait_for_timeout(300)
     row = pg.locator("[data-trade-row]").filter(has_text="Gold Mini").first
     row.locator(".trade-toggle").click(); row.get_by_role("button", name="Delete").click(); pg.wait_for_timeout(300)
-    go(pg, "Dashboard"); pg.wait_for_timeout(400)
     sweep(pg, SEED, "after delete")
     b.close()
 print(f"{checks} checks, {len(fails)} failed; page errors: {errs[:3]}")

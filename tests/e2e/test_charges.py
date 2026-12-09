@@ -3,7 +3,7 @@ straight from the tradebook rows. Uses the synthetic fixture; point NSF_TRADEBOO
 run the same checks on it locally (never commit real tradebooks: this repo is public)."""
 import datetime as dt, os, re
 from playwright.sync_api import sync_playwright
-from _nsf import (BASE, FIXTURES, amt, check, finish, fmt_abs, launch, axe, read_tradebook, round_trips, go,
+from _nsf import (BASE, FIXTURES, amt, check, finish, fmt_abs, launch, axe, read_tradebook, round_trips, go, insights, section,
                   tradebook_totals, window_totals, reset)
 
 CSV = os.environ.get("NSF_TRADEBOOK") or os.path.join(FIXTURES, "fo_tradebook.csv")
@@ -39,14 +39,14 @@ with sync_playwright() as p:
     check(all(":NSE:" not in f["key"] for f in fills), "F&O fills keyed by NFO, the same as the Kite API")
 
     # ── All time: hero and charge breakdown ──
-    go(pg, "Dashboard"); pg.wait_for_timeout(400)
+    insights(pg, "Kite")  # Kite's figures (#84 4b–4d)
     pg.locator('[aria-label="Period"]').get_by_role("button", name="All", exact=True).click()
     h = hero(pg); print(h.replace("\n", " | "))
     check("after charges & taxes" in h, "hero is labelled after charges & taxes")
     check(pg.inner_text(".hero-value").strip() == amt(net, signed=True), f"hero net {pg.inner_text('.hero-value').strip()} = {amt(net, signed=True)}")
     check(f"Gross {amt(gross, signed=True)}" in h, f"hero gross {amt(gross, signed=True)}")
     check(f"Charges & taxes {amt(-charges)}" in h, f"hero charges {amt(-charges)}")
-    pg.get_by_role("button", name="Breakdown", exact=True).click(); pg.wait_for_timeout(400)
+    section(pg, "Breakdown"); pg.wait_for_timeout(400)
     card = pg.locator(".nsf-card").filter(has_text="Zerodha rate card").inner_text()
     print(card.replace("\n", " | "))
     for key, label in [("stt", "STT"), ("exchange", "Exchange charges"), ("gst", "GST"), ("stamp", "Stamp duty"), ("brokerage", "Brokerage"), ("sebi", "SEBI fee")]:
@@ -58,7 +58,7 @@ with sync_playwright() as p:
         check(parts["stt"] < all_new - 1, f"STT follows the trade date ({parts['stt']:,.0f} < {all_new:,.0f} at today's rates)")
 
     # ── Custom range ──
-    pg.get_by_role("button", name="Overview", exact=True).click()
+    section(pg, "Overview")
     pg.locator('[aria-label="Period"]').get_by_role("button", name="Custom").click(); pg.wait_for_timeout(300)
     for start, end in [("2026-06-01", "2026-06-30"), ("2026-03-01", "2026-04-01"), ("2025-04-01", "2026-03-31")]:
         pg.get_by_label("From", exact=True).fill(start); pg.get_by_label("To", exact=True).fill(end)

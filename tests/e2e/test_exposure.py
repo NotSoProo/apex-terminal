@@ -10,7 +10,7 @@ from the funded accounts, the daily limit on every account) and its taps. Person
 delta, read in R while your capital is hidden; its delta in one tap. A phone."""
 import datetime as dt, json, re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, at_ist_noon, axe, check, finish, launch, ist_today, nsf, ready, reset, go, prop_account
+from _nsf import BASE, at_ist_noon, axe, check, finish, launch, ist_today, nsf, ready, reset, go, prop_account, tab
 from _seed import future_contract
 
 T = ist_today()
@@ -146,12 +146,12 @@ with sync_playwright() as p:
     check("FN 50K on its own" in txt(card) and pg.locator("[data-exposure-daily='FN2']").count() == 1, "the challenge's alert opens that account's card")
 
     # ── Personal: the Nifty put; your capital hidden → R; its delta in one tap ──
-    seed(pg, "personal")
+    seed(pg, "personal"); tab(pg, "Kite")  # the card: Kite's page (#84 4b; Today has its tiles, 4d)
     nf = row(pg, "₹|NIFTY")
     n = txt(nf)
     check("Nifty 50 ↓" in n and "— leverage + 1 option without a delta" in n, f"a put bought leans Nifty down; its delta asked ({n!r})")
     check("−0.22R" in n and "₹" not in n.split("if every stop")[0], "your capital hidden: the risk reads in R (75 × ₹60 of ₹20L), no ₹ beside a % (ST4)")
-    pg.locator("[data-risk=strip]").get_by_role("button", name="Show capital").click(); pg.wait_for_timeout(200)
+    pg.locator("[data-book-status]").get_by_role("button", name="Show capital").click(); pg.wait_for_timeout(200)
     check("−₹4.5K · 0.2%" in txt(nf), f"capital shown: rupees and the % of all your ₹ capital ({txt(nf)!r})")
     pg.locator("[data-exposure-missing='o']").get_by_role("button", name="0.5").click(); pg.wait_for_timeout(300)
     n = txt(nf)

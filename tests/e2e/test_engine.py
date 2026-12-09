@@ -1,8 +1,8 @@
 """Kite engine cases behind a P&L gap: partial closes, expired contracts (one settled at 0), positions closed outside the
 uploaded dates."""
-import datetime as dt
+import datetime as dt, re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, check, finish, launch, tmp_path, reset, go
+from _nsf import BASE, check, finish, launch, tmp_path, reset, go, tab, book_view
 from _seed import future_contract
 LIVE = future_contract("DIXON", 2)   # still trading: only a Kite sync can say it was closed
 LIVE_EXPIRY = (dt.date.today() + dt.timedelta(days=60)).isoformat()
@@ -34,12 +34,13 @@ with sync_playwright() as p:
     check(len(opn) == 1 and opn[0]["openQty"] == 2600, "DLF remainder 2600 stays open")
     check(len({t["id"] for t in tr}) == len(tr), "all ids unique")
     check(all(t.get("expiry") for t in tr), "expiry captured from CSV")
-    go(pg, "Dashboard"); pg.wait_for_timeout(500)
-    pg.locator('[aria-label="Period"]').get_by_role("button", name="All", exact=True).click(); pg.wait_for_timeout(900)
+    tab(pg, "Kite"); book_view(pg, "Dashboard"); pg.wait_for_timeout(900)  # open positions and Needs you: Kite's page (#84 4b)
     main = pg.inner_text("main")
     check("Expired 29 Sept" in main, "Coforge flagged as expired")
     check("Closed in Kite" in main, "Dixon flagged as closed in Kite")
-    check("need an exit" in main or "needs an exit" in main, "Needs you lists the missing exits")
+    pg.locator("header").get_by_role("button", name=re.compile("^Notifications")).click(); pg.wait_for_timeout(300)
+    bell = pg.get_by_role("dialog", name="Notifications").inner_text(); pg.keyboard.press("Escape"); pg.wait_for_timeout(200)
+    check("need an exit" in bell or "needs an exit" in bell, "the bell lists the missing exits (#84 4d)")
     # settle Coforge at 2100 on expiry
     row = pg.locator("#open-positions .list-row").filter(has_text="COFORGE26SEPFUT")
     row.get_by_role("button", name="Close").click()

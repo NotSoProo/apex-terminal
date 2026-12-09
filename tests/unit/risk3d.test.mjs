@@ -146,6 +146,8 @@ test("a stale Kite sync: 15 minutes without one while a market is open", () => {
   assert.equal(marketOpenAt(at("2026-11-18T18:28:00Z")), false, "23:58 IST in November: closed");
   assert.equal(marketOpenAt(at("2026-07-15T18:10:00Z")), false, "23:40 IST in July: MCX closed at 23:30 (US summer)");
   assert.equal(marketOpenAt(at("2026-11-22T06:30:00Z")), false, "a Sunday");
+  assert.equal(marketOpenAt(at("2026-11-24T13:00:00Z")), true, "an NSE holiday's evening: MCX's evening session (#84 4d)");
+  assert.equal(marketOpenAt(at("2026-11-24T05:00:00Z")), false, "…its morning: both shut");
   assert.equal(kiteFreshnessOf(null, NOW).stale, false, "never synced: nothing to call stale");
 });
 

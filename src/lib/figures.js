@@ -225,11 +225,28 @@ const usSummer = (ymd) => {
   const y = +ymd.slice(0, 4), nthSunday = (m, n) => { const d = new Date(Date.UTC(y, m, 1)); const first = (7 - d.getUTCDay()) % 7 + 1; return `${y}-${String(m + 1).padStart(2, "0")}-${String(first + 7 * (n - 1)).padStart(2, "0")}`; };
   return ymd >= nthSunday(2, 2) && ymd < nthSunday(10, 1);
 };
-export const marketOpenAt = (ms) => {
+/** What's open now, for Today's header (#84 4d): "NSE and MCX open · NSE till 15:30", "MCX open till 23:55", "Markets
+ *  closed" */
+// MCX's own holidays where they differ from NSE's (MCX circular MCX/TRD/636/2025, 2026): on most NSE holidays MCX
+// closes its morning session only and opens its evening one at 17:00; these it closes all day, or (New Year's Day) only
+// in the evening. Add each year's with NSE's.
+const MCX_SHUT = new Set(["2026-01-26", "2026-04-03", "2026-10-02", "2026-12-25"]);
+const MCX_NO_EVENING = new Set(["2026-01-01"]);
+export const marketLineAt = (ms) => {
   const d = istYmd(ms), ist = new Date(ms + 5.5 * 36e5), mins = ist.getUTCHours() * 60 + ist.getUTCMinutes();
-  if (!isTradingDay(d)) return false;
-  return mins >= 9 * 60 && mins <= (usSummer(d) ? 23 * 60 + 30 : 23 * 60 + 55);
+  const hhmm = (m) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+  const wd = ist.getUTCDay();
+  if (wd === 0 || wd === 6 || MCX_SHUT.has(d)) return "Markets closed";
+  const mcxEnd = MCX_NO_EVENING.has(d) ? 17 * 60 : usSummer(d) ? 23 * 60 + 30 : 23 * 60 + 55;
+  // an NSE holiday on a weekday: MCX's evening session only
+  const mcxStart = isTradingDay(d) ? 9 * 60 : 17 * 60;
+  if (mins > mcxEnd) return "Markets closed";
+  if (mins < mcxStart) return mcxStart === 9 * 60 ? "Markets closed" : "NSE holiday · MCX opens 17:00";
+  if (isTradingDay(d) && mins >= 9 * 60 + 15 && mins <= 15 * 60 + 30) return `NSE open till 15:30 · MCX till ${hhmm(mcxEnd)}`;
+  return `MCX open till ${hhmm(mcxEnd)}`;
 };
+/** A market open now (NSE or MCX), by the same hours as Today's header: a sync can only go stale while one is */
+export const marketOpenAt = (ms) => !/closed|opens/.test(marketLineAt(ms));
 /** How fresh Kite's figures are (#84 3d): the last sync's time, and stale once 15 minutes pass without one while a market
  *  is open, so Room and At risk never quietly show an old figure */
 export const STALE_AFTER_MS = 15 * 60e3;

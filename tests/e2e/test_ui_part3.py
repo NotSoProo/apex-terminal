@@ -3,7 +3,7 @@ lost (VD1), entry and stop on the phone calculator's first screen (LG3), and a f
 (ST5). Made-up trades only."""
 import datetime as dt, re, sys
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, NO_NUDGES, axe, check, finish, launch, ready, reset, go
+from _nsf import BASE, NO_NUDGES, axe, check, finish, launch, ready, reset, go, insights
 sys.path.insert(0, __file__.rsplit("/", 1)[0])
 from _seed import build
 
@@ -22,28 +22,24 @@ with sync_playwright() as p:
     # ── Laptop, a short screen ──
     pg = b.new_page(viewport={"width": 1366, "height": 768}); pg.on("pageerror", lambda e: errs.append(str(e)))
     seed(pg)
-    tabs = pg.locator("[aria-label='Dashboard section']")
-    # the header carries the mockups' 34px title and Dashboard · Trades now (#84 4a): about 40px more than before
-    check(top(tabs) < 410, f"DB5: the sections are near the top, under the header's strip (#77) ({top(tabs):.0f}px)")
+    # Today (#84 4d): every book at a glance, on the first screen under the header
+    books = pg.locator("[data-today-book]")
+    check(books.count() >= 2 and top(books) < 768 - 120, f"DB5: Today's books start on the first screen, under Do now ({top(books):.0f}px)")
+    go(pg, "Trades")  # the rail with its summary: the journal's (the tallest it gets)
     check(pg.locator("nav.sidebar").evaluate("e => e.scrollHeight <= e.clientHeight + 1"), "ST2: the rail fits 768px without scrolling")
     check(pg.evaluate(FOLD) == [], f"ST2: nothing in the sidebar below the screen ({pg.evaluate(FOLD)})")
     side = pg.locator("nav.sidebar")
     check(side.get_by_role("button", name="Settings").is_visible() and side.get_by_role("button", name="Accounts & capital").is_visible(), "Settings and Accounts in view")
     check(side.locator("[data-side-stats]").count() == 1 and "Adherence" in side.locator("[data-side-stats]").inner_text(), "adherence and streak on one line")
-    # the amounts switch is in the header now, and still works
+    # the amounts switch is in the header now, and still works: Kite's All insights (#84 4b)
+    insights(pg, "Kite")
     hdr = pg.locator("header.topbar").get_by_role("group", name="Show amounts as")
     check(hdr.count() == 1 and side.get_by_role("group", name="Show amounts as").count() == 0, "ST2: the amounts switch is in the header")
     hdr.get_by_role("button", name="R", exact=True).click(); pg.wait_for_timeout(300)
     check(re.search(r"[+−-]\d+(\.\d+)?R", pg.locator("section.hero").inner_text()) is not None, "the header switch turns the hero to R")
     hdr.get_by_role("button", name="₹", exact=True).click(); pg.wait_for_timeout(300)
-    # DB5: Discipline shows its cards right under the summary; the act-now cards stay on Overview
-    check(pg.locator(".overview-grid").count() == 1, "Overview has the open positions and needs-you cards")
-    tabs.get_by_role("button", name="Discipline").click(); pg.wait_for_timeout(400)
-    check(pg.locator(".overview-grid").count() == 0, "Discipline leaves the act-now cards to Overview")
-    fear = pg.get_by_text("Fear cost", exact=True)
-    check(fear.count() >= 1 and top(fear) < 1100, f"Discipline's cards start near the top ({top(fear):.0f}px)")
-    pg.reload(); ready(pg); pg.wait_for_timeout(600)
-    check(pg.locator("[aria-label='Dashboard section'] button[aria-pressed='true']").inner_text() == "Overview", "the dashboard opens on Overview each visit")
+    # All insights: the analysis only, no act-now cards (those are on the book's page)
+    check(pg.locator(".overview-grid").count() == 0, "All insights leaves the act-now cards to the book's page")
     # VD1: red is money lost; ratios, streaks, flags and the drawdown are not red
     for label in ["Win rate", "Profit factor", "Average loss"]:
         v = pg.locator(f"[data-stat='{label}'] .tile-value")
@@ -53,8 +49,9 @@ with sync_playwright() as p:
     loss_day = pg.locator(".cal-day.loss")
     if loss_day.count():
         check(not red(loss_day.first.locator(".d")) and red(loss_day.first.locator(".p")), "VD1: a losing day's number is quiet, its amount red")
+    go(pg, "Trades")
     check(not side.locator("[data-side-stats] b").evaluate_all("els => els.some(e => { const c = getComputedStyle(e).color.match(/\\d+/g).map(Number); return c[0] > 170 && c[1] < 120 && c[2] < 120; })"), "VD1: sidebar stats aren't red")
-    axe(pg, "dashboard 768")
+    insights(pg, "Kite"); axe(pg, "insights 768")
     # Prop: the sidebar foot stays in view, a long summary scrolls inside its card
     side.get_by_role("button", name="Prop", exact=True).click(); pg.wait_for_timeout(600)
     check(pg.evaluate(FOLD) == [], f"ST2 prop: the foot stays in view ({pg.evaluate(FOLD)})")
@@ -63,7 +60,7 @@ with sync_playwright() as p:
     # ── Phone ──
     ph = b.new_page(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True); ph.on("pageerror", lambda e: errs.append(str(e)))
     seed(ph)
-    check(top(ph.locator("[aria-label='Dashboard section']")) < 600, "DB5 phone: the sections on the first screen")
+    check(top(ph.locator("[data-today-book]")) < 844 - 120, f"DB5 phone: Today's first book on the first screen ({top(ph.locator('[data-today-book]')):.0f}px)")
     go(ph, "Calculator"); ph.wait_for_timeout(600)
     ent = ph.get_by_label("Entry", exact=True)
     check(top(ent) + 60 < 844 - 80, f"LG3: entry on the first screen, above the tab bar ({top(ent):.0f}px)")

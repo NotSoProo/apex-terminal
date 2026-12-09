@@ -30,10 +30,12 @@ with sync_playwright() as p:
     pg.reload(); pg.wait_for_timeout(1000)
 
     # ── #84: Exness starts archived as a book. Its trades are kept but out of every view, chip and import ──
+    nav(pg, "Trades")  # the chips are the journal's (Today has none, #84 4d)
     chips = pg.locator('[aria-label="Account filter"]').get_by_role("button").all_inner_texts()
     check(chips == ["All", "Kite"], f"archived: no Exness chip, and Offline is under More ({chips})")
     check(len(nsf(pg, "trades")) == 3, "its trades are still in your data")
     pg.evaluate("() => localStorage.setItem('nsf_views', JSON.stringify({ personal: 'ExnessUSD', prop: 'Prop' }))"); pg.reload(); pg.wait_for_timeout(900)
+    nav(pg, "Trades")
     check(pg.locator('[aria-label="Account filter"]').get_by_role("button", name="All", exact=True).get_attribute("aria-pressed") == "true", "a view left on Exness opens Personal's All instead")
     nav(pg, "Trades")
     check("EURUSD" not in pg.inner_text("main"), "the journal doesn't list Exness trades")
@@ -48,7 +50,7 @@ with sync_playwright() as p:
     row.get_by_role("button", name="Restore").click(); pg.wait_for_timeout(300)
     check(nsf(pg, "settings")["accounts"]["ExnessUSD"]["archived"] is False, "Restore turns it back on")
     dlg.get_by_role("button", name="Done").click(); pg.wait_for_timeout(250)
-    nav(pg, "Dashboard")
+    nav(pg, "Trades")
 
     # ── Restored: Personal has an Exness chip; the ₹ overview never shows it ──
     chips = pg.locator('[aria-label="Account filter"]').get_by_role("button").all_inner_texts()
@@ -125,7 +127,7 @@ with sync_playwright() as p:
     ph.evaluate("""([t]) => { localStorage.setItem('nsf_trades', JSON.stringify(t));
       localStorage.setItem('nsf_settings', JSON.stringify({ totalCapital: 1000000, accounts: { ExnessUSD: { startCapital: 1000, archived: false } }, reviewSince: '2099-01-01' })); }""", [SEED])
     ph.reload(); ph.wait_for_timeout(900)
-    chip(ph, "Exness")
+    nav(ph, "Trades", True); chip(ph, "Exness")  # the chips: the journal's (#84 4d)
     strip = ph.locator("[data-risk=strip]").text_content()
     check(re.search(r"(At risk|Risk)\s*—", strip) and "$" not in re.split(r"At risk|Risk", strip)[1].split("\n")[0], f"[phone] Exness: nothing open at risk, capital hidden ({strip!r})")
     ph.locator("[data-risk=strip]").get_by_role("button", name="Show capital").click(); ph.wait_for_timeout(150)

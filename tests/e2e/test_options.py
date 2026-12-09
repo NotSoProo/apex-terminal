@@ -4,7 +4,7 @@ plans that keep the futures levels and link to the Kite option fill, and the old
 import datetime as dt, json, re
 from math import erf, exp, log, sqrt
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, PASSCODE as PASS, Cloud, axe, check, finish, launch, ready, reset, fast_sync_js, open_trade, go
+from _nsf import BASE, PASSCODE as PASS, Cloud, axe, check, finish, launch, ready, reset, fast_sync_js, open_trade, go, tab
 from _seed import future_contract
 
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
@@ -144,7 +144,7 @@ with sync_playwright() as p:
     check(len(plans) == 1 and pl.get("stockName") == "CRUDEOIL 8500 CE" and pl.get("isOption") and pl.get("multiplier") == LOT and pl.get("direction") == "Long", "plan saved as the option")
     check(pl.get("entry") == "495" and abs(float(pl.get("stopLoss", 0)) - sl_p) <= 0.15 and pl.get("confidence") == 3, "plan carries the premium levels")
     check(pl.get("under", {}).get("sl") == 8700 and pl.get("under", {}).get("target") == 9100 and pl.get("under", {}).get("dir") == "Long", "and the futures levels they came from")
-    go(pg, "Dashboard"); pg.wait_for_timeout(600)
+    tab(pg, "Kite"); pg.wait_for_timeout(600)  # plans are on Kite's page (#84 4b)
     check("Future long: entry 8,800 · SL 8,700 · T 9,100 in 1d" in pg.inner_text("main"), "plan card shows the futures levels")
     sym = future_contract("CRUDEOIL", 1, kind="8500CE")
     at = dt.datetime.now(IST) + dt.timedelta(minutes=2); day, hm = at.date().isoformat(), at.strftime("%H:%M")
