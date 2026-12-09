@@ -105,4 +105,12 @@ export const calcCharges = (t) => {
   const total = brokerage + stt + exchange + sebi + gst + stamp + dp;
   return { seg, brokerage, stt, exchange, sebi, gst, stamp, dp, totalInr: total };
 };
+/** Delivery charges for a day's buys and sells of one stock (the rate card above, as calcCharges' EQ_DELIVERY): STT on
+ *  both sides, exchange and SEBI on the turnover, GST on those, stamp duty on the buy, one DP charge when it sells. No
+ *  brokerage on delivery. For Invest (#84 4e), whose round trips aren't trades. */
+export const deliveryChargesOf = (buyVal, sellVal) => {
+  const turnover = buyVal + sellVal, exchange = turnover * EQ_EXCHANGE, sebi = turnover * 0.000001;
+  const stt = turnover * 0.001, gst = (exchange + sebi) * 0.18, stamp = buyVal * 0.00015, dp = sellVal > 0 ? DP_PER_SELL : 0;
+  return { stt, exchange, sebi, gst, stamp, dp, total: stt + exchange + sebi + gst + stamp + dp };
+};
 export const CHARGE_PARTS = [["stt", "STT"], ["exchange", "Exchange charges"], ["gst", "GST"], ["stamp", "Stamp duty"], ["brokerage", "Brokerage"], ["dp", "DP charges"], ["sebi", "SEBI fee"]];
