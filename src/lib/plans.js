@@ -131,7 +131,8 @@ export const autoLinkPlans = (trades) => {
 // position splits (part closed, part still open) or flips direction, more than one record can end up pointing at the
 // same plan: the link stays on one trade only (closed before open, then the earliest entry), and never on a trade going
 // the other way. Returns the same list when nothing needs tidying.
-const tidyLinks = (trades) => {
+/** One trade per plan: when a linked position is rebuilt into parts, the plan stays on one (the closed one first) */
+export const tidyLinks = (trades) => {
   const linked = trades.filter(t => t.planId && !isPlan(t));
   if (!linked.length) return trades;
   const byId = new Map(trades.filter(isPlan).map(p => [p.id, p]));

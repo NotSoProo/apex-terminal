@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { BiasCard } from "./BiasCard.jsx";
 import { overDefault, riskLimits, tradeCapital } from "../lib/capital.js";
 import { amt } from "../lib/money.js";
@@ -18,15 +18,23 @@ function useReviewForm(questions, reviews, key, onSave) {
   const saved = () => Object.fromEntries(questions.map(q => [q.key, reviews?.[key]?.[q.key] || ""]));
   const draftKey = `nsf_review_draft_${key}`;
   // a draft from before the review was saved (here or on another device) gives way to the saved one
-  const [form, setForm] = useState(() => {
+  const [start] = useState(() => {
     const d = store.get(draftKey, null), at = Date.parse(reviews?.[key]?.completedAt || "") || 0;
-    if (!d || (at && !(d._at > at))) { if (d) store.set(draftKey, null); return saved(); }
+    if (!d || (at && !(d._at > at))) { if (d) store.set(draftKey, null); return { form: saved(), draft: false }; }
     const { _at, ...draft } = d; // eslint-disable-line no-unused-vars
-    return { ...saved(), ...draft };
+    return { form: { ...saved(), ...draft }, draft: true };
   });
+  const [form, setForm] = useState(start.form);
   const dirty = questions.some(q => (form[q.key] || "") !== (reviews?.[key]?.[q.key] || ""));
-  const onField = (field, v) => setForm(f => { const next = { ...f, [field]: v }; store.set(draftKey, { ...next, _at: Date.now() }); return next; });
-  const save = () => { onSave(key, form); store.set(draftKey, null); };
+  // a review saved elsewhere arriving while this is open: shown, unless there's typing of yours here not saved yet
+  const typed = useRef(start.draft), savedAt = reviews?.[key]?.completedAt, seen = useRef(savedAt);
+  useEffect(() => {
+    if (savedAt === seen.current) return; // the one it opened with: the draft check above decided
+    seen.current = savedAt;
+    if (savedAt && !typed.current) { setForm(saved()); store.set(draftKey, null); }
+  }, [savedAt]); // eslint-disable-line react-hooks/exhaustive-deps
+  const onField = (field, v) => { typed.current = true; setForm(f => { const next = { ...f, [field]: v }; store.set(draftKey, { ...next, _at: Date.now() }); return next; }); };
+  const save = () => { onSave(key, form); store.set(draftKey, null); typed.current = false; };
   return { form, onField, save, dirty };
 }
 const ReviewForm = ({ questions, form, onField, onSave, saved, dirty, label }) => (

@@ -95,7 +95,7 @@ function BookRows({ closed, settings, capital, from, to, pdisp, hideMode, extra 
       {rows.map(b => (
         <div key={b.id} className="bk-row" data-review-book={b.id}>
           <span className="f1"><span className="rt">{b.name}</span>
-            <span className="rs tnum">{b.n} trade{b.n !== 1 ? "s" : ""} · {b.won} won{b.avgR != null ? ` · avg ${b.avgR >= 0 ? "+" : "−"}${Math.abs(b.avgR).toFixed(2)}R` : ""}{b.charges ? ` · ${amt(b.charges, rDisp(b))} account charges` : ""}{showRet && b.ret?.pct != null ? ` · return ${b.ret.pct >= 0 ? "+" : "−"}${Math.abs(b.ret.pct).toFixed(2)}%` : ""}</span></span>
+            <span className="rs tnum">{b.n} trade{b.n !== 1 ? "s" : ""} · {b.won} won{b.avgR != null ? ` · avg ${b.avgR >= 0 ? "+" : "−"}${Math.abs(b.avgR).toFixed(2)}R` : ""}{b.charges ? ` · ${amt(Math.abs(b.charges), rDisp(b))} account ${b.charges > 0 ? "charges" : "refunds"}` : ""}{showRet && b.ret?.pct != null ? ` · return ${b.ret.pct >= 0 ? "+" : "−"}${Math.abs(b.ret.pct).toFixed(2)}%` : ""}</span></span>
           <span className="x tnum b" style={{ color: tone(b.net) }} data-review-net>{money(b)}</span>
         </div>
       ))}
