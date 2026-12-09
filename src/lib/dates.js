@@ -30,6 +30,19 @@ export const istDayOfMonth = () => istClock().getUTCDate();
 const parseDay = (s) => new Date(s + "T00:00:00");
 export const addDays = (s, k) => { const d = parseDay(s); d.setDate(d.getDate() + k); return ymd(d); };
 export const weekStart = (s = today()) => { const d = parseDay(s); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return ymd(d); }; // Monday
+/** A week's id as the addresses write it ("2026-W49", ISO: the week with the year's first Thursday is W01), from any
+ *  day in it, and back to its Monday */
+export const weekIdOf = (s) => {
+  const mon = parseDay(weekStart(s)), thu = new Date(mon); thu.setDate(mon.getDate() + 3);
+  const y = thu.getFullYear(), jan4 = new Date(y, 0, 4), w1 = parseDay(weekStart(ymd(jan4)));
+  return `${y}-W${pad2(Math.round((mon - w1) / 6048e5) + 1)}`;
+};
+export const mondayOfWeekId = (id) => {
+  const m = /^(\d{4})-W(\d{2})$/.exec(String(id || ""));
+  if (!m || +m[2] < 1 || +m[2] > 53) return null;
+  const w1 = weekStart(`${m[1]}-01-04`), mon = addDays(w1, (+m[2] - 1) * 7);
+  return weekIdOf(mon) === id ? mon : null;
+};
 export const monthStart = () => today().slice(0, 7) + "-01";
 export const shiftMonth = (ym, k) => { const [y, m] = ym.split("-").map(Number); const d = new Date(y, m - 1 + k, 1); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}`; };
 // Building a date formatter is slow (charts format hundreds of labels to measure them), so formatters and the

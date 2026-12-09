@@ -1224,3 +1224,13 @@ button.td-row { cursor: pointer; }
 .bk-file:focus-within { outline: 2px solid var(--gold, #e8b86d); outline-offset: -2px; }
 .inv-fy .bk-fig b { line-height: 1.1; margin: 4px 0 2px; }
 .inv .bk-row .rs { white-space: normal; overflow: visible; text-overflow: clip; }
+
+/* Review (#84 4f): its tabs, a week's or month's steps */
+.rv-tabs { align-self: flex-start; }
+.rv-period { display: flex; align-items: center; gap: 8px; }
+.rv-period .rv-p { font-size: 15px; font-weight: 650; min-width: 0; text-align: center; flex: 1; max-width: 360px; }
+.rv .bk-row .rs { white-space: normal; }
+.ins-q + .ins-q { margin-top: 8px; }
+.card-cell { min-width: 0; display: flex; flex-direction: column; }
+.card-cell > .nsf-card { flex: 1; }
+@media (max-width: 720px) { .rv-tabs { align-self: stretch; overflow-x: auto; } }

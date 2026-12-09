@@ -33,10 +33,10 @@ export default function App({ big }) {
   const { init, settings, setSettings, fills, setFills, ignored, setIgnored, trades, setTrades, reviews, setReviews, hideMode, setHideMode, kiteLive, setKiteLive, degraded, saveNow, exportData } = data;
   const isMobile = useIsMobile();
   const navState = useNavState({ init });
-  const { page, setPage, setModal, setQuickAdd } = navState;
+  const { page, setPage, setModal, setQuickAdd, reviewAt, setReviewAt, calcTab, setCalcTab } = navState;
   const worldState = useWorld({ settings });
   const { cloudInfo, setCloudInfo, movedMember, propOnly, world, setWorld, setViews, hidden, account, setAccount } = worldState;
-  useRoute({ page, setPage, world, setWorld, account, setViews, settings }); // the address bar follows the screen, and Back moves between screens
+  useRoute({ page, setPage, world, setWorld, account, setViews, settings, reviewAt, setReviewAt, calcTab, setCalcTab }); // the address bar follows the screen, and Back moves between screens
   const toast = useToast();
   const { notify } = toast;
   const update = useNewVersion();
@@ -54,7 +54,7 @@ export default function App({ big }) {
   const needs = useNeeds({ settings, setSettings, tview, world, propOnly, capital, kiteLive, propStates, reviews, trades, fills, ignored,
     hideMode, kiteNeedsLogin, kiteSnooze, setTrades, notify });
   const { reviewSince, openCapital, capSheet } = needs;
-  const nav = useNavigation({ page, setPage, setModal, world, setWorld, account, setAccount, setViews, propOnly, settings, tview, reviewSince,
+  const nav = useNavigation({ page, setPage, setModal, setReviewAt, setCalcTab, world, setWorld, account, setAccount, setViews, propOnly, settings, tview, reviewSince,
     kiteLogin, openCapital });
   const { openAccounts } = nav;
   const book = useBookActions({ latest, settings, setSettings, setTrades, tview, fills, kiteLive, capital, capSheet, reflag, setViews, setWorld,

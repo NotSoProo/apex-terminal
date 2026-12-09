@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { ConfidenceBadge } from "../components/Plans.jsx";
 import { activeAccounts } from "../lib/accounts.js";
 import { addDays, today } from "../lib/dates.js";
 import { amt, axisAmt, pct, px } from "../lib/money.js";
@@ -17,7 +16,7 @@ const speedLabel = (d) => d < 1 ? `${Math.round(d * 24)} hours` : `${+d.toFixed(
 
 // Options for a futures setup: your stop and target come from the futures chart; this turns them into the premium
 // levels for the option you're looking at, sizes it for your risk, and sets it next to the future and nearby strikes.
-export function OptionsCalc({ settings, setSettings, capital, pledged = 0, disp, isMobile, onLockPlan, onLogTrade, openAccounts }) {
+export function OptionsCalc({ settings, setSettings, capital, pledged = 0, disp, isMobile, onLogTrade, openAccounts }) {
   const [saved, setO] = usePersisted("nsf_opt", DEF);
   const o = { ...DEF, ...saved };
   const set = (k) => (e) => setO(prev => ({ ...DEF, ...prev, [k]: e.target.value, ...(k === "premium" || k === "strike" ? { estimated: false } : {}) }));
@@ -44,11 +43,7 @@ export function OptionsCalc({ settings, setSettings, capital, pledged = 0, disp,
     platform: account.id, multiplier: inst.lot, direction: "Long", isOption: true, market: inst.market,
     entry: String(r.levels.entry), stopLoss: String(r.levels.sl), target: String(r.levels.target), qty: String(r.option.lots || 1),
   });
-  const lock = () => {
-    onLockPlan({ ...fields(), stockName: name, cur: "₹", confidence: o.confidence || "",
-      under: { dir: r.long ? "Long" : "Short", price: +o.futNow, entry: r.entry, sl: r.sl, target: r.target, speedDays: +o.speed || 0, iv: Math.round(r.sigma * 1000) / 10 } });
-    up({ confidence: "" });
-  };
+
   const log = () => onLogTrade({ ...fields(), instrument: name, customPick: true });
 
   const results = !ok ? (
@@ -148,16 +143,7 @@ export function OptionsCalc({ settings, setSettings, capital, pledged = 0, disp,
         <PayoffChart r={r} disp={disp} />
       </Card>
 
-      <Card title="Lock a plan" sub="Saves the option levels and the futures levels they came from. The Kite fill links to it by itself.">
-        <Group label="Confidence">
-          <div className="row" style={{ gap: 6 }}>
-            {[1, 2, 3, 4, 5].map(k => <Chip key={k} className="square" on={+o.confidence === k} onClick={() => up({ confidence: +o.confidence === k ? "" : k })}><span className="tnum">{k}</span></Chip>)}
-            {+o.confidence > 0 && <ConfidenceBadge n={o.confidence} />}
-          </div>
-        </Group>
-        <Btn variant="accent" size="lg" block icon="target" onClick={lock} disabled={!r.option.lots} style={{ marginTop: 14 }}>Lock plan · {r.option.lots} lot{r.option.lots === 1 ? "" : "s"} of {name}</Btn>
-        <Btn variant="ghost" block icon="plus" onClick={log} disabled={!r.option.lots} style={{ marginTop: 8 }}>Log as a trade instead</Btn>
-      </Card>
+      <Btn variant="primary" size="lg" block icon="plus" onClick={log} disabled={!r.option.lots}>Log this trade · {r.option.lots} lot{r.option.lots === 1 ? "" : "s"} of {name}</Btn>
     </div>
   );
 
@@ -231,7 +217,7 @@ export function OptionsCalc({ settings, setSettings, capital, pledged = 0, disp,
             <div className="tnum" style={{ fontSize: 16, fontWeight: 700, color: C.accent }}>{r.option.lots} × {name}</div>
             <div className="tnum" style={{ fontSize: 12, color: C.textM }}>₹{pr(r.levels.entry)} · SL ₹{pr(r.levels.sl)} · T ₹{pr(r.levels.target)}</div>
           </div>
-          <Btn variant="accent" icon="target" onClick={lock}>Lock plan</Btn>
+          <Btn variant="accent" icon="plus" onClick={log} aria-label="Log as a trade">Log</Btn>
         </div>
       )}
     </div>

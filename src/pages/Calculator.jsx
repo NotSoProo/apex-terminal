@@ -1,6 +1,5 @@
 import { useState, useEffect } from "react";
 import { AddStop } from "../components/AddStop.jsx";
-import { ConfidenceBadge } from "../components/Plans.jsx";
 import { OptionsCalc } from "./OptionsCalc.jsx";
 import { worldAccounts } from "../lib/accounts.js";
 import { accountCapital, overDefault } from "../lib/capital.js";
@@ -15,8 +14,9 @@ import { usePersisted } from "../ui/hooks.js";
 import { Btn, Chip, Segmented, Card, Stat, Alert, Empty, Input, Select, Group } from "../ui/kit.jsx";
 import { C, tone } from "../ui/theme.js";
 
-export function Calculator({ settings, setSettings, trades, disp, capital, pledged = 0, isMobile, ddScale = 1, onLogTrade, onLockPlan, openAccounts, onSetStop }) {
-  const [calcMode, setCalcMode] = usePersisted("nsf_calc_tab", "size");
+export function Calculator({ settings, setSettings, trades, disp, capital, pledged = 0, isMobile, ddScale = 1, onLogTrade, openAccounts, onSetStop, calcTab, setCalcTab }) {
+  // Calculator or Options: the address's (/tools/calculator, /tools/options, #84 4f)
+  const calcMode = calcTab === "options" ? "options" : "size", setCalcMode = setCalcTab;
   const accounts = worldAccounts(settings, "personal"); // prop accounts size in the Prop world's calculator
   const [platformRaw, setPlatform] = useState(() => { let p = store.get("nsf_calc_platform", "Kite"); if (p === "AB") p = "Kite"; return p; });
   const acct = accounts.find(a => a.id === platformRaw) || accounts.find(a => a.id === "Kite") || accounts[0];
@@ -137,11 +137,6 @@ export function Calculator({ settings, setSettings, trades, disp, capital, pledg
     };
   };
   const logThisTrade = () => onLogTrade(tradeFields());
-  const lockPlan = () => {
-    const f = tradeFields();
-    onLockPlan({ ...f, stockName: f.instrument, cur, confidence: c.confidence || "" });
-    up({ confidence: "" });
-  };
   const lotWord = isStocksCalc ? "shares" : "lots";
   const qtyText = needsWholeLot ? String(qty) : qty.toFixed(2);
 
@@ -207,18 +202,7 @@ export function Calculator({ settings, setSettings, trades, disp, capital, pledg
         </Card>
       )}
 
-      {ready && (
-        <Card title="Lock a plan" sub="Before you enter: the plan is saved with its time, so the journal can compare it with what you do.">
-          <Group label="Confidence" hint="How sure you are of this setup. Later the dashboard shows whether your high-confidence trades really do better.">
-            <div className="row" style={{ gap: 6 }}>
-              {[1, 2, 3, 4, 5].map(n => <Chip key={n} className="square" on={+c.confidence === n} onClick={() => up({ confidence: +c.confidence === n ? "" : n })}><span className="tnum">{n}</span></Chip>)}
-              {+c.confidence > 0 && <ConfidenceBadge n={c.confidence} />}
-            </div>
-          </Group>
-          <Btn variant="accent" size="lg" block icon="target" onClick={lockPlan} style={{ marginTop: 14 }}>Lock plan · {qtyText} {lotWord}</Btn>
-        </Card>
-      )}
-      <Btn variant={ready ? "ghost" : "primary"} size="lg" block icon="plus" onClick={logThisTrade} disabled={!ready}>{ready ? `Log as a trade instead · ${qtyText} ${lotWord}` : "Log this trade"}</Btn>
+      <Btn variant="primary" size="lg" block icon="plus" onClick={logThisTrade} disabled={!ready}>{ready ? `Log this trade · ${qtyText} ${lotWord}` : "Log this trade"}</Btn>
     </div>
   );
 
@@ -226,7 +210,7 @@ export function Calculator({ settings, setSettings, trades, disp, capital, pledg
     <div className="stack" style={{ gap: 16 }}>
       <Segmented label="Calculator" variant="accent" options={[["size", "Position size"], ["options", "Options"]]} value={calcMode} onChange={setCalcMode} className="seg-auto" />
 
-      {calcMode === "options" && <OptionsCalc settings={settings} setSettings={setSettings} capital={capital} pledged={pledged} disp={disp} isMobile={isMobile} onLockPlan={onLockPlan} onLogTrade={onLogTrade} openAccounts={openAccounts} />}
+      {calcMode === "options" && <OptionsCalc settings={settings} setSettings={setSettings} capital={capital} pledged={pledged} disp={disp} isMobile={isMobile} onLogTrade={onLogTrade} openAccounts={openAccounts} />}
       {calcMode === "size" && (
         <div className="calc-grid">
           <div className="stack" style={{ gap: 16 }}>
@@ -302,8 +286,7 @@ export function Calculator({ settings, setSettings, trades, disp, capital, pledg
                 <div className="tnum" style={{ fontSize: 12, color: riskColor }}>risk {m$(actualRisk)} · {actualRiskPct.toFixed(2)}%</div>
               </div>
               <div className="row" style={{ gap: 6 }}>
-                <Btn variant="accent" icon="target" onClick={lockPlan}>Lock plan</Btn>
-                <Btn variant="ghost" icon="plus" onClick={logThisTrade} aria-label="Log as a trade">Log</Btn>
+                <Btn variant="accent" icon="plus" onClick={logThisTrade} aria-label="Log as a trade">Log</Btn>
               </div>
             </div>
           )}

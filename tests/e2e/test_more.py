@@ -47,7 +47,7 @@ with sync_playwright() as p:
     tiles = pg.locator("[data-tools-page] [data-tool]").all_inner_texts()
     check([t.strip() for t in tiles] == ["Calculator", "Options", "Prop"], f"Tools: Calculator, Options, Prop ({tiles})")
     pg.locator('[data-tools-page] [data-tool="options"]').click(); pg.wait_for_timeout(400)
-    check(pg.get_by_role("group", name="Calculator").locator('[aria-pressed="true"]').inner_text() == "Options" and pg.url.endswith("/tools/calculator"), "Options opens the calculator on Options")
+    check(pg.get_by_role("group", name="Calculator").locator('[aria-pressed="true"]').inner_text() == "Options" and pg.url.endswith("/tools/options"), "Options opens the calculator on Options, at its own address (#84 4f)")
     axe(pg, "the rail")
     pg.close()
 

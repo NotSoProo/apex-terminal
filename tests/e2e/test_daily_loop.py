@@ -57,12 +57,11 @@ with sync_playwright() as p:
     check(summ.startswith("Oil · M ↑"), f"JR1/#51: a bias set on 'CRUDE OIL' shows on the Kite CRUDEOIL trade, as Oil ({summ!r})")
     k2.locator(".trade-toggle").click(); pg.wait_for_timeout(200)
     go(pg, "Weekly review"); pg.wait_for_timeout(400)
-    wkb = pg.get_by_role("dialog").locator("[data-bias-card]")
+    wkb = pg.locator("[data-review-tab='week'] [data-bias-card]")
     syms = [wkb.locator("[data-bias-sym]").nth(i).get_attribute("data-bias-sym") for i in range(wkb.locator("[data-bias-sym]").count())]
     check(syms == ["NIFTY", "DXY", "EURUSD", "XAUUSD", "USOIL", "NASSPX", "BTC"], f"JR1/#75: the seven bias markets, each once, on the weekly review's Bias card ({syms})")
     sv = wkb.locator('[data-bias-sym="XAUUSD"]')
     check("silver" in sv.inner_text(), "JR1/#51: silver reads from Gold / Silver")
-    pg.keyboard.press("Escape"); pg.wait_for_timeout(300)
     insights(pg, "Kite")
     pg.get_by_role("group", name="Period").get_by_role("button", name="All").click(); pg.wait_for_timeout(300)
     section(pg, "Breakdown")
@@ -165,10 +164,9 @@ with sync_playwright() as p:
         if rm.locator("[data-review-finished]").count(): break
         pg.keyboard.press("ArrowRight"); pg.wait_for_timeout(120)
     rm.get_by_role("button", name="Weekly review").click(); pg.wait_for_timeout(400)
-    inside = pg.evaluate("!!document.activeElement?.closest('[role=dialog]')?.querySelector('[data-bias-card]')")
-    check(pg.locator("[data-review-mode]").count() == 0 and inside, "BI1: Weekly review from the finish screen keeps focus in the weekly review")
-    pg.keyboard.press("Escape"); pg.wait_for_timeout(300)
-    check(pg.locator("[role=dialog]").count() == 0 and pg.evaluate("document.activeElement?.closest('[data-review-bar]') != null"), "BI1: …and closing it puts you back on the Review button")
+    inside = pg.evaluate("document.activeElement?.hasAttribute('data-review-week') && !!document.activeElement.closest('[data-review-tab=week]')")
+    check(pg.locator("[data-review-mode]").count() == 0 and "/review/week" in pg.url and inside, "BI1: Weekly review from the finish screen opens Review's Week, focus on its week (#84 4f)")
+    pg.go_back(); pg.wait_for_timeout(500)  # back where the review started
     # Needs review on: the list is the review; the bar steps aside, and one-by-one is offered
     pg.locator("[data-needs-review]").click(); pg.wait_for_timeout(300)
     check(pg.locator("[data-review-bar]").count() == 0, "JR5: no review bar on Trades while Needs review is on")
@@ -211,8 +209,8 @@ with sync_playwright() as p:
     tabs = ph.locator(".tabbar").inner_text().split("\n")
     check("Review" in tabs and "Import" not in tabs, f"PH2: Review where Import was ({tabs})")
     go(ph, "Review"); ph.wait_for_timeout(400)
-    pgtxt = ph.inner_text("[data-review-page]")
-    check("Daily review" in pgtxt and "Weekly review" in pgtxt and "Monthly review" in pgtxt, "PH2: today's review, the weekly and the monthly in one place")
+    tabs_ = [x.strip() for x in ph.get_by_role("group", name="Review").inner_text().split("\n") if x.strip()]
+    check(tabs_ == ["Day", "Week", "Month", "Insights", "Playbook"] and ph.evaluate("document.documentElement.scrollWidth - innerWidth") <= 0, f"PH2: the day, the week and the month in one place, as Review's tabs ({tabs_})")
     ph.locator("[data-start-review]").click(); ph.wait_for_timeout(400)
     card = ph.locator("[data-review-card]")
     box = card.bounding_box()

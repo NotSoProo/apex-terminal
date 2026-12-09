@@ -245,13 +245,11 @@ with sync_playwright() as p:
     pg.locator("[data-review-bar]").get_by_role("button", name="Skip").click()
     pg.locator("[data-review-bar]").get_by_role("button", name=f"Skip {left}").click(); pg.wait_for_timeout(300)
     go(pg, "Weekly review"); pg.wait_for_timeout(300)
-    wk = pg.get_by_role("dialog")
-    found = wk.locator("[data-skipped]").count() > 0
-    if not found:
-        other = [b_ for b_ in ("Last week", "This week") if wk.get_by_role("button", name=b_).get_attribute("aria-pressed") == "false"]
-        if other: wk.get_by_role("button", name=other[0]).click(); pg.wait_for_timeout(200); found = wk.locator("[data-skipped]").count() > 0
+    found = pg.locator("[data-skipped]").count() > 0
+    if not found:  # a Monday opens on last week: this week is one tap on
+        nb = pg.get_by_role("button", name="Next week")
+        if nb.count() and nb.is_enabled(): nb.click(); pg.wait_for_timeout(300); found = pg.locator("[data-skipped]").count() > 0
     check(found, "the weekly review counts skipped trades")
-    pg.keyboard.press("Escape"); pg.wait_for_timeout(200)
 
     # ── Turn it off: no bar, no review on the bell; back on counts from today ──
     go(pg, "Settings"); pg.wait_for_timeout(200)

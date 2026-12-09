@@ -1,7 +1,6 @@
 import { useMemo, useState } from "react";
 import { Cockpit, RunsCard } from "../components/Cockpit.jsx";
 import { ExposureCard } from "../components/Exposure.jsx";
-import { PlansCard } from "../components/Plans.jsx";
 import { NeedsYou, OpenPositions } from "./Dashboard.jsx";
 import { DashBlock, WeekTrades } from "./Book.jsx";
 import { BOOK_PERIODS, bookPeriodName, bookRange, dashOf, lastClosedOf, propRowsOf } from "../lib/bookPage.js";
@@ -10,7 +9,6 @@ import { ledgerOf, payoutRate, propMoney } from "../lib/capital.js";
 import { fmtDay, today } from "../lib/dates.js";
 import { amt } from "../lib/money.js";
 import { fyRange } from "../lib/periods.js";
-import { isPlan } from "../lib/plans.js";
 import { phaseName, srvOffset } from "../lib/prop.js";
 import { earlyExitStats } from "../lib/review.js";
 import { dailyIfStopsHit } from "../lib/thesis.js";
@@ -31,7 +29,7 @@ const pct = (x) => `${Math.round(x * 100)}%`;
  */
 export function PropPage({ a }) {
   const { view, viewTrades, tview, settings, disp, hideMode, propStates, propActions, setAccount, go, openReview, openTrade, openAccounts, reviewSince, world,
-    needs, offBar, onNeed, barShown, twins, foldLogged, deleteTrade, closeManualTrade, editTrade, settleKitePosition, setStop, setDelta, plans } = a;
+    needs, offBar, onNeed, barShown, twins, foldLogged, deleteTrade, closeManualTrade, editTrade, settleKitePosition, setStop, setDelta } = a;
   const wide = useIsWide();
   const [period, setPeriod] = usePersisted("nsf_book_period", "month");
   const p = BOOK_PERIODS.some(([k]) => k === period) ? period : "month";
@@ -72,8 +70,6 @@ export function PropPage({ a }) {
 
   // ── Live ──
   const open = trades.filter(isOpen);
-  const openPlans = tview.filter(t => isPlan(t) && t.status === "Planned" && view.has(t));
-  const notTaken = tview.filter(t => isPlan(t) && t.status === "Cancelled" && view.has(t)).sort((x, y) => (y.cancelledAt || 0) - (x.cancelledAt || 0));
   const stopsOf = (id) => dailyIfStopsHit(tview.filter(t => isOpen(t) && platformOf(t) === id), mine.find(x => x.acct.id === id)?.st);
   const nameOf = useMemo(() => { const m = new Map(accountsOf(settings).map(x => [x.id, x.name])); return (t) => m.get(platformOf(t)) || platformOf(t); }, [settings]);
   const mUsd = (acct) => (n, o) => amt(n, { ...disp, cur: "$", cap: acct.size }, { cur: "$", ...o });
@@ -173,12 +169,11 @@ export function PropPage({ a }) {
         </div>
       </>}
 
-      {(open.length > 0 || openPlans.length > 0 || notTaken.length > 0) && <>
+      {(open.length > 0) && <>
         <div className="bk-sh"><h2>Live</h2><small className="tnum">{open.length} position{open.length !== 1 ? "s" : ""}</small></div>
         <div className="stack" style={{ gap: 12 }}>
           {open.length > 0 && <OpenPositions ideas trades={trades} settings={settings} disp={disp} onCloseManual={closeManualTrade} onEditManual={editTrade} onSettle={settleKitePosition} onSetStop={setStop} kiteLive={null} early={earlyExitStats(trades.filter(isClosed))} twins={twins.filter(x => !x.sure)} onFoldLogged={(x) => foldLogged([x])} onDeleteTrade={deleteTrade} onUpload={() => go("import")} />}
           {open.length > 0 && <ExposureCard trades={trades} allTrades={tview} view={view} settings={settings} capital={a.capital} kiteLive={null} disp={disp} propStates={propStates} onSetStop={setStop} onSetDelta={setDelta} />}
-          <PlansCard plans={openPlans} notTaken={notTaken} settings={settings} hidden={hideMode === "hidden"} onEdit={plans.edit} onEnter={plans.enter} onCancel={plans.cancel} onReopen={plans.reopen} onRemove={plans.remove} />
         </div>
       </>}
 

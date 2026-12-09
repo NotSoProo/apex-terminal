@@ -1,7 +1,6 @@
 import { AccountsModal } from "../components/Accounts.jsx";
 import { PlanEditor } from "../components/Plans.jsx";
 import { QuickAdd } from "../components/QuickAdd.jsx";
-import { MonthlyReviewModal, WeeklyReviewModal } from "../components/Reviews.jsx";
 import { NotificationsModal } from "../components/Notify.jsx";
 import { SettingsModal } from "../components/Settings.jsx";
 import { STUDENT } from "../lib/edition.js";
@@ -12,7 +11,6 @@ import { today, weekStart } from "../lib/dates.js";
 import { reflagAll } from "../lib/flags.js";
 import { CapitalSheet } from "../components/KiteBook.jsx";
 import { linkPlan } from "../lib/plans.js";
-import { store } from "../lib/storage.js";
 import { MoreMenu } from "../components/MoreMenu.jsx";
 import { Icon, Btn, IconBtn } from "../ui/kit.jsx";
 import { ReviewMode } from "../components/ReviewMode.jsx";
@@ -20,7 +18,7 @@ import { KeysModal } from "../components/Keys.jsx";
 
 // What opens on top: quick add, review mode, every sheet, the new-version bar and the message at the bottom (from App.jsx, #84 3a)
 export function Overlays({ a }) {
-  const { settings, setSettings, fills, ignored, trades, setTrades, reviews, setReviews, hideMode, setHideMode, kiteLive, exportData, sortLedger, capSug, setCapFromSheet, propActions, cloudCtl, capShown, setCapShown, tview, capital, pdisp, tradeDisp, risk, mtfBuys, modal, setModal, quickAdd, closeQuickAdd, go, settingsAt, setSettingsAt, reviewMode, setReviewMode, accFocus, setAccFocus, openAccounts, onNeed, kiteBookOn, capSheet, setCapSheet, openCapital, bellItems, toast, setToast, notify, reflag, settingsRef, setPlanEditing, restoreDeletedKite, clearKite, clearAll, backup, updateTrade, updateTradeAndReflag, editingPlan, savePlanEdit, cloudInfo, world, isMobile, update } = a;
+  const { settings, setSettings, fills, ignored, trades, setTrades, hideMode, setHideMode, kiteLive, exportData, sortLedger, capSug, setCapFromSheet, propActions, cloudCtl, capShown, setCapShown, tview, capital, tradeDisp, risk, mtfBuys, modal, setModal, quickAdd, closeQuickAdd, go, settingsAt, setSettingsAt, reviewMode, setReviewMode, accFocus, setAccFocus, openAccounts, openReviewTab, onNeed, kiteBookOn, capSheet, setCapSheet, openCapital, bellItems, toast, setToast, notify, reflag, settingsRef, setPlanEditing, restoreDeletedKite, clearKite, clearAll, backup, updateTrade, updateTradeAndReflag, editingPlan, savePlanEdit, cloudInfo, world, isMobile, update } = a;
   return (
     <>
       {quickAdd && <QuickAdd key={quickAdd.editing?.id || "new"} world={world} trades={trades} settings={settings} prefill={quickAdd.prefill} editing={quickAdd.editing} fromPlan={!!quickAdd.planId} isMobile={isMobile} onClose={closeQuickAdd} onImport={() => { closeQuickAdd(); go("import"); }} onSave={(t) => {
@@ -31,7 +29,7 @@ export function Overlays({ a }) {
         notify(quickAdd.editing ? `${t.stockName} updated` : t.status === "Open" ? `${t.stockName} saved as open` : `${t.stockName} saved`);
       }} />}
       {reviewMode && <ReviewMode ids={reviewMode.ids} start={reviewMode.start} trades={tview} settings={settings} setSettings={setSettings} capital={capital} dispOf={tradeDisp} update={updateTrade} updateAndReflag={updateTradeAndReflag}
-        onClose={() => setReviewMode(null)} onWeekly={reviewMode.world === "prop" ? null : () => { setReviewMode(null); setModal("weekly"); }} />}
+        onClose={() => setReviewMode(null)} onWeekly={reviewMode.world === "prop" ? null : () => { setReviewMode(null); openReviewTab("week"); setTimeout(() => document.querySelector("[data-review-week]")?.focus({ preventScroll: true }), 80); }} />}
       {modal === "keys" && <KeysModal onClose={() => setModal(null)} />}
       {capSheet && <CapitalSheet sug={capSug} title={capSheet.title} eyebrow="Kite" onSet={setCapFromSheet} onClose={() => setCapSheet(null)} hidden={hideMode === "hidden"} />}
       {modal === "settings" && <SettingsModal at={settingsAt} member={STUDENT || cloudInfo?.role === "member"} capShown={capShown} setCapShown={setCapShown} cloudCtl={cloudCtl} settings={settings} capitalNow={capital.now()} oneR={world === "personal" && risk.cur !== "$" ? { amount: risk.oneR, name: risk.name } : null} weekCapital={weekBaseOf(capital, weekStart())} dayCapital={dayBaseOf(capital, today())} onSave={(patch) => {
@@ -45,10 +43,8 @@ export function Overlays({ a }) {
       {modal === "accounts" && <AccountsModal focus={accFocus} world={world} settings={settings} trades={tview} capital={capital} kiteLive={kiteLive} mtfBuys={mtfBuys} propActions={propActions}
         kiteBook={kiteBookOn || ledgerOf(settings).some(e => e.type === "capital-set") ? { onSort: sortLedger, onRecalculate: () => openCapital("now"), hidden: hideMode === "hidden" } : null} onChange={(fn) => setSettings(prev => fn(prev))} onClose={() => { setModal(null); setAccFocus(null); }} notify={notify} />}
       {editingPlan && <PlanEditor key={editingPlan.id} plan={editingPlan} account={accountById(settings, editingPlan.platform)} onSave={savePlanEdit} onClose={() => setPlanEditing(null)} />}
-      {modal === "monthly" && <MonthlyReviewModal trades={tview} settings={settings} disp={pdisp} capital={capital} reviews={reviews} onSave={(key, form) => { setReviews(r => ({ ...r, [key]: { ...form, completedAt: new Date().toISOString() } })); notify("Monthly review saved"); }} onClose={() => { setSettings(s => ({ ...s, reviewShownDate: today() })); setModal(null); }} />}
       {modal === "more" && <MoreMenu a={a} onClose={() => setModal(null)} />}
-      {modal === "notifications" && <NotificationsModal items={bellItems} onAction={onNeed} onClose={() => setModal(null)} onOpen={(m) => setModal(m)} />}
-      {modal === "weekly" && <WeeklyReviewModal trades={tview} settings={settings} setSettings={setSettings} disp={pdisp} capital={capital} reviews={reviews} onSave={(key, form) => { setReviews(r => ({ ...r, [key]: { ...form, completedAt: new Date().toISOString() } })); notify("Weekly review saved"); }} onClose={() => { store.set("nsf_weekly_snooze", today()); setModal(null); }} onOpenTrades={() => { setModal(null); go("trades"); }} />}
+      {modal === "notifications" && <NotificationsModal items={bellItems} onAction={onNeed} onClose={() => setModal(null)} onOpen={(m) => { setModal(null); openReviewTab(m === "weekly" ? "week" : "month"); }} />}
       {update.ready && (
         <div className="update-bar" role="status" data-update>
           <span>A new version is ready</span>

@@ -20,14 +20,15 @@ const BOOKS = ["today", "kite", "offline", "prop", "prop-trades"];
 export function Topbar({ a }) {
   const { hideMode, setHideMode, sync, capShown, setCapShown, view, ownUsdView, pdisp, cycleDisplay, shell, atRisk, ownToday, risk, room, kiteFresh, propShell, propDisp, setModal, setQuickAdd, openDay, bellItems, propOnly, world, page, go, isMobile, dateLabel, setWorld,
     kiteLive, kiteBusy, kiteSync, kiteLogin, kiteToday, cloud, setAccount } = a;
-  const tab = currentTab(a);
+  // A book's All insights sits under Review's tab (#84 4f), with the book's own header: its name and the way back
+  const tab = currentTab(a.page === "insights" ? { ...a, page: "dashboard" } : a);
   const title = propOnly && tab === "prop" ? "Today" : TITLES[tab] || "NSF²";
   const book = BOOKS.includes(tab);
   const adds = ["kite", "offline", "prop", "prop-trades"].includes(tab);
   const prop = world === "prop";
   const amountsOpts = propOnly || prop ? DISPLAY_MODES.map(([k, l]) => [k, k === "numbers" ? "$" : l]) : DISPLAY_MODES;
-  // Review and Data still work one world at a time until their new screens (4f): which books they show
-  const pickWorld = !propOnly && (page === "review" || page === "import");
+  // Data picks a world for its imports; Review covers every book (#84 4f)
+  const pickWorld = !propOnly && page === "import";
   // Kite and Offline are one page each (#84 4b): its status sits on the page, its journal and insights a step down
   const ownPage = (tab === "kite" || tab === "offline" || tab === "prop") && isBookPage(a);
   // a step down from the book's page: its journal, its insights; on Prop one account's page too (#84 4c)

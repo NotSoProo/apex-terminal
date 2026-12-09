@@ -1,4 +1,4 @@
-"""Accounts & capital, prop money, trade plans, exact Kite charges and chart links, end to end.
+"""Accounts & capital, prop money, plans retired, exact Kite charges and chart links, end to end.
 Cloud sync and Kite are mocked (see _nsf.Cloud); a TradingView snapshot is served as a tiny PNG."""
 import base64, datetime as dt, json, re
 from playwright.sync_api import sync_playwright
@@ -167,26 +167,14 @@ with sync_playwright() as p:
     pg.keyboard.press("Escape"); pg.wait_for_timeout(150)
     check(any(t.get("platform") == custom[0] for t in trades(pg)), "archived account's trade kept")
 
-    # ── Plans: lock in the calculator, edit, the Kite fill links itself ──
+    # ── Plans are retired (#84 4f): the calculator logs a trade, nothing to lock ──
     world(pg, "Personal")
     nav(pg, "Calculator")
     pg.get_by_role("group", name="Account", exact=True).get_by_role("button", name="Kite", exact=True).click()
     pg.get_by_label("Market").select_option("MCX Gold Mini")
-    pg.get_by_label("Entry", exact=True).fill("72000"); pg.get_by_label("Stop loss", exact=True).fill("71800"); pg.get_by_label("Target · optional, sets reward : risk").fill("72800")
-    pg.wait_for_timeout(200)
-    pg.get_by_role("group", name="Confidence").get_by_role("button", name="4", exact=True).click()
-    pg.get_by_role("button", name=re.compile("^Lock plan")).first.click(); pg.wait_for_timeout(300)
-    pl = plans(pg)
-    check(len(pl) == 1 and pl[0]["status"] == "Planned" and pl[0]["confidence"] == 4 and pl[0]["stopLoss"] == "71800", "plan locked with its numbers and confidence")
-    chip(pg, "Kite")  # a plan is on its book's page (#84 4b)
-    pc = card(pg, "Plans · 1 open").inner_text()
-    check("Conf 4/5" in pc and "Gold Mini" in pc, "plan shows on the dashboard")
-    card(pg, "Plans · 1 open").get_by_role("button", name=re.compile("^Edit plan")).click(); pg.wait_for_timeout(200)
-    ed = pg.get_by_role("dialog")
-    ed.get_by_label("Stop loss").fill("71850"); ed.get_by_role("button", name="Save plan").click(); pg.wait_for_timeout(300)
-    pl = plans(pg)[0]
-    check(len(pl["history"]) == 2 and pl["history"][1]["stopLoss"] == "71850", "an edit adds to the plan's history")
-    # Kite fills arrive two minutes after the plan, with Zerodha's own charges
+    pg.get_by_label("Entry", exact=True).fill("72000"); pg.get_by_label("Stop loss", exact=True).fill("71800"); pg.wait_for_timeout(200)
+    check(pg.get_by_role("button", name=re.compile("Lock plan")).count() == 0 and pg.get_by_role("button", name=re.compile("^Log this trade")).count() >= 1, "no Lock plan: Log this trade")
+    # Kite fills arrive, with Zerodha's own charges
     at = dt.datetime.now(IST) + dt.timedelta(minutes=2)
     day, hm = at.date().isoformat(), at.strftime("%H:%M")
     oc = lambda total: {"total": total, "brokerage": 20, "stt": total - 45, "exchange": 15, "sebi": 0.2, "gst": 6.3, "stamp": 3.5}
@@ -199,28 +187,13 @@ with sync_playwright() as p:
     pg.keyboard.press("Escape"); pg.wait_for_timeout(150)
     nav(pg, "Import"); pg.get_by_role("button", name="Sync Kite now").click(); pg.wait_for_timeout(1500)
     kt = [t for t in trades(pg) if t.get("source") == "kite_import"]
-    pl = plans(pg)[0]
-    check(len(kt) == 1 and kt[0].get("planId") == pl["id"] and pl["status"] == "Filled", "the Kite position linked itself to the plan")
-    check(kt[0].get("stopLoss") == "71850" and kt[0].get("target") == "72800", "the trade picked up the plan's stop and target")
+    check(len(kt) == 1 and not kt[0].get("planId"), "the Kite position: no plan to link to")
     check(abs(kt[0].get("exactCharges", {}).get("total", 0) - 140) < 0.01, "Zerodha's exact charges on the position")
     nav(pg, "Trades")
     row = pg.locator("[data-trade-row]").filter(has_text=GOLD).first
-    open_trade(row)   # plan and charges: under More (JR2)
+    open_trade(row)   # charges: under More (JR2)
     body = row.inner_text()
-    check("Planned before entry" in body and "Conf 4/5" in body, "trade card: planned before the entry, with its confidence")
-    check("72,000 → 72,010" in body and "worse by ₹200" in body, "entry slippage against the plan")
     check("(exact)" in body, "charges marked exact")
-    # unlink → never linked again by itself; link again by hand
-    row.get_by_role("button", name="Unlink plan").click(); pg.wait_for_timeout(300)
-    kt = [t for t in trades(pg) if t.get("source") == "kite_import"][0]
-    check(not kt.get("planId") and kt.get("noPlan") and plans(pg)[0]["status"] == "Planned", "unlinked: the plan is open again")
-    row.get_by_label("Link this trade to an open plan").select_option(index=1); pg.wait_for_timeout(300)
-    check([t for t in trades(pg) if t.get("source") == "kite_import"][0].get("planId") == plans(pg)[0]["id"], "linked again by hand")
-    # stop moved after the entry: kept with its time
-    stop = row.get_by_label(re.compile("^Stop loss")); stop.fill("71700"); stop.blur(); pg.wait_for_timeout(300)
-    kt = [t for t in trades(pg) if t.get("source") == "kite_import"][0]
-    check(kt["stopLoss"] == "71700" and kt.get("edits", [{}])[-1].get("f") == "stopLoss", "a moved stop is logged with its time")
-    check("Stop moved wider" in row.inner_text(), "trade card says the stop moved wider")
     # chart link: pasted into the key lesson, a TradingView snapshot becomes the trade's chart and shows its picture
     # (CSP allows it); anything but https stays text and is never shown as a link
     paste = """(el, text) => { const dt = new DataTransfer(); dt.setData('text/plain', text); el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); }"""
@@ -235,42 +208,8 @@ with sync_playwright() as p:
     row.get_by_role("button", name="Remove chart").click(); pg.wait_for_timeout(300)
     check(row.locator(".chart-link").count() == 0 and not [t for t in trades(pg) if t.get("source") == "kite_import"][0].get("chart"), "the chart comes off with one tap")
 
-    # ── A plan on a manual account: Entered → quick add from the plan → linked ──
-    nav(pg, "Calculator")
-    pg.get_by_role("group", name="Account", exact=True).get_by_role("button", name="Offline", exact=True).click()
-    pg.get_by_label("Market").select_option("MCX Silver Mini")
-    pg.get_by_label("Entry", exact=True).fill("88000"); pg.get_by_label("Stop loss", exact=True).fill("87500"); pg.get_by_label("Target · optional, sets reward : risk").fill("89500")
-    pg.wait_for_timeout(200)
-    pg.get_by_role("button", name=re.compile("^Lock plan")).first.click(); pg.wait_for_timeout(300)
-    chip(pg, "Offline")
-    pc = card(pg, "Plans · 1 open")
-    pc.get_by_role("button", name="Entered").click(); pg.wait_for_timeout(300)
-    check(pg.get_by_label("Entry", exact=True).input_value() == "88000" and pg.get_by_label("Stop loss · optional").input_value() == "87500", "quick add opens with the plan's numbers")
-    pg.get_by_label("Entry", exact=True).fill("88020"); pg.get_by_label("Exit", exact=True).fill("88600")
-    qa = pg.locator(".qa"); qa.get_by_role("button", name="Next", exact=True).click(); qa.get_by_role("button", name="Next", exact=True).click()
-    qa.get_by_role("button", name="Save trade").click(); pg.wait_for_timeout(400)
-    silver = [t for t in trades(pg) if t.get("source") == "manual" and t.get("platform") == "Offline" and t.get("entry") == "88020"]
-    sp = [x for x in plans(pg) if x["stopLoss"] == "87500"][0]
-    check(len(silver) == 1 and silver[0].get("planId") == sp["id"] and sp["status"] == "Filled", "the logged entry is linked to its plan")
-    # a plan not taken
-    nav(pg, "Calculator"); pg.get_by_role("button", name=re.compile("^Lock plan")).first.click(); pg.wait_for_timeout(300)
-    chip(pg, "Offline")
-    pc = card(pg, "Plans · 1 open")
-    pc.get_by_role("button", name="Not taken").click(); pc.get_by_role("button", name="Hesitated").click(); pg.wait_for_timeout(300)
-    gone = [x for x in plans(pg) if x["status"] == "Cancelled"]
-    check(len(gone) == 1 and gone[0]["cancelReason"] == "Hesitated", "plan marked not taken, with the reason")
-    nt = card(pg, "Plans · 0 open")
-    nt.get_by_role("button", name="Not taken · 1").click(); nt.get_by_role("button", name="Reopen").click(); pg.wait_for_timeout(300)
-    check(sum(1 for x in plans(pg) if x["status"] == "Planned") == 1, "a not-taken plan can be reopened")
-    card(pg, "Plans · 1 open").get_by_role("button", name="Not taken").click(); card(pg, "Plans · 1 open").get_by_role("button", name="Hesitated").click(); pg.wait_for_timeout(300)
-    # discipline: planning pays?
-    # each book's own (#84 4b): the Kite fill was planned; on Offline the silver one was, the gold loss not
-    plan = {}
-    for bk in ("Offline", "Kite"):
-        insights(pg, bk); pg.locator('[aria-label="Period"]').get_by_role("button", name="Month", exact=True).click(); pg.wait_for_timeout(500)
-        plan[bk] = card(pg, "Planning").inner_text()
-    check("1 of 1 trades planned" in plan["Kite"] and "1 of 2 trades planned" in plan["Offline"], f"planning card counts each book's planned trades ({plan['Kite'][:40]!r}, {plan['Offline'][:40]!r})")
-    check("1 because you hesitated" in plan["Offline"], "hesitation counted from plans not taken")
+    insights(pg, "Kite"); pg.locator('[aria-label="Period"]').get_by_role("button", name="Month", exact=True).click(); pg.wait_for_timeout(500)
+    check(pg.locator("section").filter(has=pg.get_by_role("heading", name="Planning", exact=True)).count() == 0, "no Planning card: plans are retired")
     ch = card(pg, "Charges & taxes")
     kite = ch.locator("[data-charges-account='Kite']").inner_text()
     check("exact from zerodha" in kite.lower() and ("Exact from Zerodha for 1 of" in kite or "Every trade here has Zerodha's own figures" in kite), f"charges card says which of Kite's figures are exact ({kite[:200]!r})")
@@ -319,7 +258,7 @@ with sync_playwright() as p:
     other.goto(BASE); ready(other)
     go(other, "Settings"); other.get_by_label("Passcode").fill(PASS); other.get_by_role("button", name="Connect").click(); other.wait_for_timeout(1200)
     d2 = other.evaluate("window.__nsf.data()")
-    check(len([t for t in d2["trades"] if t.get("source") == "plan"]) == 3 and len(d2["settings"].get("ledger", {})) == 4 and custom[0] in d2["settings"].get("accounts", {}),
-          "the other device has the plans, the ledger and the accounts")
+    check(len(d2["settings"].get("ledger", {})) == 4 and custom[0] in d2["settings"].get("accounts", {}),
+          "the other device has the ledger and the accounts")
     b.close()
 finish(errs)

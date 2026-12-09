@@ -180,3 +180,19 @@ test("the books: one file each, plain facts, and what accounts.js derives from t
   assert.deepEqual(hiddenAccountIds({}), ["ExnessUSD", "Exness"], "Exness archived out of the box");
   assert.deepEqual(hiddenAccountIds({ accounts: { ExnessUSD: { archived: false } } }), []);
 });
+
+test("Review's Week (#84 4f): the ceiling for any week, the same figures as the live one for this week", async () => {
+  const { weekCeilingOf } = await import("../../src/lib/figures.js");
+  const { weekIdOf, mondayOfWeekId } = await import("../../src/lib/dates.js");
+  const capital = capitalModel(TRADES, SET);
+  const w = weeklyCeilingOf({ trades: TRADES, settings: SET, capital, kiteLive: null });
+  const c = weekCeilingOf({ trades: TRADES, settings: SET, capital, ws: "2026-11-16", we: "2026-11-22" });
+  assert.deepEqual([c.limit, c.net, c.used], [w.limit, w.pnl, w.usedPct], "this week: Monday's capital, the same net, the same share used");
+  assert.equal(weekCeilingOf({ trades: TRADES, settings: { ...SET, weeklyCeilingPct: 0 }, capital, ws: "2026-11-16", we: "2026-11-22" }), null);
+  assert.equal(weekIdOf("2026-11-18"), "2026-W47");
+  assert.equal(weekIdOf("2026-01-01"), "2026-W01", "1 Jan 2026 is a Thursday: week 1");
+  assert.equal(weekIdOf("2027-01-01"), "2026-W53", "1 Jan 2027 is a Friday: the last week of 2026");
+  assert.equal(mondayOfWeekId("2026-W47"), "2026-11-16");
+  assert.equal(mondayOfWeekId("2026-W01"), "2025-12-29");
+  assert.equal(mondayOfWeekId(weekIdOf("2027-01-01")), "2026-12-28");
+});

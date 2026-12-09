@@ -161,10 +161,9 @@ with sync_playwright() as p:
         else:
             go(pg, "Weekly review")
         pg.wait_for_timeout(150)
-        check(pg.get_by_role("dialog").count() == 1, f"[{tag}] weekly review opens")
+        pg.wait_for_timeout(300)
+        check(pg.locator("[data-review-tab='week']").count() == 1 and pg.get_by_role("dialog").count() == 0 and "/review/week" in pg.url, f"[{tag}] weekly review opens: Review's Week (#84 4f)")
         if not mobile: axe(pg, "weekly review")
-        pg.keyboard.press("Escape"); pg.wait_for_timeout(150)
-        check(pg.get_by_role("dialog").count() == 0, f"[{tag}] Esc closes dialog")
         # #add deep link
         pg.goto(BASE + "#add"); pg.wait_for_timeout(300)
         check(pg.locator(".qa").count() == 1, f"[{tag}] #add opens quick add")

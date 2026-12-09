@@ -4,6 +4,9 @@ import { usePersisted } from "../ui/hooks.js";
 // Which page, sheet and quick-add form is open; the #add link and the N / ? keys (from App.jsx, #84 3a)
 export function useNavState({ init }) {
   const [page, setPage] = usePersisted("nsf_page", "dashboard");
+  // Review's tab and the week or month it shows (#84 4f); the calculator's tab (Calculator or Options)
+  const [reviewAt, setReviewAt] = usePersisted("nsf_review_at", { tab: "day", at: null });
+  const [calcTab, setCalcTab] = usePersisted("nsf_calc_tab", "size");
   const [modal, setModal] = useState(init.modal); // null | "settings" | "weekly" | "monthly" | "accounts" | "notifications" | "more"
   const [quickAdd, setQuickAdd] = useState(() => window.location.hash === "#add" ? { prefill: null } : null);
   // #add opens the quick-add form directly (save it to your phone's home screen)
@@ -29,5 +32,5 @@ export function useNavState({ init }) {
     setQuickAdd(null);
     if (window.location.hash === "#add") { try { history.replaceState(null, "", window.location.pathname + window.location.search); } catch { window.location.hash = ""; } }
   };
-  return { page, setPage, modal, setModal, quickAdd, setQuickAdd, closeQuickAdd };
+  return { page, setPage, reviewAt, setReviewAt, calcTab, setCalcTab, modal, setModal, quickAdd, setQuickAdd, closeQuickAdd };
 }

@@ -1,5 +1,7 @@
 import { useMemo } from "react";
 import { NeedsYou } from "./Dashboard.jsx";
+import { ReviewQueue } from "../components/ReviewQueue.jsx";
+import { reviewQueueOf } from "../lib/review.js";
 import { BOOK_PERIODS, bookRange, ideasOf, propRowsOf } from "../lib/bookPage.js";
 import { accountsOf, worldOfTrade } from "../lib/accounts.js";
 import { propMoney } from "../lib/capital.js";
@@ -9,10 +11,9 @@ import { labelOf } from "../lib/instruments.js";
 import { amt } from "../lib/money.js";
 import { fyRange } from "../lib/periods.js";
 import { isPlan } from "../lib/plans.js";
-import { toReview } from "../lib/review.js";
-import { closedDate, closedAt, isOpen, isUsd, netOf, platformOf, yourRiskNowOf } from "../lib/trades.js";
+import { isOpen, platformOf, yourRiskNowOf } from "../lib/trades.js";
 import { stopLocked } from "../lib/thesis.js";
-import { cmp, fmtDay, today } from "../lib/dates.js";
+import { fmtDay, today } from "../lib/dates.js";
 import { Btn, Card, Empty, Icon, LimitBar } from "../ui/kit.jsx";
 import { usePersisted } from "../ui/hooks.js";
 import { C, cx, tone } from "../ui/theme.js";
@@ -96,8 +97,7 @@ export function TodayPage({ a }) {
   ];
 
   // ── To review: one queue across your books ──
-  const queue = useMemo(() => reviewing ? toReview(trades, reviewSince).sort((x, y) => cmp(closedDate(y), closedDate(x)) || cmp(closedAt(y), closedAt(x))) : [], [trades, reviewing, reviewSince]);
-  const bookOf = (t) => worldOfTrade(t) === "prop" ? `Prop · ${nameOf(platformOf(t))}` : nameOf(platformOf(t));
+  const queue = useMemo(() => reviewQueueOf(trades, reviewing, reviewSince), [trades, reviewing, reviewSince]);
 
   const tile = (id, title, body, extra = null) => (
     <section className={cx("bk-card td-col", `td-${id}`)} data-today-book={id} aria-label={title}>
@@ -239,17 +239,7 @@ export function TodayPage({ a }) {
         <div className="bk-sh"><h2>To review</h2><small className="tnum">{queue.length}</small>
           {/* Review and Skip: the review bar above, on every screen while there's a queue (DB1: one call to action) */}
         </div>
-        <div className="bk-card bk-money" data-today-review>
-          {!queue.length && <p className="nsf-hint" style={{ padding: "14px 18px", margin: 0 }}>Nothing to review. Every closed trade since you turned the review on has been looked at.</p>}
-          {queue.slice(0, 8).map(t => (
-            <button key={t.id} type="button" className="bk-row" onClick={() => openReview(worldOfTrade(t), [t.id])} data-review-trade={t.id}>
-              <span className={cx("bk-ic", netOf(t) > 0 ? "up" : netOf(t) < 0 ? "dn" : null)} aria-hidden="true"><Icon name={t.direction === "Short" ? "downRight" : "upRight"} size={15} strokeWidth={2.2} /></span>
-              <span className="f1"><span className="rt">{labelOf(t)} <span className="dim">{t.direction}</span></span><span className="rs">{bookOf(t)}{t.setupTag ? <> · <span className="tag">{t.setupTag}</span></> : " · no setup"}</span></span>
-              <span className="x tnum b" style={{ color: tone(netOf(t)) }}>{amt(netOf(t), tradeDisp(t), { signed: true, cur: isUsd(t) ? "$" : "₹" })}</span>
-            </button>
-          ))}
-          {queue.length > 8 && <p className="lb" style={{ padding: "10px 18px 14px" }}>and {queue.length - 8} more</p>}
-        </div>
+        <div data-today-review><ReviewQueue queue={queue} settings={settings} tradeDisp={tradeDisp} openReview={openReview} limit={8} empty="Nothing to review. Every closed trade since you turned the review on has been looked at." /></div>
       </>}
       {/* your ₹ books' journal together (Kite and Offline), as it always was at /today/trades */}
       <button type="button" className="bk-card bk-link" onClick={() => go("trades")} data-today-all-trades>

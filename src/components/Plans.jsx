@@ -1,10 +1,10 @@
 import { useState } from "react";
 import { accountName } from "../lib/accounts.js";
 import { amt, px } from "../lib/money.js";
-import { CANCEL_REASONS, PLAN_FIELDS, fmtStamp, planVsActual } from "../lib/plans.js";
-import { curOf, fmtR, isUsd, netOf, platformOf, rOf } from "../lib/trades.js";
-import { Badge, Btn, Card, Chip, Group, IconBtn, Input, Modal, Select, Stat } from "../ui/kit.jsx";
-import { C, tone } from "../ui/theme.js";
+import { PLAN_FIELDS, fmtStamp, planVsActual } from "../lib/plans.js";
+import { curOf, fmtR, isUsd, rOf } from "../lib/trades.js";
+import { Badge, Btn, Card, Chip, Group, Input, Modal, Select, Stat } from "../ui/kit.jsx";
+import { C } from "../ui/theme.js";
 import { labelOf } from "../lib/instruments.js";
 
 const FIELD_NAMES = { entry: "Entry", stopLoss: "Stop", target: "Target", qty: "Qty", confidence: "Confidence" };
@@ -72,63 +72,33 @@ export function PlanEditor({ plan, account, onSave, onClose }) {
 
 // Open plans on the dashboard: waiting for an entry until you enter them or say they weren't taken
 // hidden: amounts hidden (Hide mode), so a plan's risk shows as •••
-export function PlansCard({ plans, notTaken, settings, hidden = false, onEdit, onEnter, onCancel, onReopen, onRemove }) {
-  const [cancelling, setCancelling] = useState(null);
-  const [showOld, setShowOld] = useState(false);
-  if (!plans.length && !notTaken.length) return null;
+/** Plans are retired (#84 4f): the ones you locked stay readable here (More → Data), newest first. Nothing to act on. */
+const STATUS = { Planned: ["Never entered", C.textD], Filled: ["Entered", C.green], Cancelled: ["Not taken", C.textD] };
+export function OldPlans({ plans, settings, hidden = false }) {
+  const [all, setAll] = useState(false);
+  if (!plans.length) return null;
+  const list = [...plans].sort((a, b) => (b.plannedAt || 0) - (a.plannedAt || 0));
   return (
-    <Card title={`Plans · ${plans.length} open`} sub={plans.length ? "Kite trades link to their plan by themselves when the fill syncs." : "No open plans. Lock one from the calculator before your next entry."}>
-      <div>
-        {plans.map(p => {
-          const usd = isUsd(p), r = riskAt(p), rr = rrOf(p), kite = platformOf(p) === "Kite";
-          return (
-            <div key={p.id} className="list-row" style={{ flexWrap: "wrap" }} data-plan={p.id}>
-              <div style={{ minWidth: 0, flex: "1 1 220px" }}>
-                <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
-                  <span className="row-title">{labelOf(p)}</span>
-                  <Badge color={p.direction === "Long" ? C.green : C.red}>{p.direction}</Badge>
-                  <ConfidenceBadge n={p.confidence} />
-                </div>
-                <div className="row-meta tnum">{accountName(settings, p.platform)} · {p.qty || "—"} @ {px(p.entry, usd)}{+p.stopLoss ? ` · SL ${px(p.stopLoss, usd)}` : ""}{+p.target ? ` · T ${px(p.target, usd)}` : ""}{rr ? ` · 1:${+rr.toFixed(1)}` : ""}</div>
-                <UnderLine p={p} />
-                <div className="row-meta">Locked {fmtStamp(p.plannedAt)}{(p.history || []).length > 1 ? ` · changed ${(p.history.length - 1)}×` : ""}{r != null ? ` · risk ${hidden ? "•••" : `${usd ? "$" : "₹"}${Math.round(r).toLocaleString(usd ? "en-US" : "en-IN")}`}` : ""}</div>
+    <div data-old-plans><Card title={`Plans · ${plans.length}`} sub="Plans are retired: the ones you locked, kept to read">
+      {list.slice(0, all ? list.length : 10).map(p => {
+        const usd = isUsd(p), r = riskAt(p), rr = rrOf(p), [st, col] = STATUS[p.status] || [p.status || "—", C.textD];
+        return (
+          <div key={p.id} className="list-row" data-plan={p.id}>
+            <div style={{ minWidth: 0 }}>
+              <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                <span className="row-title">{labelOf(p)}</span>
+                <Badge color={p.direction === "Long" ? C.green : C.red}>{p.direction}</Badge>
+                <Badge color={col}>{p.status === "Cancelled" && p.cancelReason ? p.cancelReason : st}</Badge>
               </div>
-              <div className="row" style={{ gap: 6, marginLeft: "auto" }}>
-                <IconBtn icon="edit" className="sm" label={`Edit plan ${labelOf(p)}`} onClick={() => onEdit(p.id)} />
-                {!kite && <Btn size="sm" variant="accent" onClick={() => onEnter(p)}>Entered</Btn>}
-                {cancelling !== p.id && <Btn size="sm" variant="quiet" onClick={() => setCancelling(p.id)}>Not taken</Btn>}
-              </div>
-              {cancelling === p.id && (
-                <div className="stack" style={{ flexBasis: "100%", gap: 8, marginTop: 6 }}>
-                  <div className="nsf-hint">Why didn't you take it? It stays in your history either way.</div>
-                  <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
-                    {CANCEL_REASONS.map(rsn => <Btn key={rsn} size="sm" variant={rsn === "Hesitated" ? "danger" : "ghost"} onClick={() => { onCancel(p.id, rsn); setCancelling(null); }}>{rsn}</Btn>)}
-                    <Btn size="sm" variant="quiet" onClick={() => setCancelling(null)}>Keep it open</Btn>
-                  </div>
-                </div>
-              )}
+              <div className="row-meta tnum">{accountName(settings, p.platform)} · {p.qty || "—"} @ {px(p.entry, usd)}{+p.stopLoss ? ` · SL ${px(p.stopLoss, usd)}` : ""}{+p.target ? ` · T ${px(p.target, usd)}` : ""}{rr ? ` · 1:${+rr.toFixed(1)}` : ""}</div>
+              <UnderLine p={p} />
+              <div className="row-meta">Locked {fmtStamp(p.plannedAt)}{r != null ? ` · risk ${hidden ? "•••" : `${usd ? "$" : "₹"}${Math.round(r).toLocaleString(usd ? "en-US" : "en-IN")}`}` : ""}</div>
             </div>
-          );
-        })}
-      </div>
-      {notTaken.length > 0 && (
-        <div style={{ marginTop: 10 }}>
-          <Btn size="sm" variant="quiet" icon={showOld ? "chevD" : "chevR"} onClick={() => setShowOld(!showOld)} aria-expanded={showOld}>Not taken · {notTaken.length}</Btn>
-          {showOld && notTaken.slice(0, 20).map(p => (
-            <div key={p.id} className="list-row">
-              <div style={{ minWidth: 0 }}>
-                <div className="row" style={{ gap: 6 }}><span className="row-title" style={{ color: C.textM }}>{labelOf(p)}</span><Badge color={p.cancelReason === "Hesitated" ? C.red : C.textD}>{p.cancelReason || "Not taken"}</Badge></div>
-                <div className="row-meta">Locked {fmtStamp(p.plannedAt)}{p.cancelledAt ? ` · dropped ${fmtStamp(p.cancelledAt)}` : ""}</div>
-              </div>
-              <div className="row" style={{ gap: 6 }}>
-                <Btn size="sm" variant="ghost" onClick={() => onReopen(p.id)}>Reopen</Btn>
-                <IconBtn icon="trash" className="sm" label={`Delete plan ${labelOf(p)}`} onClick={() => onRemove(p.id)} />
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-    </Card>
+          </div>
+        );
+      })}
+      {list.length > 10 && <Btn size="sm" variant="quiet" icon={all ? "chevD" : "chevR"} onClick={() => setAll(!all)} aria-expanded={all} style={{ marginTop: 8 }}>{all ? "Fewer" : `All ${list.length}`}</Btn>}
+    </Card></div>
   );
 }
 
@@ -183,52 +153,3 @@ export function TradePlan({ t, plan, candidates, disp, onLink, onUnlink, onEditP
 }
 
 // Discipline tab: did planning pay, and did you stick to your plans?
-export function PlanningCard({ closed, plansById, notTaken, disp, cur }) {
-  const linked = closed.map(t => [t, plansById.get(t.planId)]).filter(([, p]) => p).map(([t, p]) => [t, p, planVsActual(p, t)]);
-  const before = linked.filter(([, , v]) => v.before === true);
-  const unplanned = closed.filter(t => !plansById.get(t.planId));
-  const grp = (list) => {
-    const n = list.length, net = list.reduce((s, t) => s + netOf(t), 0);
-    const rs = list.map(rOf).filter(r => r != null);
-    return { n, net, win: n ? list.filter(t => netOf(t) > 0).length / n * 100 : null, avgR: rs.length ? rs.reduce((a, b) => a + b, 0) / rs.length : null };
-  };
-  const planned = grp(linked.map(([t]) => t)), free = grp(unplanned);
-  const conf = [1, 2, 3, 4, 5].map(c => ({ c, ...grp(linked.filter(([, , v]) => +v.plan.confidence === c).map(([t]) => t)) })).filter(x => x.n);
-  let widened = 0, kept = 0, beyond = 0, left = 0;
-  for (const [, , v] of linked) {
-    if (+v.plan.stopLoss) { if (v.slMove === "wider") widened++; else kept++; }
-    beyond += v.pastStopCost; left += v.leftBeforeTarget;
-  }
-  const m = (n, o) => amt(n, disp, { cur, ...o });
-  const hes = notTaken.filter(p => p.cancelReason === "Hesitated").length;
-  const row = (label, g) => (
-    <div className="list-row">
-      <div><div style={{ fontSize: 14, fontWeight: 600 }}>{label}</div><div className="row-meta">{g.n} trade{g.n !== 1 ? "s" : ""}{g.win != null ? ` · ${Math.round(g.win)}% win` : ""}{g.avgR != null ? ` · avg ${g.avgR >= 0 ? "+" : "−"}${Math.abs(g.avgR).toFixed(2)}R` : ""}</div></div>
-      <span className="tnum" style={{ fontWeight: 650, color: tone(g.net) }}>{g.n ? m(g.net, { signed: true }) : "—"}</span>
-    </div>
-  );
-  return (
-    <Card title="Planning" sub={closed.length ? `${before.length} of ${closed.length} trades planned before the entry` : "No closed trades in this period"}>
-      {!linked.length ? (
-        <p className="nsf-hint">Lock a plan in the calculator before your next entry. Once a few planned trades close, this shows whether planning, and your confidence, pay.</p>
-      ) : (
-        <>
-          {row("Planned", planned)}
-          {row("Not planned", free)}
-          {conf.length > 0 && (
-            <>
-              <div className="nsf-stat-label" style={{ margin: "14px 0 4px" }}>By confidence</div>
-              {conf.map(x => row(`Confidence ${x.c}/5`, x))}
-            </>
-          )}
-          <div className="g2-fixed" style={{ gap: 8, marginTop: 14 }}>
-            <div className="inset"><Stat size="sm" label="Stops kept" value={kept + widened ? `${kept} of ${kept + widened}` : "—"} color={widened ? C.amber : C.green} sub={widened ? `${widened} moved wider` : "none moved wider"} /></div>
-            <div className="inset"><Stat size="sm" label="Cost of deviations" value={beyond + left > 0 ? m(-(beyond + left)) : "—"} color={beyond + left > 0 ? C.red : C.textD}
-              sub={beyond + left > 0 ? `${beyond > 0 ? `${m(beyond)} beyond stops` : ""}${beyond > 0 && left > 0 ? " · " : ""}${left > 0 ? `${m(left)} before targets` : ""}` : "none"} /></div>
-          </div>
-        </>
-      )}
-      {notTaken.length > 0 && <p className="nsf-hint" style={{ marginTop: 10 }}>{notTaken.length} plan{notTaken.length !== 1 ? "s" : ""} not taken in this period{hes ? `, ${hes} because you hesitated` : ""}.</p>}
-    </Card>
-  );
-}

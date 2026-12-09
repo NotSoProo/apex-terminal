@@ -31,9 +31,10 @@ test("a screen's address names it the way the tabs do", () => {
   const screens = [["personal", "dashboard", null], ["personal", "trades", null], ["personal", "dashboard", "Kite"], ["personal", "trades", "Offline"],
     ["prop", "dashboard", null], ["prop", "dashboard", "a_1b2c"], ["prop", "trades", "FundingPips"], ["personal", "invest", null], ["personal", "calculator", null], ["prop", "calculator", null]];
   for (const [world, page, account] of screens) {
-    assert.deepEqual(parsePath(pathOf({ world, page, account: account || (world === "prop" ? "Prop" : "All") })), { world, page, account }, `${world}/${page}/${account}`);
+    const back = parsePath(pathOf({ world, page, account: account || (world === "prop" ? "Prop" : "All") }));
+    assert.deepEqual(back, { world, page, account, ...(world === "personal" && page === "calculator" ? { calcTab: "size" } : {}) }, `${world}/${page}/${account}`);
   }
-  assert.deepEqual(parsePath("/review"), { world: null, page: "review", account: null });
+  assert.deepEqual(parsePath("/review"), { world: null, page: "review", account: null, review: { tab: "day", at: null } });
   assert.deepEqual(parsePath("/data"), { world: null, page: "import", account: null });
   assert.deepEqual(parsePath("/tools"), { world: null, page: "tools", account: null });
 });
@@ -106,4 +107,21 @@ test("Vercel serves the app at every screen's address, and nothing else changes"
   // the service worker serves the same addresses offline
   const sw = readFileSync(new URL("../../src/sw.js", import.meta.url), "utf8");
   for (const r of ROUTE_ROOTS) assert.ok(sw.includes(r), `sw.js knows /${r}`);
+});
+
+test("Review's tabs and the options calculator have their own addresses (#84 4f)", () => {
+  const R = (tab, at = null) => pathOf({ world: "personal", page: "review", account: "All", review: { tab, at } });
+  assert.equal(R("day"), "/review");
+  assert.equal(R("week"), "/review/week");
+  assert.equal(R("week", "2026-W49"), "/review/week/2026-W49");
+  assert.equal(R("month", "2026-11"), "/review/month/2026-11");
+  assert.equal(R("playbook"), "/review/playbook");
+  assert.deepEqual(parsePath("/review/week/2026-W49").review, { tab: "week", at: "2026-W49" });
+  assert.deepEqual(parsePath("/review/month/2026-11").review, { tab: "month", at: "2026-11" });
+  assert.deepEqual(parsePath("/review/playbook").review, { tab: "playbook", at: null });
+  assert.equal(parsePath("/review/week/2026-49"), null, "a week id or nothing");
+  assert.equal(parsePath("/review/month/2026-13"), null, "a real month or nothing");
+  assert.equal(parsePath("/review/nope"), null);
+  assert.equal(pathOf({ world: "personal", page: "calculator", account: "Kite", calcTab: "options" }), "/tools/options");
+  assert.deepEqual(parsePath("/tools/options"), { world: "personal", page: "calculator", account: null, calcTab: "options" });
 });

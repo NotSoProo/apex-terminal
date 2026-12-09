@@ -112,7 +112,7 @@ test("All insights has its own address under each book", () => {
   assert.deepEqual(parsePath("/kite/insights"), { world: "personal", page: "insights", account: "Kite" });
   assert.deepEqual(parsePath("/offline/insights"), { world: "personal", page: "insights", account: "Offline" });
   assert.equal(parsePath("/kite/insights/x"), null);
-  assert.equal(tabOf({ world: "personal", page: "insights", account: "Kite" }), "kite");
+  assert.equal(tabOf({ world: "personal", page: "insights", account: "Kite" }), "review", "Insights is one of Review's tabs (#84 4f)");
 });
 
 const { propRowsOf } = await import("../../src/lib/bookPage.js");
@@ -152,7 +152,7 @@ test("All insights on Prop has its address, for all of it and for one account", 
   assert.equal(pathOf({ world: "prop", page: "insights", account: "a_fn" }), "/prop/insights/a_fn");
   assert.deepEqual(parsePath("/prop/insights"), { world: "prop", page: "insights", account: null });
   assert.deepEqual(parsePath("/prop/insights/a_fn"), { world: "prop", page: "insights", account: "a_fn" });
-  assert.equal(tabOf({ world: "prop", page: "insights", account: "a_fn" }), "prop");
+  assert.equal(tabOf({ world: "prop", page: "insights", account: "a_fn" }), "review");
 });
 
 const { marketLineAt } = await import("../../src/lib/figures.js");

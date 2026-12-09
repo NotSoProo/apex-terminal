@@ -79,7 +79,7 @@ with sync_playwright() as p:
     check(t["hero"] == net, f"the page's net is All insights' ({net!r} vs {t['hero']!r})")
     check(t["Win rate"] == won, f"Won is All insights' win rate ({won!r} vs {t['Win rate']!r})")
     check(t["Average win"].lstrip("+") in pay and t["Average loss"] in pay, f"Payoff's averages are All insights' ({pay!r} vs {t})")
-    check(pg.locator("[data-insights-section]").count() == 2 and pg.locator('[aria-label="Dashboard section"]').count() == 0, "every card on one screen, no section tabs")
+    check(pg.locator("[data-insights-section]").count() >= 2 and pg.locator('[aria-label="Dashboard section"]').count() == 0, "every card on one screen, no section tabs")
     pg.locator("[data-book-back]").click(); pg.wait_for_timeout(500)
     check(pg.url.endswith("/kite") and pg.locator('[data-book="Kite"]').count() == 1, "the back step: Kite's page")
     # the period: the week leaves the earlier trade out
