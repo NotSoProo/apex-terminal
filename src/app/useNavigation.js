@@ -1,7 +1,7 @@
 import { useState, useCallback } from "react";
 import { accountIdsOf, bookById } from "../books/index.js";
 import { accountsOf, PERSONAL, PROP, worldOfTrade } from "../lib/accounts.js";
-import { cmp } from "../lib/dates.js";
+import { addDays, cmp, shiftMonth, today, weekIdOf, weekStart } from "../lib/dates.js";
 import { toReview } from "../lib/review.js";
 import { isPlan } from "../lib/plans.js";
 import { closedDate, closedAt, platformOf } from "../lib/trades.js";
@@ -115,8 +115,8 @@ export function useNavigation({ page, setPage, setModal, setReviewAt = () => {},
       setAccount(item.account || PROP); go("dashboard");
       setTimeout(() => document.getElementById("exposure")?.scrollIntoView({ behavior: "smooth", block: "start" }), 150);
     }
-    else if (item.kind === "weekly") openReviewTab("week");
-    else if (item.kind === "monthly") openReviewTab("month");
+    else if (item.kind === "weekly") openReviewTab("week", weekIdOf(addDays(weekStart(), -7))); // last week's review
+    else if (item.kind === "monthly") openReviewTab("month", shiftMonth(today().slice(0, 7), -1));
     else if (item.kind === "kite") kiteLogin();
     else if (item.kind === "capital-set") openCapital("month");
     else if (item.kind === "capital-over") openCapital("now");

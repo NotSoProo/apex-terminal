@@ -86,6 +86,18 @@ what you hold (the holdings and MTF panels), the round trips closed this year, a
 tradebook (the buys and sales Kite's daily sync didn't see; delivery stays out of the journal) and the 31 March
 statement. Today's Invest tile shows the same year. Not your taxable gain, and never trading capital or trading P&L.
 
+**Review, five tabs (#84 phase 4f, `src/pages/Review.jsx`, `src/components/Reviews.jsx`).** **Day** (`/review`): one
+queue of trades to review across the books (`reviewQueueOf` in `src/lib/review.js`, one *Review* to start), the Bias card
+and what closed today. **Week** (`/review/week`, a week by its ISO id: `/review/week/2026-W49`): each book's week (net,
+trades, won, average R; return on its own capital when capital is shown), the ₹ books' weekly ceiling for that week
+(`weekCeilingOf`), then the weekly review, its answers kept as you type until you save. **Month** (`/review/month/2026-11`):
+each book's close (Kite tradebook and statement, MTF interest, prop payouts, Offline confirmed), then the monthly review.
+**Insights**: a book's All insights (`/kite/insights`, …), its cards grouped by the spec's questions (edge, setups, rules,
+exits, risk, when, costs, mood), with a picker for Kite, Offline, Prop and each prop account in use. **Playbook**
+(`/review/playbook`): the setups and the checklist. Sunday and the 1st open Week and Month (no pop-ups). **Plans are
+retired**: no Lock plan, no Plans or Planning cards; the plans you locked stay readable under Data. The options calculator
+has its own address, `/tools/options`.
+
 **Addresses (#84 phase 3b, new ones 4a, `src/app/routes.js`).** Each screen has its own address: `/today` (with `/trades`),
 `/kite` and `/offline` (each with `/trades` and `/insights`), `/prop` (with `/trades` and `/insights`, and `/<account>` when it
 isn't All prop, e.g. `/prop/trades/a_fn`),

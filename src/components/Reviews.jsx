@@ -17,9 +17,15 @@ import { labelOf } from "../lib/instruments.js";
 function useReviewForm(questions, reviews, key, onSave) {
   const saved = () => Object.fromEntries(questions.map(q => [q.key, reviews?.[key]?.[q.key] || ""]));
   const draftKey = `nsf_review_draft_${key}`;
-  const [form, setForm] = useState(() => ({ ...saved(), ...(store.get(draftKey, null) || {}) }));
+  // a draft from before the review was saved (here or on another device) gives way to the saved one
+  const [form, setForm] = useState(() => {
+    const d = store.get(draftKey, null), at = Date.parse(reviews?.[key]?.completedAt || "") || 0;
+    if (!d || (at && !(d._at > at))) { if (d) store.set(draftKey, null); return saved(); }
+    const { _at, ...draft } = d; // eslint-disable-line no-unused-vars
+    return { ...saved(), ...draft };
+  });
   const dirty = questions.some(q => (form[q.key] || "") !== (reviews?.[key]?.[q.key] || ""));
-  const onField = (field, v) => setForm(f => { const next = { ...f, [field]: v }; store.set(draftKey, next); return next; });
+  const onField = (field, v) => setForm(f => { const next = { ...f, [field]: v }; store.set(draftKey, { ...next, _at: Date.now() }); return next; });
   const save = () => { onSave(key, form); store.set(draftKey, null); };
   return { form, onField, save, dirty };
 }

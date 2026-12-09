@@ -9,6 +9,7 @@ import { codeOf, labelOf } from "../lib/instruments.js";
 import { amt } from "../lib/money.js";
 import { monthBounds, monthNeeds, monthStatus } from "../lib/monthClose.js";
 import { ledgerOf } from "../lib/capital.js";
+import { kiteBookOf } from "../lib/kiteBook.js";
 import { isPlan } from "../lib/plans.js";
 import { GAP_LABEL, reviewGaps, reviewQueueOf } from "../lib/review.js";
 import { CHECKS_V2, EXITS_V2, MOODS_V2, SETUPS_V2 } from "../lib/reviewV2.js";
@@ -61,25 +62,32 @@ const defaultWeek = () => istWeekday() === 1 ? addDays(weekStart(), -7) : weekSt
 const defaultMonth = () => istDayOfMonth() <= 10 ? shiftMonth(today().slice(0, 7), -1) : today().slice(0, 7);
 const monthName = (m, year = true) => new Date(+m.slice(0, 4), +m.slice(5) - 1, 1).toLocaleDateString("en-GB", { month: "long", ...(year ? { year: "numeric" } : {}) });
 
-// Each book's trades: Kite, Offline (your other ₹ book), Prop (every prop account, in $)
+// Each book's trades: Kite, Offline (your other ₹ book), Prop (every prop account, in $). acct: the account whose
+// capital and return the row reads
 const BOOKS = [
-  { id: "kite", name: "Kite", has: (t) => !isUsd(t) && platformOf(t) === "Kite" },
-  { id: "offline", name: "Offline", has: (t) => !isUsd(t) && platformOf(t) !== "Kite" },
+  { id: "kite", name: "Kite", acct: "Kite", has: (t) => !isUsd(t) && platformOf(t) === "Kite" },
+  { id: "offline", name: "Offline", acct: "Offline", has: (t) => !isUsd(t) && platformOf(t) !== "Kite" },
   { id: "prop", name: "Prop", usd: true, has: (t) => isUsd(t) && worldOfTrade(t) === "prop" },
 ];
 
-/** A period's numbers for each book with trades in it: net, trades, won, average R; your ₹ books' return beside */
+/**
+ * A period's numbers for each book with trades in it: net, trades, won, average R; a ₹ book's return beside once it has
+ * its own capital (as its page). Kite's net is its page's: the period's account charges from the funds statement come
+ * off it. With your capital hidden the ₹ rows read in R (ST4), each on its book's capital for the period.
+ */
 function BookRows({ closed, settings, capital, from, to, pdisp, hideMode, extra = null }) {
-  const returns = closed.some(t => !isUsd(t)) ? bookReturnsOf({ trades: closed, settings, capital, from, to }) : [];
+  const returns = closed.some(t => !isUsd(t)) && capital.split ? bookReturnsOf({ trades: closed, settings, capital, from, to }) : [];
+  const kiteCharges = kiteBookOf(ledgerOf(settings), from, to).charges || 0;
   const rows = BOOKS.map(b => {
-    const list = closed.filter(b.has);
-    if (!list.length) return null;
-    const net = list.reduce((s, t) => s + netOf(t), 0), won = list.filter(t => netOf(t) > 0).length;
+    const list = closed.filter(b.has), charges = b.id === "kite" ? kiteCharges : 0;
+    if (!list.length && !charges) return null;
+    const net = list.reduce((s, t) => s + netOf(t), 0) - charges, won = list.filter(t => netOf(t) > 0).length;
     const rs = list.map(rOf).filter(r => r != null), avgR = rs.length ? rs.reduce((x, y) => x + y, 0) / rs.length : null;
-    const ret = b.usd ? null : returns.find(x => x.name === b.name) || (returns.length === 1 && returns[0].id !== "Kite" && b.id === "kite" ? returns[0] : null);
-    return { ...b, n: list.length, net, won, avgR, ret };
+    const ret = b.usd ? null : returns.find(x => x.id === b.acct) || null;
+    return { ...b, n: list.length, net, won, avgR, ret, charges };
   }).filter(Boolean);
-  const money = (b) => b.usd ? amt(b.net, { mode: hideMode === "hidden" ? "hidden" : "numbers", cur: "$" }, { signed: true, cur: "$" }) : amt(b.net, pdisp, { signed: true });
+  const rDisp = (b) => ({ ...pdisp, cap: capital.of(b.acct).periodBase(from, to), ...(pdisp.capHidden && pdisp.mode === "numbers" ? { mode: "R" } : {}) });
+  const money = (b) => b.usd ? amt(b.net, { mode: hideMode === "hidden" ? "hidden" : "numbers", cur: "$" }, { signed: true, cur: "$" }) : amt(b.net, rDisp(b), { signed: true });
   const showRet = hideMode !== "hidden" && !pdisp.capHidden;
   if (!rows.length) return <Empty icon="calendar" title="No closed trades">Nothing closed in any book in this period.</Empty>;
   return (
@@ -87,7 +95,7 @@ function BookRows({ closed, settings, capital, from, to, pdisp, hideMode, extra 
       {rows.map(b => (
         <div key={b.id} className="bk-row" data-review-book={b.id}>
           <span className="f1"><span className="rt">{b.name}</span>
-            <span className="rs tnum">{b.n} trade{b.n !== 1 ? "s" : ""} · {b.won} won{b.avgR != null ? ` · avg ${b.avgR >= 0 ? "+" : "−"}${Math.abs(b.avgR).toFixed(2)}R` : ""}{showRet && b.ret?.pct != null ? ` · return ${b.ret.pct >= 0 ? "+" : "−"}${Math.abs(b.ret.pct).toFixed(2)}%` : ""}</span></span>
+            <span className="rs tnum">{b.n} trade{b.n !== 1 ? "s" : ""} · {b.won} won{b.avgR != null ? ` · avg ${b.avgR >= 0 ? "+" : "−"}${Math.abs(b.avgR).toFixed(2)}R` : ""}{b.charges ? ` · ${amt(b.charges, rDisp(b))} account charges` : ""}{showRet && b.ret?.pct != null ? ` · return ${b.ret.pct >= 0 ? "+" : "−"}${Math.abs(b.ret.pct).toFixed(2)}%` : ""}</span></span>
           <span className="x tnum b" style={{ color: tone(b.net) }} data-review-net>{money(b)}</span>
         </div>
       ))}
@@ -133,7 +141,7 @@ function PlaybookTab() {
 }
 
 export function ReviewPage({ a }) {
-  const { tview, settings, setSettings, reviews, setReviews, reviewing, reviewSince, tradeDisp, pdisp, hideMode, capital, openReview, openReviewTab, openScreen, go, setModal, openAccounts, fills, ignored, notify, reviewAt, propOnly } = a;
+  const { tview, settings, setSettings, reviews, setReviews, reviewing, reviewSince, tradeDisp, pdisp, hideMode, capital, openReview, openReviewTab, openScreen, go, setModal, openAccounts, fills, ignored, notify, reviewAt, propOnly, propStates } = a;
   const tab = TABS.some(([t]) => t === reviewAt?.tab) ? reviewAt.tab : "day";
   const trades = tview.filter(t => !isPlan(t));
   const closed = trades.filter(isClosed);
@@ -141,7 +149,7 @@ export function ReviewPage({ a }) {
   // Insights is a book's All insights: the one you last looked at
   const onTab = (t) => {
     if (t !== "insights") return openReviewTab(t);
-    const last = store.get("nsf_insights_book", null) || { world: "personal", account: "Kite" };
+    const last = store.get("nsf_insights_book", null) || (propOnly ? { world: "prop", account: PROP } : { world: "personal", account: "Kite" });
     openScreen({ world: last.world, page: "insights", account: last.account });
   };
 
@@ -176,7 +184,8 @@ export function ReviewPage({ a }) {
     const ws = mondayOfWeekId(reviewAt?.at) || defaultWeek(), we = addDays(ws, 6), thisWeek = weekStart();
     const inWeek = closed.filter(t => closedDate(t) >= ws && closedDate(t) <= we);
     const ceil = weekCeilingOf({ trades: closed, settings, capital, ws, we });
-    const step = (k) => openReviewTab("week", weekIdOf(addDays(ws, 7 * k)));
+    // stepping keeps the focus on the period (Next turns off at this week)
+    const step = (k) => { openReviewTab("week", weekIdOf(addDays(ws, 7 * k))); setTimeout(() => document.querySelector("[data-review-week]")?.focus({ preventScroll: true }), 60); };
     body = <>
       <div className="rv-period">
         <IconBtn icon="chevL" label="Previous week" onClick={() => step(-1)} />
@@ -193,23 +202,27 @@ export function ReviewPage({ a }) {
       <WeekReview key={ws} ws={ws} we={we} trades={trades} settings={settings} setSettings={setSettings} disp={pdisp} capital={capital} reviews={reviews} onSave={onSave} onOpenTrades={() => go("trades")} />
     </>;
   } else if (tab === "month") {
-    const month = /^\d{4}-\d{2}$/.test(reviewAt?.at || "") ? reviewAt.at : defaultMonth(), [from, to] = monthBounds(month), thisMonth = today().slice(0, 7);
+    const month = /^\d{4}-(0[1-9]|1[0-2])$/.test(reviewAt?.at || "") ? reviewAt.at : defaultMonth(), [from, to] = monthBounds(month), thisMonth = today().slice(0, 7);
     const inMonth = closed.filter(t => closedDate(t) >= from && closedDate(t) <= to);
     const ended = month < thisMonth;
     // Each book's close (phase 6 adds Close month itself)
     const kiteTraded = !!monthNeeds({ month, fills, ignored, trades });
     const kiteChecked = !!monthStatus(settings, month, fills, ignored);
     const stmt = (settings?.kiteStatementThrough || "") >= to;
-    const mtfDays = Object.keys(settings?.mtfLog || {}).some(d => d >= from && d <= to);
-    const payouts = ledgerOf(settings).filter(e => e.type === "payout" && e.date >= from && e.date <= to), unpaid = payouts.filter(e => !(+e.amount > 0)).length;
+    // MTF in the month: a record in it, or one before it still borrowing (a record is kept only when the amounts change)
+    const mtfLog = settings?.mtfLog || {}, mtfBefore = Object.keys(mtfLog).filter(d => d < from).sort().pop();
+    const mtfDays = Object.keys(mtfLog).some(d => d >= from && d <= to) || (!!mtfBefore && Object.values(mtfLog[mtfBefore] || {}).some(v => +v > 0));
+    // payouts on record without their ₹, and a cycle settled in the month still waiting for its ₹ (prop.js awaiting)
+    const waiting = (propStates || []).filter(x => x.st?.awaiting && x.st.awaiting.day >= from && x.st.awaiting.day <= to).length;
+    const payouts = ledgerOf(settings).filter(e => e.type === "payout" && e.date >= from && e.date <= to), unpaid = payouts.filter(e => !(+e.amount > 0)).length + waiting;
     const offline = accountsOf(settings).find(x => x.id === "Offline" && !x.archived);
     const offTraded = inMonth.some(t => platformOf(t) === "Offline");
     const offOk = !!settings?.offlineMonths?.[month];
-    const step = (k) => openReviewTab("month", shiftMonth(month, k));
+    const step = (k) => { openReviewTab("month", shiftMonth(month, k)); setTimeout(() => document.querySelector("[data-review-month]")?.focus({ preventScroll: true }), 60); };
     body = <>
       <div className="rv-period">
         <IconBtn icon="chevL" label="Previous month" onClick={() => step(-1)} />
-        <span className="rv-p" aria-live="polite" data-review-month={month}>{monthName(month)}{reviews?.[month] ? " · saved" : ""}</span>
+        <span className="rv-p" aria-live="polite" tabIndex={-1} data-review-month={month}>{monthName(month)}{reviews?.[month] ? " · saved" : ""}</span>
         <IconBtn icon="chevR" label="Next month" onClick={() => step(1)} disabled={month >= thisMonth} />
       </div>
       <BookRows closed={inMonth} settings={settings} capital={capital} from={from} to={to} pdisp={pdisp} hideMode={hideMode} />
@@ -219,7 +232,7 @@ export function ReviewPage({ a }) {
           <CloseRow id="kite-tradebook" na={!kiteTraded} done={kiteChecked} title="Kite: tradebook" sub={!kiteTraded ? "No Kite trades this month" : kiteChecked ? "Checked against the month's tradebook" : ended ? "Upload the month's tradebook to check it" : "Once the month ends"} action={ended ? "Upload" : null} onAction={() => go("import")} />
           <CloseRow id="kite-statement" done={stmt} title="Kite: funds statement" sub={stmt ? "The month's charges and money in and out, from the statement" : ended ? "Upload the funds statement through the month's end" : "Once the month ends"} action={ended ? "Upload" : null} onAction={() => go("import")} />
           <CloseRow id="invest-interest" na={!mtfDays} done={stmt} title="Invest: actual MTF interest" sub={!mtfDays ? "No MTF this month" : stmt ? "From the funds statement" : "Estimated until the funds statement is in"} action={ended ? "Upload" : null} onAction={() => go("import")} />
-          <CloseRow id="prop-payouts" na={!payouts.length} done={!unpaid} title="Prop: payouts received in ₹" sub={unpaid ? `${unpaid} payout${unpaid !== 1 ? "s" : ""} without the ₹ that reached the bank` : payouts.length ? "Every payout this month has its ₹" : "No payouts this month"} action="Add ₹" onAction={() => openAccounts("ledger")} />
+          <CloseRow id="prop-payouts" na={!payouts.length && !waiting} done={!unpaid} title="Prop: payouts received in ₹" sub={unpaid ? `${unpaid} payout${unpaid !== 1 ? "s" : ""} without the ₹ that reached the bank` : payouts.length ? "Every payout this month has its ₹" : "No payouts this month"} action="Add ₹" onAction={() => openAccounts("ledger")} />
           {offline && <CloseRow id="offline" na={!offTraded} done={offOk} title="Offline: confirmed" sub={!offTraded ? "No Offline trades this month" : offOk ? "You confirmed its trades" : "Check its trades are all in, then confirm"} action={ended ? "Confirm" : null}
             onAction={() => setSettings(s => ({ ...s, offlineMonths: { ...(s.offlineMonths || {}), [month]: Date.now() } }))} />}
         </div>

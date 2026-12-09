@@ -8,7 +8,8 @@ export const REVIEW_TABS = ["day", "week", "month", "playbook"];
 const reviewPath = (r) => {
   const tab = REVIEW_TABS.includes(r?.tab) ? r.tab : "day";
   if (tab === "day") return "/review";
-  return `/review/${tab}${(tab === "week" || tab === "month") && r.at ? `/${r.at}` : ""}`;
+  const ok = tab === "week" ? /^\d{4}-W\d{2}$/.test(r.at || "") : tab === "month" && /^\d{4}-(0[1-9]|1[0-2])$/.test(r.at || "");
+  return `/review/${tab}${ok ? `/${r.at}` : ""}`;
 };
 
 // Real addresses for each screen (#84 phase 3b; the new layout's, phase 4a). The app still runs on { world, page,
@@ -118,7 +119,9 @@ export function applyRouteToStore(pathname = window.location.pathname) {
   if (!r) return null;
   store.set("nsf_page", r.page);
   if (r.world) store.set("nsf_world", r.world);
+  // Review opens on the period in its address; any other address: Review's tab as you left it, on the current period
   if (r.review) store.set("nsf_review_at", r.review);
+  else { const ra = store.get("nsf_review_at", null); if (ra?.at) store.set("nsf_review_at", { ...ra, at: null }); }
   if (r.calcTab) store.set("nsf_calc_tab", r.calcTab);
   if (!ACCOUNT_PAGES.includes(r.page) || !r.world) return r;
   const views = store.get("nsf_views", null);

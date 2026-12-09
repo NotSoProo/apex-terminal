@@ -9,7 +9,7 @@ import { monthPrint } from "../lib/monthClose.js";
 import { foldTwin, loggedTwins } from "../lib/twins.js";
 import { goneKeys, ignoreKey, isPropKey, pasteIgnoreKey } from "../lib/mt5.js";
 import { commissionPerLot, usdMove } from "../lib/prop.js";
-import { autoLinkPlans, cancelPlan, editPlan, isPlan, linkPlan, newPlan, reopenPlan, unlinkPlan, withStop } from "../lib/plans.js";
+import { cancelPlan, editPlan, isPlan, linkPlan, newPlan, reopenPlan, unlinkPlan, withStop } from "../lib/plans.js";
 import { isUsd, multOf, platformOf, readableTrades, tradeDatesOk } from "../lib/trades.js";
 import { labelOf } from "../lib/instruments.js";
 
@@ -41,11 +41,7 @@ export function useTradeActions({ latest: latestRef, settings, setSettings, trad
     link: (planId, tradeId) => reflag(prev => linkPlan(prev, planId, tradeId)),
     unlink: (tradeId) => reflag(prev => unlinkPlan(prev, tradeId)),
   }), [reflag, setPlanEditing, setQuickAdd, setTrades, syncFnsRef]);
-  // Kite positions find their plan by themselves (whichever way they arrived: sync, CSV, another device)
-  useEffect(() => {
-    const linked = autoLinkPlans(trades);
-    if (linked !== trades) setTrades(reflagAll(linked, settingsRef.current));
-  }, [trades, setTrades]);
+  // Plans are retired (#84 4f): a new trade never links itself to an old open plan; a trade already linked keeps its plan
   const deleteTrade = useCallback((t) => {
     const { trades: prevTrades, ignored: prevIgnored } = latestRef.current.data;
     const list = t.parts || [t]; // a combined trade: every order in it

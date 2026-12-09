@@ -20,7 +20,8 @@ TRADES = [tr("k1", "Kite", 3000), tr("k2", "Kite", -1000, entryTime="11:00"), tr
            "stopLoss": "2490", "exitPrice": "2501", "qty": "1", "multiplier": 100, "pnl": 300, "commission": 0, "swap": 0, "date": D, "exitDate": D, "entryTime": "09:00", "exitTime": "10:00"},
           {"id": "plan1", "source": "plan", "status": "Cancelled", "cancelReason": "Hesitated", "platform": "Kite", "stockName": "Silver Mini", "market": "MCX Silver Mini",
            "direction": "Short", "entry": "90000", "stopLoss": "90500", "target": "89000", "qty": "1", "multiplier": 5, "plannedAt": 1764000000000, "date": D}]
-SETTINGS = {"totalCapital": 1000000, "weeklyCeilingPct": 2, "defaultRiskPct": 1, "reviewSince": "2000-01-01", "reviewReminder": True,
+LEDGER = {"c1": {"id": "c1", "type": "charge", "account": "Kite", "book": "trading", "kind": "other", "amount": 500, "date": LAST, "note": "made-up account charge"}}
+SETTINGS = {"ledger": LEDGER, "totalCapital": 1000000, "weeklyCeilingPct": 2, "defaultRiskPct": 1, "reviewSince": "2000-01-01", "reviewReminder": True,
             "accounts": {"Kite": {"startCapital": 800000}, "Offline": {"startCapital": 200000, "share": 100},
                          "fp1": {"name": "FP 100K", "kind": "prop", "firm": "FundingPips", "program": "fp-2step", "phase": "funded", "size": 100000, "status": "active", "start": "2026-01-01", "split": 80}}}
 
@@ -48,12 +49,21 @@ with sync_playwright() as p:
     if T.weekday() == 0:  # on a Monday Review opens on last week; step to this one
         pg.get_by_role("button", name="Next week").click(); pg.wait_for_timeout(400)
     row = lambda b_: txt(pg, f"[data-review-book='{b_}']")
+    # capital hidden: the ₹ rows read in R on each book's capital (₹2K on Kite's ₹8L, ₹600 on Offline's ₹2L), so the
+    # ceiling's % beside them gives nothing away (ST4); shown: rupees, and each book's return
+    check("+0.25R" in row("kite") and "+0.30R" in row("offline") and "₹" not in row("kite") + row("offline") and "return" not in row("kite"),
+          f"capital hidden: the ₹ books in R, no return ({row('kite')!r} {row('offline')!r})")
+    pg.evaluate("localStorage.setItem('nsf_cap_shown', 'true')"); pg.reload(); ready(pg); pg.wait_for_timeout(500)
+    check("return +0.25%" in row("kite") and "return +0.30%" in row("offline"), f"each book's return on its own capital ({row('kite')!r} {row('offline')!r})")
     check("+₹2.0K" in row("kite") and "2 trades · 1 won" in row("kite"), f"Kite: +₹3K − ₹1K, two trades, one won ({row('kite')!r})")
     check("+₹600" in row("offline") and "+$300" in row("prop"), f"Offline +₹600, Prop +$300 in its own $ ({row('offline')!r} {row('prop')!r})")
     check("0% used" in txt(pg, "[data-review-ceiling]"), "a week in profit uses none of the ceiling")
-    # last week: Kite −₹4K of a ceiling of 2% of ₹10L = ₹20K → 20%
+    # last week: Kite −₹4K of a ceiling of 2% of ₹10L = ₹20K → 20%; the week's ₹500 account charge comes off Kite's net
+    # as on Kite's own page (the ceiling counts trades, as on Today)
     pg.get_by_role("button", name="Previous week").click(); pg.wait_for_timeout(400)
-    check(re.search(r"/review/week/\d{4}-W\d{2}$", pg.url) and "−₹4.0K" in row("kite") and "20% used" in txt(pg, "[data-review-ceiling]"), f"last week: its own address, −₹4K, 20% of the ceiling ({pg.url}, {txt(pg, '[data-review-ceiling]')!r})")
+    check(re.search(r"/review/week/\d{4}-W\d{2}$", pg.url) and "−₹4.5K" in row("kite") and "₹500 account charges" in row("kite") and "20% used" in txt(pg, "[data-review-ceiling]"),
+          f"last week: its own address, −₹4K − ₹500 charges, 20% of the ceiling ({pg.url}, {row('kite')!r}, {txt(pg, '[data-review-ceiling]')!r})")
+    check(pg.evaluate("document.activeElement?.hasAttribute('data-review-week')"), "stepping weeks keeps the focus on the week")
     # the weekly review: typed answers survive leaving the tab; Save keeps them with your reviews
     pg.get_by_label("One rule to enforce next week").fill("No trade before 10:00")
     review_tab(pg, "Day"); pg.go_back(); pg.wait_for_timeout(400)
@@ -63,6 +73,13 @@ with sync_playwright() as p:
     key = [k for k in revs if k.startswith("week_")]
     check(key and revs[key[0]].get("enforce") == "No trade before 10:00" and revs[key[0]].get("completedAt"), f"saved with your reviews ({key})")
     check("Saved" in pg.locator("[data-review-save]").inner_text(), "the button says it's saved")
+    # the bell's "Last week's review" opens last week, whatever the day (after a fresh start, without last week's saved)
+    seed(pg, "today"); pg.locator("[data-bell]").click(); pg.wait_for_timeout(300)
+    lw = (MON - dt.timedelta(days=7)).isocalendar()
+    item = pg.get_by_role("dialog").get_by_role("button", name=re.compile("Last week's review"))
+    if item.count() == 0: item = pg.get_by_role("dialog").locator("button", has_text="Start").first
+    item.first.click(); pg.wait_for_timeout(500)
+    check(pg.url.endswith(f"/review/week/{lw[0]}-W{lw[1]:02d}"), f"the bell's Last week's review opens last week ({pg.url})")
     # ── Month ──
     review_tab(pg, "Month")
     check(pg.locator("[data-month-close] [data-close]").count() >= 4, "each book's close listed")
