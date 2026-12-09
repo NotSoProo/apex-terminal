@@ -65,6 +65,17 @@ account beside each) → **Money** (payouts − fees, the challenges) → **All 
 account's page has its cockpit on top, and the header's back step returns to all of Prop. The order of the accounts
 is `propRowsOf` in `src/lib/bookPage.js`. NSF² Learn keeps its dashboard until 4g. Money is counted as before.
 
+**Today (#84 phase 4d, `src/pages/TodayPage.jsx`).** How each book stands, what to do now, what's waiting for review. No
+charts, no strip, no Dashboard · Trades switch, no rail summary: the old combined Kite + Offline dashboard is gone, each
+book's analysis is on its own page and its All insights. **Do now** holds only what to act on this minute (Kite's login
+or a stale sync, a settled prop cycle's ₹, a payout's ₹, a prop account's limit, an idea past your limits); everything
+else waits in the bell. Then a summary per book, each opening its tab: **Kite** (booked today, open and at risk, the
+week ceiling's bar and room, live ideas, Offline's line, risk per trade), **Invest** (your equity after the MTF loan,
+MTF holdings), **Prop** (payouts − fees this FY, the next payout, live positions, each account's line nearest first):
+three columns on a computer, tiles on a phone. Then one **To review** queue across the books (the review bar keeps its
+Review and Skip) and the ₹ books' journal. The header's date says what's open (`marketLineAt` in `src/lib/figures.js`,
+MCX's evening session on NSE holidays included). Every figure is the one its book's page shows; nothing new is counted.
+
 **Addresses (#84 phase 3b, new ones 4a, `src/app/routes.js`).** Each screen has its own address: `/today` (with `/trades`),
 `/kite` and `/offline` (each with `/trades` and `/insights`), `/prop` (with `/trades` and `/insights`, and `/<account>` when it
 isn't All prop, e.g. `/prop/trades/a_fn`),

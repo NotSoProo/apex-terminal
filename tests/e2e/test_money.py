@@ -2,7 +2,7 @@
 Cloud sync and Kite are mocked (see _nsf.Cloud); a TradingView snapshot is served as a tiny PNG."""
 import base64, datetime as dt, json, re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, PASSCODE as PASS, Cloud, check, finish, launch, ready, reset, fast_sync_js, open_offline, open_trade, unlock_start, go, set_world, tab, prop_account
+from _nsf import BASE, PASSCODE as PASS, Cloud, book_view, insights, check, finish, launch, ready, reset, fast_sync_js, open_offline, open_trade, unlock_start, go, set_world, tab, prop_account
 from _seed import future_contract
 
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
@@ -57,6 +57,7 @@ with sync_playwright() as p:
 
     # ── Capital: starting capital + money in/out + P&L ──
     side = lambda: pg.inner_text("nav.sidebar")
+    go(pg, "Trades")  # the strip and the rail's summary: the journal's (Today has its own tiles, #84 4d)
     check("₹10.15L" not in side() and "₹10.2K" not in side() and "1%" in side(), "capital hidden: risk per trade in sight as 1%, no rupees beside it")
     pg.locator("[data-risk=strip]").get_by_role("button", name="Show capital").click(); pg.wait_for_timeout(150)
     check("₹10.2K" in side(), "risk per trade: 1% of ₹10.20L, the capital at today's start (today's −₹5K counts from tomorrow)")
@@ -113,27 +114,30 @@ with sync_playwright() as p:
     check(accts["FundingPips"]["size"] == 50000 and len(custom) == 1 and accts[custom[0]]["kind"] == "prop", "account size edited and a prop account added")
     dlg.get_by_role("button", name="Done").click(); pg.wait_for_timeout(500)
     # Prop's page (#84 4c): its money, all time, and its accounts
+    book_view(pg, "Dashboard")
     pg.get_by_role("group", name="Period").get_by_role("button", name="All", exact=True).click(); pg.wait_for_timeout(300)
     sd = pg.inner_text("[data-book-money]") + "\n" + pg.inner_text(".bk-accts")
     check("+₹31.0K" in sd and "Tradeify 50K" in sd, f"Prop's page: ₹31K payouts less fees, then the active accounts ({sd[:240]!r})")
     pg.get_by_role("group", name="Period").get_by_role("button", name="Month", exact=True).click(); pg.wait_for_timeout(300)
-    world(pg, "Personal")
+    world(pg, "Personal"); go(pg, "Trades")
     check("₹11.65L" in pg.locator("[data-risk=strip] [data-strip-capital]").inner_text(), "the strip's capital follows deposits and withdrawals")
     # weekly ceiling: 2% of the capital at Monday's start = (10L + 20K − 50K) × 2% = 19.4K; the ₹2L deposit made this
-    # Monday counts from next Monday (#84 3d: money put in mid-week never widens this week's ceiling)
-    check("₹19.4K" in card(pg, "Weekly loss ceiling").inner_text(), "weekly ceiling measured on Monday's capital, this week's deposit not in it")
-    # Personal's money card (#77): the prop line only, payout 40K − fee 9K = +31K (the top card carries Kite's net)
+    # Monday counts from next Monday (#84 3d: money put in mid-week never widens this week's ceiling). Kite's page status
+    chip(pg, "Kite"); book_view(pg, "Dashboard")
+    check("₹19.4K" in pg.inner_text("[data-book-status] [data-week-ceiling]"), "weekly ceiling measured on Monday's capital, this week's deposit not in it")
+    # the prop money (#77): payout 40K − fee 9K = +31K, on Prop's page (#84 4c)
+    world(pg, "Prop"); book_view(pg, "Dashboard")
     pg.locator('[aria-label="Period"]').get_by_role("button", name="Month", exact=True).click(); pg.wait_for_timeout(700)
-    money = card(pg, "Prop money").inner_text()
-    check("+₹31.0K" in money and "+₹40.0K" in money and "−₹9.0K" in money and "Trading" not in money, f"Personal's money card: payouts − fees only ({money[:120]!r})")
-    check("FundingPips $800 profit" in money and "$640" in money, "unpaid prop profit and your 80% share")
+    money = pg.inner_text("[data-book-money]")
+    check("+₹31.0K" in money and "+₹40.0K" in money and "−₹9.0K" in money and "Trading" not in money, f"Prop's money: payouts − fees only ({money[:120]!r})")
+    check("Pending in funded" in money and "≈ ₹64.0K" in money, f"unpaid prop profit: your share, pending ({money[-80:]!r})")
     # Prop account view: dollars, % of its own size
     world(pg, "Prop"); chip(pg, "FundingPips")
     hero = pg.inner_text(".bk-dash")
     check("+$1.3K" in pg.inner_text("[data-book-net]") and "2.60% of account size" in hero, f"prop P&L in $ and % of the $50K account ({hero!r})")
     check(pg.locator("[data-week-ceiling]").count() == 0, "no weekly ceiling on a prop account")
     chip(pg, "Personal")
-    check("−₹5.0K" in pg.inner_text(".hero-value"), "Personal hero leaves the prop P&L out")
+    check("−₹5.0K" in pg.inner_text("[data-today-offline]"), f"Today's ₹ books leave the prop P&L out ({pg.inner_text('[data-today-offline]')!r})")
 
     # ── A trade on the new prop account (quick add in the Prop world offers only prop accounts) ──
     pg.keyboard.press("n"); pg.wait_for_timeout(200)
@@ -174,7 +178,7 @@ with sync_playwright() as p:
     pg.get_by_role("button", name=re.compile("^Lock plan")).first.click(); pg.wait_for_timeout(300)
     pl = plans(pg)
     check(len(pl) == 1 and pl[0]["status"] == "Planned" and pl[0]["confidence"] == 4 and pl[0]["stopLoss"] == "71800", "plan locked with its numbers and confidence")
-    nav(pg, "Dashboard")
+    chip(pg, "Kite")  # a plan is on its book's page (#84 4b)
     pc = card(pg, "Plans · 1 open").inner_text()
     check("Conf 4/5" in pc and "Gold Mini" in pc, "plan shows on the dashboard")
     card(pg, "Plans · 1 open").get_by_role("button", name=re.compile("^Edit plan")).click(); pg.wait_for_timeout(200)
@@ -238,7 +242,7 @@ with sync_playwright() as p:
     pg.get_by_label("Entry", exact=True).fill("88000"); pg.get_by_label("Stop loss", exact=True).fill("87500"); pg.get_by_label("Target · optional, sets reward : risk").fill("89500")
     pg.wait_for_timeout(200)
     pg.get_by_role("button", name=re.compile("^Lock plan")).first.click(); pg.wait_for_timeout(300)
-    nav(pg, "Dashboard")
+    chip(pg, "Offline")
     pc = card(pg, "Plans · 1 open")
     pc.get_by_role("button", name="Entered").click(); pg.wait_for_timeout(300)
     check(pg.get_by_label("Entry", exact=True).input_value() == "88000" and pg.get_by_label("Stop loss · optional").input_value() == "87500", "quick add opens with the plan's numbers")
@@ -250,7 +254,7 @@ with sync_playwright() as p:
     check(len(silver) == 1 and silver[0].get("planId") == sp["id"] and sp["status"] == "Filled", "the logged entry is linked to its plan")
     # a plan not taken
     nav(pg, "Calculator"); pg.get_by_role("button", name=re.compile("^Lock plan")).first.click(); pg.wait_for_timeout(300)
-    nav(pg, "Dashboard")
+    chip(pg, "Offline")
     pc = card(pg, "Plans · 1 open")
     pc.get_by_role("button", name="Not taken").click(); pc.get_by_role("button", name="Hesitated").click(); pg.wait_for_timeout(300)
     gone = [x for x in plans(pg) if x["status"] == "Cancelled"]
@@ -260,18 +264,19 @@ with sync_playwright() as p:
     check(sum(1 for x in plans(pg) if x["status"] == "Planned") == 1, "a not-taken plan can be reopened")
     card(pg, "Plans · 1 open").get_by_role("button", name="Not taken").click(); card(pg, "Plans · 1 open").get_by_role("button", name="Hesitated").click(); pg.wait_for_timeout(300)
     # discipline: planning pays?
-    pg.locator('[aria-label="Period"]').get_by_role("button", name="Month", exact=True).click()
-    pg.get_by_role("button", name="Discipline", exact=True).click(); pg.wait_for_timeout(500)
-    planning = card(pg, "Planning").inner_text()
-    check("2 trades planned before the entry" in planning or "2 of" in planning, f"planning card counts the planned trades ({planning[:80]!r})")
-    check("1 because you hesitated" in planning, "hesitation counted from plans not taken")
-    pg.get_by_role("button", name="Breakdown", exact=True).click(); pg.wait_for_timeout(400)
+    # each book's own (#84 4b): the Kite fill was planned; on Offline the silver one was, the gold loss not
+    plan = {}
+    for bk in ("Offline", "Kite"):
+        insights(pg, bk); pg.locator('[aria-label="Period"]').get_by_role("button", name="Month", exact=True).click(); pg.wait_for_timeout(500)
+        plan[bk] = card(pg, "Planning").inner_text()
+    check("1 of 1 trades planned" in plan["Kite"] and "1 of 2 trades planned" in plan["Offline"], f"planning card counts each book's planned trades ({plan['Kite'][:40]!r}, {plan['Offline'][:40]!r})")
+    check("1 because you hesitated" in plan["Offline"], "hesitation counted from plans not taken")
     ch = card(pg, "Charges & taxes")
     kite = ch.locator("[data-charges-account='Kite']").inner_text()
     check("exact from zerodha" in kite.lower() and ("Exact from Zerodha for 1 of" in kite or "Every trade here has Zerodha's own figures" in kite), f"charges card says which of Kite's figures are exact ({kite[:200]!r})")
 
     # ── Offline: a flat commission per lot, set on the account ──
-    world(pg, "Personal"); nav(pg, "Accounts & capital")
+    world(pg, "Personal"); tab(pg, "Today"); nav(pg, "Accounts & capital")
     dlg = pg.get_by_role("dialog", name="Accounts & capital")
     off = dlg.locator(".list-row").filter(has=pg.locator(".row-title").filter(has_text=re.compile("^Offline$")))
     check("Zerodha's charges" in off.inner_text(), "Offline here starts on Zerodha's charges (emptied in this test's settings)")
@@ -302,7 +307,7 @@ with sync_playwright() as p:
     nav(pg, "Dashboard"); chip(pg, "Offline")
     rs = pg.inner_text("[data-book-status] [data-strip-per]")
     check("₹3.0K" in rs, f"on Offline's page, risk per trade is 1% of Offline's capital at today's start, ₹3.00L (its trades here are all today's) ({rs[:80]!r})")
-    chip(pg, "Personal")
+    chip(pg, "Personal"); go(pg, "Trades")
     rs = pg.inner_text("nav.sidebar [data-risk=summary]")
     check("Risk per trade · Kite" in rs and "Offline: ₹3.0K (1%)" in rs, f"on Personal, each account's own: Kite, with Offline's under it ({rs[:120]!r})")
 

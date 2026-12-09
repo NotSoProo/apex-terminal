@@ -154,3 +154,20 @@ test("All insights on Prop has its address, for all of it and for one account", 
   assert.deepEqual(parsePath("/prop/insights/a_fn"), { world: "prop", page: "insights", account: "a_fn" });
   assert.equal(tabOf({ world: "prop", page: "insights", account: "a_fn" }), "prop");
 });
+
+const { marketLineAt } = await import("../../src/lib/figures.js");
+test("Today's header: what's open, India time", () => {
+  const at = (iso) => marketLineAt(Date.parse(iso));
+  assert.equal(at("2026-11-18T04:00:00Z"), "NSE open till 15:30 · MCX till 23:55", "Wed 09:30 IST, US winter time");
+  assert.equal(at("2026-11-18T03:35:00Z"), "MCX open till 23:55", "09:05: MCX only");
+  assert.equal(at("2026-11-18T12:00:00Z"), "MCX open till 23:55", "17:30");
+  assert.equal(at("2026-07-15T12:00:00Z"), "MCX open till 23:30", "US summer time");
+  assert.equal(at("2026-11-18T18:40:00Z"), "Markets closed", "00:10 Thursday");
+  assert.equal(at("2026-11-21T06:00:00Z"), "Markets closed", "a Saturday");
+  // NSE holidays: MCX keeps its evening session on most (Guru Nanak Jayanti), none on a few (Christmas)
+  assert.equal(at("2026-11-24T05:00:00Z"), "NSE holiday · MCX opens 17:00", "Guru Nanak Jayanti, 10:30: NSE shut, MCX's morning too");
+  assert.equal(at("2026-11-24T13:00:00Z"), "MCX open till 23:55", "…18:30: MCX's evening session");
+  assert.equal(at("2026-12-25T13:00:00Z"), "Markets closed", "Christmas: MCX shut all day");
+  assert.equal(at("2026-01-01T12:00:00Z"), "Markets closed", "New Year's Day, 17:30: MCX has no evening session");
+  assert.equal(at("2026-01-01T05:00:00Z"), "NSE open till 15:30 · MCX till 17:00", "…its morning one runs, NSE open");
+});

@@ -202,8 +202,8 @@ with sync_playwright() as p:
     pg.reload(); ready(pg); pg.wait_for_timeout(500)
     check(pg.locator(".shell").get_attribute("data-world") == "prop", "the world is remembered")
     world(pg, "Personal")
-    top = pg.inner_text(".hero-value") if pg.locator(".hero-value").count() else pg.inner_text("main")
-    check("$" not in top, "Personal shows no prop money")
+    top = " ".join(pg.locator(".td-kite, .td-invest").all_inner_texts()) if pg.locator("[data-today]").count() else pg.inner_text("main")
+    check(top and "$" not in top, "your ₹ books show no prop money (Today: Prop has its own tile, #84 4d)")
 
     # ── A FundingPips Zero account: the cushion, profitable days and the payout clock from the first trade ──
     z = b.new_page(viewport={"width": 1440, "height": 1000}); z.on("pageerror", lambda e: errs.append(str(e)))

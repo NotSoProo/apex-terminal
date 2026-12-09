@@ -3,7 +3,7 @@ and removed, a typed exit replaced by the real one, month-end positions against 
 on the Dashboard), and the one question where Kite's record fits two stories. Made-up trades only."""
 import datetime as dt, re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, NO_NUDGES, axe, check, finish, launch, ready, reset, tmp_path, go
+from _nsf import BASE, NO_NUDGES, axe, check, finish, launch, ready, reset, tmp_path, go, tab, book_view
 
 T = dt.date.today()
 def month_shift(d, k):
@@ -45,6 +45,7 @@ def seed(pg):
     pg.evaluate("""([f, ig, nudges]) => { localStorage.setItem('nsf_fills', JSON.stringify(f)); localStorage.setItem('nsf_trades', '[]'); localStorage.setItem('nsf_ignored', JSON.stringify(ig));
       localStorage.setItem('nsf_settings', JSON.stringify({ totalCapital: 1000000 })); localStorage.setItem('nsf_world', JSON.stringify('personal')); eval(nudges); }""", [FILLS, SILVER_KEYS, NO_NUDGES])
     pg.reload(); ready(pg); pg.wait_for_timeout(900)
+    tab(pg, "Kite")  # Kite's page: its open positions and questions (#84 4b; Today has none of its own, 4d)
 data = lambda pg, k: pg.evaluate(f"window.__nsf.data().{k}")
 main = lambda pg: re.sub(r"\s+", " ", pg.inner_text("main"))
 
@@ -52,9 +53,11 @@ with sync_playwright() as p:
     b = launch(p); errs = []
     pg = b.new_page(viewport={"width": 1440, "height": 1000}); pg.on("pageerror", lambda e: errs.append(str(e)))
     seed(pg)
-    m = main(pg)
-    check(f"Close {LMN}: upload its tradebook" in m, f"Needs you: close {LMN}")
-    check("1 question about Kite trades" in m, "Needs you: the one question")
+    pg.locator("header").get_by_role("button", name=re.compile("^Notifications")).click(); pg.wait_for_timeout(300)
+    m = re.sub(r"\s+", " ", pg.get_by_role("dialog", name="Notifications").inner_text())
+    check(f"Close {LMN}: upload its tradebook" in m, f"the bell: close {LMN}")
+    check("1 question about Kite trades" in m, "the bell: the one question")
+    pg.keyboard.press("Escape"); pg.wait_for_timeout(250)
     check(pg.locator("[data-kite-check]").count() == 0, "#77: the card doesn't say it; a month not yet checked is in the bell")
     # the question, answered: a new position opened on a missed day
     q = pg.locator("[data-kite-questions]")
@@ -104,7 +107,7 @@ with sync_playwright() as p:
     check(len(c2) == 1 and c2[0]["exitPrice"] == "5850" and c2[0]["exitDate"] == d(LM, 12), "the real exit, not the typed guess")
     ig = data(pg, "ignored")
     check(all(k not in ig for k in SILVER_KEYS) and "kite:MCX:g1" in ig, "restored and removed (both undoable)")
-    go(pg, "Dashboard"); pg.wait_for_timeout(500)
+    tab(pg, "Kite"); book_view(pg, "Dashboard"); pg.wait_for_timeout(500)
     check(pg.locator("[data-kite-check]").count() == 0 and "Matches Kite" not in main(pg), "#77: no green Matches Kite on the card")
     check(f"Close {LMN}" not in main(pg), "nothing left to close")
     pg.close()

@@ -1,7 +1,7 @@
 """Review fixes: currency-aware prices, the daily review in Needs you, weekly ceiling with open positions."""
 import datetime as dt, re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, check, finish, launch, reset, go, set_world
+from _nsf import BASE, book_view, check, finish, launch, reset, go, set_world, tab
 
 T = dt.date.today()
 mon = T - dt.timedelta(days=T.weekday())
@@ -38,14 +38,14 @@ with sync_playwright() as p:
     pg.reload(); pg.wait_for_timeout(1200)
 
     # ── Needs you: the daily review, from where it counts ──
-    needs = pg.locator(".nsf-card").filter(has_text="Needs you").inner_text()
-    print(needs.replace("\n", " | "))
+    # Today's Do now (#84 4d) holds only what's to act on this minute: never the review
+    needs = pg.inner_text("[data-do-now]") if pg.locator("[data-do-now]").count() else ""
     # each world has its own to-do list: the Personal one counts only your own accounts' trades. None of these is fully
     # reviewed (grade, setup, draw on liquidity, flags answered), graded or not. The review bar is its one place on
     # screen; Needs you leaves it out (DB1)
     due = sum(1 for t in seed if t["exitDate"] >= SINCE and t["platform"] in ("Kite", "Offline"))
     reviewbar = pg.locator("[data-review-bar]").inner_text()
-    check(f"Review {due} trades" in reviewbar and "Review" not in needs.split("Needs you", 1)[1], f"the review bar counts the daily review ({due}), not all {len(seed)}; Needs you doesn't repeat it")
+    check(f"Review {due} trades" in reviewbar and "review" not in needs.lower(), f"the review bar counts the daily review ({due}), not all {len(seed)}; Needs you doesn't repeat it")
     # Review opens review mode on exactly those trades, one per screen (JR3, BI1)
     pg.locator("[data-review-bar]").get_by_role("button", name="Review").click(); pg.wait_for_timeout(700)
     rm = pg.locator("[data-review-mode]")
@@ -71,25 +71,23 @@ with sync_playwright() as p:
     check("150.123 → 149.871" in main, "USD/JPY keeps 3 decimals")
     set_world(pg, "personal"); pg.wait_for_timeout(300)
 
-    # ── Weekly ceiling: limit 20K, realised −5K + this week's small wins, open −12K ──
-    go(pg, "Dashboard"); pg.wait_for_timeout(900)
+    # ── Weekly ceiling: limit 20K, realised −5K + this week's small wins, open −12K: on Kite's page status, which is
+    # about all your ₹ money (#84 4b; the old dashboard's card went with it, 4d) ──
+    tab(pg, "Kite"); book_view(pg, "Dashboard"); pg.wait_for_timeout(600)
+    ceil = lambda: re.sub(r"\s+", " ", pg.locator("[data-book-status]").inner_text())
     # with your capital hidden the ceiling reads in R (ST4); shown, in rupees
-    check("₹20.0K" not in pg.locator(".nsf-card").filter(has_text="Weekly loss ceiling").inner_text(), "capital hidden: no rupee limit beside the %")
-    pg.locator("[data-risk=strip]").get_by_role("button", name="Show capital").click(); pg.wait_for_timeout(200)
-    card = pg.locator(".nsf-card").filter(has_text="Weekly loss ceiling").inner_text()
-    print(card.replace("\n", " | "))
-    week_inr = [t for t in seed if t["exitDate"] >= d(mon) and t["platform"] in ("Kite", "Offline")]
-    check("Open positions −₹12.0K" in card, "open-position P&L shown")
-    check("With what's open:" in card and "% used" in card, "'with what's open' line present (#84 3e: open gains add no room)")
+    check("₹20.0K" not in ceil(), f"capital hidden: no rupee limit beside the % ({ceil()!r})")
+    pg.locator("[data-book-status] [data-strip-capital]").click(); pg.wait_for_timeout(200)
+    room = lambda: re.sub(r"\s+", " ", pg.locator("[data-book-status] [data-strip-room]").inner_text())
+    check("Week ceiling ₹20.0K" in ceil() and "% used" in ceil(), f"the ceiling in rupees once shown ({ceil()!r})")
+    check("₹8.0K" in room() and "week binds" in room(), f"room: ₹20K less the open −₹12K, the week binding (#84 3e: open gains add no room) ({room()!r})")
     # push the open loss past the ceiling
     pg.evaluate("localStorage.setItem('nsf_kite_live', JSON.stringify({ syncedAt: Date.now(), positions: [{ sym: 'OPENFUT', exchange: 'NFO', product: 'NRML', qty: 500, avg: 1000, last: 940, pnl: -30000, overnight: 0 }], missing: [] }))")
     pg.reload(); pg.wait_for_timeout(1000)
-    card2 = pg.locator(".nsf-card").filter(has_text="Weekly loss ceiling").inner_text()
-    print(card2.replace("\n", " | "))
-    check("ceiling hit, over by" in card2, "big open loss reads as 'ceiling hit' before you close it")
+    check("limit hit" in room(), f"big open loss reads as 'limit hit' before you close it ({room()!r})")
     # a sync from yesterday must not count
     pg.evaluate("localStorage.setItem('nsf_kite_live', JSON.stringify({ syncedAt: Date.now() - 86400000 * 2, positions: [{ sym: 'OPENFUT', pnl: -30000, qty: 1, avg: 1, last: 1 }], missing: [] }))")
     pg.reload(); pg.wait_for_timeout(1000)
-    check("With what's open" not in pg.locator(".nsf-card").filter(has_text="Weekly loss ceiling").inner_text(), "stale sync ignored")
+    check("limit hit" not in room() and "₹8.0K" not in room(), f"stale sync ignored ({room()!r})")
     b.close()
 finish(errs)

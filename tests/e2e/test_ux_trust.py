@@ -7,7 +7,7 @@ with payouts · DB8 best and worst, charges by account · DB9 the last result ·
 JR7 one period control · JR8 the bias line · LG4 whose number · LG6 import only imports · ST3 one 1R · VD3 no holes."""
 import datetime as dt, json, re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, check, finish, launch, nsf, ready, reset, open_trade, unlock_start, go, set_world
+from _nsf import BASE, check, finish, launch, nsf, ready, reset, open_trade, unlock_start, go, set_world, insights, section, tab
 
 T = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=5, minutes=30)).date()   # the app's day is India's
 TODAY = T.isoformat()
@@ -162,7 +162,7 @@ with sync_playwright() as p:
     check(pg.get_by_role("dialog", name="Add a trade").count() == 0, "ST1: Discard closes quick add")
 
     # ── ST4: capital hidden → risk as a %, no "% of capital" beside rupees; shown → rupees ──
-    go(pg, "Dashboard")
+    insights(pg, "Kite")  # Kite's All insights: its hero, the rail beside it (#84 4b–4d)
     sd = side(pg)
     check("1%" in sd and "₹20.0K" not in sd and "₹21.0K" not in sd, f"ST4: hidden capital, risk per trade reads as a % ({sd[:160]!r})")
     hero = pg.locator("section.hero").inner_text()
@@ -183,9 +183,10 @@ with sync_playwright() as p:
     dlg.get_by_role("button", name="Done").click(); pg.wait_for_timeout(200)
 
     # ── DB1: the review nudge once: the bar; not in Needs you; the bell counts the rest ──
+    tab(pg, "Today")
     check(pg.locator("[data-review-bar]").count() == 1, "DB1: the review bar shows")
-    needs = pg.locator(".side-stack").inner_text()
-    check("to review" not in needs and "Nothing else needs you" in needs, f"DB1: Needs you leaves the review to the bar ({needs[:120]!r})")
+    needs = pg.inner_text("[data-do-now]") if pg.locator("[data-do-now]").count() else ""
+    check("to review" not in needs and pg.locator("[data-today-start-review]").count() == 0, f"DB1: Do now leaves the review to the bar, To review has no second button ({needs[:120]!r})")
     bell = pg.locator("header [data-bell]").first.get_attribute("data-bell")
     check(bell == "0", f"DB1: the bell doesn't count the review the bar already shows ({bell!r})")
     nav(pg, "Trades")
@@ -197,7 +198,7 @@ with sync_playwright() as p:
     opts = pg.get_by_role("group", name="Dates").get_by_role("button").all_inner_texts()
     check(opts == ["Today", "Week", "Month", "3M", "YTD", "All", "Custom"], f"JR7: the same choices in the same order ({opts})")
     pg.get_by_role("group", name="Dates").get_by_role("button", name="Week").click(); pg.wait_for_timeout(200)
-    nav(pg, "Dashboard"); nav(pg, "Trades")
+    tab(pg, "Today"); nav(pg, "Trades")
     check(pg.locator("[data-filters]").inner_text().strip() == "Filters · 1", "JR5: a period other than All counts as a filter on")
     pg.locator("[data-filters]").click(); pg.wait_for_timeout(150)
     on = pg.get_by_role("group", name="Dates").locator("[aria-pressed='true']").inner_text()
@@ -212,8 +213,8 @@ with sync_playwright() as p:
     row.locator("[data-bias-more]").click(); pg.wait_for_timeout(150)
     check(row.locator("[data-bias-row='Macro']").count() == 1 and row.locator("[data-bias-row='Weekly']").count() == 1 and row.locator("[data-bias-row='LTF']").count() == 1, "JR8: monthly, weekly and LTF a tap away")
 
-    # ── DB2 / DB3 / DB4 / DB9 on the dashboard ──
-    nav(pg, "Dashboard")
+    # ── DB2 / DB3 / DB4 / DB9 on Kite's All insights (#84 4b–4d) ──
+    insights(pg, "Kite")
     pg.get_by_role("group", name="Period").get_by_role("button", name="Month").click(); pg.wait_for_timeout(300)
     eq = pg.locator(".nsf-card").filter(has_text="Equity curve").first
     check("this month" in eq.inner_text(), "DB2: the equity curve follows the period")
@@ -224,29 +225,32 @@ with sync_playwright() as p:
     check(re.search(r"Adherence\s*[\d—]+%?\s*all time", side(pg)) is not None, "DB2: the sidebar's adherence names its period")
     streaks = pg.locator(".nsf-card").filter(has_text="Streaks").first.inner_text()
     check(re.search(r"\d+(W|L)\b", streaks) is None and re.search(r"\d+ (wins?|loss(es)?)", streaks), f"DB4: streaks in words ({streaks!r})")
+    tab(pg, "Today"); nav(pg, "Trades")  # the last results: the journal's header (Today keeps to its books, #84 4d)
     kpi = pg.locator("[data-result-run]")
     col = kpi.locator(".v").evaluate("e => getComputedStyle(e).color")
     check(kpi.count() == 1 and "1 loss in a row" not in kpi.inner_text(), f"DB9: the last result said plainly ({kpi.inner_text()!r})")
     check(col not in ("rgb(244, 114, 114)",), f"DB9: in a neutral colour ({col})")
+    insights(pg, "Kite")
     side_streak = int(re.search(r"Clean streak\s*\n?\s*(\d+)", side(pg)).group(1))
-    pg.get_by_role("group", name="Dashboard section").get_by_role("button", name="Discipline").click(); pg.wait_for_timeout(300)
+    section(pg, "Discipline")
     disc = pg.locator(".nsf-card").filter(has_text="Adherence").first.inner_text()
     dash_streak = int(re.search(r"Clean streak\s*\n?\s*(\d+)", disc).group(1))
-    # newest first: Offline at 12:00 and Kite at 11:00 are clean, the 09:30 one isn't (sorting by day alone read 0)
-    check(side_streak == dash_streak == 2, f"DB3: one clean streak, sidebar {side_streak} = Discipline {dash_streak} (= 2)")
+    # Kite's own (#84 4b), newest first: 11:00 is clean, the 09:30 one isn't (sorting by day alone read 0)
+    check(side_streak == dash_streak == 1, f"DB3: one clean streak, sidebar {side_streak} = Discipline {dash_streak} (= 1)")
 
     # ── DB8 + VD3: Breakdown ──
-    pg.get_by_role("group", name="Dashboard section").get_by_role("button", name="Breakdown").click(); pg.wait_for_timeout(300)
+    section(pg, "Breakdown")
     best = pg.locator("[data-best-worst='Best']").inner_text()
     check("−" not in best, f"DB8: Best lists only winners ({best!r})")
-    check(pg.locator("[data-charges-account='Offline']").count() == 1 and "its own commission" in pg.locator("[data-charges-account='Offline']").inner_text(), "DB8: Offline's commission on its own line")
     check(pg.locator("[data-charges-account='Kite']").count() == 1 and "Zerodha" in pg.locator("[data-charges-account='Kite']").inner_text(), "DB8: Kite's charges as Zerodha's")
     holes = pg.evaluate("""() => { const g = [...document.querySelectorAll('.g2')].find(x => x.querySelector('[data-best-worst]')); if (!g) return null;
       const cols = getComputedStyle(g).gridTemplateColumns.split(' ').length, kids = [...g.children];
       const last = kids[kids.length - 1], r = last.getBoundingClientRect(), gr = g.getBoundingClientRect();
       return { cols, full: Math.abs(r.width - gr.width) < 2, n: kids.length }; }""")
     check(holes and holes["full"], f"VD3: a breakdown card without a partner spans the row ({holes})")
-    pg.get_by_role("group", name="Dashboard section").get_by_role("button", name="Overview").click(); pg.wait_for_timeout(300)
+    insights(pg, "Offline")
+    check(pg.locator("[data-charges-account='Offline']").count() == 1 and "its own commission" in pg.locator("[data-charges-account='Offline']").inner_text(), "DB8: Offline's commission on its own line")
+    section(pg, "Overview")
 
     # ── DB7: no Your money card without payouts or fees ──
     check(pg.locator(".nsf-card").filter(has_text="Your money").count() == 0, "DB7: no Your money card that repeats the hero")
@@ -301,7 +305,7 @@ with sync_playwright() as p:
     # ── PH1 / PH3 / ST4 on a phone ──
     ph = b.new_page(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
     ph.on("pageerror", lambda e: errs.append(str(e)))
-    seed(ph)
+    seed(ph); go(ph, "Trades")  # the strip: the journal's header (Today has its own tiles, #84 4d)
     strip = ph.locator("[data-risk='strip']")
     st = strip.text_content()  # as written; the phone shows the labels in capitals
     check("Today" in st and "Room" in st and re.search(r"At risk|Risk", st) and re.search(r"Cap(ital)?", st), f"PH1: the strip shows today, room and what's at risk ({st!r})")
@@ -319,8 +323,9 @@ with sync_playwright() as p:
     check(sw_["x"] + sw_["width"] <= 390 and ph.evaluate("document.documentElement.scrollWidth") <= 390, "PH1: the strip fits a 390px phone")
     saved = ph.evaluate("localStorage.getItem('nsf_period')")
     ph.locator("[data-strip-day]").click(); ph.wait_for_timeout(400)
-    check(ph.get_by_role("group", name="Period").locator("[aria-pressed='true']").inner_text() == "Today", "PH1: tapping the day opens today")
-    check(ph.evaluate("localStorage.getItem('nsf_period')") == saved, "PH1: …without changing the period the dashboard remembers")
+    check(ph.locator("[data-today]").count() == 1, "PH1: tapping the day opens Today (#84 4d)")
+    check(ph.evaluate("localStorage.getItem('nsf_period')") == saved, "PH1: …without changing the period the books remember")
+    tab(ph, "Kite")  # a page with a period switch
     hs = ph.evaluate("""() => ({ book: Math.min(...[...document.querySelectorAll('.topbar [aria-label="Book view"] button')].map(b => b.getBoundingClientRect().height)),
       seg: Math.min(...[...document.querySelectorAll('[aria-label="Period"] button')].map(b => b.getBoundingClientRect().height)),
       icon: Math.min(...[...document.querySelectorAll('.topbar .nsf-icon-btn')].map(b => b.getBoundingClientRect().height)) })""")

@@ -3,7 +3,7 @@ converted at the exit, and pays the account's commission; a ₹ trade saved with
 contract's size. Made-up trades only."""
 import datetime as dt, re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, check, finish, launch, nsf, ready, reset
+from _nsf import BASE, check, finish, launch, nsf, ready, reset, tab, insights
 
 D = dt.date.today()
 d = lambda n: (D + dt.timedelta(days=n)).isoformat()
@@ -48,7 +48,7 @@ with sync_playwright() as p:
     pg.get_by_label("P&L ($)").fill("640"); qa.get_by_role("button", name="Save trade").click(); pg.wait_for_timeout(400)
     x = [t for t in nsf(pg, "trades") if t.get("stockName") == "EURGBP"]
     check(len(x) == 1 and x[0]["multiplier"] == 128000, f"saved at the $ per point its P&L says: 640 ÷ 0.005 = 128,000 ({x[0].get('multiplier') if x else None})")
-    seed(pg, "personal")
+    seed(pg, "personal"); tab(pg, "Kite")  # open positions: Kite's page (#84 4b)
     close(pg, "m_crude", "6050")
     t = {x["id"]: x for x in nsf(pg, "trades")}["m_crude"]
     check(t["status"] == "Closed" and t["pnl"] == 5000, f"crude saved without its multiplier: 50 points × 100 = ₹5,000 ({t.get('pnl')})")
@@ -60,6 +60,7 @@ with sync_playwright() as p:
             "date": d(0), "exitDate": d(0), "entryTime": "10:00", "exitTime": "11:00", "behaviourFlags": ["SL not followed"]}
     pg.evaluate("""(t) => { localStorage.setItem('nsf_trades', JSON.stringify(t)); localStorage.setItem('nsf_settings', JSON.stringify({ totalCapital: 1000000, reviewSince: '2000-01-01' })); }""", [LEAK])
     pg.reload(); ready(pg); pg.wait_for_timeout(800)
+    insights(pg, "Offline")  # Offline's analysis (#84 4b–4d)
     for sec in ["Discipline", "Overview"]:
         g = pg.get_by_role("group", name="Dashboard section")
         if "Ignoring stops" in pg.locator("main").inner_text(): break

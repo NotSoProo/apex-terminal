@@ -1,6 +1,6 @@
 // "Needs you": the few things worth doing next, each one tap away. The dashboard card and the 🔔 list the same items.
 import { addDays, fmtDay, isTradingDay, istDayOfMonth, istYmd, shiftMonth, today, weekStart } from "./dates.js";
-import { closedDate, isClosed } from "./trades.js";
+import { closedDate, isClosed, platformOf } from "./trades.js";
 import { toReview } from "./review.js";
 
 export const kiteSyncedToday = (kiteLive) => {
@@ -143,8 +143,9 @@ export const needsYouItems = ({ trades, kiteLive, reviews, propStates = [], ledg
   if (monthDue) items.push({ kind: "month-close", text: `Close ${MONTHS[+monthDue.month.slice(5, 7) - 1]}: upload its tradebook`, action: "Upload", level: "amber" });
   // Past expiry: settled at expiry, with no trade in the tradebook, so the settlement price is typed
   const missedIds = new Set((missed?.items || []).map(i => i.t.id));
-  const stale = trades.filter(t => !missedIds.has(t.id) && staleOf(t, kiteLive)).length;
-  if (stale) items.push({ kind: "close", text: `${stale} position${stale !== 1 ? "s" : ""} need${stale === 1 ? "s" : ""} an exit`, action: "Fix", level: "amber" });
+  const staleT = trades.filter(t => !missedIds.has(t.id) && staleOf(t, kiteLive)), stale = staleT.length;
+  // the book they're on: its page has the open positions (#84 4b)
+  if (stale) items.push({ kind: "close", text: `${stale} position${stale !== 1 ? "s" : ""} need${stale === 1 ? "s" : ""} an exit`, action: "Fix", level: "amber", account: platformOf(staleT[0]) });
   if (reviewSince != null) {
     const due = toReview(closed, reviewSince);
     if (due.length) {

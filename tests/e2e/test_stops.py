@@ -3,7 +3,7 @@ tap while in profit, moving the stop keeps the first one for R, fixing a mistake
 undone. At risk goes by the stop where it stands now. Made-up trades only."""
 import datetime as dt, re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, NO_NUDGES, axe, check, finish, launch, nsf, ready, reset, go
+from _nsf import BASE, NO_NUDGES, axe, book_view, check, finish, launch, nsf, open_offline, ready, reset, go
 
 D = dt.date.today().isoformat()
 def tr(i, **k):
@@ -24,10 +24,9 @@ row = lambda pg, name: pg.locator("#open-positions ~ * .list-row, .list-row").fi
 with sync_playwright() as p:
     b = launch(p); errs = []
     pg = b.new_page(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True); pg.on("pageerror", lambda e: errs.append(str(e)))
-    seed(pg)
-    strip = pg.locator('[data-risk="strip"]')
-    ns = strip.locator(".strip-nostop")
-    check(ns.count() == 1 and ns.inner_text().strip().startswith("+1") and "1 open without a stop" in (strip.locator("[data-strip-risk]").get_attribute("title") or ""), f"the short has no stop ({strip.inner_text()!r})")
+    seed(pg); open_offline(pg)  # Offline's page: its status and its open positions (#84 4b)
+    strip = pg.locator("[data-book-status] [data-strip-risk]")
+    check("+1 no stop" in strip.inner_text(), f"the short has no stop ({strip.inner_text()!r})")
     sv = row(pg, "SILVERM27FEBFUT")
     # a short's stop below the entry: locked profit, said so and saved, not refused
     sv.get_by_role("button", name="Add stop").click(); pg.wait_for_timeout(200)
@@ -70,7 +69,7 @@ with sync_playwright() as p:
     pg.get_by_role("button", name="Offline", exact=True).first.click(); pg.wait_for_timeout(300)
     orisk = pg.locator("[data-open-risk]").inner_text()
     check("no stop" not in orisk and "Unknown" not in orisk, f"Calculator: a stop at breakeven counts as a stop, nothing at risk ({orisk!r})")
-    go(pg, "Dashboard"); pg.wait_for_timeout(500)
+    open_offline(pg); book_view(pg, "Dashboard"); pg.wait_for_timeout(500)
     w = pg.evaluate("document.documentElement.scrollWidth - window.innerWidth")
     check(w <= 0, f"no sideways scroll ({w}px)")
     axe(pg, "open positions with stops")

@@ -1,7 +1,7 @@
 """Kite daily-sync flow against mocked /api/data, /api/kite/sync, /api/kite/start and a stand-in Zerodha login page."""
 import datetime as dt, re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, PASSCODE as PASS, Cloud, amt, check, finish, launch, FAST_SYNC, ist_today, nse_trading_day, go, tab
+from _nsf import BASE, PASSCODE as PASS, Cloud, amt, check, finish, launch, FAST_SYNC, ist_today, nse_trading_day, go, tab, book_view
 from _seed import future_contract
 cloud_box = Cloud()
 class _CloudView:
@@ -74,7 +74,7 @@ with sync_playwright() as p:
     check(len(gold) == 1 and gold[0]["status"] == "Open", "gold open position built")
     check(pg.evaluate("location.hash") == "", "hash cleared after return from Zerodha")
     check(pg.get_by_text(SILVER).count() >= 1, "warning names the position opened before history")
-    go(pg, "Dashboard"); pg.wait_for_timeout(300)
+    tab(pg, "Kite"); book_view(pg, "Dashboard"); pg.wait_for_timeout(300)  # open positions: Kite's page (#84 4b)
     main = pg.inner_text("main")
     check("Open positions · 2" in main, "dashboard shows 2 open positions (1 built + 1 from Kite only)")
     check("+₹2,000" in main or "+₹2.0K" in main, "gold floating P&L from Kite")
@@ -106,17 +106,19 @@ with sync_playwright() as p:
     check(not [t for t in trades if t["stockName"] in ("INFY", "HDFCBANK")], "a delivery buy and a sale of holdings never become trades (no phantom short)")
     main = pg.inner_text("main")
     check("INFY" not in pg.locator("#open-positions").inner_text(), "the delivery buy isn't an open trading position")
+    tab(pg, "Invest")  # the investments card: the Invest tab's (#84 4a; Today has a tile, 4d)
     inv = pg.locator("[data-investments=card]")
     check(inv.count() == 1 and "₹2.00L" in pg.inner_text("main"), "Investments card: holdings worth ₹3.38L, pledged margin ₹2.00L")
     it = inv.inner_text()
     check("Add ₹30.0K in cash" in it and "₹1.10L funding trades" in it, f"₹50K cash pays first, pledged stocks fund ₹1.10L of ₹1.60L: ₹30K over the half ({it[:200]!r})")
     check("cash ₹50.0K" in it and "F&O margin in use ₹1.60L" in it, "the warning shows Kite's own numbers, to check against Kite's Funds page")
+    tab(pg, "Today"); go(pg, "Trades")  # the rail's summary and the strip: the journal's
     check("pledged" not in pg.inner_text("nav.sidebar [data-risk=summary]"), "capital hidden: no rupees of the risk base, pledged margin included (ST4)")
     pg.locator("[data-risk=strip]").get_by_role("button", name="Show capital").click(); pg.wait_for_timeout(150)
     rs = pg.inner_text("nav.sidebar [data-risk=summary]")
     check("Includes ₹2.00L pledged margin" in rs and re.search(r"₹10\.[01]K", rs), f"risk per trade: 1% of (₹8L + the day's trading P&L) + ₹2L pledged ≈ ₹10.1K ({rs[:90]!r})")
-    pg.locator("[data-investments=card]").get_by_role("button", name="Holdings").click(); pg.wait_for_timeout(300)
-    check(pg.url.endswith("/invest") and pg.locator("h1.page-title").inner_text() == "Invest", "Holdings opens the Invest tab (#84 4a)")
+    tab(pg, "Invest")
+    check(pg.url.endswith("/invest") and pg.locator("h1.page-title").inner_text() == "Invest", "the Invest tab (#84 4a)")
     # MTF first (you hold some): ₹90K of ITC, ₹22.5K yours (4×), ₹67.5K borrowed at 0.04% a day = ₹27
     mtf = pg.locator("[data-mtf=panel]").inner_text()
     check("₹67.5K" in mtf and "₹27 a day" in mtf and "4.0×" in mtf and "₹22.5K" in mtf, f"MTF tab first: your money, what's borrowed, what it costs a day ({mtf[:200]!r})")
@@ -153,9 +155,8 @@ with sync_playwright() as p:
     yours = 338000 - 67500 - paid
     own = pg.locator("[data-mtf=own]").inner_text()
     check(f"Yours ₹{yours / 1e5:.2f}L after ₹67.5K borrowed on MTF and ₹{paid} interest not yet debited" in own, f"your own money: the holdings less the loan and its interest ({own!r})")
-    tab(pg, "Today")
-    head = pg.locator("[data-investments=yours]").inner_text()
-    check(head.split() == [f"₹{yours / 1e5:.2f}L", "yours"], f"dashboard card leads with yours, not the ₹3.38L ({head!r})")
+    head = pg.locator("[data-investments=yours]").inner_text()  # Invest's card, above its panel (#84 4a)
+    check(head.split() == [f"₹{yours / 1e5:.2f}L", "yours"], f"the card leads with yours, not the ₹3.38L ({head!r})")
     sm = pg.locator("[data-investments=sum]").inner_text()
     check(f"₹3.38L holdings − ₹67.5K borrowed − ₹{paid} interest" in sm and "1.2× exposure" in sm, f"…shown as a sum you can check, with the exposure ({sm!r})")
     pnl = pg.locator("[data-investments=pnl]").inner_text()
@@ -167,11 +168,10 @@ with sync_playwright() as p:
     check(pg.locator("[data-investments=unknown]").count() == 0, "every loan known: no note")
     # A loan Kite hasn't sized yet isn't guessed: the card says it's left out, until you set its leverage
     kite["noMargin"] = True
-    pg.get_by_role("button", name="Sync Kite").click(); pg.wait_for_timeout(800)
+    tab(pg, "Kite"); pg.get_by_role("button", name="Sync Kite").click(); pg.wait_for_timeout(800); tab(pg, "Invest")
     note = pg.locator("[data-investments=unknown]")
     check(note.count() == 1 and "1 MTF holding" in note.inner_text() and "₹67.5K borrowed" in pg.locator("[data-investments=sum]").inner_text(),
           f"a loan not known yet: said, not guessed ({note.inner_text() if note.count() else ''!r})")
-    pg.locator("[data-investments=card]").get_by_role("button", name="Holdings").click(); pg.wait_for_timeout(300)
     pg.locator("[data-mtf-row=SBIN]").get_by_label("Leverage ×").fill("5"); pg.wait_for_timeout(400)
     pg.keyboard.press("Escape"); pg.wait_for_timeout(300)
     check(pg.locator("[data-investments=unknown]").count() == 0 and "₹73.9K borrowed" in pg.locator("[data-investments=sum]").inner_text(),

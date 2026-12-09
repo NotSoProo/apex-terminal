@@ -6,7 +6,7 @@ import { DISPLAY_MODES, DISPLAY_NAMES } from "../lib/constants.js";
 import { amt } from "../lib/money.js";
 import { Btn, Icon, IconBtn, Segmented } from "../ui/kit.jsx";
 import { C, cx, tone, syncColor } from "../ui/theme.js";
-import { currentTab, isBookPage } from "./tabs.js";
+import { currentTab, isBookPage, isTodayPage } from "./tabs.js";
 
 // Each screen's name, as the tabs and the rail call it (#84 4a)
 const TITLES = { today: "Today", invest: "Invest", kite: "Kite", offline: "Offline", prop: "Prop", "prop-trades": "Trades", review: "Review", tools: "Tools", data: "Data" };
@@ -35,10 +35,12 @@ export function Topbar({ a }) {
   const oneProp = tab === "prop" && ownPage && view.accounts?.length === 1 && view.id !== PROP && viewOf(a.settings, PROP, "prop").id !== view.id;
   const sub = !ownPage ? null : page !== "dashboard" ? `${page === "insights" ? "All insights" : "Trades"}${oneProp ? ` · ${view.label}` : ""}` : oneProp ? view.label : null;
   const back = () => page !== "dashboard" ? go("dashboard") : setAccount(PROP);
-  const strip = world === "personal" && ["dashboard", "trades", "calculator", "insights"].includes(page) && !(ownPage && page === "dashboard");
-  const hasSwitch = (book && !propOnly && !ownPage) || pickWorld;
+  // Today (#84 4d) has every book's figures on it: no strip, no switch, the markets open beside the date
+  const todayPage = isTodayPage(a);
+  const strip = world === "personal" && ["dashboard", "trades", "calculator", "insights"].includes(page) && !(ownPage && page === "dashboard") && !todayPage;
+  const hasSwitch = (book && !propOnly && !ownPage && !todayPage) || pickWorld;
   const switches = hasSwitch ? <>
-    {book && !propOnly && !ownPage && <Segmented label="Book view" className="book-switch" options={[["dashboard", "Dashboard"], ["trades", "Trades"]]} value={page === "trades" ? "trades" : "dashboard"} onChange={go} />}
+    {book && !propOnly && !ownPage && !todayPage && <Segmented label="Book view" className="book-switch" options={[["dashboard", "Dashboard"], ["trades", "Trades"]]} value={page === "trades" ? "trades" : "dashboard"} onChange={go} />}
     {pickWorld && <Segmented label="Books" className="book-switch" options={[["personal", "Your books"], ["prop", "Prop"]]} value={world} onChange={setWorld} />}
   </> : null;
   return (
@@ -47,7 +49,7 @@ export function Topbar({ a }) {
         {sub && <IconBtn icon="chevL" label={page !== "dashboard" && oneProp ? `Back to ${view.label}` : `Back to ${title}`} className="topbar-back" onClick={back} data-book-back />}
         <div style={{ minWidth: 0 }}>
           <h1 className={cx("page-title", TONE[tab])}>{title}</h1>
-          <div className="page-date">{sub || dateLabel}</div>
+          <div className="page-date">{sub || (todayPage ? <>{dateLabel}<span className="today-markets"><span className="sep"> · </span>{a.marketLine}</span></> : dateLabel)}</div>
         </div>
         {/* on a computer the switches sit beside the name, so the page starts higher */}
         {!isMobile && switches}
@@ -71,7 +73,7 @@ export function Topbar({ a }) {
         <Bell count={bellItems.length} onOpen={() => setModal("notifications")} />
         {isMobile && <IconBtn icon="more" label="More" onClick={() => setModal("more")} aria-haspopup="dialog" data-more-btn />}
       </div>
-      {((isMobile && hasSwitch) || (!isMobile && book && !ownPage && (shell.resultRun || prop))) && (
+      {((isMobile && hasSwitch) || (!isMobile && book && !ownPage && !todayPage && (shell.resultRun || prop))) && (
         <div className="row topbar-sub" style={{ flexBasis: "100%", gap: 12, flexWrap: "wrap" }}>
           {isMobile && switches}
           {!isMobile && (

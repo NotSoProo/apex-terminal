@@ -4,7 +4,7 @@ JR1 one name per market · JR2 Finish first, the rest under More · JR3 / BI1 re
 JR4 Next at hand · JR5 the trades start near the top · PH2 Review in the phone's tab bar · AX1 keys."""
 import datetime as dt, re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, check, finish, launch, nsf, open_settings, open_trade, ready, reset, go, add_trade
+from _nsf import BASE, check, finish, launch, nsf, open_settings, open_trade, ready, reset, go, add_trade, insights, section
 from _seed import future_contract
 
 T = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=5, minutes=30)).date()   # the app's day is India's
@@ -20,10 +20,10 @@ def tr(i, **k):
     base.update(k); return base
 
 SEED = [
-    tr("m2", platform="Offline", stockName="Crude Oil", market="MCX Crude Oil", date=ago(2), exitDate=ago(2), entryTime="10:00", entry="6000", exitPrice="6020", stopLoss="5990", multiplier=100, pnl=2000),
+    tr("m2", platform="Kite", source="manual", stockName="Crude Oil", market="MCX Crude Oil", date=ago(2), exitDate=ago(2), entryTime="10:00", entry="6000", exitPrice="6020", stopLoss="5990", multiplier=100, pnl=2000),
     tr("k2", stockName=CRUDE, market="MCX", date=ago(1), exitDate=ago(1), entryTime="14:00", entry="6000", exitPrice="5980", stopLoss="5990", multiplier=100, pnl=-2000, behaviourFlags=["SL not followed"]),
     tr("k1", stockName=SILVER, market="MCX", entryTime="10:00", entry="88000", exitPrice="88200", stopLoss="87800", multiplier=5, pnl=1000),
-    tr("m1", platform="Offline", stockName="Silver Mini", market="MCX Silver Mini", entryTime="11:00", entry="88000", exitPrice="87900", stopLoss="87800", multiplier=5, pnl=-500, mistakeTag="Moved stop"),
+    tr("m1", platform="Kite", source="manual", stockName="Silver Mini", market="MCX Silver Mini", entryTime="11:00", entry="88000", exitPrice="87900", stopLoss="87800", multiplier=5, pnl=-500, mistakeTag="Moved stop"),
     tr("old", stockName="NIFTY", market="Nifty 50", date=ago(40), exitDate=ago(40), grade="B", setupTag="NSS", liquidity="Yes", entry="24000", exitPrice="24100", stopLoss="23950", multiplier=65, pnl=6500),
 ]
 WK = (T + dt.timedelta(days=1)).isoformat() if T.weekday() == 6 else monday(T)   # the week the weekly review sets
@@ -63,14 +63,14 @@ with sync_playwright() as p:
     sv = wkb.locator('[data-bias-sym="XAUUSD"]')
     check("silver" in sv.inner_text(), "JR1/#51: silver reads from Gold / Silver")
     pg.keyboard.press("Escape"); pg.wait_for_timeout(300)
-    nav(pg, "Dashboard")
+    insights(pg, "Kite")
     pg.get_by_role("group", name="Period").get_by_role("button", name="All").click(); pg.wait_for_timeout(300)
-    pg.get_by_role("group", name="Dashboard section").get_by_role("button", name="Breakdown").click(); pg.wait_for_timeout(300)
+    section(pg, "Breakdown")
     bd = pg.get_by_role("group", name="Group by").locator("xpath=..").inner_text()
     check(re.search(r"Silver Mini\n2 trades", bd) is not None and "SILVERM" not in bd and re.search(r"Crude Oil\n2 trades", bd) is not None, f"JR1: the breakdown adds the contract and the hand-logged trade together ({bd[:200]!r})")
-    pg.get_by_role("group", name="Dashboard section").get_by_role("button", name="Discipline").click(); pg.wait_for_timeout(300)
+    section(pg, "Discipline")
     check("Moved stop" in pg.locator("main").inner_text() and pg.locator("main").get_by_text("Top mistakes").count() >= 1, "JR5: Top mistakes live in Discipline")
-    pg.get_by_role("group", name="Dashboard section").get_by_role("button", name="Overview").click()
+    section(pg, "Overview")
 
     # ── JR5: the trades start near the top ──
     nav(pg, "Trades")

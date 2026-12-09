@@ -1,7 +1,7 @@
 """End-to-end checks against the built app (vite preview on :4173)."""
 import os, re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, FIXTURES, axe, check, finish, launch, open_offline, open_settings, read_tradebook, round_trips, reset, unlock_start, add_trade, go
+from _nsf import BASE, FIXTURES, axe, check, finish, launch, open_offline, open_settings, read_tradebook, round_trips, reset, unlock_start, add_trade, go, insights, section
 CSV = os.path.join(FIXTURES, "mcx_tradebook.csv")
 EXPECTED = sorted(round(t["pnl"]) for t in round_trips(read_tradebook(CSV)))
 errors = []
@@ -111,13 +111,11 @@ with sync_playwright() as p:
         pg.locator('[aria-label="Account filter"]').get_by_role("button", name="All", exact=True).click()
 
         # ── Dashboard tabs + display modes ──
-        navto(pg, "Dashboard")
-        for tab in ["Discipline", "Breakdown", "Overview"]:
-            pg.get_by_role("button", name=tab, exact=True).click(); pg.wait_for_timeout(150)
-        pg.locator('[aria-label="Account filter"]').get_by_role("button", name="All", exact=True).click(); pg.wait_for_timeout(150)
+        insights(pg, "Kite")  # Kite's analysis cards, every section on one screen (#84 4b–4d)
+        for name in ["Discipline", "Breakdown", "Overview"]: section(pg, name)
         if not mobile: axe(pg, "dashboard")
         if mobile:
-            for _ in range(2): pg.locator("header .nsf-icon-btn").first.click()   # ₹ → R → Hide
+            for _ in range(2): pg.locator("header [data-amounts]").click()   # ₹ → R → Hide
         else:
             pg.get_by_role("button", name="Hide", exact=True).click()
         pg.wait_for_timeout(150)
@@ -126,7 +124,7 @@ with sync_playwright() as p:
         navto(pg, "Trades"); body = pg.inner_text("main")
         leaks = re.findall(r"[−+-]?₹[\d,.]+[KLCr]*", body)
         check(not leaks, f"[{tag}] hidden mode leaks no rupee amounts on trades {leaks[:3]}")
-        if mobile: pg.locator("header .nsf-icon-btn").first.click()
+        if mobile: pg.locator("header [data-amounts]").click()
         else: pg.get_by_role("button", name="₹", exact=True).click()
 
         # ── Calculator ──

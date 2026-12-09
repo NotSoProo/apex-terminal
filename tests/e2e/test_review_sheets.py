@@ -3,7 +3,7 @@ reason each show only what's picked, and open a sheet (a bottom sheet on a phone
 saved with one mistake keeps it; a single pick closes its sheet; the Dashboard's Top mistakes counts every mistake."""
 import datetime as dt, re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, axe, check, finish, launch, nsf, open_trade, ready, reset, sheet, go
+from _nsf import BASE, axe, check, finish, launch, nsf, open_trade, ready, reset, sheet, go, insights, section
 
 T = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=5, minutes=30)).date().isoformat()
 OLD = "Moved stop wider / no stop"
@@ -64,8 +64,7 @@ with sync_playwright() as p:
     check(T_(pg, "a").get("managed") == "No" and "Managed well: No" in txt(a.locator("[data-sheet-row='execution']")), "execution: its answer as a chip")
 
     # the Dashboard's Top mistakes counts every mistake on a trade
-    nav(pg, "Dashboard")
-    pg.get_by_role("group", name="Dashboard section").get_by_role("button", name="Discipline").click(); pg.wait_for_timeout(300)
+    insights(pg, "Kite"); section(pg, "Discipline")
     top = txt(pg.locator("section").filter(has=pg.get_by_role("heading", name="Top mistakes")))
     check(OLD in top and "Booked profit too early (fear)" in top, f"Top mistakes: both mistakes on the trade ({top[:160]!r})")
 

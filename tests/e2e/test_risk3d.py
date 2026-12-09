@@ -26,6 +26,7 @@ with sync_playwright() as p:
     pg.evaluate("""([t]) => { localStorage.setItem('nsf_trades', JSON.stringify(t)); localStorage.setItem('nsf_hide', JSON.stringify('numbers'));
       localStorage.setItem('nsf_settings', JSON.stringify({ totalCapital: 1000000, dailyDDLimit: 3, weeklyCeilingPct: 2, reviewSince: '2099-01-01' })); }""", [KITE])
     pg.reload(); ready(pg); pg.wait_for_timeout(600)
+    go(pg, "Trades")  # the strip: the journal's header (Today has its own tiles, #84 4d)
 
     # ── Room: the week's ceiling binds ──
     room = pg.locator("[data-risk=strip] [data-strip-room]")

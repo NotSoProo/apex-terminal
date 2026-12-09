@@ -128,6 +128,7 @@ with sync_playwright() as p:
     K = lambda i, **k: {"id": i, "source": "manual", "platform": "Kite", "direction": "Long", "status": "Open", "market": "MCX", "stockName": "CRUDEOIL26DECFUT", "segment": "COM",
                         "entry": "6000", "qty": "1", "multiplier": 100, "date": D.isoformat(), "entryTime": "10:00", "exitPrice": "", "exitDate": "", **k}
     seed(ph, [K("k1", stopLoss="5980"), K("k2", stopLoss="6010"), K("k3")], {"totalCapital": 1000000, "reviewSince": "2000-01-01"}, world="personal")
+    go(ph, "Trades")  # the strip: the journal's header (Today has its own tiles, #84 4d)
     st = ph.locator("[data-strip-risk]").text_content()
     check(re.search(r"(At risk|Risk)\s*₹2\.0K", st), f"At risk in ₹ when ₹ is picked, capital hidden or not ({st!r})")
     for mode, want in [("R", r"(At risk|Risk)\s*0\.\d+R"), ("hidden", r"(At risk|Risk)\s*0\.\d+R")]:

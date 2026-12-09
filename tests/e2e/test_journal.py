@@ -3,7 +3,7 @@ trade (and split again), the Trades date range, early exits measured against wha
 draw-on-liquidity breakdown. Made-up trades only."""
 import datetime as dt, re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, axe, check, finish, launch, nsf, reset, go
+from _nsf import BASE, axe, book_view, open_offline, check, finish, launch, nsf, reset, go, insights, section, tab
 
 D = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=5, minutes=30)).date()   # the app's day is India's
 d = lambda days=0: (D + dt.timedelta(days=days)).isoformat()
@@ -212,25 +212,24 @@ with sync_playwright() as p:
     pg.get_by_role("group", name="Dates").get_by_role("button", name="All").click(); pg.wait_for_timeout(200)
 
     # ── Dashboard: early exits against what price did next, the review's breakdown, hold to plan ──
-    nav(pg, "Dashboard")
+    open_offline(pg); book_view(pg, "Dashboard")  # these trades are Offline's: its page has the open ones, its All insights the analysis (#84 4b–4d)
     hold = pg.locator("[data-hold-plan]").inner_text()
     check("Hold to plan" in hold and "your target 1×" in hold and "cost you 0.8R" in hold, f"open positions say: hold to plan, with your own evidence ({hold})")
     check("target 6,100" in pg.locator("#open-positions").inner_text(), "the open trade shows its target next to its stop")
-    pg.get_by_role("button", name="Discipline", exact=True).click(); pg.wait_for_timeout(300)
+    insights(pg, "Offline"); section(pg, "Discipline")
     card = pg.locator(".nsf-card").filter(has=pg.locator("[data-early-exits]"))
     ct = card.inner_text().replace("\n", " ")
-    print(ct)
-    check(card.locator("[data-early-exits]").get_attribute("data-early-exits") == "2", "two early exits this period (a cut loser, a winner closed short)")
+    check(card.locator("[data-early-exits]").get_attribute("data-early-exits") == "1", "Offline's one early exit, the cut loser (the NIFTY winner closed short is Kite's: each book its own, #84 4b)")
     # GOLDM: out at half its ₹3K stop, price went on to its target; no target recorded → holding counts as twice the risk:
     # ₹6K − (−₹1.5K) = ₹7.5K left behind = 0.75R of 1% of ₹10L
     check("−0.8R" in ct and "0.8R more (₹7.5K)" in ct, "holding to plan would have made 0.8R (₹7.5K) more")
     check("no target recorded" in ct, "it says when a missing target was counted as 2R")
     axe(pg, "discipline with early exits")
-    pg.get_by_role("button", name="Breakdown", exact=True).click(); pg.wait_for_timeout(300)
+    section(pg, "Breakdown")
     gc = pg.locator("[data-grade-card]")
     check(gc.locator("[data-grade-row='A+']").count() == 1 and gc.locator("[data-grade-row='A']").count() == 1 and pg.locator("[data-review-says]").count() == 0,
           f"by grade, in place of the old card ({gc.inner_text()[:120] if gc.count() else ''!r})")
-    pg.get_by_role("button", name="Overview", exact=True).click(); pg.wait_for_timeout(200)
+    section(pg, "Overview")
 
     # ── Skip: the trades leave the review, counted as skipped; the prop ones still wait ──
     left = PERSONAL_DUE - 4

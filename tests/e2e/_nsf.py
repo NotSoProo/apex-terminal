@@ -155,6 +155,9 @@ def book_view(pg, label):
     (#84 4b), their journal a step down from the page's Trades and back with the header's back step"""
     if pg.locator('header [aria-label="Book view"]').count():
         pg.locator('header [aria-label="Book view"]').get_by_role("button", name=label, exact=True).click(); pg.wait_for_timeout(350); return
+    if pg.locator("[data-today]").count():  # Today (#84 4d): your ₹ books' journal is its last link
+        if label == "Trades": pg.locator("[data-today-all-trades]").click(); pg.wait_for_timeout(350)
+        return
     on_sub = pg.locator("[data-book-back]").count() > 0
     if label == "Dashboard":
         if on_sub: pg.locator("[data-book-back]").click(); pg.wait_for_timeout(350)
@@ -372,3 +375,18 @@ def prop_account(pg, name):
     if pg.locator("[data-ended]").count():
         if pg.locator("[data-ended]").get_attribute("aria-expanded") != "true": pg.locator("[data-ended]").click(); pg.wait_for_timeout(200)
         pg.locator(".acct-ended .bk-row").filter(has_text=name).first.click(); pg.wait_for_timeout(500)
+
+
+def insights(pg, book="Kite"):
+    """A book's analysis cards, its page's All insights (#84 4b–4d: Today has no dashboard of its own): Kite, Offline"""
+    if book == "Offline": open_offline(pg)
+    else:
+        if _stored(pg, "nsf_world", "personal") != "personal": set_world(pg, "personal")
+        tab(pg, book)
+    book_view(pg, "Dashboard")  # from its journal, back to the page
+    pg.locator("[data-book-insights]").click(); pg.wait_for_timeout(700)
+
+def section(pg, name):
+    """A dashboard section: the tab where there are tabs; All insights has every section on one screen"""
+    grp = pg.get_by_role("group", name="Dashboard section")
+    if grp.count(): grp.get_by_role("button", name=name, exact=True).click(); pg.wait_for_timeout(300)

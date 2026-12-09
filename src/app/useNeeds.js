@@ -37,6 +37,10 @@ export function useNeeds({ settings, setSettings, tview, world, propOnly, capita
   const monthDue = useMemo(() => propOnly ? null : monthToClose({ fills, ignored, settings, trades }), [fills, ignored, settings, trades, propOnly, missedDay]); // eslint-disable-line react-hooks/exhaustive-deps
   const needs = useMemo(() => needsYouItems({ trades: tview.filter(t => !isPlan(t) && worldOfTrade(t) === world), kiteLive: world === "prop" ? null : kiteLive, reviews: world === "prop" ? null : reviews,
     propStates: world === "prop" ? propStates : [], ledger: world === "prop" ? ledgerOf(settings) : [], reviewSince: reviewing ? reviewSince : null, ideas, missed: world === "prop" ? null : missed, questions: world === "prop" ? [] : kiteQuestions, monthDue: world === "prop" ? null : monthDue }), [tview, world, kiteLive, reviews, propStates, settings, reviewing, reviewSince, ideas, missed, kiteQuestions, monthDue]);
+  // Today (#84 4d) shows every book, so the prop accounts' act-now items too, whichever world the bell is in: a limit
+  // broken or one loss away, the day's loss level to add, a payout's ₹ to add
+  const propNow = useMemo(() => world === "prop" || propOnly ? [] : needsYouItems({ trades: tview.filter(t => !isPlan(t) && worldOfTrade(t) === "prop"), kiteLive: null, reviews: null,
+    propStates, ledger: ledgerOf(settings) }).filter(x => x.kind === "view" || x.kind === "ledger").map(x => ({ ...x, prop: true })), [tview, world, propOnly, propStates, settings]);
   // ── Kite's own book (#77): the month's trading capital to set, a capital Kite can't cover, statement lines to sort ──
   const { on: kiteBookOn, ledger: kiteLedger, overBy, unsorted: unsortedN } = kiteBookStatusOf({ world, propOnly, settings, kiteLive, tview, fills, capital });
   const monthLong = (ym) => new Date(`${ym}-15T00:00:00Z`).toLocaleString("en-IN", { month: "long", timeZone: "UTC" });
@@ -78,5 +82,5 @@ export function useNeeds({ settings, setSettings, tview, world, propOnly, capita
     setSettings(prev => ({ ...prev, reviewReminder: false }));
     notify("Daily review off", { label: "Undo", fn: () => setSettings(prev => ({ ...prev, reviewReminder: true })) });
   };
-  return { reviewing, reviewSince, biasDue, ideas, missed, kiteQuestions, monthDue, needs, kiteBookOn, capSheet, setCapSheet, openCapital, otherWorld, otherReview, reviewItem, kiteToday, barShown, offBar, bellItems, skipReview, turnOffReview };
+  return { reviewing, reviewSince, biasDue, ideas, missed, kiteQuestions, monthDue, needs, propNow, kiteBookOn, capSheet, setCapSheet, openCapital, otherWorld, otherReview, reviewItem, kiteToday, barShown, offBar, bellItems, skipReview, turnOffReview };
 }
