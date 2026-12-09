@@ -4,7 +4,7 @@ import { BOOK_PERIODS, bookRange, ideasOf, propRowsOf } from "../lib/bookPage.js
 import { accountsOf, worldOfTrade } from "../lib/accounts.js";
 import { propMoney } from "../lib/capital.js";
 import { atRiskOf, todayOf } from "../lib/figures.js";
-import { investmentsOf } from "../lib/investments.js";
+import { investYearOf } from "../lib/investFy.js";
 import { labelOf } from "../lib/instruments.js";
 import { amt } from "../lib/money.js";
 import { fyRange } from "../lib/periods.js";
@@ -30,7 +30,7 @@ const pct = (x) => `${Math.round(x * 100)}%`;
  * Every figure is one the app already works out (lib/figures.js, lib/investments.js, lib/prop.js, lib/capital.js).
  */
 export function TodayPage({ a }) {
-  const { tview, settings, hideMode, capShown, capital, disp, kiteLive, kiteFresh, kiteToday, kiteLogin, kiteSync, kiteBusy, cloud, mtfBuys, propStates, needs, propNow = [], onNeed, go, openTab,
+  const { tview, trades: allTrades = [], fills = [], ignored = [], settings, hideMode, capShown, capital, disp, kiteLive, kiteFresh, kiteToday, kiteLogin, kiteSync, kiteBusy, cloud, mtfBuys, propStates, needs, propNow = [], onNeed, go, openTab,
     openAccounts, setQuickAdd, openScreen, openReview, reviewSince, reviewing, risk, room, weekly, personalAtRisk, pdisp, tradeDisp, isMobile } = a;
   const [bookPeriod] = usePersisted("nsf_book_period", "month");
   const trades = useMemo(() => tview.filter(t => !isPlan(t)), [tview]);
@@ -58,7 +58,9 @@ export function TodayPage({ a }) {
   const wk = weekly, wkIf = wk && wk.limit > 0 ? (wk.used + (personalAtRisk?.amount || 0)) / wk.limit : null;
   const wkRoom = room?.week ?? wk?.room;
   // Invest: what the Invest tab works out (your equity after the loan and the interest owed)
-  const inv = useMemo(() => kiteLive ? investmentsOf(kiteLive, { settings, fills: mtfBuys }) : null, [kiteLive, settings, mtfBuys]);
+  // and its year (#84 4e): after charges and interest, as the Invest tab's headline
+  const year = useMemo(() => investYearOf({ settings, kiteLive, mtfBuys, fills, trades: allTrades, ignored }), [settings, kiteLive, mtfBuys, fills, allTrades, ignored]);
+  const inv = year.inv, invFy = year.fy;
   // Prop
   const propIds = useMemo(() => accountsOf(settings).filter(x => x.kind === "prop").map(x => x.id), [settings]);
   const traded = useMemo(() => new Set(propT.map(platformOf)), [propT]);
@@ -176,12 +178,18 @@ export function TodayPage({ a }) {
           )}
         </>, risk.amount > 0 && <p className="lb td-foot" data-today-risk>Risk per trade <span className="tnum hi">{riskTxt}</span> · {risk.drawdown ? "drawdown size" : "full size"}</p>)}
 
-        {tile("invest", "Invest", inv?.any ? <>
-          <div className="td-fig">
+        {tile("invest", "Invest", inv?.any || invFy.any ? <>
+          {inv.any && <div className="td-fig">
             <span className="lb">{inv.mtf.borrowed > 0 ? "Your equity" : "Holdings"}</span>
             <b className="td-hero tnum" style={{ color: inv.yours < 0 ? C.red : undefined }} data-today-invest>{inr(inv.mtf.borrowed > 0 ? inv.yours : inv.value)}</b>
             <span className="lb">P&amp;L{inv.mtf.borrowed > 0 ? " after interest" : ""} <span className="tnum" style={{ color: tone(inv.mtf.borrowed > 0 ? inv.yoursPnl : inv.pnl) }}>{inr(inv.mtf.borrowed > 0 ? inv.yoursPnl : inv.pnl, { signed: true })}</span>{inv.mtf.borrowed > 0 ? <> · holdings <span className="tnum">{inr(inv.value)}</span></> : null}</span>
-          </div>
+          </div>}
+          {invFy.any && (
+            <div className="lb bk-line" data-today-invest-fy>
+              <span>This FY · after charges{invFy.interest > 0 ? " and interest" : ""}{invFy.start === "unknown" ? " · start unknown" : invFy.odd.length || invFy.unmatched.length ? " · see Invest" : ""}</span>
+              <span className="tnum b" style={{ color: tone(invFy.net) }}>{inr(invFy.net, { signed: true })}</span>
+            </div>
+          )}
           {inv.mtf.any && (
             <div className="td-list" data-today-mtf>
               <p className="lb">MTF · P&amp;L after interest</p>

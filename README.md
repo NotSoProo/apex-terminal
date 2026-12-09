@@ -76,6 +76,16 @@ three columns on a computer, tiles on a phone. Then one **To review** queue acro
 Review and Skip) and the ₹ books' journal. The header's date says what's open (`marketLineAt` in `src/lib/figures.js`,
 MCX's evening session on NSE holidays included). Every figure is the one its book's page shows; nothing new is counted.
 
+**Invest, first version (#84 phase 4e, `src/pages/Invest.jsx`, `src/lib/investFy.js`).** What your holdings made this
+financial year, after charges and MTF interest: **sold this year** (a sale less what its shares cost, the oldest
+first), **on what you hold** (its change from that cost to Kite's price now), charges (Zerodha's delivery rate card,
+each stock's buys and sales a day: an estimate until the funds statement) and MTF interest. Shares held on 1 April
+count from 31 March's close, from Console's holdings statement as on that day; without it, the page says whether this
+year's trades account for everything Kite holds (then nothing was held on 1 April) or which holdings are older. Then
+what you hold (the holdings and MTF panels), the round trips closed this year, and **Bring in**: Console's equity
+tradebook (the buys and sales Kite's daily sync didn't see; delivery stays out of the journal) and the 31 March
+statement. Today's Invest tile shows the same year. Not your taxable gain, and never trading capital or trading P&L.
+
 **Addresses (#84 phase 3b, new ones 4a, `src/app/routes.js`).** Each screen has its own address: `/today` (with `/trades`),
 `/kite` and `/offline` (each with `/trades` and `/insights`), `/prop` (with `/trades` and `/insights`, and `/<account>` when it
 isn't All prop, e.g. `/prop/trades/a_fn`),

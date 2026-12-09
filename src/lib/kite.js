@@ -233,7 +233,7 @@ export const expiryFromSymbol = (sym) => {
 
 // ── Tradebook CSV ──
 // Quoted fields ("1,234.50"), Windows line endings and a byte-order mark are all handled.
-const splitCsvLine = (line) => {
+export const splitCsvLine = (line) => {
   const out = []; let cur = "", quoted = false;
   for (let i = 0; i < line.length; i++) {
     const ch = line[i];

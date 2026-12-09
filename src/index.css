@@ -1218,3 +1218,9 @@ button.td-row { cursor: pointer; }
 .today-markets { color: var(--text-3); }
 @media (max-width: 899px) { .today-markets { display: block; } .today-markets .sep { display: none; } }
 @media (max-width: 1099px) { .td-books { grid-template-columns: 1fr; } .td-books .td-invest { order: 0; } }
+
+/* Invest (#84 4e): Bring in's file rows */
+.bk-file { cursor: pointer; }
+.bk-file:focus-within { outline: 2px solid var(--gold, #e8b86d); outline-offset: -2px; }
+.inv-fy .bk-fig b { line-height: 1.1; margin: 4px 0 2px; }
+.inv .bk-row .rs { white-space: normal; overflow: visible; text-overflow: clip; }
