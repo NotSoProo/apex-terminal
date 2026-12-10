@@ -1,15 +1,14 @@
 import { useState, useCallback } from "react";
 import { accountIdsOf, bookById } from "../books/index.js";
 import { accountsOf, PERSONAL, PROP, worldOfTrade } from "../lib/accounts.js";
-import { cmp } from "../lib/dates.js";
+import { addDays, cmp, shiftMonth, today, weekIdOf, weekStart } from "../lib/dates.js";
 import { toReview } from "../lib/review.js";
 import { isPlan } from "../lib/plans.js";
 import { closedDate, closedAt, platformOf } from "../lib/trades.js";
-import { store } from "../lib/storage.js";
 import { PAGES } from "./boot.js";
 
 // Moving around: pages, Offline under More, review mode, and what a nudge opens (from App.jsx, #84 3a)
-export function useNavigation({ page, setPage, setModal, world, setWorld, account, setAccount, setViews, propOnly, settings, tview, reviewSince, kiteLogin, openCapital }) {
+export function useNavigation({ page, setPage, setModal, setReviewAt = () => {}, setCalcTab = () => {}, world, setWorld, account, setAccount, setViews, propOnly, settings, tview, reviewSince, kiteLogin, openCapital }) {
   const pageInfo = PAGES[page] || PAGES.dashboard;
   // The phone strip's day: the dashboard opens on Today without changing the period it remembers
   const [dashAt, setDashAt] = useState(0);
@@ -43,9 +42,11 @@ export function useNavigation({ page, setPage, setModal, world, setWorld, accoun
     else if (tab === "tools") go("tools");
     else if (tab === "data") go("import");
   };
+  // Review at a tab (#84 4f): the weekly and monthly reviews are its Week and Month, the day's queue its Day
+  const openReviewTab = (tab, at = null) => { setReviewAt({ tab, at }); go("review"); };
   const openTool = (id) => {
     if (id === "prop") return openScreen({ world: "prop", page: "calculator" });
-    store.set("nsf_calc_tab", id === "options" ? "options" : "size"); setCalcAt(Date.now());
+    setCalcTab(id === "options" ? "options" : "size"); setCalcAt(Date.now());
     openScreen({ world: "personal", page: "calculator" });
   };
   // The strip's Today: that view's dashboard on today. From Kite's or Offline's journal or insights, your ₹ books' (the book's
@@ -114,12 +115,12 @@ export function useNavigation({ page, setPage, setModal, world, setWorld, accoun
       setAccount(item.account || PROP); go("dashboard");
       setTimeout(() => document.getElementById("exposure")?.scrollIntoView({ behavior: "smooth", block: "start" }), 150);
     }
-    else if (item.kind === "weekly") setModal("weekly");
-    else if (item.kind === "monthly") setModal("monthly");
+    else if (item.kind === "weekly") openReviewTab("week", weekIdOf(addDays(weekStart(), -7))); // last week's review
+    else if (item.kind === "monthly") openReviewTab("month", shiftMonth(today().slice(0, 7), -1));
     else if (item.kind === "kite") kiteLogin();
     else if (item.kind === "capital-set") openCapital("month");
     else if (item.kind === "capital-over") openCapital("now");
     else if (item.kind === "not-sorted") openAccounts("kite-book");
   };
-  return { openTrade, openTab, openTool, openScreen, calcAt, pageInfo, dashAt, dashStart, go, offlineOn, onOffline, openOffline, openDay, settingsAt, setSettingsAt, openSettingsAt, journalPreset, reviewMode, setReviewMode, journalReviewing, setJournalReviewing, openReview, accFocus, setAccFocus, openAccounts, onNeed };
+  return { openTrade, openTab, openTool, openReviewTab, openScreen, calcAt, pageInfo, dashAt, dashStart, go, offlineOn, onOffline, openOffline, openDay, settingsAt, setSettingsAt, openSettingsAt, journalPreset, reviewMode, setReviewMode, journalReviewing, setJournalReviewing, openReview, accFocus, setAccFocus, openAccounts, onNeed };
 }

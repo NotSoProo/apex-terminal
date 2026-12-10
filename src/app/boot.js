@@ -48,11 +48,16 @@ export const loadInitial = (big = {}) => {
     store.set("nsf_cloud", { ...cloudCfg, version: null, etag: null });
   }
   const reviews = store.get("nsf_reviews", {});
-  // Gentle review nudges: 1st of the month → monthly; Sunday → weekly (each once)
-  let modal = null;
+  // Gentle review nudges: the 1st of the month opens on Review's Month, Sunday on its Week (#84 4f: they're Review's
+  // tabs now), once that day, and only when the app opens where you left off (an address you opened wins)
+  const modal = null;
   const lastMonth = shiftMonth(today().slice(0, 7), -1);
-  if (istDayOfMonth() === 1 && !reviews[lastMonth] && settings.reviewShownDate !== today() && store.get("nsf_monthly_snooze", "") !== today()) modal = "monthly";
-  else if (istWeekday() === 0 && !reviews["week_" + weekStart()] && store.get("nsf_weekly_snooze", "") !== today()) modal = "weekly";
+  const nudge = istDayOfMonth() === 1 && !reviews[lastMonth] && settings.reviewShownDate !== today() && store.get("nsf_monthly_snooze", "") !== today() ? "month"
+    : istWeekday() === 0 && !reviews["week_" + weekStart()] && store.get("nsf_weekly_snooze", "") !== today() ? "week" : null;
+  if (nudge && (typeof window === "undefined" || window.location.pathname === "/")) {
+    store.set("nsf_page", "review"); store.set("nsf_review_at", { tab: nudge, at: null });
+    store.set(nudge === "month" ? "nsf_monthly_snooze" : "nsf_weekly_snooze", today());
+  }
   const h = store.get("nsf_hide", "numbers");
   const hideMode = h === true ? "hidden" : h === "pct" ? "R" : DISPLAY_MODES.some(([m]) => m === h) ? h : "numbers"; // % and R are one now (1R = 1%)
   return { settings, fills, ignored, trades, reviews, modal, hideMode };

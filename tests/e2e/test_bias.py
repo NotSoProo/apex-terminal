@@ -188,7 +188,7 @@ with sync_playwright() as p:
     # ── #75: the Bias card, top of Review, in Prop ──
     card = pg.locator("[data-review-page] [data-bias-card]")
     check(card.count() == 1 and card.get_attribute("data-bias-card") == WK, f"Set bias opens Review with the card on top, for the week of {WK}")
-    check(pg.locator("[data-review-page] > *").first.get_attribute("data-bias-card") == WK, "the card is the first thing on Review")
+    check(pg.locator("[data-review-tab='day'] [data-bias-card]").count() == 1, "on Review's Day, beside the queue (#84 4f)")
     syms = [card.locator("[data-bias-sym]").nth(i).get_attribute("data-bias-sym") for i in range(card.locator("[data-bias-sym]").count())]
     check(syms == ["NIFTY", "DXY", "EURUSD", "XAUUSD", "USOIL", "NASSPX", "BTC"], f"seven rows ({syms})")
     check(f"week of" in txt(card.locator("h2")) and re.search(r"\d of 7 set", txt(card)) is not None, f"header: the week and N of 7 set ({txt(card.locator('h2'))!r})")
@@ -242,10 +242,9 @@ with sync_playwright() as p:
 
     # ── The weekly review shows the same card ──
     nav(pg, "Weekly review")
-    wkb = pg.get_by_role("dialog").locator("[data-bias-card]")
+    wkb = pg.locator("[data-review-tab='week'] [data-bias-card]")
     check(wkb.get_attribute("data-bias-card") == WK and txt(wkb.locator("[data-bias-count]")) == "7 of 7 set", f"the weekly review: the same card, the same picks ({wkb.get_attribute('data-bias-card')})")
     axe(pg, "weekly review with the Bias card")
-    pg.keyboard.press("Escape"); pg.wait_for_timeout(300)
     pg.close()
 
     # ── Personal: the card on Review and the reminder too ──

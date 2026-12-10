@@ -8,7 +8,7 @@ import { overDefault, riskLimits, tradeCapital } from "../lib/capital.js";
 import { canCombine, groupSuggestions, groupTrades, ungroup } from "../lib/groups.js";
 import { periodRange } from "../lib/periods.js";
 import { flagAnswer, GRADES, isPremium, needsReview, pendingFlags, reviewGaps, reviewOn, reviewSinceOf } from "../lib/review.js";
-import { isPlan, logEdit, openPlans as openPlansOf, planFits } from "../lib/plans.js";
+import { isPlan, logEdit } from "../lib/plans.js";
 import { OLD_NOTES, SETUP_TAGS } from "../lib/constants.js";
 import { gradeOf, isV2, pickGrade, SETUPS_V2 } from "../lib/reviewV2.js";
 import { BIAS_MARKET_NAMES, BIAS_OPTS, biasArrow, instrumentOf, leanSides, sidesWith, tradeBias, withBias } from "../lib/bias.js";
@@ -111,7 +111,6 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
   const dispOf = (t) => !isUsd(t) ? disp : usdDisps.get(platformOf(t)) || (view.cur === "$" ? disp : udisp);
   const usdDisp = view.cur === "$" ? disp : udisp;
   const total = (list) => totalOf(list, disp, usdDisp);
-  const waiting = waitingOf(trades);
 
   const q = search.trim().toLowerCase();
   const [from, to] = periodRange(period, range);
@@ -329,7 +328,7 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
               </h2>
               {g.items.map(t => (
                 <TradeRow key={t.id} t={t} setSettings={setSettings} open={!splitView && expanded === t.id} onToggle={splitView ? pickRow : toggle} splitRow={splitView} current={splitView && current?.id === t.id} onFull={isMobileNow ? fullScreen : null} riskPct={riskPct.get(t.id) ?? null} made={made.get(t.id) ?? null} cap={capMap.get(t.id) || 0} selecting={selecting} picked={picked.has(t.id)} onPick={pick} onSplit={split}
-                  plan={t.planId ? plansById.get(t.planId) || null : null} candidates={expanded === t.id && !t.planId ? waiting.filter(p => planFits(p, t)) : NONE}
+                  plan={t.planId ? plansById.get(t.planId) || null : null} candidates={NONE}
                   update={update} updateAndReflag={updateAndReflag} settings={settings} limits={limitsOf(t)} disp={dispOf(t)} onDelete={remove} onEdit={onEdit} onBias={onBias} plans={plans}
                   onNext={expanded === t.id && nextId ? openNext : null} />
               ))}
@@ -340,7 +339,7 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
           {splitView && current && (
             <aside className="journal-split-pane" aria-label={`${labelOf(current)}, open`} data-split-pane={current.id}>
               <TradeRow key={`pane-${current.id}`} t={current} setSettings={setSettings} open onToggle={NOOP} inPane riskPct={riskPct.get(current.id) ?? null} made={made.get(current.id) ?? null} cap={capMap.get(current.id) || 0} selecting={false} picked={false} onPick={pick} onSplit={split}
-                plan={current.planId ? plansById.get(current.planId) || null : null} candidates={!current.planId ? waiting.filter(p => planFits(p, current)) : NONE}
+                plan={current.planId ? plansById.get(current.planId) || null : null} candidates={NONE}
                 update={update} updateAndReflag={updateAndReflag} settings={settings} limits={limitsOf(current)} disp={dispOf(current)} onDelete={remove} onEdit={onEdit} onBias={onBias} plans={plans}
                 onNext={nextAfter(current.id)} />
             </aside>
@@ -373,7 +372,6 @@ const riskMapsOf = lastOf((trades, settings, capital) => {
 });
 const overDefaultOf = lastOf((riskPct, limitsOf) => (t) => overDefault(riskPct.get(t.id) ?? null, limitsOf(t)));
 const plansOf = lastOf((trades) => new Map(trades.filter(isPlan).map(p => [p.id, p])));
-const waitingOf = lastOf(openPlansOf);
 const usdDispsOf = lastOf((udisp, settings, capital) => new Map(accountsOf(settings).filter(a => a.cur === "$").map(a => [a.id, { ...udisp, cap: isOwnUsd(a) ? capital.of(a.id).now() : a.size || 0 }])));
 const listOf = lastOf((closedTrades, q, filterSetup, filterResult, filterFlag, reviewOnly, keep, overRiskOnly, overDefault, noStopOnly, since, from, to) => closedTrades.filter(t => {
   if (q && ![nameOf(t), labelOf(t)].some(x => x.toLowerCase().includes(q))) return false; // the code or the market's name

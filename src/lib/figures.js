@@ -160,6 +160,16 @@ export const propShellOf = (propStates, view) => {
   return { n: live.length, balance: live.reduce((s, x) => s + x.st.balance, 0), today: seen.reduce((s, x) => s + x.st.todayPnl, 0), todayCount: seen.reduce((s, x) => s + x.st.todayCount, 0) };
 };
 
+/** A week's ceiling as it closed (#84 4f, Review's Week): the ₹ books' net that week against 2% (the setting) of the
+ *  capital at its Monday, as weeklyCeilingOf has it on the day. { limit, net, used: 0–1+ } or null with no ceiling. */
+export const weekCeilingOf = ({ trades, settings, capital, ws, we }) => {
+  const pctLimit = +settings?.weeklyCeilingPct || 0;
+  const cap = weekBaseOf(capital, ws, we < today() ? we : today());
+  if (pctLimit <= 0 || cap <= 0) return null;
+  const net = trades.filter(t => isClosed(t) && !isUsd(t) && closedDate(t) >= ws && closedDate(t) <= we).reduce((s, t) => s + netOf(t), 0);
+  const limit = cap * pctLimit / 100;
+  return { limit, net, used: limit > 0 ? Math.max(0, -net) / limit : 0 };
+};
 /** The weekly loss ceiling: your own money (every ₹ account) this week, against a % of your capital as it stood on
  *  Monday; with Kite's open positions at today's last sync, the week as it would stand if they were closed now (shown
  *  beside the realised figures, never mixed into them). null when there's no ceiling to show. */

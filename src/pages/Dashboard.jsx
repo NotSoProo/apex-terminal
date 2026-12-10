@@ -8,7 +8,6 @@ import { GradeCard } from "../components/GradeCard.jsx";
 import { dailyIfStopsHit, stopLocked } from "../lib/thesis.js";
 import { PeriodTabs, RangeBar } from "../components/Period.jsx";
 import { Cockpit, CockpitMini, RunsCard } from "../components/Cockpit.jsx";
-import { PlanningCard, PlansCard } from "../components/Plans.jsx";
 import { accountName, accountsOf, firmOfAccount, PROP } from "../lib/accounts.js";
 import { ledgerOf, propMoney } from "../lib/capital.js";
 import { kiteBookOf, twrDaily, twrDetailOf } from "../lib/kiteBook.js";
@@ -21,7 +20,7 @@ import { fmt, fmtAbs, px, amt, axisAmt, pct } from "../lib/money.js";
 import { INSIGHT_PERIODS, periodRange, periodName } from "../lib/periods.js";
 import { maxDrawdown, thinSeries } from "../lib/series.js";
 import { yourRiskNowOf, isUsd, multOf, shareOf, stopNowOf, platformOf, chargesOf, cleanStreakOf, closedAt, costsOf, grossOf, netOf, rOf, riskedROf, isPropTrade, closedDate, isClosed, isOpen, activeFlagsOf, flagLabel } from "../lib/trades.js";
-import { isPlan, istStamp } from "../lib/plans.js";
+import { isPlan } from "../lib/plans.js";
 import { staleOf } from "../lib/needs.js";
 import { earlyExitStats } from "../lib/review.js";
 import { gradeOf } from "../lib/reviewV2.js";
@@ -427,7 +426,7 @@ function MoneyCard({ pm, pName, disp, openAccounts }) {
   );
 }
 
-export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, settings, setSettings, disp, view, capital, allCapital = capital, setAccount, needs = [], plans, onCloseManual, onEditManual, onSettle, missed = null, kiteQuestions = [], onAnswerKite, onNeed, go, onAdd, openAccounts, propStates = [], propActions, twins, onFoldLogged, onDeleteTrade, onSetStop, onSetDelta, exposureLive = null, mtfBuys = [], reviewBar = false, startPeriod = null, insights = false }) {
+export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, settings, setSettings, disp, view, capital, allCapital = capital, setAccount, needs = [], onCloseManual, onEditManual, onSettle, missed = null, kiteQuestions = [], onAnswerKite, onNeed, go, onAdd, openAccounts, propStates = [], propActions, twins, onFoldLogged, onDeleteTrade, onSetStop, onSetDelta, exposureLive = null, mtfBuys = [], reviewBar = false, startPeriod = null, insights = false }) {
   // startPeriod: opened on a period for this visit only (the phone strip's Today), leaving the remembered one alone
   const [savedPeriod, setSavedPeriod] = usePersisted("nsf_period", "month");
   const [period, setPeriodNow] = useState(() => startPeriod || savedPeriod);
@@ -442,12 +441,11 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
   const [calMonth, setCalMonth] = useState(today().slice(0, 7));
   const isMobile = useIsMobile();
 
-  const openPlans = allTrades.filter(t => isPlan(t) && t.status === "Planned" && view.has(t));
   const propWorld = view.world === "prop";
   // All prop, or a firm: the cockpits of its live accounts
   const overview = view.kind === "prop" && (view.id === PROP || !!view.firm);
   const liveProps = overview ? propStates.filter(x => view.accounts.some(a => a.id === x.acct.id)) : [];
-  if (propWorld && !trades.length && !openPlans.length && !propStates.some(x => x.st)) {
+  if (propWorld && !trades.length && !propStates.some(x => x.st)) {
     return (
       <div className="stack" style={{ gap: 16 }}>
         <AccountBar account={view.id} setAccount={setAccount} settings={settings} world="prop" />
@@ -471,7 +469,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
   // No trades yet (a fresh copy): your capital first, so risk per trade and R are right from the first trade. Asked even
   // when one is there, since a new copy starts on the default capital, not yours (ST5)
   const firstRun = !propWorld;
-  if (!allTrades.some(t => !isPlan(t)) && !openPlans.length) {
+  if (!allTrades.some(t => !isPlan(t))) {
     // Prop, an account set up and no trades yet (a member's first day): its cockpit with the rules, then its trades
     if (propWorld) {
       const one = view.kind === "prop" && view.accounts.length === 1 ? propStates.find(x => x.acct.id === view.accounts[0].id) || null : null;
@@ -654,10 +652,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
   const money = (n, o) => amt(n, d, o);
   const hasOpen = trades.some(isOpen) || !!kiteLive?.positions?.length;
   const hasCeiling = !usdView && +settings.weeklyCeilingPct > 0 && allCapital.on(weekStart()) > 0; // the ceiling is on all your own money
-  const plansById = new Map(allTrades.filter(isPlan).map(p => [p.id, p]));
-  const notTaken = allTrades.filter(t => isPlan(t) && t.status === "Cancelled" && view.has(t)).sort((a, b) => (b.cancelledAt || 0) - (a.cancelledAt || 0));
   const pm = propMoneyFor(view, settings, allTrades, rFrom, rTo);
-  const notTakenInPeriod = notTaken.filter(p => { const dd = istStamp(p.cancelledAt || p.plannedAt || 0).slice(0, 10); return dd >= rFrom && dd <= rTo; });
 
   // Running net P&L inside the selected period, for the hero sparkline
   const periodCurve = [];
@@ -695,6 +690,266 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
   const lastDay = chrono.length ? closedDate(chrono[chrono.length - 1]) : null;
   const showTab = quiet ? "overview" : tab;
   const cap1 = (x) => x.charAt(0).toUpperCase() + x.slice(1);
+
+  // ── The analysis cards (#84 4f): each once, laid out by the Dashboard's sections, or by All insights' questions ──
+  // In a quiet period, the cards with nothing to show stay out (DB6)
+  const showEq = !quiet || (eqWhole && equityData.length > 0), showCal = !quiet || monthDays.length > 0, showWeeks = !quiet || weeks.some(x => x.n);
+  const showStreaks = chrono.length > 0; // no closed trades at all: no "0 wins" card
+  const eqCard = showEq && <Card className="span-all" title="Equity curve" sub={`Cumulative ${usdView ? "account" : "net"} P&L · ${eqWhole ? "all time" : pName}${view.id !== "All" ? ` · ${view.label}` : ""}`}
+            aside={equityData.length > 0 && <div className="tnum" style={{ fontSize: 15, fontWeight: 650, color: tone(running) }}>{money(running, { signed: true })}</div>}>
+            {period !== "all" && <div className="eq-range"><Segmented label="Equity curve range" options={[["period", period === "custom" ? "Dates above" : cap1(pName)], ["all", "All time"]]} value={eqAll ? "all" : "period"} onChange={v => setEqAll(v === "all")} className="inline" /></div>}
+            {equityData.length > 1 ? (
+              <div style={{ height: 220, marginLeft: -6 }} role="img" aria-label={`Equity curve from ${fmtDay(equityData[0].date)} to ${fmtDay(equityData[equityData.length - 1].date)}, ending at ${money(running, { signed: true })}`}>
+                <ResponsiveContainer width="100%" height="100%" initialDimension={CHART_START}>
+                  <AreaChart data={equityChart} margin={{ top: 8, right: 26, bottom: 0, left: 0 }}>{/* room for the last date label */}
+                    <defs>
+                      <linearGradient id="eqFill" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor={running >= 0 ? C.green : C.red} stopOpacity={0.28} />
+                        <stop offset="100%" stopColor={running >= 0 ? C.green : C.red} stopOpacity={0} />
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid strokeDasharray="2 6" stroke={C.border} vertical={false} />
+                    <XAxis dataKey="date" ticks={eqTicks} interval={0} tick={{ fontSize: 11, fill: C.textD }} tickLine={false} axisLine={false} tickFormatter={d => fmtDay(d)} />
+                    <YAxis tick={{ fontSize: 11, fill: C.textD, fontFamily: F_MONO }} tickLine={false} axisLine={false} width={disp.mode === "hidden" ? 8 : 58} tickFormatter={v => disp.mode === "hidden" ? "" : axisAmt(v, d)} />
+                    <ReferenceLine y={0} stroke={C.borderH} strokeDasharray="4 4" />
+                    <Tooltip cursor={{ stroke: C.borderH }} contentStyle={{ background: C.surface3, border: `1px solid ${C.borderH}`, borderRadius: 10, fontSize: 12, color: C.text }} labelStyle={{ color: C.textM, marginBottom: 2 }}
+                      labelFormatter={x => fmtDay(x, { weekday: "short", day: "numeric", month: "short", year: "numeric" })} formatter={(v) => [amt(v, d, { signed: true }), "Cumulative net"]} />
+                    <Area type="monotone" dataKey="pnl" stroke={running >= 0 ? C.green : C.red} strokeWidth={2} fill="url(#eqFill)" dot={false} activeDot={{ r: 4, strokeWidth: 0 }} isAnimationActive={equityChart.length < 200} />
+                  </AreaChart>
+                </ResponsiveContainer>
+              </div>
+            ) : <p className="nsf-hint">{eqWhole ? "The curve appears after your second closed trade." : `The curve appears after the second closed trade ${pName}.`}</p>}
+            {drawdown.amount > 0 && (() => {
+              // Capital at the high: what was in the account(s) then, plus the P&L made up to it (a period's curve starts
+              // from the capital at its start)
+              // (deposits and withdrawals up to the high included). Prop: the account size.
+              const atPeak = usdView && view.world === "prop" ? disp.cap : capital.contributed(drawdown.peakDate || (eqWhole ? (chrono[0] ? closedDate(chrono[0]) : "0000") : rFrom)) + (eqWhole ? 0 : capital.pnlBefore(rFrom));
+              const base = atPeak > 0 ? atPeak + drawdown.peak : 0;
+              const span = `${drawdown.peakDate ? fmtDay(drawdown.peakDate, { day: "numeric", month: "short", year: "2-digit" }) : "the start"} → ${fmtDay(drawdown.troughDate, { day: "numeric", month: "short", year: "2-digit" })}`;
+              return (
+                <div className="dd-line" data-stat="Max drawdown">
+                  <span>Max drawdown <b className="tnum">{money(-drawdown.amount)}</b>{base > 0 && disp.mode !== "hidden" && !disp.capHidden ? <span className="tnum faint"> ({(drawdown.amount / base * 100).toFixed(1)}% from the high)</span> : null}</span>
+                  <span className="faint">{span} · {drawdown.recovered ? "recovered" : drawdown.current > 0 ? <>now <span className="tnum">{money(drawdown.current)}</span> below the high</> : "at a new high"}</span>
+                </div>
+              );
+            })()}
+          </Card>;
+  const calCard = showCal && <Card title="Calendar" sub={monthDays.length ? <>{monthDays.length} trading day{monthDays.length !== 1 ? "s" : ""} · <span className="tnum" style={{ color: tone(monthTotal) }}>{money(monthTotal, { signed: true })}</span></> : "No closed trades this month"}
+            aside={<div className="row" style={{ gap: 2 }}>
+              <IconBtn icon="chevL" label="Previous month" className="sm" onClick={() => setCalMonth(shiftMonth(calMonth, -1))} />
+              <span style={{ fontSize: 13, fontWeight: 600, minWidth: 92, textAlign: "center" }} aria-live="polite">{new Date(calY, calM - 1, 1).toLocaleDateString("en-GB", { month: "short", year: "numeric" })}</span>
+              <IconBtn icon="chevR" label="Next month" className="sm" onClick={() => setCalMonth(shiftMonth(calMonth, 1))} disabled={calMonth >= today().slice(0, 7)} />
+            </div>}>
+            <div className="cal" role="list" aria-label={`Daily net P&L, ${new Date(calY, calM - 1, 1).toLocaleDateString("en-GB", { month: "long", year: "numeric" })}`}>
+              {["M", "T", "W", "T", "F", "S", "S"].map((d, i) => <div key={i} className="cal-dow" aria-hidden="true">{d}</div>)}
+              {Array.from({ length: lead }).map((_, i) => <div key={"e" + i} aria-hidden="true" />)}
+              {Array.from({ length: daysInMonth }).map((_, i) => {
+                const day = i + 1;
+                const ds = `${calMonth}-${pad2(day)}`;
+                const p = calData[ds];
+                const has = p !== undefined;
+                const label = `${fmtDay(ds, { weekday: "long", day: "numeric", month: "long" })}: ${has ? money(p, { signed: true }) : "no trades"}`;
+                return (
+                  <div key={day} role="listitem" title={label} className={cx("cal-day", ds === today() && "today", has && (p >= 0 ? "win" : "loss"))}>
+                    <span className="sr-only">{label}</span>
+                    <span className="d" aria-hidden="true">{day}</span>
+                    {has && disp.mode !== "hidden" && <span className="p" aria-hidden="true">{disp.mode === "numbers" ? (p < 0 ? "−" : "+") + fmtAbs(Math.abs(p), "").replace(/\.\d+(?=[KL])/, "") : amt(p, disp, { signed: true }).replace(/(\.\d)\d/, "$1")}</span>}
+                  </div>
+                );
+              })}
+            </div>
+          </Card>;
+  const weeksCard = showWeeks && <Card title="Week by week" sub="Net P&L, last six weeks">
+              <div className="stack" style={{ gap: 10 }}>
+                {weeks.map(x => (
+                  <div key={x.label} className="row" style={{ gap: 10 }}>
+                    <span style={{ fontSize: 12, color: C.textM, width: 72, flexShrink: 0 }}>{x.label}</span>
+                    <div className="hbar" aria-hidden="true"><span style={{ width: `${Math.abs(x.pnl) / maxWeek * 100}%`, background: x.pnl >= 0 ? C.green : C.red }} /></div>
+                    <span className="tnum" style={{ fontSize: 13, fontWeight: 650, color: x.n ? tone(x.pnl) : C.textD, width: 78, textAlign: "right", flexShrink: 0 }}>{x.n ? money(x.pnl, { signed: true }) : "—"}</span>
+                  </div>
+                ))}
+              </div>
+            </Card>;
+  const streaksCard = showStreaks && <Card title="Streaks" sub="All time, this account">
+              <div className="g3-fixed">
+                <Stat size="sm" label="Current" value={chrono.length ? runWords(Math.abs(curStreak), curStreak > 0) : "—"} color={curStreak > 0 ? C.green : curStreak < 0 ? C.amber : C.textD} />
+                <Stat size="sm" label="Best run" value={runWords(maxWin, true)} color={C.green} />
+                <Stat size="sm" label="Worst run" value={runWords(maxLoss, false)} />
+              </div>
+            </Card>;
+  const adherenceCard = !quiet && <Card title="Adherence" sub={`Trades with no active behaviour flags · ${pName}`}>
+            <div className="g2-fixed" style={{ marginBottom: 14 }}>
+              <Stat size="lg" label="Clean trades" value={pct(adherence)} color={adherence >= 80 ? C.green : C.amber} sub={`${cleanTrades.length} of ${filtered.length}`} />
+              <Stat size="lg" label="Clean streak" value={discStreak} color={discStreak >= 5 ? C.green : C.text} sub="in a row, all time" />
+            </div>
+            <Meter value={adherence} color={adherence >= 80 ? C.green : C.amber} label="Adherence" />
+            {flaggedTrades.length > 0 && (
+              <>
+                <div className="g2-fixed" style={{ gap: 8, marginTop: 16 }}>
+                  <div className="inset" style={{ borderLeft: `3px solid ${C.green}` }}><Stat size="sm" label={`Clean · ${cleanTrades.length}`} value={money(cleanPnl, { signed: true })} color={tone(cleanPnl)} sub={`${cleanWR.toFixed(0)}% win rate`} /></div>
+                  <div className="inset" style={{ borderLeft: `3px solid ${C.amber}` }}><Stat size="sm" label={`Flagged · ${flaggedTrades.length}`} value={money(flaggedPnl, { signed: true })} color={tone(flaggedPnl)} sub={`${flaggedWR.toFixed(0)}% win rate`} /></div>
+                </div>
+                <p className="nsf-hint" style={{ marginTop: 10 }}>{flaggedPnl < cleanPnl ? "Flagged trades are dragging results down — discipline pays." : "Flagged trades held up this period. Small samples can be luck; watch the trend."}</p>
+              </>
+            )}
+          </Card>;
+  const earlyCard = !quiet && <EarlyExitsCard st={earlyExitStats(filtered)} money={money} pName={pName} onOpenTrades={() => go("trades")} />;
+  const fearCard = !quiet && <Card title="Fear cost" sub="What your three fear patterns cost you" toneColor={totalFear > 0 ? C.red : undefined}
+            aside={totalFear > 0 && <div className="tnum" style={{ fontSize: 17, fontWeight: 700, color: C.red }}>{money(-totalFear)}</div>}>
+            <div>
+              {tiltLoss > 0 && <div className="list-row"><div><div style={{ fontSize: 14 }}>Tilt re-entries after a stop</div><div className="row-meta">{tiltCount} re-entr{tiltCount !== 1 ? "ies" : "y"} that lost</div></div><span className="tnum" style={{ fontWeight: 650 }}>{money(-tiltLoss)}</span></div>}
+              {leftOnTable > 0 && <div className="list-row"><div><div style={{ fontSize: 14 }}>Cutting winners early</div><div className="row-meta">{earlyCount} trade{earlyCount !== 1 ? "s" : ""} closed short of target</div></div><span className="tnum" style={{ fontWeight: 650, color: C.amber }}>{money(-leftOnTable)}</span></div>}
+              {stopLeak > 0 && <div className="list-row"><div><div style={{ fontSize: 14 }}>Ignoring stops</div><div className="row-meta">{stopCount} trade{stopCount !== 1 ? "s" : ""} lost beyond the planned stop</div></div><span className="tnum" style={{ fontWeight: 650 }}>{money(-stopLeak)}</span></div>}
+              <div className="list-row">
+                <div><div style={{ fontSize: 14 }}>Setups missed from hesitation</div><div className="row-meta">Tap + each time you skip a valid setup</div></div>
+                <div className="row" style={{ gap: 4 }}>
+                  <IconBtn icon="chevD" label="Remove one missed setup" className="sm outlined" onClick={() => setSettings({ ...settings, missedSetups: Math.max(0, missedCount - 1) })} disabled={missedCount === 0} />
+                  <span className="tnum" style={{ minWidth: 28, textAlign: "center", fontWeight: 700 }} aria-live="polite" aria-label={`${missedCount} missed setups`}>{missedCount}</span>
+                  <IconBtn icon="plus" label="Log a missed setup" className="sm outlined" onClick={() => setSettings({ ...settings, missedSetups: missedCount + 1 })} />
+                </div>
+              </div>
+            </div>
+            {totalFear === 0 && <p className="nsf-hint" style={{ marginTop: 10 }}>No fear leaks detected {pName}. They show up once stops and targets are recorded.</p>}
+          </Card>;
+  const flagsCard = !quiet && <Card title="Behaviour flags" sub={flagEntries.length ? `${flaggedTrades.length} trade${flaggedTrades.length !== 1 ? "s" : ""} flagged ${pName}` : `Nothing flagged ${pName}`}
+            aside={flagEntries.length > 0 && <Btn size="sm" variant="ghost" onClick={() => go("trades")}>Review</Btn>}>
+            {flagEntries.length ? (
+              <div className="row" style={{ flexWrap: "wrap" }}>
+                {flagEntries.map(([f, n]) => <Badge key={f} color={C.amber}><span className="tnum">{n}×</span> {f}</Badge>)}
+              </div>
+            ) : <div className="row" style={{ color: C.green, fontSize: 14 }}><Icon name="shield" /> Clean period.</div>}
+          </Card>;
+  const mistakesCard = !quiet && (() => {
+            const tags = {};
+            // every mistake on a trade: a trade with two counts under both
+            filtered.forEach(t => { for (const k of mistakesOf(t)) { const m = tags[k] = tags[k] || { n: 0, pnl: 0 }; m.n++; m.pnl += net(t); } });
+            const top = Object.entries(tags).sort((a, b) => b[1].n - a[1].n || a[1].pnl - b[1].pnl).slice(0, 5);
+            return (
+              <Card title="Top mistakes" sub={top.length ? `The mistakes you tagged · ${pName}` : `None tagged ${pName}`} data-top-mistakes>
+                {top.length ? top.map(([tag, m]) => (
+                  <div key={tag} className="list-row">
+                    <div><div style={{ fontSize: 14, fontWeight: 600 }}>{tag}</div><div className="row-meta tnum">{m.n}×</div></div>
+                    <span className="tnum" style={{ fontWeight: 650, color: tone(m.pnl) }}>{money(m.pnl, { signed: true })}</span>
+                  </div>
+                )) : <p className="nsf-hint" style={{ margin: 0 }}>Tag mistakes under More on a trade (as many as happened) to see which ones cost you.</p>}
+              </Card>
+            );
+          })();
+  const moodCard = !quiet && <Card title="How you felt → what you made" sub="Tag a mood on each trade to see which state makes money">
+            {Object.keys(moodAgg).length ? (
+              <div>
+                {Object.entries(moodAgg).sort((a, b) => b[1].pnl - a[1].pnl).map(([mood, m]) => {
+                  const avgR = m.rCount ? m.rSum / m.rCount : null;
+                  return (
+                    <div key={mood} className="list-row">
+                      <div><div style={{ fontSize: 14, fontWeight: 600 }}>{mood}</div><div className="row-meta">{m.n} trade{m.n !== 1 ? "s" : ""}{avgR != null ? ` · avg ${avgR >= 0 ? "+" : "−"}${Math.abs(avgR).toFixed(2)}R` : ""}</div></div>
+                      <span className="tnum" style={{ fontWeight: 650, color: tone(m.pnl) }}>{money(m.pnl, { signed: true })}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : <p className="nsf-hint">No moods tagged yet. Open a trade in Trades and tap how you felt.</p>}
+          </Card>;
+  const rCard = !quiet && <Card className="span-all" title="Results in R" sub={rCounted ? `${rCounted} trade${rCounted !== 1 ? "s" : ""} · 1R = 1% of the capital behind each · steps of ${rl(step)}R, what you usually risk` : "Set your capital in Accounts & capital to see results in R"}>
+            {rCounted > 0 && (
+              <div className="stack" style={{ gap: 8 }}>
+                {buckets.map(b => (
+                  <div key={b.label} className="row" style={{ gap: 10 }}>
+                    <span className="tnum" style={{ fontSize: 12, color: C.textM, width: 96, textAlign: "right", flexShrink: 0 }}>{b.label}</span>
+                    <div className="hbar" aria-hidden="true"><span style={{ width: `${b.n / maxBucket * 100}%`, background: b.color, opacity: b.strong ? 1 : 0.7 }} /></div>
+                    <span className="tnum" style={{ fontSize: 13, width: 28, textAlign: "right" }}>{b.n}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>;
+  const setupCard = !quiet && <Card className="span-all" title="Setup performance" sub={`Net P&L by setup · ${pName}`}>
+            <div className="g3" style={{ gap: 8 }}>
+              {setupRows.map(([name, d]) => {
+                const avgR = d.rCount ? d.rSum / d.rCount : null;
+                return (
+                  <div key={name} className="inset" style={{ borderLeft: `3px solid ${d.pnl >= 0 ? C.green : C.red}` }}>
+                    <div className="between"><span style={{ fontWeight: 650 }}>{name}</span><span className="tnum" style={{ fontWeight: 700, color: tone(d.pnl) }}>{money(d.pnl, { signed: true })}</span></div>
+                    <div className="row-meta tnum" style={{ marginTop: 6, display: "flex", gap: 12, flexWrap: "wrap" }}>
+                      <span>{d.n} trade{d.n !== 1 ? "s" : ""}</span>
+                      <span style={{ color: d.w / d.n >= 0.5 ? C.green : C.amber }}>{Math.round(d.w / d.n * 100)}% win</span>
+                      {avgR != null && <span style={{ color: tone(avgR) }}>{avgR >= 0 ? "+" : "−"}{Math.abs(avgR).toFixed(2)}R avg</span>}
+                      <span>{money(d.pnl / d.n, { signed: true })}/trade</span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </Card>;
+  const gradeCard = !quiet && <GradeCard trades={filtered} settings={settings} net={net} money={money} pName={pName} />;
+  const biasEdgeCard = !quiet && <BiasEdgeCard settings={settings} trades={filtered} pName={pName} />;
+  const breakdownCard = !quiet && <Card title="Breakdown" sub={pName.charAt(0).toUpperCase() + pName.slice(1)}>
+            <Segmented label="Group by" options={[["instrument", "Instrument"], ["setup", "Setup"], ["segment", "Segment"], ["account", "Account"]]} value={breakdownTab} onChange={setBreakdownTab} />
+            <div style={{ marginTop: 12 }}>
+              {bdRows.slice(0, 10).map(([name, d]) => (
+                <div key={name} className="list-row" style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) auto", rowGap: 6 }}>
+                  <div style={{ minWidth: 0 }}><div className="row-title">{d.label}</div><div className="row-meta">{d.n} trade{d.n !== 1 ? "s" : ""} · {Math.round(d.w / d.n * 100)}% win</div></div>
+                  <span className="tnum" style={{ fontWeight: 650, color: tone(d.pnl) }}>{money(d.pnl, { signed: true })}</span>
+                  <div className="hbar span-all" style={{ height: 4 }} aria-hidden="true"><span style={{ width: `${Math.abs(d.pnl) / bdMax * 100}%`, background: d.pnl >= 0 ? C.green : C.red }} /></div>
+                </div>
+              ))}
+            </div>
+          </Card>;
+  // Best lists only winners and Worst only losers, so a short period never shows a loss as a best trade (DB8)
+  const bestWorstCard = filtered.length >= 2 && (() => {
+    const best = [...wins].sort((a, b) => net(b) - net(a)).slice(0, 3), worst = [...losses].sort((a, b) => net(a) - net(b)).slice(0, 3);
+    return (
+                <Card key="bw" title="Best and worst" sub={cap1(pName)}>
+                  {[["Best", best, `No winners ${pName}`], ["Worst", worst, `No losers ${pName}`]].map(([label, list, none]) => (
+                    <div key={label} style={{ marginBottom: label === "Best" ? 14 : 0 }} data-best-worst={label}>
+                      <div className="nsf-stat-label" style={{ marginBottom: 4 }}>{label}</div>
+                      {list.length ? list.map(t => (
+                        <div key={t.id} className="list-row">
+                          <div style={{ minWidth: 0 }}><div className="row-title">{labelOf(t)}</div><div className="row-meta">{fmtDay(closedDate(t))}{gradeOf(t) ? ` · Grade ${gradeOf(t)}` : ""}</div></div>
+                          <span className="tnum" style={{ fontWeight: 650, color: tone(net(t)) }}>{money(net(t), { signed: true })}</span>
+                        </div>
+                      )) : <p className="nsf-hint" style={{ margin: "4px 0 0" }}>{none}</p>}
+                    </div>
+                  ))}
+                </Card>
+    );
+  })();
+  const chargesCard = !quiet && !usdView && <ChargesCard key="charges" trades={filtered} settings={settings} money={money} hiddenAmt={disp.mode === "hidden"} sub={cap1(pName)} totalGross={totalGross} totalCharges={totalCharges} totalNet={totalNet} />;
+  const monthsCard = months.length >= 2 && <Card key="months" title="Monthly consistency" sub={`${profitableMonths} of ${months.length} months profitable · all time`}>
+                <div className="between">
+                  <div className="tnum" style={{ fontSize: 32, fontWeight: 700, color: profitableMonths / months.length >= 0.7 ? C.green : profitableMonths / months.length >= 0.5 ? C.amber : C.red }}>{Math.round(profitableMonths / months.length * 100)}%</div>
+                  <div className="row" style={{ gap: 4, alignItems: "flex-end" }} role="list" aria-label="Last six months">
+                    {months.slice(-6).map(([m, p]) => {
+                      const label = `${new Date(+m.slice(0, 4), +m.slice(5) - 1).toLocaleDateString("en-GB", { month: "short" })}: ${money(p, { signed: true })}`;
+                      return <div key={m} role="listitem" aria-label={label} title={label} style={{ width: 10, height: 34, borderRadius: 4, background: p >= 0 ? C.green : C.red, opacity: 0.85 }} />;
+                    })}
+                  </div>
+                </div>
+              </Card>;
+  // A grid of cards: each its own cell, a last one left without a partner spans the row (VD3)
+  const cardGrid = (cards, start = false) => {
+    const list = cards.filter(Boolean), wide = list.map(c => !!c.props?.className?.includes("span-all"));
+    // a card spans when it's wide, or when it would sit alone in its row (the last, or the next one wide)
+    let col = 0;
+    const span = list.map((c, i) => {
+      if (wide[i]) { col = 0; return true; }
+      const alone = col === 0 && (i === list.length - 1 || wide[i + 1]);
+      col = alone ? 0 : (col + 1) % 2;
+      return alone;
+    });
+    return list.length ? <div className="g2" style={start ? { alignItems: "start" } : undefined}>{list.map((c, i) => <div key={i} className={cx("card-cell", span[i] && "span-all")}>{c}</div>)}</div> : null;
+  };
+  // All insights (#84 4f): every card, by the question it answers
+  const INSIGHT_QS = [
+    ["edge", "Is there an edge?", [eqCard, monthsCard]],
+    ["setups", "Which setups make the money?", [setupCard, gradeCard, biasEdgeCard]],
+    ["rules", "Am I following my rules?", [adherenceCard, mistakesCard]],
+    ["exits", "How do I exit?", [earlyCard, bestWorstCard]],
+    ["risk", "Am I controlling risk?", [rCard, streaksCard]],
+    ["when", "When and what works?", [calCard, weeksCard, breakdownCard]],
+    ["costs", "What it costs", [chargesCard, fearCard]],
+    ["mood", "Mood and flags", [moodCard, flagsCard]],
+  ];
 
   return (
     <div className="stack" style={{ gap: 16 }}>
@@ -780,9 +1035,9 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
         const inv = !propWorld && kiteLive ? investmentsOf(kiteLive, { settings, fills: mtfBuys }) : null;
         // Your money adds something only once there are prop payouts or fees; without them it repeats the hero (DB7)
         const showMoney = !!pm && (view.kind === "personal" ? pm.payouts > 0 || pm.fees > 0 : pm.any);
-        // What you act on (open positions, plans) on the left; where you stand (needs you, ceiling, money) on the right,
+        // What you act on (open positions) on the left; where you stand (needs you, ceiling, money) on the right,
         // so neither column runs far past the other (VD3)
-        const left = hasOpen || openPlans.length > 0 || notTaken.length > 0 || kiteQuestions.length > 0;
+        const left = hasOpen || kiteQuestions.length > 0;
         const side = [
           <NeedsYou key="needs" items={needs} onAction={onNeed} besideBar={reviewBar} />,
           hasCeiling && <WeeklyCeiling key="ceiling" trades={allTrades} settings={settings} disp={disp} kiteLive={kiteLive} capital={allCapital} />,
@@ -797,7 +1052,6 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
                 {kiteQuestions.length > 0 && <KiteQuestions questions={kiteQuestions} onAnswer={onAnswerKite} onUpload={go ? () => go("import") : undefined} />}
                 {hasOpen && <OpenPositions trades={trades} settings={settings} disp={d} onCloseManual={onCloseManual} onEditManual={onEditManual} onSettle={onSettle} onSetStop={onSetStop} kiteLive={kiteLive} onKiteSync={onKiteSync} kiteBusy={kiteBusy} early={earlyExitStats(closedTrades)} twins={twins} onFoldLogged={onFoldLogged} onDeleteTrade={onDeleteTrade} missed={missed} onUpload={go ? () => go("import") : undefined} />}
                 {hasOpen && <ExposureCard trades={trades} allTrades={allTrades} view={view} settings={settings} capital={allCapital} kiteLive={exposureLive} disp={d} propStates={propWorld ? propStates : []} onSetStop={onSetStop} onSetDelta={onSetDelta} />}
-                <PlansCard plans={openPlans} notTaken={notTaken} settings={settings} hidden={disp.mode === "hidden"} onEdit={plans.edit} onEnter={plans.enter} onCancel={plans.cancel} onReopen={plans.reopen} onRemove={plans.remove} />
               </div>
             )}
             <div className="stack side-stack" style={{ gap: 16 }}>{side}</div>
@@ -805,283 +1059,15 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
         );
       })()}
 
-      {(insights || showTab === "overview") && (() => {
-        // In a quiet period, the cards with nothing to show stay out (DB6); a card left without a partner spans the row (VD3)
-        const showEq = !quiet || (eqWhole && equityData.length > 0), showCal = !quiet || monthDays.length > 0, showWeeks = !quiet || weeks.some(x => x.n);
-        const showStreaks = chrono.length > 0; // no closed trades at all: no "0 wins" card
-        const right = [showWeeks && "weeks", showStreaks && "streaks"].filter(Boolean);
-        return (
-        <div className="g2">
-          {showEq && <Card className="span-all" title="Equity curve" sub={`Cumulative ${usdView ? "account" : "net"} P&L · ${eqWhole ? "all time" : pName}${view.id !== "All" ? ` · ${view.label}` : ""}`}
-            aside={equityData.length > 0 && <div className="tnum" style={{ fontSize: 15, fontWeight: 650, color: tone(running) }}>{money(running, { signed: true })}</div>}>
-            {period !== "all" && <div className="eq-range"><Segmented label="Equity curve range" options={[["period", period === "custom" ? "Dates above" : cap1(pName)], ["all", "All time"]]} value={eqAll ? "all" : "period"} onChange={v => setEqAll(v === "all")} className="inline" /></div>}
-            {equityData.length > 1 ? (
-              <div style={{ height: 220, marginLeft: -6 }} role="img" aria-label={`Equity curve from ${fmtDay(equityData[0].date)} to ${fmtDay(equityData[equityData.length - 1].date)}, ending at ${money(running, { signed: true })}`}>
-                <ResponsiveContainer width="100%" height="100%" initialDimension={CHART_START}>
-                  <AreaChart data={equityChart} margin={{ top: 8, right: 26, bottom: 0, left: 0 }}>{/* room for the last date label */}
-                    <defs>
-                      <linearGradient id="eqFill" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor={running >= 0 ? C.green : C.red} stopOpacity={0.28} />
-                        <stop offset="100%" stopColor={running >= 0 ? C.green : C.red} stopOpacity={0} />
-                      </linearGradient>
-                    </defs>
-                    <CartesianGrid strokeDasharray="2 6" stroke={C.border} vertical={false} />
-                    <XAxis dataKey="date" ticks={eqTicks} interval={0} tick={{ fontSize: 11, fill: C.textD }} tickLine={false} axisLine={false} tickFormatter={d => fmtDay(d)} />
-                    <YAxis tick={{ fontSize: 11, fill: C.textD, fontFamily: F_MONO }} tickLine={false} axisLine={false} width={disp.mode === "hidden" ? 8 : 58} tickFormatter={v => disp.mode === "hidden" ? "" : axisAmt(v, d)} />
-                    <ReferenceLine y={0} stroke={C.borderH} strokeDasharray="4 4" />
-                    <Tooltip cursor={{ stroke: C.borderH }} contentStyle={{ background: C.surface3, border: `1px solid ${C.borderH}`, borderRadius: 10, fontSize: 12, color: C.text }} labelStyle={{ color: C.textM, marginBottom: 2 }}
-                      labelFormatter={x => fmtDay(x, { weekday: "short", day: "numeric", month: "short", year: "numeric" })} formatter={(v) => [amt(v, d, { signed: true }), "Cumulative net"]} />
-                    <Area type="monotone" dataKey="pnl" stroke={running >= 0 ? C.green : C.red} strokeWidth={2} fill="url(#eqFill)" dot={false} activeDot={{ r: 4, strokeWidth: 0 }} isAnimationActive={equityChart.length < 200} />
-                  </AreaChart>
-                </ResponsiveContainer>
-              </div>
-            ) : <p className="nsf-hint">{eqWhole ? "The curve appears after your second closed trade." : `The curve appears after the second closed trade ${pName}.`}</p>}
-            {drawdown.amount > 0 && (() => {
-              // Capital at the high: what was in the account(s) then, plus the P&L made up to it (a period's curve starts
-              // from the capital at its start)
-              // (deposits and withdrawals up to the high included). Prop: the account size.
-              const atPeak = usdView && view.world === "prop" ? disp.cap : capital.contributed(drawdown.peakDate || (eqWhole ? (chrono[0] ? closedDate(chrono[0]) : "0000") : rFrom)) + (eqWhole ? 0 : capital.pnlBefore(rFrom));
-              const base = atPeak > 0 ? atPeak + drawdown.peak : 0;
-              const span = `${drawdown.peakDate ? fmtDay(drawdown.peakDate, { day: "numeric", month: "short", year: "2-digit" }) : "the start"} → ${fmtDay(drawdown.troughDate, { day: "numeric", month: "short", year: "2-digit" })}`;
-              return (
-                <div className="dd-line" data-stat="Max drawdown">
-                  <span>Max drawdown <b className="tnum">{money(-drawdown.amount)}</b>{base > 0 && disp.mode !== "hidden" && !disp.capHidden ? <span className="tnum faint"> ({(drawdown.amount / base * 100).toFixed(1)}% from the high)</span> : null}</span>
-                  <span className="faint">{span} · {drawdown.recovered ? "recovered" : drawdown.current > 0 ? <>now <span className="tnum">{money(drawdown.current)}</span> below the high</> : "at a new high"}</span>
-                </div>
-              );
-            })()}
-          </Card>}
-
-          {showCal && <Card title="Calendar" sub={monthDays.length ? <>{monthDays.length} trading day{monthDays.length !== 1 ? "s" : ""} · <span className="tnum" style={{ color: tone(monthTotal) }}>{money(monthTotal, { signed: true })}</span></> : "No closed trades this month"}
-            aside={<div className="row" style={{ gap: 2 }}>
-              <IconBtn icon="chevL" label="Previous month" className="sm" onClick={() => setCalMonth(shiftMonth(calMonth, -1))} />
-              <span style={{ fontSize: 13, fontWeight: 600, minWidth: 92, textAlign: "center" }} aria-live="polite">{new Date(calY, calM - 1, 1).toLocaleDateString("en-GB", { month: "short", year: "numeric" })}</span>
-              <IconBtn icon="chevR" label="Next month" className="sm" onClick={() => setCalMonth(shiftMonth(calMonth, 1))} disabled={calMonth >= today().slice(0, 7)} />
-            </div>}>
-            <div className="cal" role="list" aria-label={`Daily net P&L, ${new Date(calY, calM - 1, 1).toLocaleDateString("en-GB", { month: "long", year: "numeric" })}`}>
-              {["M", "T", "W", "T", "F", "S", "S"].map((d, i) => <div key={i} className="cal-dow" aria-hidden="true">{d}</div>)}
-              {Array.from({ length: lead }).map((_, i) => <div key={"e" + i} aria-hidden="true" />)}
-              {Array.from({ length: daysInMonth }).map((_, i) => {
-                const day = i + 1;
-                const ds = `${calMonth}-${pad2(day)}`;
-                const p = calData[ds];
-                const has = p !== undefined;
-                const label = `${fmtDay(ds, { weekday: "long", day: "numeric", month: "long" })}: ${has ? money(p, { signed: true }) : "no trades"}`;
-                return (
-                  <div key={day} role="listitem" title={label} className={cx("cal-day", ds === today() && "today", has && (p >= 0 ? "win" : "loss"))}>
-                    <span className="sr-only">{label}</span>
-                    <span className="d" aria-hidden="true">{day}</span>
-                    {has && disp.mode !== "hidden" && <span className="p" aria-hidden="true">{disp.mode === "numbers" ? (p < 0 ? "−" : "+") + fmtAbs(Math.abs(p), "").replace(/\.\d+(?=[KL])/, "") : amt(p, disp, { signed: true }).replace(/(\.\d)\d/, "$1")}</span>}
-                  </div>
-                );
-              })}
-            </div>
-          </Card>}
-
-          <div className={cx("stack", !showCal && "span-all g2-auto", !showCal && right.length === 1 && "one")} style={{ gap: 16 }}>
-            {showWeeks && <Card title="Week by week" sub="Net P&L, last six weeks">
-              <div className="stack" style={{ gap: 10 }}>
-                {weeks.map(x => (
-                  <div key={x.label} className="row" style={{ gap: 10 }}>
-                    <span style={{ fontSize: 12, color: C.textM, width: 72, flexShrink: 0 }}>{x.label}</span>
-                    <div className="hbar" aria-hidden="true"><span style={{ width: `${Math.abs(x.pnl) / maxWeek * 100}%`, background: x.pnl >= 0 ? C.green : C.red }} /></div>
-                    <span className="tnum" style={{ fontSize: 13, fontWeight: 650, color: x.n ? tone(x.pnl) : C.textD, width: 78, textAlign: "right", flexShrink: 0 }}>{x.n ? money(x.pnl, { signed: true }) : "—"}</span>
-                  </div>
-                ))}
-              </div>
-            </Card>}
-            {/* In words: L means lakh everywhere else in the app (DB4) */}
-            {showStreaks && <Card title="Streaks" sub="All time, this account">
-              <div className="g3-fixed">
-                <Stat size="sm" label="Current" value={chrono.length ? runWords(Math.abs(curStreak), curStreak > 0) : "—"} color={curStreak > 0 ? C.green : curStreak < 0 ? C.amber : C.textD} />
-                <Stat size="sm" label="Best run" value={runWords(maxWin, true)} color={C.green} />
-                <Stat size="sm" label="Worst run" value={runWords(maxLoss, false)} />
-              </div>
-            </Card>}
-          </div>
-        </div>
-        );
-      })()}
-
-      {insights && filtered.length > 0 && <h2 className="sec-h" data-insights-section="discipline">Am I following my rules?</h2>}
-      {(insights || showTab === "discipline") && filtered.length > 0 && (
-        <div className="g2" style={{ alignItems: "start" }}>
-          <Card title="Adherence" sub={`Trades with no active behaviour flags · ${pName}`}>
-            <div className="g2-fixed" style={{ marginBottom: 14 }}>
-              <Stat size="lg" label="Clean trades" value={pct(adherence)} color={adherence >= 80 ? C.green : C.amber} sub={`${cleanTrades.length} of ${filtered.length}`} />
-              <Stat size="lg" label="Clean streak" value={discStreak} color={discStreak >= 5 ? C.green : C.text} sub="in a row, all time" />
-            </div>
-            <Meter value={adherence} color={adherence >= 80 ? C.green : C.amber} label="Adherence" />
-            {flaggedTrades.length > 0 && (
-              <>
-                <div className="g2-fixed" style={{ gap: 8, marginTop: 16 }}>
-                  <div className="inset" style={{ borderLeft: `3px solid ${C.green}` }}><Stat size="sm" label={`Clean · ${cleanTrades.length}`} value={money(cleanPnl, { signed: true })} color={tone(cleanPnl)} sub={`${cleanWR.toFixed(0)}% win rate`} /></div>
-                  <div className="inset" style={{ borderLeft: `3px solid ${C.amber}` }}><Stat size="sm" label={`Flagged · ${flaggedTrades.length}`} value={money(flaggedPnl, { signed: true })} color={tone(flaggedPnl)} sub={`${flaggedWR.toFixed(0)}% win rate`} /></div>
-                </div>
-                <p className="nsf-hint" style={{ marginTop: 10 }}>{flaggedPnl < cleanPnl ? "Flagged trades are dragging results down — discipline pays." : "Flagged trades held up this period. Small samples can be luck; watch the trend."}</p>
-              </>
-            )}
-          </Card>
-
-          <EarlyExitsCard st={earlyExitStats(filtered)} money={money} pName={pName} onOpenTrades={() => go("trades")} />
-
-          <Card title="Fear cost" sub="What your three fear patterns cost you" toneColor={totalFear > 0 ? C.red : undefined}
-            aside={totalFear > 0 && <div className="tnum" style={{ fontSize: 17, fontWeight: 700, color: C.red }}>{money(-totalFear)}</div>}>
-            <div>
-              {tiltLoss > 0 && <div className="list-row"><div><div style={{ fontSize: 14 }}>Tilt re-entries after a stop</div><div className="row-meta">{tiltCount} re-entr{tiltCount !== 1 ? "ies" : "y"} that lost</div></div><span className="tnum" style={{ fontWeight: 650 }}>{money(-tiltLoss)}</span></div>}
-              {leftOnTable > 0 && <div className="list-row"><div><div style={{ fontSize: 14 }}>Cutting winners early</div><div className="row-meta">{earlyCount} trade{earlyCount !== 1 ? "s" : ""} closed short of target</div></div><span className="tnum" style={{ fontWeight: 650, color: C.amber }}>{money(-leftOnTable)}</span></div>}
-              {stopLeak > 0 && <div className="list-row"><div><div style={{ fontSize: 14 }}>Ignoring stops</div><div className="row-meta">{stopCount} trade{stopCount !== 1 ? "s" : ""} lost beyond the planned stop</div></div><span className="tnum" style={{ fontWeight: 650 }}>{money(-stopLeak)}</span></div>}
-              <div className="list-row">
-                <div><div style={{ fontSize: 14 }}>Setups missed from hesitation</div><div className="row-meta">Tap + each time you skip a valid setup</div></div>
-                <div className="row" style={{ gap: 4 }}>
-                  <IconBtn icon="chevD" label="Remove one missed setup" className="sm outlined" onClick={() => setSettings({ ...settings, missedSetups: Math.max(0, missedCount - 1) })} disabled={missedCount === 0} />
-                  <span className="tnum" style={{ minWidth: 28, textAlign: "center", fontWeight: 700 }} aria-live="polite" aria-label={`${missedCount} missed setups`}>{missedCount}</span>
-                  <IconBtn icon="plus" label="Log a missed setup" className="sm outlined" onClick={() => setSettings({ ...settings, missedSetups: missedCount + 1 })} />
-                </div>
-              </div>
-            </div>
-            {totalFear === 0 && <p className="nsf-hint" style={{ marginTop: 10 }}>No fear leaks detected {pName}. They show up once stops and targets are recorded.</p>}
-          </Card>
-
-          <Card title="Behaviour flags" sub={flagEntries.length ? `${flaggedTrades.length} trade${flaggedTrades.length !== 1 ? "s" : ""} flagged ${pName}` : `Nothing flagged ${pName}`}
-            aside={flagEntries.length > 0 && <Btn size="sm" variant="ghost" onClick={() => go("trades")}>Review</Btn>}>
-            {flagEntries.length ? (
-              <div className="row" style={{ flexWrap: "wrap" }}>
-                {flagEntries.map(([f, n]) => <Badge key={f} color={C.amber}><span className="tnum">{n}×</span> {f}</Badge>)}
-              </div>
-            ) : <div className="row" style={{ color: C.green, fontSize: 14 }}><Icon name="shield" /> Clean period.</div>}
-          </Card>
-
-          {/* The mistakes you tagged, here with the rest of your discipline rather than above the journal's trades (JR5) */}
-          {(() => {
-            const tags = {};
-            // every mistake on a trade: a trade with two counts under both
-            filtered.forEach(t => { for (const k of mistakesOf(t)) { const m = tags[k] = tags[k] || { n: 0, pnl: 0 }; m.n++; m.pnl += net(t); } });
-            const top = Object.entries(tags).sort((a, b) => b[1].n - a[1].n || a[1].pnl - b[1].pnl).slice(0, 5);
-            return (
-              <Card title="Top mistakes" sub={top.length ? `The mistakes you tagged · ${pName}` : `None tagged ${pName}`} data-top-mistakes>
-                {top.length ? top.map(([tag, m]) => (
-                  <div key={tag} className="list-row">
-                    <div><div style={{ fontSize: 14, fontWeight: 600 }}>{tag}</div><div className="row-meta tnum">{m.n}×</div></div>
-                    <span className="tnum" style={{ fontWeight: 650, color: tone(m.pnl) }}>{money(m.pnl, { signed: true })}</span>
-                  </div>
-                )) : <p className="nsf-hint" style={{ margin: 0 }}>Tag mistakes under More on a trade (as many as happened) to see which ones cost you.</p>}
-              </Card>
-            );
-          })()}
-
-          <Card title="How you felt → what you made" sub="Tag a mood on each trade to see which state makes money">
-            {Object.keys(moodAgg).length ? (
-              <div>
-                {Object.entries(moodAgg).sort((a, b) => b[1].pnl - a[1].pnl).map(([mood, m]) => {
-                  const avgR = m.rCount ? m.rSum / m.rCount : null;
-                  return (
-                    <div key={mood} className="list-row">
-                      <div><div style={{ fontSize: 14, fontWeight: 600 }}>{mood}</div><div className="row-meta">{m.n} trade{m.n !== 1 ? "s" : ""}{avgR != null ? ` · avg ${avgR >= 0 ? "+" : "−"}${Math.abs(avgR).toFixed(2)}R` : ""}</div></div>
-                      <span className="tnum" style={{ fontWeight: 650, color: tone(m.pnl) }}>{money(m.pnl, { signed: true })}</span>
-                    </div>
-                  );
-                })}
-              </div>
-            ) : <p className="nsf-hint">No moods tagged yet. Open a trade in Trades and tap how you felt.</p>}
-          </Card>
-
-          <PlanningCard closed={filtered} plansById={plansById} notTaken={notTakenInPeriod} disp={d} cur={view.cur} />
-
-          <Card className="span-all" title="Results in R" sub={rCounted ? `${rCounted} trade${rCounted !== 1 ? "s" : ""} · 1R = 1% of the capital behind each · steps of ${rl(step)}R, what you usually risk` : "Set your capital in Accounts & capital to see results in R"}>
-            {rCounted > 0 && (
-              <div className="stack" style={{ gap: 8 }}>
-                {buckets.map(b => (
-                  <div key={b.label} className="row" style={{ gap: 10 }}>
-                    <span className="tnum" style={{ fontSize: 12, color: C.textM, width: 96, textAlign: "right", flexShrink: 0 }}>{b.label}</span>
-                    <div className="hbar" aria-hidden="true"><span style={{ width: `${b.n / maxBucket * 100}%`, background: b.color, opacity: b.strong ? 1 : 0.7 }} /></div>
-                    <span className="tnum" style={{ fontSize: 13, width: 28, textAlign: "right" }}>{b.n}</span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </Card>
-        </div>
-      )}
-
-      {insights && filtered.length > 0 && <h2 className="sec-h" data-insights-section="breakdown">What works and what it costs</h2>}
-      {(insights || showTab === "breakdown") && filtered.length > 0 && (
-        <div className="g2" style={{ alignItems: "start" }}>
-          <Card className="span-all" title="Setup performance" sub={`Net P&L by setup · ${pName}`}>
-            <div className="g3" style={{ gap: 8 }}>
-              {setupRows.map(([name, d]) => {
-                const avgR = d.rCount ? d.rSum / d.rCount : null;
-                return (
-                  <div key={name} className="inset" style={{ borderLeft: `3px solid ${d.pnl >= 0 ? C.green : C.red}` }}>
-                    <div className="between"><span style={{ fontWeight: 650 }}>{name}</span><span className="tnum" style={{ fontWeight: 700, color: tone(d.pnl) }}>{money(d.pnl, { signed: true })}</span></div>
-                    <div className="row-meta tnum" style={{ marginTop: 6, display: "flex", gap: 12, flexWrap: "wrap" }}>
-                      <span>{d.n} trade{d.n !== 1 ? "s" : ""}</span>
-                      <span style={{ color: d.w / d.n >= 0.5 ? C.green : C.amber }}>{Math.round(d.w / d.n * 100)}% win</span>
-                      {avgR != null && <span style={{ color: tone(avgR) }}>{avgR >= 0 ? "+" : "−"}{Math.abs(avgR).toFixed(2)}R avg</span>}
-                      <span>{money(d.pnl / d.n, { signed: true })}/trade</span>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </Card>
-
-          <GradeCard trades={filtered} settings={settings} net={net} money={money} pName={pName} />
-          <BiasEdgeCard settings={settings} trades={filtered} pName={pName} />
-
-          <Card title="Breakdown" sub={pName.charAt(0).toUpperCase() + pName.slice(1)}>
-            <Segmented label="Group by" options={[["instrument", "Instrument"], ["setup", "Setup"], ["segment", "Segment"], ["account", "Account"]]} value={breakdownTab} onChange={setBreakdownTab} />
-            <div style={{ marginTop: 12 }}>
-              {bdRows.slice(0, 10).map(([name, d]) => (
-                <div key={name} className="list-row" style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) auto", rowGap: 6 }}>
-                  <div style={{ minWidth: 0 }}><div className="row-title">{d.label}</div><div className="row-meta">{d.n} trade{d.n !== 1 ? "s" : ""} · {Math.round(d.w / d.n * 100)}% win</div></div>
-                  <span className="tnum" style={{ fontWeight: 650, color: tone(d.pnl) }}>{money(d.pnl, { signed: true })}</span>
-                  <div className="hbar span-all" style={{ height: 4 }} aria-hidden="true"><span style={{ width: `${Math.abs(d.pnl) / bdMax * 100}%`, background: d.pnl >= 0 ? C.green : C.red }} /></div>
-                </div>
-              ))}
-            </div>
-          </Card>
-
-          {(() => {
-            // Each card is its own cell, so the right column isn't left empty beside a tall stack; one left over spans (VD3)
-            const cells = [];
-            if (filtered.length >= 2) {
-              // Best lists only winners and Worst only losers, so a short period never shows a loss as a best trade (DB8)
-              const best = [...wins].sort((a, b) => net(b) - net(a)).slice(0, 3), worst = [...losses].sort((a, b) => net(a) - net(b)).slice(0, 3);
-              cells.push(
-                <Card key="bw" title="Best and worst" sub={cap1(pName)}>
-                  {[["Best", best, `No winners ${pName}`], ["Worst", worst, `No losers ${pName}`]].map(([label, list, none]) => (
-                    <div key={label} style={{ marginBottom: label === "Best" ? 14 : 0 }} data-best-worst={label}>
-                      <div className="nsf-stat-label" style={{ marginBottom: 4 }}>{label}</div>
-                      {list.length ? list.map(t => (
-                        <div key={t.id} className="list-row">
-                          <div style={{ minWidth: 0 }}><div className="row-title">{labelOf(t)}</div><div className="row-meta">{fmtDay(closedDate(t))}{gradeOf(t) ? ` · Grade ${gradeOf(t)}` : ""}</div></div>
-                          <span className="tnum" style={{ fontWeight: 650, color: tone(net(t)) }}>{money(net(t), { signed: true })}</span>
-                        </div>
-                      )) : <p className="nsf-hint" style={{ margin: "4px 0 0" }}>{none}</p>}
-                    </div>
-                  ))}
-                </Card>
-              );
-            }
-            if (!usdView) cells.push(<ChargesCard key="charges" trades={filtered} settings={settings} money={money} hiddenAmt={disp.mode === "hidden"} sub={cap1(pName)} totalGross={totalGross} totalCharges={totalCharges} totalNet={totalNet} />);
-            if (months.length >= 2) cells.push(
-              <Card key="months" title="Monthly consistency" sub={`${profitableMonths} of ${months.length} months profitable · all time`}>
-                <div className="between">
-                  <div className="tnum" style={{ fontSize: 32, fontWeight: 700, color: profitableMonths / months.length >= 0.7 ? C.green : profitableMonths / months.length >= 0.5 ? C.amber : C.red }}>{Math.round(profitableMonths / months.length * 100)}%</div>
-                  <div className="row" style={{ gap: 4, alignItems: "flex-end" }} role="list" aria-label="Last six months">
-                    {months.slice(-6).map(([m, p]) => {
-                      const label = `${new Date(+m.slice(0, 4), +m.slice(5) - 1).toLocaleDateString("en-GB", { month: "short" })}: ${money(p, { signed: true })}`;
-                      return <div key={m} role="listitem" aria-label={label} title={label} style={{ width: 10, height: 34, borderRadius: 4, background: p >= 0 ? C.green : C.red, opacity: 0.85 }} />;
-                    })}
-                  </div>
-                </div>
-              </Card>
-            );
-            return cells.map((c, i) => cells.length % 2 === 1 && i === cells.length - 1 ? <div key={c.key} className="span-all">{c}</div> : c);
-          })()}
-        </div>
-      )}
+      {insights && INSIGHT_QS.map(([key, title, cards]) => cards.some(Boolean) && (
+        <section key={key} className="stack ins-q" style={{ gap: 12 }} aria-labelledby={`ins-${key}`} data-insights-section={key}>
+          <h2 className="sec-h" id={`ins-${key}`}>{title}</h2>
+          {cardGrid(cards, true)}
+        </section>
+      ))}
+      {!insights && showTab === "overview" && cardGrid([eqCard, calCard, (showWeeks || showStreaks) && <div className="stack" style={{ gap: 16 }}>{weeksCard}{streaksCard}</div>])}
+      {!insights && showTab === "discipline" && cardGrid([adherenceCard, earlyCard, fearCard, flagsCard, mistakesCard, moodCard, rCard], true)}
+      {!insights && showTab === "breakdown" && cardGrid([setupCard, gradeCard, biasEdgeCard, breakdownCard, bestWorstCard, chargesCard, monthsCard], true)}
     </div>
   );
 }

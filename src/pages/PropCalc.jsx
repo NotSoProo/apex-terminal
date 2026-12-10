@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { ConfidenceBadge } from "../components/Plans.jsx";
 import { worldAccounts } from "../lib/accounts.js";
 import { amt, px } from "../lib/money.js";
 import { canonSymbol, commissionPerLot, pointValue, PROP_SYMBOLS, riskPctOf, symbolInfo } from "../lib/prop.js";
@@ -13,7 +12,7 @@ const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "es"}`;
 
 // Position size on a prop account. Your risk per trade, but never more than what's left under your own daily stop, the
 // firm's daily limit and the max-loss line (prop.js), with the commission counted in the risk.
-export function PropCalc({ settings, propStates, trades, disp, isMobile, onLogTrade, onLockPlan, openAccounts, go, viewIds = [] }) {
+export function PropCalc({ settings, propStates, trades, disp, isMobile, onLogTrade, openAccounts, go, viewIds = [] }) {
   const accounts = worldAccounts(settings, "prop").filter(a => a.kind === "prop");
   const [c, setC] = usePersisted("nsf_pcalc", { account: "", sym: "XAUUSD", direction: "Long", entry: "", sl: "", target: "", riskPct: "", custom: "", contract: "", confidence: "" });
   const up = (patch) => setC(prev => ({ ...prev, ...patch }));
@@ -59,7 +58,6 @@ export function PropCalc({ settings, propStates, trades, disp, isMobile, onLogTr
   const symbols = [...PROP_SYMBOLS].sort((a, b) => (used.get(b.sym) || 0) - (used.get(a.sym) || 0)).slice(0, 9);
   const fields = () => ({ platform: acct.id, instrument: sym, market: sym, multiplier: Math.round(vpp * 100) / 100, customPick: !symbolInfo(sym),
     direction: c.direction, entry: c.entry, stopLoss: c.sl, target: c.target || "", qty: lots.toFixed(2), isOption: false });
-  const lock = () => { const f = fields(); onLockPlan({ ...f, stockName: sym, cur: "$", confidence: c.confidence || "" }); up({ confidence: "" }); };
   const lotsText = lots.toFixed(2);
 
   const results = (
@@ -95,18 +93,7 @@ export function PropCalc({ settings, propStates, trades, disp, isMobile, onLogTr
         </div>
       )}
       {st?.progress != null && ready && reward != null && !targetWrong && <p className="nsf-hint">A win here takes the account to {Math.round(((st.balance - size) + reward) / st.tgtAmt * 100)}% of its target.</p>}
-      {ready && (
-        <Card title="Lock a plan" sub="Saved with its time; when the MT5 import brings the trade in, it links itself to this plan.">
-          <Group label="Confidence">
-            <div className="row" style={{ gap: 6 }}>
-              {[1, 2, 3, 4, 5].map(n => <Chip key={n} className="square" on={+c.confidence === n} onClick={() => up({ confidence: +c.confidence === n ? "" : n })}><span className="tnum">{n}</span></Chip>)}
-              {+c.confidence > 0 && <ConfidenceBadge n={c.confidence} />}
-            </div>
-          </Group>
-          <Btn variant="accent" size="lg" block icon="target" onClick={lock} style={{ marginTop: 14 }}>Lock plan · {lotsText} lots</Btn>
-        </Card>
-      )}
-      <Btn variant={ready ? "ghost" : "primary"} size="lg" block icon="plus" onClick={() => onLogTrade(fields())} disabled={!ready}>{ready ? `Log as a trade instead · ${lotsText} lots` : "Log this trade"}</Btn>
+      <Btn variant="primary" size="lg" block icon="plus" onClick={() => onLogTrade(fields())} disabled={!ready}>{ready ? `Log this trade · ${lotsText} lots` : "Log this trade"}</Btn>
     </div>
   );
 
@@ -172,8 +159,7 @@ export function PropCalc({ settings, propStates, trades, disp, isMobile, onLogTr
             <div className="tnum" style={{ fontSize: 12, color: C.textM }}>risk {m(risk)}{capBy !== "your risk per trade" ? ` · capped by ${capBy}` : ""}</div>
           </div>
           <div className="row" style={{ gap: 6 }}>
-            <Btn variant="accent" icon="target" onClick={lock}>Lock plan</Btn>
-            <Btn variant="ghost" icon="plus" onClick={() => onLogTrade(fields())} aria-label="Log as a trade">Log</Btn>
+            <Btn variant="accent" icon="plus" onClick={() => onLogTrade(fields())} aria-label="Log as a trade">Log</Btn>
           </div>
         </div>
       )}

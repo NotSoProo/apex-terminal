@@ -190,9 +190,8 @@ def go(pg, name):
         book_view(pg, name)
     elif name == "Calculator": more(pg, "prop-calc" if _stored(pg, "nsf_world", "personal") == "prop" else "calculator")
     elif name in ("Import", "Data"): more(pg, "data")
-    elif name in ("Review", "Daily review"): tab(pg, "Review")
-    elif name in ("Weekly review", "Monthly review"):
-        tab(pg, "Review"); pg.locator("[data-open-weekly]" if name.startswith("Weekly") else "[data-open-monthly]").first.click(); pg.wait_for_timeout(300)
+    elif name in ("Review", "Daily review"): review_tab(pg, "Day")
+    elif name in ("Weekly review", "Monthly review"): review_tab(pg, "Week" if name.startswith("Weekly") else "Month")
     elif name == "Settings": open_settings(pg)
     elif name.startswith("Accounts"): more(pg, "accounts")
     elif name in ("Offline", "Tools"): more(pg, name.lower())
@@ -390,3 +389,9 @@ def section(pg, name):
     """A dashboard section: the tab where there are tabs; All insights has every section on one screen"""
     grp = pg.get_by_role("group", name="Dashboard section")
     if grp.count(): grp.get_by_role("button", name=name, exact=True).click(); pg.wait_for_timeout(300)
+
+
+def review_tab(pg, name):
+    """Review at one of its tabs (#84 4f): Day, Week, Month, Insights, Playbook"""
+    if not pg.locator("[data-review-page], [data-insights-head]").count(): tab(pg, "Review")
+    pg.get_by_role("group", name="Review").get_by_role("button", name=name, exact=True).click(); pg.wait_for_timeout(400)

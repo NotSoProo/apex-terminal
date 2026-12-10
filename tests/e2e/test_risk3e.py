@@ -58,12 +58,11 @@ with sync_playwright() as p:
 
     # ── The weekly review: time-weighted, each book on its own capital (shown with your capital, ST4) ──
     pg.locator("[data-risk=strip]").get_by_role("button", name="Show capital").click(); pg.wait_for_timeout(150)
-    go(pg, "Weekly review"); pg.wait_for_timeout(400)
-    wk = pg.get_by_role("dialog").get_by_role("button", name="This week", exact=True)
-    if wk.count() and wk.get_attribute("aria-pressed") != "true": wk.click(); pg.wait_for_timeout(300)  # on a Monday it opens on last week
-    twr = pg.locator("[data-review-twr]")
-    tt = twr.inner_text() if twr.count() else ""
-    check("Kite −0.40%" in tt and "Offline +1.00%" in tt, f"Kite −₹4K on ₹10L, Offline +₹2K on ₹2L, apart ({tt!r})")
+    go(pg, "Weekly review"); pg.wait_for_timeout(400)  # Review's Week (#84 4f)
+    if pg.locator("[data-review-week]").inner_text().find("this week") < 0: pg.get_by_role("button", name="Next week").click(); pg.wait_for_timeout(300)  # a Monday opens on last week
+    row = lambda b_: pg.inner_text(f"[data-review-book='{b_}']") if pg.locator(f"[data-review-book='{b_}']").count() else ""
+    tt = f"Kite {row('kite')} | Offline {row('offline')}"
+    check("return −0.40%" in row("kite") and "return +1.00%" in row("offline"), f"Kite −₹4K on ₹10L, Offline +₹2K on ₹2L, apart ({tt!r})")
     pg.keyboard.press("Escape"); pg.wait_for_timeout(200)
 
     # ── Prop: a trade's 1R is the risk planned at entry ──

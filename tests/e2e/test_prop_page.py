@@ -4,9 +4,10 @@ with its cockpit, Open goes to the account's own page) → Trades (the account b
 All insights. One account's page, its back step and Back, the ₹/$ · R · Hide switch, and a phone. Made-up figures only."""
 import datetime as dt, re
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, NO_NUDGES, axe, check, finish, launch, ready, reset, set_world, ist_today
+from _nsf import BASE, IST, NO_NUDGES, axe, check, finish, launch, ready, reset, set_world
 
-D = ist_today(); d = lambda k=0: (D + dt.timedelta(days=k)).isoformat()
+# the firms' day (it turns over in India's early morning): between midnight and then, today's trades are yesterday's date
+D = (dt.datetime.now(IST) - dt.timedelta(hours=5)).date(); d = lambda k=0: (D + dt.timedelta(days=k)).isoformat()
 def tr(i, acct, pnl, day=None, **k):
     return {"id": i, "source": "manual", "platform": acct, "cur": "$", "status": "Closed", "direction": "Long", "market": "XAUUSD", "stockName": "XAUUSD",
             "entry": "2500", "stopLoss": "2490", "exitPrice": "2501", "qty": "1", "multiplier": 100, "pnl": pnl, "commission": 0, "swap": 0,

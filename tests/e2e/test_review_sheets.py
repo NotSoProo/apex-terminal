@@ -65,7 +65,7 @@ with sync_playwright() as p:
 
     # the Dashboard's Top mistakes counts every mistake on a trade
     insights(pg, "Kite"); section(pg, "Discipline")
-    top = txt(pg.locator("section").filter(has=pg.get_by_role("heading", name="Top mistakes")))
+    top = txt(pg.locator("section").filter(has=pg.get_by_role("heading", name="Top mistakes")).last)
     check(OLD in top and "Booked profit too early (fear)" in top, f"Top mistakes: both mistakes on the trade ({top[:160]!r})")
 
     # a phone: a bottom sheet

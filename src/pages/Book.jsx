@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { AreaChart, Area, ResponsiveContainer, ReferenceDot, ReferenceLine, XAxis, YAxis } from "recharts";
 import { ExposureCard } from "../components/Exposure.jsx";
-import { PlansCard } from "../components/Plans.jsx";
 import { ChargesSheet } from "../components/KiteBook.jsx";
 import { KiteQuestions, OpenPositions } from "./Dashboard.jsx";
 import { BOOK_PERIODS, bookPeriodName, bookRange, dashOf, flowsOf, ideasOf, lastClosedOf, weekDaysOf } from "../lib/bookPage.js";
@@ -37,7 +36,7 @@ const sideIcon = (t) => <span className={cx("bk-ic", netOf(t) > 0 ? "up" : netOf
  */
 export function BookPage({ a }) {
   const { view, viewTrades, tview, viewCapital, capital, disp, pdisp, shell, hideMode, capShown, setCapShown, risk, room, weekly, atRisk, personalAtRisk, kiteLive, kiteFresh, kiteBusy, kiteSync, cloud,
-    settings, missed, kiteQuestions, answerKite, twins, foldLogged, deleteTrade, closeManualTrade, editTrade, settleKitePosition, setStop, setDelta, plans, go, openReview, openTrade,
+    settings, missed, kiteQuestions, answerKite, twins, foldLogged, deleteTrade, closeManualTrade, editTrade, settleKitePosition, setStop, setDelta, go, openReview, openTrade,
     openAccounts, reviewSince, world } = a;
   const kite = view.id === "Kite";
   const wide = useIsWide();
@@ -66,8 +65,6 @@ export function BookPage({ a }) {
   const open = trades.filter(isOpen);
   const liveKite = kite ? (kiteLive?.positions || []).filter(p => p.product !== "CNC") : []; // as the positions list shows them
   const hasLive = open.length > 0 || liveKite.length > 0;
-  const openPlans = tview.filter(t => isPlan(t) && t.status === "Planned" && view.has(t));
-  const notTaken = tview.filter(t => isPlan(t) && t.status === "Cancelled" && view.has(t)).sort((x, y) => (y.cancelledAt || 0) - (x.cancelledAt || 0));
   const ideaCount = ideasOf(open).length;
   const posCount = open.length + liveKite.filter(p => !open.some(t => t.stockName === p.sym)).length;
   const toStops = atRisk.amount;
@@ -126,14 +123,13 @@ export function BookPage({ a }) {
         {twr.pct == null && <span className="faint" data-hero-return="none" title={twr.noOwn ? `Set ${view.label}'s own starting capital in Accounts & capital for its own return` : `${twr.missing} day${twr.missing > 1 ? "s" : ""} with a result had no capital to measure it on`}>{twr.noOwn ? "Return: needs its own capital" : "Return not computable"}</span>}
       </> : null} />
 
-      {(hasLive || kiteQuestions.length > 0 || openPlans.length > 0 || notTaken.length > 0) && <>
+      {(hasLive || kiteQuestions.length > 0) && <>
         <div className="bk-sh"><h2>Live</h2><small className="tnum">{ideaCount ? `${ideaCount} idea${ideaCount !== 1 ? "s" : ""} · ` : ""}{posCount} position{posCount !== 1 ? "s" : ""}</small>
           {toStops > 0 && <span className="lb bk-sh-x"><b className="tnum hi">{money(toStops)}</b> to stops</span>}</div>
         <div className="stack" style={{ gap: 12 }}>
           {kiteQuestions.length > 0 && <KiteQuestions questions={kiteQuestions} onAnswer={answerKite} onUpload={() => go("import")} />}
           {hasLive && <OpenPositions ideas trades={trades} settings={settings} disp={d} onCloseManual={closeManualTrade} onEditManual={editTrade} onSettle={settleKitePosition} onSetStop={setStop} kiteLive={kite ? kiteLive : null} onKiteSync={kite && cloud.enabled ? kiteSync : null} kiteBusy={kiteBusy} early={earlyExitStats(trades.filter(isClosed))} twins={twins.filter(x => !x.sure)} onFoldLogged={(x) => foldLogged([x])} onDeleteTrade={deleteTrade} missed={missed} onUpload={() => go("import")} />}
           {hasLive && <ExposureCard trades={trades} allTrades={tview} view={view} settings={settings} capital={capital} kiteLive={kiteLive} disp={d} onSetStop={setStop} onSetDelta={setDelta} />}
-          <PlansCard plans={openPlans} notTaken={notTaken} settings={settings} hidden={hideMode === "hidden"} onEdit={plans.edit} onEnter={plans.enter} onCancel={plans.cancel} onReopen={plans.reopen} onRemove={plans.remove} />
         </div>
       </>}
 

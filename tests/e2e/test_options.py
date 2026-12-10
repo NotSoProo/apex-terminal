@@ -1,6 +1,6 @@
 """The options calculator for futures setups, checked against an independent Black-76 in Python: premium levels from the
 futures stop and target, lots for the risk, the future beside it, the strike table, checks against Kite, contract details,
-plans that keep the futures levels and link to the Kite option fill, and the old options pieces gone."""
+the Kite option fill as a trade (plans are retired, #84 4f), and the old options pieces gone."""
 import datetime as dt, json, re
 from math import erf, exp, log, sqrt
 from playwright.sync_api import sync_playwright
@@ -127,7 +127,7 @@ with sync_playwright() as p:
     pg.locator("#opt-strike").fill("8500"); fill(pg, "Premium", "495"); pg.wait_for_timeout(250)
 
     # ── log as a trade: quick add opens with the option ──
-    pg.get_by_role("button", name="Log as a trade instead").click(); pg.wait_for_timeout(300)
+    pg.get_by_role("button", name=re.compile("^Log this trade")).first.click(); pg.wait_for_timeout(300)
     check(pg.get_by_label("Entry", exact=True).input_value() == "495" and "CRUDEOIL 8500 CE" in pg.locator(".qa").inner_text(), "quick add opens with the option and its premium")
     # it's an option, so it's saved and charged as one (the kind was set for you: back to where it shows)
     qa = pg.locator(".qa")
@@ -136,16 +136,8 @@ with sync_playwright() as p:
     check(opt_btn.count() == 1 and opt_btn.get_attribute("aria-pressed") == "true", "logged from the options calculator: marked as an option")
     pg.keyboard.press("Escape"); pg.wait_for_timeout(200)
 
-    # ── lock a plan: option levels + the futures levels; the Kite option fill links to it ──
-    pg.locator("section").filter(has=pg.get_by_role("heading", name="Lock a plan")).get_by_role("button", name="3", exact=True).click()
-    pg.get_by_role("button", name=re.compile("^Lock plan")).first.click(); pg.wait_for_timeout(300)
-    plans = [t for t in pg.evaluate("window.__nsf.data().trades") if t.get("source") == "plan"]
-    pl = plans[0] if plans else {}
-    check(len(plans) == 1 and pl.get("stockName") == "CRUDEOIL 8500 CE" and pl.get("isOption") and pl.get("multiplier") == LOT and pl.get("direction") == "Long", "plan saved as the option")
-    check(pl.get("entry") == "495" and abs(float(pl.get("stopLoss", 0)) - sl_p) <= 0.15 and pl.get("confidence") == 3, "plan carries the premium levels")
-    check(pl.get("under", {}).get("sl") == 8700 and pl.get("under", {}).get("target") == 9100 and pl.get("under", {}).get("dir") == "Long", "and the futures levels they came from")
-    tab(pg, "Kite"); pg.wait_for_timeout(600)  # plans are on Kite's page (#84 4b)
-    check("Future long: entry 8,800 · SL 8,700 · T 9,100 in 1d" in pg.inner_text("main"), "plan card shows the futures levels")
+    # ── plans are retired (#84 4f): no Lock plan; the Kite option fill comes in as a trade of its own ──
+    check(pg.get_by_role("button", name=re.compile("Lock plan")).count() == 0, "no Lock plan")
     sym = future_contract("CRUDEOIL", 1, kind="8500CE")
     at = dt.datetime.now(IST) + dt.timedelta(minutes=2); day, hm = at.date().isoformat(), at.strftime("%H:%M")
     kite["fills"] = [
@@ -156,13 +148,12 @@ with sync_playwright() as p:
     pg.keyboard.press("Escape"); pg.wait_for_timeout(150)
     go(pg, "Import"); pg.get_by_role("button", name="Sync Kite now").click(); pg.wait_for_timeout(1500)
     kt = [t for t in pg.evaluate("window.__nsf.data().trades") if t.get("source") == "kite_import"]
-    pl = [t for t in pg.evaluate("window.__nsf.data().trades") if t.get("source") == "plan"][0]
-    check(len(kt) == 1 and kt[0].get("planId") == pl["id"] and pl["status"] == "Filled", f"the Kite option fill ({sym}) linked itself to the plan")
+    check(len(kt) == 1 and kt[0].get("isOption") and not kt[0].get("planId"), f"the Kite option fill ({sym}): a trade, an option, no plan")
     go(pg, "Trades"); pg.wait_for_timeout(300)
     row = pg.locator("[data-trade-row]").filter(has_text=sym).first
     open_trade(row)
     body = row.inner_text()
-    check("Planned before entry" in body and "Future long: entry 8,800" in body and "495 → 496" in body, "trade card: plan vs fill, with the futures levels")
+    check(sym in body or "8500" in body, "its trade card")
 
     # ── phone: fits the screen, summary dock ──
     ph = b.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True).new_page()

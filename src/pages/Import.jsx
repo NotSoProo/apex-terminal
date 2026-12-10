@@ -9,6 +9,8 @@ import { labelOf } from "../lib/instruments.js";
 import { spanOfFills } from "../lib/coverage.js";
 import { MonthClose } from "../components/MonthClose.jsx";
 import { accountById } from "../lib/accounts.js";
+import { isPlan } from "../lib/plans.js";
+import { OldPlans } from "../components/Plans.jsx";
 
 // What the Kite sync missed (needs.js kiteMissed), and exactly which tradebook brings it in
 const missLine = (i) => {
@@ -152,6 +154,8 @@ export function Import({ world, settings, onImportMt5, onImportPaste, currentAcc
 
       {/* Import only imports: backups, re-checking flags and clearing trades are in Settings → Your data (LG6) */}
       <p className="nsf-hint" data-data-pointer style={{ margin: 0 }}>Backups, re-checking behaviour flags and clearing trades are in <button type="button" className="link-btn" onClick={() => openSettings("data")}>Settings → Your data</button>.</p>
+      {/* Plans are retired (#84 4f): the old ones, to read */}
+      <OldPlans plans={(trades || []).filter(isPlan)} settings={settings} hidden={disp?.mode === "hidden"} />
     </div>
   );
 }

@@ -137,17 +137,13 @@ with sync_playwright() as p:
     check(pg.evaluate("document.activeElement?.getAttribute('aria-invalid') === 'true' || document.activeElement?.labels?.[0]?.textContent.includes('Max risk')"), "ST1: Keep editing puts the focus back on the field")
     dlg.get_by_role("button", name="Cancel").click(); pg.wait_for_timeout(200)
 
-    # Weekly review: Later with an answer typed asks; the answer survives switching weeks
+    # Weekly review (#84 4f: Review's Week): a typed answer is kept as you type, so switching weeks or tabs loses
+    # nothing; Save keeps it with your reviews
     go(pg, "Weekly review"); pg.wait_for_timeout(300)
-    dlg = pg.get_by_role("dialog").filter(has_text="Weekly review")
-    dlg.get_by_label("One rule to enforce next week").fill("No trades after two losses")
-    weeks = dlg.get_by_role("group", name="Week").get_by_role("button")
-    pressed = [i for i in range(weeks.count()) if weeks.nth(i).get_attribute("aria-pressed") == "true"][0]
-    weeks.nth(1 - pressed).click(); pg.wait_for_timeout(150); weeks.nth(pressed).click(); pg.wait_for_timeout(150)
-    check(dlg.get_by_label("One rule to enforce next week").input_value() == "No trades after two losses", "ST1: a typed answer survives switching weeks")
-    dlg.get_by_role("button", name="Later").click(); pg.wait_for_timeout(200)
-    check(dlg.locator("[data-unsaved]").is_visible(), "ST1: Later with an answer typed asks first")
-    dlg.locator("[data-unsaved]").get_by_role("button", name="Save").click(); pg.wait_for_timeout(300)
+    pg.get_by_label("One rule to enforce next week").fill("No trades after two losses")
+    pg.get_by_role("button", name="Previous week").click(); pg.wait_for_timeout(250); pg.get_by_role("button", name="Next week").click(); pg.wait_for_timeout(250)
+    check(pg.get_by_label("One rule to enforce next week").input_value() == "No trades after two losses", "ST1: a typed answer survives switching weeks")
+    pg.locator("[data-review-save]").click(); pg.wait_for_timeout(300)
     revs = nsf(pg, "reviews") or {}
     check(any(v.get("enforce") == "No trades after two losses" for v in revs.values()), "ST1: Save keeps the weekly answer")
 
@@ -247,7 +243,7 @@ with sync_playwright() as p:
       const cols = getComputedStyle(g).gridTemplateColumns.split(' ').length, kids = [...g.children];
       const last = kids[kids.length - 1], r = last.getBoundingClientRect(), gr = g.getBoundingClientRect();
       return { cols, full: Math.abs(r.width - gr.width) < 2, n: kids.length }; }""")
-    check(holes and holes["full"], f"VD3: a breakdown card without a partner spans the row ({holes})")
+    check(holes and (holes["full"] or holes["n"] % 2 == 0), f"VD3: no holes: a card without a partner spans the row ({holes})")
     insights(pg, "Offline")
     check(pg.locator("[data-charges-account='Offline']").count() == 1 and "its own commission" in pg.locator("[data-charges-account='Offline']").inner_text(), "DB8: Offline's commission on its own line")
     section(pg, "Overview")

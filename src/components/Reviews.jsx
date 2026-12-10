@@ -1,105 +1,56 @@
-import { useState, useId } from "react";
+import { useEffect, useRef, useState } from "react";
 import { BiasCard } from "./BiasCard.jsx";
-import { today, addDays, weekStart, shiftMonth, fmtDay, istDayOfMonth, istWeekday } from "../lib/dates.js";
 import { overDefault, riskLimits, tradeCapital } from "../lib/capital.js";
-import { bookReturnsOf } from "../lib/figures.js";
-import { amt, fmt, pct } from "../lib/money.js";
-import { curOf, fmtR, isOwnUsdTrade, isUsd, netInr, netOf, riskPctOf, rOf, closedDate, isClosed, activeFlagsOf, flagLabel } from "../lib/trades.js";
+import { amt } from "../lib/money.js";
+import { store } from "../lib/storage.js";
+import { curOf, fmtR, netInr, netOf, riskPctOf, rOf, closedDate, isClosed, activeFlagsOf, flagLabel } from "../lib/trades.js";
 import { isPremium, pendingFlags, reviewGaps } from "../lib/review.js";
 import { gradeOf } from "../lib/reviewV2.js";
 import { mistakesOf } from "../lib/reviewFields.js";
-
-import { Icon, Btn, CloseButton, Segmented, Stat, Alert, Empty, Textarea, Modal } from "../ui/kit.jsx";
-import { C, tone } from "../ui/theme.js";
+import { Icon, Btn, Alert, Empty, Textarea } from "../ui/kit.jsx";
+import { C } from "../ui/theme.js";
 import { labelOf } from "../lib/instruments.js";
 
-// Money is your own (every ₹ account; prop P&L shown on its own, in $). Discipline counts every trade. The return is
-// time-weighted, each ₹ book on its own capital (#84 3e).
-const periodStats = (closed, capital, from, to, settings) => {
-  const own = closed.filter(t => !isUsd(t)), prop = closed.filter(t => isUsd(t) && !isOwnUsdTrade(t)); // Exness ($, yours) in neither
-  const net = own.reduce((a, t) => a + netOf(t), 0);
-  const propNet = prop.reduce((a, t) => a + netOf(t), 0);
-  const wins = closed.filter(t => netOf(t) > 0).length;
-  const rs = closed.map(rOf).filter(r => r != null); // each trade's own R: 1% of capital (₹, Exness), its planned risk (prop)
-  const clean = closed.filter(t => activeFlagsOf(t).length === 0).length;
-  return {
-    net, propNet, propN: prop.length, n: closed.length,
-    winRate: closed.length ? wins / closed.length * 100 : null,
-    avgR: rs.length ? rs.reduce((a, b) => a + b, 0) / rs.length : null,
-    adherence: closed.length ? clean / closed.length * 100 : null,
-    books: own.length && settings ? bookReturnsOf({ trades: closed, settings, capital, from, to }) : [],
-  };
-};
-const signedPct = (v) => `${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(2)}%`;
-const returnsText = (books) => books.map(b => `${books.length > 1 || b.id !== "All" ? `${b.name} ` : ""}${b.pct != null ? signedPct(b.pct) : b.missing ? "not computable" : "0.00%"}`).join(" · ");
-const ReviewStats = ({ st, disp, period }) => (
-  <div className="g4" style={{ gap: 8, marginBottom: 16 }}>
-    <div className="inset"><Stat size="sm" label="Net P&L · your money" value={amt(st.net, disp, { signed: true })} color={tone(st.net)}
-      sub={<>{st.books.length && disp.mode !== "hidden" && !disp.capHidden ? <span data-review-twr title="Time-weighted: deposits and withdrawals don't move it">{returnsText(st.books)}</span> : null}{st.propN ? <>{st.books.length && disp.mode !== "hidden" && !disp.capHidden ? " · " : ""}prop {disp.mode === "hidden" ? "•••" : `${st.propNet >= 0 ? "+" : "−"}${fmt(Math.abs(st.propNet), "$")}`}</> : null}</>} /></div>
-    <div className="inset"><Stat size="sm" label="Trades · win rate" value={`${st.n} · ${pct(st.winRate)}`} /></div>
-    <div className="inset"><Stat size="sm" label="Avg result" value={st.avgR == null ? "—" : `${st.avgR >= 0 ? "+" : "−"}${Math.abs(st.avgR).toFixed(2)}R`} color={st.avgR == null ? C.textD : tone(st.avgR)} sub={st.avgR == null ? "Set your capital to see R" : "a trade, in its own R"} /></div>
-    <div className="inset"><Stat size="sm" label={`Adherence · ${period}`} value={pct(st.adherence)} color={st.adherence == null ? C.textD : st.adherence >= 80 ? C.green : C.amber} /></div>
-  </div>
-);
-const ReviewForm = ({ id, questions, form, onField, onSubmit }) => (
-  <form id={id} className="stack" style={{ gap: 14 }} onSubmit={(e) => { e.preventDefault(); onSubmit(); }}>
+// The weekly and monthly reviews (#84 4f): Review's Week and Month tabs, on the page rather than in a sheet. What you
+// type is kept on this device as you type (a draft per week or month), so leaving the tab loses nothing; Save keeps it
+// with your reviews (synced) and stamps it.
+function useReviewForm(questions, reviews, key, onSave) {
+  const saved = () => Object.fromEntries(questions.map(q => [q.key, reviews?.[key]?.[q.key] || ""]));
+  const draftKey = `nsf_review_draft_${key}`;
+  // a draft from before the review was saved (here or on another device) gives way to the saved one
+  const [start] = useState(() => {
+    const d = store.get(draftKey, null), at = Date.parse(reviews?.[key]?.completedAt || "") || 0;
+    if (!d || (at && !(d._at > at))) { if (d) store.set(draftKey, null); return { form: saved(), draft: false }; }
+    const { _at, ...draft } = d; // eslint-disable-line no-unused-vars
+    return { form: { ...saved(), ...draft }, draft: true };
+  });
+  const [form, setForm] = useState(start.form);
+  const dirty = questions.some(q => (form[q.key] || "") !== (reviews?.[key]?.[q.key] || ""));
+  // a review saved elsewhere arriving while this is open: shown, unless there's typing of yours here not saved yet
+  const typed = useRef(start.draft), savedAt = reviews?.[key]?.completedAt, seen = useRef(savedAt);
+  useEffect(() => {
+    if (savedAt === seen.current) return; // the one it opened with: the draft check above decided
+    seen.current = savedAt;
+    if (savedAt && !typed.current) { setForm(saved()); store.set(draftKey, null); }
+  }, [savedAt]); // eslint-disable-line react-hooks/exhaustive-deps
+  const onField = (field, v) => { typed.current = true; setForm(f => { const next = { ...f, [field]: v }; store.set(draftKey, { ...next, _at: Date.now() }); return next; }); };
+  const save = () => { onSave(key, form); store.set(draftKey, null); typed.current = false; };
+  return { form, onField, save, dirty };
+}
+const ReviewForm = ({ questions, form, onField, onSave, saved, dirty, label }) => (
+  <form className="stack" style={{ gap: 14 }} onSubmit={(e) => { e.preventDefault(); onSave(); }} data-review-form>
     {questions.map(q => <Textarea key={q.key} label={q.label} value={form[q.key]} onChange={e => onField(q.key, e.target.value)} placeholder={q.placeholder} rows={2} />)}
+    <div className="row" style={{ gap: 10, alignItems: "center" }}>
+      <Btn variant={saved && !dirty ? "ghost" : "primary"} size="lg" type="submit" data-review-save>{saved ? (dirty ? `Save changes` : "Saved") : label}</Btn>
+      {saved && <span className="nsf-hint">Saved {new Date(saved).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}{dirty ? " · edited since" : ""}</span>}
+    </div>
   </form>
 );
-// Answers typed for each week or month, kept while you switch between them: saving saves the one on screen and any
-// other you typed in; closing (Later, Escape, the x) with answers typed asks first (ST1)
-function useReviewDrafts(questions, reviews, key, onSave, onClose) {
-  const [drafts, setDrafts] = useState({});
-  const saved = (k) => Object.fromEntries(questions.map(q => [q.key, reviews[k]?.[q.key] || ""]));
-  const form = drafts[key] ?? saved(key);
-  const typed = () => Object.keys(drafts).filter(k => JSON.stringify(drafts[k]) !== JSON.stringify(saved(k)));
-  const onField = (field, v) => setDrafts(d => ({ ...d, [key]: { ...(d[key] ?? saved(key)), [field]: v } }));
-  const saveTyped = () => { typed().forEach(k => onSave(k, drafts[k])); return true; };
-  const submit = () => { typed().filter(k => k !== key).forEach(k => onSave(k, drafts[k])); onSave(key, form); onClose(); };
-  return { form, onField, submit, unsaved: { dirty: () => typed().length > 0, save: saveTyped } };
-}
-const reviewFooter = (formId, label) => <>
-  <CloseButton variant="ghost" size="lg" style={{ flex: 1 }}>Later</CloseButton>
-  <Btn variant="primary" size="lg" type="submit" form={formId} style={{ flex: 2 }}>{label}</Btn>
-</>;
 
-export function MonthlyReviewModal({ trades, settings, disp, capital, reviews, onSave, onClose }) {
-  const formId = useId();
-  const thisMonth = today().slice(0, 7);
-  const [month, setMonth] = useState(istDayOfMonth() <= 10 ? shiftMonth(thisMonth, -1) : thisMonth);
-  const monthName = (m) => new Date(+m.slice(0, 4), +m.slice(5) - 1, 1).toLocaleDateString("en-GB", { month: "long", year: "numeric" });
-  const closed = trades.filter(t => isClosed(t) && closedDate(t).startsWith(month));
-  const st = periodStats(closed, capital, month + "-01", `${month}-${String(new Date(+month.slice(0, 4), +month.slice(5), 0).getDate()).padStart(2, "0")}`, settings);
-  const mistakeCounts = {};
-  closed.forEach(t => { for (const m of mistakesOf(t)) mistakeCounts[m] = (mistakeCounts[m] || 0) + 1; }); // every mistake on a trade
-  const topMistake = Object.entries(mistakeCounts).sort((a, b) => b[1] - a[1])[0];
-  const QUESTIONS = [
-    { key: "commonMistake", label: "Most common mistake this month", placeholder: topMistake ? `Tagged most: "${topMistake[0]}" (${topMistake[1]}×)` : "What kept showing up?" },
-    { key: "ruleBroke", label: "One rule I broke", placeholder: "Be specific — which trade, which rule" },
-    { key: "ruleFollowed", label: "One rule I followed well", placeholder: "What discipline showed up consistently?" },
-    { key: "improvement", label: "One thing to improve next month", placeholder: "One concrete change, not a list" },
-    { key: "notes", label: "Anything else", placeholder: "Anything worth capturing" },
-  ];
-  const d = useReviewDrafts(QUESTIONS, reviews, month, onSave, onClose);
-  return (
-    <Modal title={monthName(month)} eyebrow={reviews[month] ? "Monthly review · saved" : "Monthly review"} onClose={onClose} width={620} unsaved={d.unsaved} footer={reviewFooter(formId, "Save monthly review")}>
-      <Segmented label="Month" options={[[shiftMonth(thisMonth, -1), "Last month"], [thisMonth, "This month"]]} value={month} onChange={setMonth} className="inline" />
-      <div style={{ height: 16 }} />
-      <ReviewStats st={st} disp={disp} period={month === thisMonth ? "this month" : "last month"} />
-      <ReviewForm id={formId} questions={QUESTIONS} form={d.form} onField={d.onField} onSubmit={d.submit} />
-    </Modal>
-  );
-}
-
-export function WeeklyReviewModal({ trades, settings, setSettings, disp, capital, reviews, onSave, onClose, onOpenTrades }) {
-  const formId = useId();
-  const thisWeek = weekStart();
-  const [ws, setWs] = useState(istWeekday() === 1 ? addDays(thisWeek, -7) : thisWeek);
-  const we = addDays(ws, 6);
+/** The week's review: how far the review got, the week's patterns, best and worst, the Bias card, then the questions */
+export function WeekReview({ ws, we, trades, settings, setSettings, disp, capital, reviews, onSave, onOpenTrades }) {
   const key = "week_" + ws;
   const closed = trades.filter(t => isClosed(t) && closedDate(t) >= ws && closedDate(t) <= we);
-  const st = periodStats(closed, capital, ws, we, settings);
-
   const flagCounts = {};
   closed.forEach(t => activeFlagsOf(t).forEach(f => { const b = flagLabel(f); flagCounts[b] = (flagCounts[b] || 0) + 1; }));
   const limitsOf = riskLimits(settings);
@@ -107,13 +58,11 @@ export function WeeklyReviewModal({ trades, settings, setSettings, disp, capital
   const overRisk = closed.filter(t => { const r = riskPctOf(t, capOf); return overDefault(r, limitsOf(t)) && !isPremium(t); }).length;
   if (overRisk > 0) flagCounts["Over default risk (not an A+ setup)"] = overRisk;
   const topFlags = Object.entries(flagCounts).sort((a, b) => b[1] - a[1]).slice(0, 4);
-
   // ranked in R where every trade has one (₹, Exness and prop trades each against their own capital), else at ₹
   const inR = closed.every(t => rOf(t) != null), score = (t) => inR ? rOf(t) : netInr(t);
   const sorted = [...closed].sort((a, b) => score(b) - score(a));
   const bestT = sorted[0], worstT = sorted.length > 1 ? sorted[sorted.length - 1] : null;
   const tName = (t) => t ? `${labelOf(t)} ${disp.mode === "R" && rOf(t) != null ? fmtR(rOf(t)) : amt(netOf(t), disp, { signed: true, cur: curOf(t) })}` : "—";
-
   const gapsOf = new Map(closed.map(t => [t.id, reviewGaps(t)]));
   // Skipping in the daily review lets a trade go quiet, never disappear: the week still counts it as open
   const skipped = closed.filter(t => t.reviewSkipped && gapsOf.get(t.id).length).length;
@@ -126,24 +75,22 @@ export function WeeklyReviewModal({ trades, settings, setSettings, disp, capital
     ["Mood tagged", closed.filter(t => t.mood).length],
   ];
   const allDone = progress.slice(0, 2).every(([, n]) => n >= closed.length);
+  const clean = closed.filter(t => activeFlagsOf(t).length === 0).length;
   const QUESTIONS = [
-    { key: "best", label: "Best trade — why did it work?", placeholder: bestT ? `e.g. ${tName(bestT)}` : "What went right?" },
-    { key: "worst", label: "Worst trade — what went wrong?", placeholder: worstT ? `e.g. ${tName(worstT)}` : "What hurt the most?" },
+    { key: "best", label: "Best trade: why did it work?", placeholder: bestT ? `e.g. ${tName(bestT)}` : "What went right?" },
+    { key: "worst", label: "Worst trade: what went wrong?", placeholder: worstT ? `e.g. ${tName(worstT)}` : "What hurt the most?" },
     { key: "mistake", label: "Biggest repeated mistake", placeholder: topFlags[0] ? `Detected: "${topFlags[0][0]}" ${topFlags[0][1]}×` : "What pattern showed up?" },
     { key: "enforce", label: "One rule to enforce next week", placeholder: "One concrete change, not a list" },
     { key: "notes", label: "Anything else", placeholder: "Other observations" },
   ];
-  const d = useReviewDrafts(QUESTIONS, reviews, key, onSave, onClose);
+  const f = useReviewForm(QUESTIONS, reviews, key, onSave);
   return (
-    <Modal title={`${fmtDay(ws)} – ${fmtDay(we)}`} eyebrow={reviews[key] ? "Weekly review · saved" : "Weekly review"} onClose={onClose} width={640} unsaved={d.unsaved} footer={reviewFooter(formId, "Save weekly review")}>
-      <Segmented label="Week" options={[[addDays(thisWeek, -7), "Last week"], [thisWeek, "This week"]]} value={ws} onChange={setWs} className="inline" />
-      <div style={{ height: 16 }} />
+    <div className="stack" style={{ gap: 16 }} data-week-review={ws}>
       {closed.length === 0 ? (
         <Empty icon="calendar" title="No closed trades this week">Import your Kite tradebook or add trades, then come back to review.</Empty>
       ) : (
         <>
-          <ReviewStats st={st} disp={disp} period={ws === thisWeek ? "this week" : "last week"} />
-          <div className="inset" style={{ marginBottom: 16, padding: "14px 16px" }}>
+          <div className="inset" style={{ padding: "14px 16px" }}>
             <div className="between" style={{ marginBottom: 6 }}>
               <div className="nsf-card-title">Review progress</div>
               {!allDone && <Btn size="sm" variant="accent" onClick={onOpenTrades}>Open trades</Btn>}
@@ -159,24 +106,41 @@ export function WeeklyReviewModal({ trades, settings, setSettings, disp, capital
             })}
             {skipped > 0 && <p className="nsf-hint" data-skipped={skipped} style={{ margin: "4px 0 6px" }}>{skipped} skipped in the daily review: still open, not forgotten.</p>}
             <div className="between" style={{ padding: "8px 0 0", marginTop: 4, borderTop: `1px solid ${C.border}`, fontSize: 13 }}>
-              <span className="muted">Missed setups logged (all time)</span><span className="tnum muted">{+settings.missedSetups || 0}</span>
+              <span className="muted">Clean trades (no active flag)</span><span className="tnum muted" data-week-clean>{clean}/{closed.length}</span>
             </div>
           </div>
-          <div className="g2-fixed" style={{ gap: 8, marginBottom: 16 }}>
+          <div className="g2-fixed" style={{ gap: 8 }}>
             <div className="inset" style={{ borderLeft: `3px solid ${C.green}` }}><div className="nsf-stat-label">Best trade</div><div className="tnum" style={{ fontSize: 14, fontWeight: 600, marginTop: 4 }}>{tName(bestT)}</div></div>
             <div className="inset" style={{ borderLeft: `3px solid ${C.red}` }}><div className="nsf-stat-label">Worst trade</div><div className="tnum" style={{ fontSize: 14, fontWeight: 600, marginTop: 4 }}>{tName(worstT)}</div></div>
           </div>
           {topFlags.length > 0 && (
-            <Alert style={{ marginBottom: 18 }}>
+            <Alert>
               <div style={{ fontWeight: 650, color: C.amber, marginBottom: 4 }}>Patterns this week</div>
-              {topFlags.map(([f, n]) => <div key={f} className="between" style={{ padding: "2px 0" }}><span>{f}</span><span className="tnum" style={{ color: C.amber, fontWeight: 700 }}>{n}×</span></div>)}
+              {topFlags.map(([fl, n]) => <div key={fl} className="between" style={{ padding: "2px 0" }}><span>{fl}</span><span className="tnum" style={{ color: C.amber, fontWeight: 700 }}>{n}×</span></div>)}
             </Alert>
           )}
         </>
       )}
-      {/* the same Bias card as on Review (#75): one place to set it, shown here too for Sunday's review */}
-      {setSettings && <div style={{ marginBottom: 16 }}><BiasCard settings={settings} setSettings={setSettings} inset /></div>}
-      <ReviewForm id={formId} questions={QUESTIONS} form={d.form} onField={d.onField} onSubmit={d.submit} />
-    </Modal>
+      {/* the same Bias card as Day's (#75): one place to set it, here too for Sunday's review */}
+      {setSettings && <BiasCard settings={settings} setSettings={setSettings} inset />}
+      <ReviewForm questions={QUESTIONS} form={f.form} onField={f.onField} onSave={f.save} dirty={f.dirty} saved={reviews?.[key]?.completedAt} label="Save the week" />
+    </div>
   );
+}
+
+/** The month's review: its most tagged mistake as a prompt, then the questions */
+export function MonthReview({ month, trades, reviews, onSave }) {
+  const closed = trades.filter(t => isClosed(t) && closedDate(t).startsWith(month));
+  const mistakeCounts = {};
+  closed.forEach(t => { for (const m of mistakesOf(t)) mistakeCounts[m] = (mistakeCounts[m] || 0) + 1; }); // every mistake on a trade
+  const topMistake = Object.entries(mistakeCounts).sort((a, b) => b[1] - a[1])[0];
+  const QUESTIONS = [
+    { key: "commonMistake", label: "Most common mistake this month", placeholder: topMistake ? `Tagged most: "${topMistake[0]}" (${topMistake[1]}×)` : "What kept showing up?" },
+    { key: "ruleBroke", label: "One rule I broke", placeholder: "Be specific: which trade, which rule" },
+    { key: "ruleFollowed", label: "One rule I followed well", placeholder: "What discipline showed up consistently?" },
+    { key: "improvement", label: "One thing to improve next month", placeholder: "One concrete change, not a list" },
+    { key: "notes", label: "Anything else", placeholder: "Anything worth capturing" },
+  ];
+  const f = useReviewForm(QUESTIONS, reviews, month, onSave);
+  return <div data-month-review={month}><ReviewForm questions={QUESTIONS} form={f.form} onField={f.onField} onSave={f.save} dirty={f.dirty} saved={reviews?.[month]?.completedAt} label="Save the month" /></div>;
 }
