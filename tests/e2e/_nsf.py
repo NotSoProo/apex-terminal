@@ -138,6 +138,8 @@ def more(pg, key):
     """A row outside the tabs: offline, tools, data, accounts, settings; or a tool: calculator, options, prop"""
     pg.wait_for_selector("nav.rail, nav.dock", timeout=15000)
     rail = pg.locator("nav.rail")
+    # NSF² Learn (#84 4g): the rail has the three tabs only; everything else is under More in the header
+    if rail.count() and not rail.locator('[data-rail="tools"]').count(): rail = pg.locator("nav.rail-none")
     if key in ("calculator", "options", "prop-calc"):
         tool = "prop" if key == "prop-calc" else key
         if rail.count(): rail.locator('[data-rail="tools"]').click(); pg.wait_for_timeout(300); pg.locator(f'[data-tools-page] [data-tool="{tool}"]').click()
@@ -212,9 +214,9 @@ def open_offline(pg):
     more(pg, "offline")
 
 def open_settings(pg):
-    """Settings: the rail on a computer; on a phone the header's ⋯ (More)"""
+    """Settings: the rail on a computer; on a phone, and in NSF² Learn, the header's ⋯ (More)"""
     rail = pg.locator("nav.rail")
-    if rail.count(): rail.get_by_role("button", name="Settings").click()
+    if rail.count() and rail.get_by_role("button", name="Settings").count(): rail.get_by_role("button", name="Settings").click()
     else: pg.locator("header").get_by_role("button", name="More").click(); pg.wait_for_timeout(250); pg.locator('[data-more="settings"]').click()
     pg.wait_for_timeout(250)
 

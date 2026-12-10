@@ -725,7 +725,7 @@ kbd { font-family: var(--font-mono); font-size: 11px; padding: 1px 6px; border-r
 
 /* ═══════════ Two worlds: Personal and Prop ═══════════
    Gold is your money, silver the firms' (12:1 on the surfaces), so it's always obvious whose money a screen is about. */
-.shell.prop { --accent: #c9cdd6; --accent-ink: #15161a; }
+.shell.prop, :root[data-edition="student"] { --accent: #c9cdd6; --accent-ink: #15161a; }
 .shell.prop .tab-add { box-shadow: 0 6px 18px rgba(201, 205, 214, .18); }
 .world-switch { margin: 0 0 14px; }
 .world-switch > button { flex: 1 1 0; }
@@ -1154,7 +1154,7 @@ button.bk-row:not(:disabled) { cursor: pointer; }
 
 /* Money, and All insights */
 .bk-money { padding: 4px 0; }
-.bk-link { display: flex; align-items: center; gap: 12px; min-height: 68px; padding: 0 16px 0 18px; border: 0; width: 100%; color: inherit; font: 600 15px var(--font-ui); text-align: left; cursor: pointer; margin-top: 12px; }
+.bk-link { display: flex; align-items: center; gap: 12px; min-height: 68px; padding: 0 16px 0 18px; border: 0; width: 100%; color: inherit; font: 600 15px var(--font-ui); text-align: left; cursor: pointer; }
 .bk-link > svg:last-child { margin-left: auto; color: #55555f; }
 .sec-h { margin: 12px 4px 0 6px; font-size: 19px; line-height: 24px; font-weight: 650; letter-spacing: -.02em; }
 
@@ -1234,3 +1234,19 @@ button.td-row { cursor: pointer; }
 .card-cell { min-width: 0; display: flex; flex-direction: column; }
 .card-cell > .nsf-card { flex: 1; }
 @media (max-width: 720px) { .rv-tabs { align-self: stretch; overflow-x: auto; } }
+
+/* NSF² Learn's Today (#84 4g): one card per prop account, then the review queue and a rule from the Playbook */
+.ac-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+.ac-card { display: flex; flex-direction: column; gap: 12px; width: 100%; padding: 16px 18px 18px; border: 0; text-align: left; color: inherit; font: inherit; cursor: pointer; --lbar-bg: var(--surface-2); }
+.ac-card:hover { box-shadow: inset 0 1px 0 rgba(255,255,255,.05), 0 0 0 1px var(--border-strong); }
+.ac-card.breach { box-shadow: inset 0 1px 0 rgba(255,255,255,.05), 0 0 0 1px color-mix(in srgb, var(--red) 45%, transparent); }
+.ac-card .rt, .bk-rule .rt { display: block; font-size: 15px; line-height: 20px; font-weight: 600; letter-spacing: -.01em; }
+.ac-card .rs, .bk-rule .rs { display: block; font-size: 12.5px; line-height: 17px; color: var(--text-2); }
+.ac-head .rs { margin-top: 2px; }
+.ac-head { display: grid; grid-template-columns: 1fr auto; align-items: center; column-gap: 8px; width: 100%; padding: 0; background: none; border: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; border-radius: 8px; }
+.ac-head .rs { grid-column: 1; }
+.ac-head > svg { grid-column: 2; grid-row: 1 / span 2; color: var(--text-3); }
+.ac-foot { margin-top: -4px; }
+.bk-rule { display: flex; align-items: center; gap: 12px; width: 100%; padding: 14px 16px 14px 18px; border: 0; text-align: left; color: inherit; font: inherit; cursor: pointer; }
+.bk-rule .f1 { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.bk-rule > svg:last-child { color: var(--text-3); flex: none; }

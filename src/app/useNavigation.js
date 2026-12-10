@@ -36,7 +36,8 @@ export function useNavigation({ page, setPage, setModal, setReviewAt = () => {},
     if (tab === "today") openScreen({ world: "personal", page: "dashboard", account: PERSONAL });
     else if (tab === "kite") openScreen({ world: "personal", page: "dashboard", account: "Kite" });
     else if (tab === "offline") openOffline();
-    else if (tab === "prop") openScreen({ world: "prop", page: "dashboard" });
+    // NSF² Learn's Today (4g) is all of its accounts, whichever one you were last on
+    else if (tab === "prop") openScreen({ world: "prop", page: "dashboard", ...(propOnly ? { account: PROP } : {}) });
     else if (tab === "invest") openScreen({ world: "personal", page: "invest" });
     else if (tab === "review") go("review");
     else if (tab === "tools") go("tools");

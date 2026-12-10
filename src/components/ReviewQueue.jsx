@@ -1,4 +1,5 @@
 import { accountsOf, worldOfTrade } from "../lib/accounts.js";
+import { STUDENT } from "../lib/edition.js";
 import { labelOf } from "../lib/instruments.js";
 import { amt } from "../lib/money.js";
 import { isUsd, netOf, platformOf } from "../lib/trades.js";
@@ -8,7 +9,8 @@ import { cx, tone } from "../ui/theme.js";
 /** The queue's rows, each opening its trade in review mode (Today's To review, Review's Day) */
 export function ReviewQueue({ queue, settings, tradeDisp, openReview, limit = Infinity, empty }) {
   const names = new Map(accountsOf(settings).map(x => [x.id, x.name])), nameOf = (id) => names.get(id) || id;
-  const bookOf = (t) => worldOfTrade(t) === "prop" ? `Prop · ${nameOf(platformOf(t))}` : nameOf(platformOf(t));
+  // NSF² Learn is all prop: the account is enough
+  const bookOf = (t) => worldOfTrade(t) === "prop" && !STUDENT ? `Prop · ${nameOf(platformOf(t))}` : nameOf(platformOf(t));
   return (
     <div className="bk-card bk-money" data-review-queue>
       {!queue.length && <p className="nsf-hint" style={{ padding: "14px 18px", margin: 0 }}>{empty}</p>}

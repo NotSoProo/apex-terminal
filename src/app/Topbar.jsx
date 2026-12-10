@@ -6,7 +6,7 @@ import { DISPLAY_MODES, DISPLAY_NAMES } from "../lib/constants.js";
 import { amt } from "../lib/money.js";
 import { Btn, Icon, IconBtn, Segmented } from "../ui/kit.jsx";
 import { C, cx, tone, syncColor } from "../ui/theme.js";
-import { currentTab, isBookPage, isTodayPage } from "./tabs.js";
+import { currentTab, isBookPage, isLearnToday, isTodayPage } from "./tabs.js";
 
 // Each screen's name, as the tabs and the rail call it (#84 4a)
 const TITLES = { today: "Today", invest: "Invest", kite: "Kite", offline: "Offline", prop: "Prop", "prop-trades": "Trades", review: "Review", tools: "Tools", data: "Data" };
@@ -33,7 +33,8 @@ export function Topbar({ a }) {
   const ownPage = (tab === "kite" || tab === "offline" || tab === "prop") && isBookPage(a);
   // a step down from the book's page: its journal, its insights; on Prop one account's page too (#84 4c)
   // (with one live prop account, all of Prop is that account: no step back to make)
-  const oneProp = tab === "prop" && ownPage && view.accounts?.length === 1 && view.id !== PROP && viewOf(a.settings, PROP, "prop").id !== view.id;
+  // NSF² Learn (4g): Today is all of Prop, so an account's page is always a step down from it
+  const oneProp = tab === "prop" && ownPage && view.accounts?.length === 1 && view.id !== PROP && (propOnly ? a.account !== PROP : viewOf(a.settings, PROP, "prop").id !== view.id);
   const sub = !ownPage ? null : page !== "dashboard" ? `${page === "insights" ? "All insights" : "Trades"}${oneProp ? ` · ${view.label}` : ""}` : oneProp ? view.label : null;
   const back = () => page !== "dashboard" ? go("dashboard") : setAccount(PROP);
   // Today (#84 4d) has every book's figures on it: no strip, no switch, the markets open beside the date
@@ -57,7 +58,7 @@ export function Topbar({ a }) {
       </div>
       <div className="topbar-tools">
         {tab === "kite" && ownPage && <KiteChip live={kiteLive} fresh={kiteFresh} busy={kiteBusy} login={kiteToday} onSync={cloud?.enabled ? kiteSync : null} onLogin={kiteLogin} compact={isMobile} />}
-        {ownPage && (isMobile
+        {(ownPage || (propOnly && (isLearnToday(a) || tab === "prop-trades"))) && (isMobile
           ? <IconBtn icon="upload" label="Bring in trades" onClick={() => go("import")} data-bring-in />
           : <Btn variant="quiet" icon="upload" onClick={() => go("import")} data-bring-in>Bring in</Btn>)}
         {adds && (isMobile
@@ -72,9 +73,10 @@ export function Topbar({ a }) {
           <button type="button" className="nsf-icon-btn" onClick={() => setModal("settings")} aria-label={`${SYNC_LABELS[sync.state]}. Open settings.`} style={{ color: syncColor(sync.state) }}><Icon name="cloud" /></button>
         )}
         <Bell count={bellItems.length} onOpen={() => setModal("notifications")} />
-        {isMobile && <IconBtn icon="more" label="More" onClick={() => setModal("more")} aria-haspopup="dialog" data-more-btn />}
+        {/* NSF² Learn (#84 4g): More in the header on a computer too (its accounts, sync, Tools, Data, Settings) */}
+        {(isMobile || propOnly) && <IconBtn icon="more" label="More" onClick={() => setModal("more")} aria-haspopup="dialog" data-more-btn />}
       </div>
-      {((isMobile && hasSwitch) || (!isMobile && book && !ownPage && !todayPage && (shell.resultRun || prop))) && (
+      {((isMobile && hasSwitch) || (!isMobile && book && !ownPage && !todayPage && !propOnly && (shell.resultRun || prop))) && (
         <div className="row topbar-sub" style={{ flexBasis: "100%", gap: 12, flexWrap: "wrap" }}>
           {isMobile && switches}
           {!isMobile && (

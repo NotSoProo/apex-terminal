@@ -6,6 +6,10 @@ import App from './App.jsx'
 import { ErrorBoundary } from './components/ErrorBoundary.jsx'
 import { loadBig } from './lib/storage.js'
 import { applyRouteToStore } from './app/routes.js'
+import { STUDENT } from './lib/edition.js'
+
+// NSF² Learn is silver throughout (#84 4g): its accent, dialogs included
+if (STUDENT) document.documentElement.dataset.edition = 'student'
 
 // An address that names a screen (/prop/trades, a refresh, a link) is the screen to open (app/routes.js)
 applyRouteToStore()
