@@ -106,12 +106,12 @@ with sync_playwright() as p:
     check(not [t for t in trades if t["stockName"] in ("INFY", "HDFCBANK")], "a delivery buy and a sale of holdings never become trades (no phantom short)")
     main = pg.inner_text("main")
     check("INFY" not in pg.locator("#open-positions").inner_text(), "the delivery buy isn't an open trading position")
-    tab(pg, "Invest")  # the investments card: the Invest tab's (#84 4a; Today has a tile, 4d)
-    inv = pg.locator("[data-investments=card]")
-    check(inv.count() == 1 and "₹2.00L" in pg.inner_text("main"), "Investments card: holdings worth ₹3.38L, pledged margin ₹2.00L")
-    it = inv.inner_text()
-    check("Add ₹30.0K in cash" in it and "₹1.10L funding trades" in it, f"₹50K cash pays first, pledged stocks fund ₹1.10L of ₹1.60L: ₹30K over the half ({it[:200]!r})")
+    tab(pg, "Invest")  # Invest's page (#84 5): the 50:50 rule under its holdings, the pledge with them
+    it = pg.inner_text("[data-invest-page]")
+    check("₹2.00L" in it and "₹1.10L of it funding trades" in it, "Invest: pledged margin ₹2.00L, ₹1.10L of it funding trades")
+    check("Add ₹30.0K in cash" in it, f"₹50K cash pays first, pledged stocks fund ₹1.10L of ₹1.60L: ₹30K over the half ({it[:200]!r})")
     check("cash ₹50.0K" in it and "F&O margin in use ₹1.60L" in it, "the warning shows Kite's own numbers, to check against Kite's Funds page")
+    check(pg.locator("[data-invest-cash='short']").count() == 1, "the cash collateral bar: short of the half")
     tab(pg, "Today"); go(pg, "Trades")  # the rail's summary and the strip: the journal's
     check("pledged" not in pg.inner_text("nav.sidebar [data-risk=summary]"), "capital hidden: no rupees of the risk base, pledged margin included (ST4)")
     pg.locator("[data-risk=strip]").get_by_role("button", name="Show capital").click(); pg.wait_for_timeout(150)
@@ -145,26 +145,21 @@ with sync_playwright() as p:
     row = pg.locator("[data-mtf-row=ITC]").inner_text()
     check(pg.evaluate("window.__nsf.data().settings.mtf.ITC.since") == bought.isoformat() and f"₹{days * 27}" in row and "Interest from" in row,
           f"bought 10 days ago: {days} days of interest at ₹27 ({row[:260]!r})")
-    pg.get_by_role("group", name="Investments view").get_by_role("button", name="All holdings").click(); pg.wait_for_timeout(300)
     panel = pg.locator("[data-investments=panel]").inner_text()
-    check("RELIANCE" in panel and "Pledged" in panel and "ITC" in panel and "₹3.38L" in panel, "All holdings: what you hold, what's pledged")
+    check("RELIANCE" in panel and "Pledged" in panel and "ITC" in panel and "₹3.38L" in pg.inner_text("[data-invest-page]"), "All holdings: what you hold, what's pledged")
     itc = pg.locator("[data-investments=panel] [data-holding=ITC]").inner_text()
     check("MTF" in itc and "200 ×" in itc, f"a stock bought on MTF shows with its full quantity and an MTF tag ({itc[:60]!r})")
-    # Yours: ₹3.38L of holdings less the ₹67.5K loan and the interest so far; your own money put in is ₹3.30L − ₹67.5K
+    # Your equity (#84 5's status): ₹3.38L of holdings less the ₹67.5K loan and the interest so far
     paid = days * 27
     yours = 338000 - 67500 - paid
-    own = pg.locator("[data-mtf=own]").inner_text()
-    check(f"Yours ₹{yours / 1e5:.2f}L after ₹67.5K borrowed on MTF and ₹{paid} interest not yet debited" in own, f"your own money: the holdings less the loan and its interest ({own!r})")
-    head = pg.locator("[data-investments=yours]").inner_text()  # Invest's card, above its panel (#84 4a)
-    check(head.split() == [f"₹{yours / 1e5:.2f}L", "yours"], f"the card leads with yours, not the ₹3.38L ({head!r})")
+    head = pg.inner_text("[data-invest-equity] b").strip()
+    check(head == f"₹{yours / 1e5:.2f}L", f"the status leads with your equity, not the ₹3.38L ({head!r})")
     sm = pg.locator("[data-investments=sum]").inner_text()
     check(f"₹3.38L holdings − ₹67.5K borrowed − ₹{paid} interest" in sm and "1.2× exposure" in sm, f"…shown as a sum you can check, with the exposure ({sm!r})")
-    pnl = pg.locator("[data-investments=pnl]").inner_text()
-    pct = (8000 - paid) / 262500 * 100
-    check("P&L after interest" in pnl and f"+{pct:.1f}%" in pnl and "on your ₹2.62L" in pnl and amt(8000 - paid, signed=True) in pnl,  # the app cuts (₹7,784 reads ₹7.7K), as _nsf.amt does
-          f"P&L after interest, on your own ₹2.62L (₹2,62,500) ({pnl!r})")
-    card = pg.locator("[data-mtf=card]").inner_text()
-    check("MTF interest" in card and "₹27 a day" in card and "this month" in card, f"dashboard card: MTF interest a day, this month ({card!r})")
+    lev = pg.inner_text("[data-invest-lev] b").strip()
+    check(lev == f"{338000 / yours:.2f}×", f"leverage overall: holdings ÷ your equity ({lev!r})")
+    row = pg.locator("[data-mtf-row=ITC]").inner_text()
+    check("−₹27 a day" in row and f"−₹{paid}" in row, f"the card: interest a day and so far ({row[:300]!r})")
     check(pg.locator("[data-investments=unknown]").count() == 0, "every loan known: no note")
     # A loan Kite hasn't sized yet isn't guessed: the card says it's left out, until you set its leverage
     kite["noMargin"] = True

@@ -173,14 +173,25 @@ export const investYearOf = ({ settings, kiteLive, mtfBuys = [], fills = [], tra
 
 /** MTF interest this financial year: what the funds statements charged from 1 April, then the estimate after the last
  *  one (the estimate alone without any); before 1 April it belongs to last year (31 March's close starts this one) */
-export const mtfInterestFy = (settings, mtfBuys, fyFrom) => {
+export const mtfInterestFy = (settings, mtfBuys, fyFrom, upTo = todayOf()) => {
   if (!settings) return 0;
-  const eve = addDays(fyFrom, -1), est = (upTo) => mtfInterest(settings, mtfBuys, upTo).total || 0;
-  const stmt = investmentCharges(ledgerOf(settings), settings);
-  if (stmt.through && stmt.mtf > 0) {
+  const est = (d) => mtfInterest(settings, mtfBuys, d).total || 0;
+  return interestFyWith(est, investmentCharges(ledgerOf(settings), settings), fyFrom, upTo);
+};
+/** The year's MTF interest as of a day (#84 5), given the estimate to a day (est) and the funds statements (stmt): as of
+ *  today, what mtfInterestFy has always said. On a day the statements already cover, their actual year so far spread
+ *  over the estimate's own day-by-day shape (the statements are monthly, so a day inside a month has no actual figure of
+ *  its own): the curve then meets today's figure without a jump where the statements end. */
+export const interestFyWith = (est, stmt, fyFrom, upTo) => {
+  const eve = addDays(fyFrom, -1);
+  if (upTo <= eve) return 0;
+  if (stmt?.through && stmt.mtf > 0) {
     const actual = stmt.list.filter(e => e.kind === "mtf" && e.date >= fyFrom).reduce((x, e) => x + chargeAmt(e), 0);
     const from = stmt.through > eve ? stmt.through : eve;
-    return actual + Math.max(0, est(todayOf()) - est(from));
+    if (upTo >= from) return actual + Math.max(0, est(upTo) - est(from));
+    const span = est(from) - est(eve);
+    return span > 0 ? Math.max(0, est(upTo) - est(eve)) * actual / span
+      : stmt.list.filter(e => e.kind === "mtf" && e.date >= fyFrom && e.date <= upTo).reduce((x, e) => x + chargeAmt(e), 0);
   }
-  return Math.max(0, est(todayOf()) - est(eve));
+  return Math.max(0, est(upTo) - est(eve));
 };

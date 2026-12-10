@@ -10,7 +10,7 @@ const signed = (n, f) => `${n > 0 ? "+" : n < 0 ? "−" : ""}${f(Math.abs(n))}`;
 // The 50:50 rule (lib/investments.js cashRule): half the F&O margin in cash, pledged stocks may fund the rest. Shows
 // its working (Kite's own numbers) so it can be checked against Kite's Funds page. No margin in use or nothing
 // pledged: nothing to say.
-function CashRule({ inv, m }) {
+export function CashRule({ inv, m }) {
   if (!inv.hasMargins || ((!(inv.fo > 0) || !(inv.stockMargin > 0)) && !(inv.debit > 0))) return null;
   const n = (v) => <span className="tnum">{m(v)}</span>;
   const working = <>F&amp;O margin in use {n(inv.fo)} · cash {inv.ownCash < 0 ? <span className="tnum">−{m(-inv.ownCash)}</span> : n(inv.ownCash)}{inv.liquid > 0 ? <> · liquid funds {n(inv.liquid)}</> : ""}</>;

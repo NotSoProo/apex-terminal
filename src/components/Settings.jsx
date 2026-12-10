@@ -30,10 +30,14 @@ export function SettingsModal({ at = null, member = false, cloudCtl, settings, c
     thesisMaxRiskPct: String(thesisLimits(settings).riskPct),
     ...Object.fromEntries(THESIS_IDS.map(id => [`lev_${id}`, str(settings.thesisMaxLev?.[id])])),
     reviewReminder: reviewOn(settings) ? "on" : "off",
+    investLevLine: str(settings.investLevLine),
   }));
   const [s, setS] = useState(init);
   // Opened at a section (Import's link to Your data): that section in view
-  useEffect(() => { if (at === "data") requestAnimationFrame(() => document.getElementById("your-data")?.scrollIntoView({ block: "start" })); }, [at]);
+  useEffect(() => {
+    const id = at === "data" ? "your-data" : at === "investments" ? "investments" : null;
+    if (id) requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView({ block: "start" }));
+  }, [at]);
   const up = (k) => (e) => setS({ ...s, [k]: e.target.value });
   const presets = s.stopPresets.split(",").map(x => parseFloat(x.trim())).filter(x => !isNaN(x) && x > 0).slice(0, 4);
   const riskBad = +s.defaultRiskPct > +s.maxRiskPct;
@@ -50,6 +54,8 @@ export function SettingsModal({ at = null, member = false, cloudCtl, settings, c
     const ch = (k) => s[k] !== init[k];
     const patch = {};
     if (ch("weeklyCeilingPct")) patch.weeklyCeilingPct = +s.weeklyCeilingPct || 0;
+    // your own leverage line on Invest (#84 5): holdings per rupee of yours; empty or 1 or less: none
+    if (ch("investLevLine")) patch.investLevLine = +s.investLevLine > 1 ? +s.investLevLine : 0;
     // loss limits (#84 3e): % of the day's base and of capital on the 1st; empty or 0 keeps the default
     if (ch("dailyDDLimit")) patch.dailyDDLimit = +s.dailyDDLimit > 0 ? +s.dailyDDLimit : 3;
     if (ch("monthlyDDLimit")) patch.monthlyDDLimit = +s.monthlyDDLimit > 0 ? +s.monthlyDDLimit : 10;
@@ -134,6 +140,12 @@ export function SettingsModal({ at = null, member = false, cloudCtl, settings, c
         <div className="g2-fixed" style={{ gap: 14 }}>
           {THESIS_IDS.map(id => <Input key={id} label={<>{THESES[id].name} leverage (×) <span className="opt">· optional</span></>} type="number" value={s[`lev_${id}`]} onChange={up(`lev_${id}`)} placeholder="no limit" />)}
         </div>
+
+        {!member && <>
+          <h3 className="sub-head" id="investments">Investments</h3>
+          <Input label={<>Your leverage line (×) <span className="opt">· optional</span></>} type="number" step="0.1" min="1" value={s.investLevLine} onChange={up("investLevLine")} placeholder="no line" data-invest-lev-line
+            hint="On Invest: holdings per rupee of yours. The leverage bar fills toward it, orange past half the way, red past 80%. Never part of your trading risk." />
+        </>}
 
         <h3 className="sub-head">Daily review</h3>
         <Group label="Daily review reminder" hint={s.reviewReminder === "on"

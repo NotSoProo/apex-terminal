@@ -152,7 +152,7 @@ const arr = (v) => Array.isArray(v) ? v : [];
 const obj = (v) => isObj(v) ? v : {};
 
 // Settings kept as maps of records, by id or by date: how many levels down a record sits (bias: week → instrument)
-const KEYED = { accounts: 1, ledger: 1, mtfLog: 1, pledgedLog: 1, investLog: 1, mtf: 1, bias: 2, optionPresets: 1, propSizes: 1, groupDismissed: 1 };
+const KEYED = { accounts: 1, ledger: 1, mtfLog: 1, pledgedLog: 1, investLog: 1, investStatements: 1, mtf: 1, bias: 2, optionPresets: 1, propSizes: 1, groupDismissed: 1 };
 const addMissing = (cloud, device, depth) => {
   const out = { ...cloud };
   for (const [id, v] of Object.entries(device)) {

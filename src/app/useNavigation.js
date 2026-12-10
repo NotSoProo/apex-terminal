@@ -8,7 +8,7 @@ import { closedDate, closedAt, platformOf } from "../lib/trades.js";
 import { PAGES } from "./boot.js";
 
 // Moving around: pages, Offline under More, review mode, and what a nudge opens (from App.jsx, #84 3a)
-export function useNavigation({ page, setPage, setModal, setReviewAt = () => {}, setCalcTab = () => {}, world, setWorld, account, setAccount, setViews, propOnly, settings, tview, reviewSince, kiteLogin, openCapital }) {
+export function useNavigation({ page, setPage, setModal, setReviewAt = () => {}, setCalcTab = () => {}, setInvestAt = () => {}, world, setWorld, account, setAccount, setViews, propOnly, settings, tview, reviewSince, kiteLogin, openCapital }) {
   const pageInfo = PAGES[page] || PAGES.dashboard;
   // The phone strip's day: the dashboard opens on Today without changing the period it remembers
   const [dashAt, setDashAt] = useState(0);
@@ -38,11 +38,13 @@ export function useNavigation({ page, setPage, setModal, setReviewAt = () => {},
     else if (tab === "offline") openOffline();
     // NSF² Learn's Today (4g) is all of its accounts, whichever one you were last on
     else if (tab === "prop") openScreen({ world: "prop", page: "dashboard", ...(propOnly ? { account: PROP } : {}) });
-    else if (tab === "invest") openScreen({ world: "personal", page: "invest" });
+    else if (tab === "invest") { setInvestAt("home"); openScreen({ world: "personal", page: "invest" }); }
     else if (tab === "review") go("review");
     else if (tab === "tools") go("tools");
     else if (tab === "data") go("import");
   };
+  // Invest, or a page a step down from it (#84 5): activity, ledger, insights
+  const openInvest = (at = "home") => { setInvestAt(at); openScreen({ world: "personal", page: "invest" }); };
   // Review at a tab (#84 4f): the weekly and monthly reviews are its Week and Month, the day's queue its Day
   const openReviewTab = (tab, at = null) => { setReviewAt({ tab, at }); go("review"); };
   const openTool = (id) => {
@@ -123,5 +125,5 @@ export function useNavigation({ page, setPage, setModal, setReviewAt = () => {},
     else if (item.kind === "capital-over") openCapital("now");
     else if (item.kind === "not-sorted") openAccounts("kite-book");
   };
-  return { openTrade, openTab, openTool, openReviewTab, openScreen, calcAt, pageInfo, dashAt, dashStart, go, offlineOn, onOffline, openOffline, openDay, settingsAt, setSettingsAt, openSettingsAt, journalPreset, reviewMode, setReviewMode, journalReviewing, setJournalReviewing, openReview, accFocus, setAccFocus, openAccounts, onNeed };
+  return { openTrade, openTab, openTool, openInvest, openReviewTab, openScreen, calcAt, pageInfo, dashAt, dashStart, go, offlineOn, onOffline, openOffline, openDay, settingsAt, setSettingsAt, openSettingsAt, journalPreset, reviewMode, setReviewMode, journalReviewing, setJournalReviewing, openReview, accFocus, setAccFocus, openAccounts, onNeed };
 }

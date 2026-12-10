@@ -22,7 +22,7 @@ def charges(buy, sell):  # Zerodha's delivery rate card, as lib/charges.js deliv
     t = buy + sell; ex = t * 0.0000307; sebi = t * 0.000001
     return t * 0.001 + ex + sebi + (ex + sebi) * 0.18 + buy * 0.00015 + (15.34 if sell > 0 else 0)
 
-def seed(pg, at="invest"):
+def seed(pg, at="invest/ledger"):
     pg.goto(BASE); reset(pg)
     live = {"syncedAt": None, "positions": [], "holdings": HOLD}
     pg.evaluate("""([f, k, n]) => { localStorage.setItem('nsf_fills', JSON.stringify(f)); localStorage.setItem('nsf_trades', '[]');
@@ -48,12 +48,15 @@ with sync_playwright() as p:
     check(net == amt(realised + held - ch, signed=True), f"the year: after charges ({net})")
     gap = txt(pg, "[data-invest-gap='odd']")
     check("OLD (Kite 10, here 0)" in gap and f"as on {EVE.day} Mar" in gap and "Kite's average" in gap, f"OLD predates this year's trades: said, with the statement it needs ({gap[:160]!r})")
-    check(pg.locator("[data-invest-closed] [data-closed='ABC']").count() == 1, "the round trip in Closed this year")
+    pg.goto(BASE + "invest/activity"); ready(pg); pg.wait_for_timeout(500)
+    check(pg.locator(f"[data-activity='sell:ABC:{d(30)}']").count() == 1, "the round trip in Activity (#84 5: it was Closed this year)")
     # ── Today: the same figure ──
     pg.goto(BASE + "today"); ready(pg); pg.wait_for_timeout(600)
     tf = pg.inner_text("[data-today-invest-fy]")
     check(net in tf and "start unknown" in tf, f"Today's Invest tile: the same year, its start unknown ({tf!r})")
     pg.goto(BASE + "invest"); ready(pg); pg.wait_for_timeout(500)
+    check(pg.inner_text("[data-invest-fy-fig] b").strip() == net, "Invest's status: the same year (#84 5)")
+    pg.locator("[data-invest-bring-open]").click(); pg.wait_for_timeout(300)  # Bring in: the header's sheet (#84 5)
     # ── Bring in: a statement as on another day is refused; 31 March's sets the start ──
     def stmt(name, day, rows):
         path = tmp_path(name)
@@ -67,29 +70,33 @@ with sync_playwright() as p:
     op = nsf(pg, "settings").get("investOpening") or {}
     check(op.get("asOf") == EVE.isoformat() and op.get("lots", {}).get("OLD") == [10, 40, 50], f"31 March's: kept as the year's start ({op})")
     held2 = 40 * 5 + 50 * -10 + 10 * (60 - 50)
+    pg.keyboard.press("Escape"); pg.goto(BASE + "invest/ledger"); ready(pg); pg.wait_for_timeout(500)
     check(fig(pg, "[data-invest-unrealised]") == amt(held2, signed=True) and pg.locator("[data-invest-gap]").count() == 0, f"OLD now counts from 31 March's close of 50 ({fig(pg, '[data-invest-unrealised]')})")
     check("Console's statement" in txt(pg, "[data-invest-fy]"), "the start: the statement")
     # ── Bring in: the equity tradebook; again, nothing twice ──
+    pg.goto(BASE + "invest"); ready(pg); pg.wait_for_timeout(400); pg.locator("[data-invest-bring-open]").click(); pg.wait_for_timeout(300)
     path = tmp_path("eq.csv")
     open(path, "w").write("symbol,isin,trade_date,exchange,segment,series,trade_type,auction,quantity,price,trade_id,order_id,order_execution_time\n"
                           f"GHI,INE001,{d(50)},NSE,EQ,EQ,buy,false,20,500,91,9001,{d(50)}T10:00:00\n"
                           f"GHI,INE001,{d(55)},NSE,EQ,EQ,sell,false,20,520,92,9002,{d(55)}T11:00:00\n")
     pg.locator("[data-invest-tradebook]").set_input_files(path); pg.wait_for_timeout(600)
     check("2 new fills" in txt(pg, "[data-invest-msg]"), f"the tradebook: two new fills ({txt(pg, '[data-invest-msg]')!r})")
-    check(fig(pg, "[data-invest-realised]") == amt(realised + 20 * 20, signed=True), f"GHI's round trip: +400 more ({fig(pg, '[data-invest-realised]')})")
-    check(not any(t.get("stockName") == "GHI" for t in nsf(pg, "trades")), "delivery: an investment, never a journal trade")
     pg.locator("[data-invest-tradebook]").set_input_files(path); pg.wait_for_timeout(500)
     check("already here" in txt(pg, "[data-invest-msg]"), "uploaded again: nothing twice")
+    pg.keyboard.press("Escape"); pg.goto(BASE + "invest/ledger"); ready(pg); pg.wait_for_timeout(500)
+    check(fig(pg, "[data-invest-realised]") == amt(realised + 20 * 20, signed=True), f"GHI's round trip: +400 more ({fig(pg, '[data-invest-realised]')})")
+    check(not any(t.get("stockName") == "GHI" for t in nsf(pg, "trades")), "delivery: an investment, never a journal trade")
     # ── the switch ──
     pg.locator('header [aria-label="Show amounts as"]').get_by_role("button", name="Hide", exact=True).click(); pg.wait_for_timeout(300)
     check("₹" not in txt(pg, "[data-invest-fy]") + txt(pg, "[data-invest-sum]"), "Hide: no amounts")
     pg.locator('header [aria-label="Show amounts as"]').get_by_role("button", name="₹", exact=True).click(); pg.wait_for_timeout(300)
-    axe(pg, "Invest")
+    axe(pg, "Invest's ledger")
+    pg.goto(BASE + "invest"); ready(pg); pg.wait_for_timeout(500); axe(pg, "Invest")
     # ── a phone ──
     ph = b.new_page(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True); ph.on("pageerror", lambda e: errs.append(str(e)))
     seed(ph)
     w = ph.evaluate("document.documentElement.scrollWidth - window.innerWidth")
-    check(w <= 0 and ph.locator("[data-invest-fy-net]").count() == 1, f"a phone: the year first, nothing wider than it ({w}px)")
+    check(w <= 0 and ph.locator("[data-invest-fy-net]").count() == 1, f"a phone: the ledger's year first, nothing wider than it ({w}px)")
     axe(ph, "Invest on a phone")
     b.close()
 finish(errs)
