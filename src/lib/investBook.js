@@ -90,7 +90,9 @@ export const investPointsOf = (ctx) => {
     if (p.src === "open") return { day: p.day, src: p.src, v: 0, value, loan, e: loan == null || (!opening && fy?.start !== "empty") ? null : value - loan };
     const holdings = Object.entries(p.h).map(([s, [q, px, a]]) => ({ sym: s, qty: q, last: px, avg: a > 0 ? a : avgOf(s, p.day) }));
     // A day's record is the start of that day (its first sync: the close before), so its year has the fills and the
-    // interest before it; a statement is as on its day's close, with that day's fills (its shares may have them or not)
+    // interest before it; a statement is as on its day's close, with that day's fills (its shares may have them or not).
+    // A sale that day never shows in the record's shares: the sync counts Kite's quantity, T+1, pledged and MTF shares
+    // and never takes off the day's used quantity (api/_lib/kite.js heldQty), and Kite takes sold shares off at T+1
     const start = p.src === "log";
     const y = investFyOf({ fills: eq.filter(f => start ? f.date < p.day : f.date <= p.day), opening, holdings, holdingsDay: p.day, fyFrom,
       interest: interestTo(start ? addDays(p.day, -1) : p.day), holdingsHaveDay: p.src === "statement" });

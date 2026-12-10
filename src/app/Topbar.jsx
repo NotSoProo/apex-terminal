@@ -44,7 +44,8 @@ export function Topbar({ a }) {
   const investHome = tab === "invest" && !investSub;
   const sub = investSub ? INVEST_TITLES[investSub] : !ownPage ? null : page !== "dashboard" ? `${page === "insights" ? "All insights" : "Trades"}${oneProp ? ` · ${view.label}` : ""}` : oneProp ? view.label : null;
   const back = () => investSub ? (a.setInvestAt("home"), window.scrollTo({ top: 0 })) : page !== "dashboard" ? go("dashboard") : setAccount(PROP);
-  const investLine = investHome ? `${isMobile ? "Kite" : "Holdings and MTF"}${kiteLive?.syncedAt ? ` · synced ${fmtClock(typeof kiteLive.syncedAt === "number" ? kiteLive.syncedAt : Date.parse(kiteLive.syncedAt))} with Kite` : ""}` : null;
+  const syncedAt = kiteLive?.syncedAt ? fmtClock(typeof kiteLive.syncedAt === "number" ? kiteLive.syncedAt : Date.parse(kiteLive.syncedAt)) : null;
+  const investLine = !investHome ? null : isMobile ? (syncedAt ? `Synced ${syncedAt}` : "Holdings and MTF") : `Holdings and MTF${syncedAt ? ` · synced ${syncedAt} with Kite` : ""}`;
   // Today (#84 4d) has every book's figures on it: no strip, no switch, the markets open beside the date
   const todayPage = isTodayPage(a);
   const strip = world === "personal" && ["dashboard", "trades", "calculator", "insights"].includes(page) && !(ownPage && page === "dashboard") && !todayPage;
