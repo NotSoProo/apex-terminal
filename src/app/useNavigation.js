@@ -13,7 +13,8 @@ export function useNavigation({ page, setPage, setModal, setReviewAt = () => {},
   // The phone strip's day: the dashboard opens on Today without changing the period it remembers
   const [dashAt, setDashAt] = useState(0);
   const [dashStart, setDashStart] = useState(null);
-  const go = (p) => { setPage(p); setDashStart(null); window.scrollTo({ top: 0 }); };
+  // Invest opens on its own page, never on a page a step down left from last time (#84 5)
+  const go = (p) => { if (p === "invest") setInvestAt("home"); setPage(p); setDashStart(null); window.scrollTo({ top: 0 }); };
   // Offline (#84) is reached from More, not Personal's chips: the rail on a computer, the header's ⋯ on a phone. It opens
   // Personal on Offline (its dashboard, or the journal if you're there); Personal's All is still Kite + Offline.
   // What the book is (its account, world, label) comes from its file (src/books/offline, #84 3c)
@@ -44,7 +45,7 @@ export function useNavigation({ page, setPage, setModal, setReviewAt = () => {},
     else if (tab === "data") go("import");
   };
   // Invest, or a page a step down from it (#84 5): activity, ledger, insights
-  const openInvest = (at = "home") => { setInvestAt(at); openScreen({ world: "personal", page: "invest" }); };
+  const openInvest = (at = "home") => { setWorld("personal"); setPage("invest"); setInvestAt(at); setDashStart(null); window.scrollTo({ top: 0 }); };
   // Review at a tab (#84 4f): the weekly and monthly reviews are its Week and Month, the day's queue its Day
   const openReviewTab = (tab, at = null) => { setReviewAt({ tab, at }); go("review"); };
   const openTool = (id) => {

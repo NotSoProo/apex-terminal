@@ -115,6 +115,7 @@ with sync_playwright() as p:
     pg.locator('header [aria-label="Show amounts as"]').get_by_role("button", name="Hide", exact=True).click(); pg.wait_for_timeout(300)
     check("₹" not in txt(pg, "[data-invest-status]") + txt(pg, "[data-invest-dash]"), "Hide: no amounts in the status or the dashboard")
     check(pg.locator("[data-invest-twr]").count() == 0, "Hide: no return either (a % of your money gives it away)")
+    check(not re.search(r"\d% on your money", txt(pg, "[data-mtf-row='XYZ']")) and "%" not in txt(pg, "[data-investments=panel]"), "Hide: no % of your money on the MTF card, no holding's weight")
     # ── a phone ──
     ph = b.new_page(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True); ph.on("pageerror", lambda e: errs.append(str(e)))
     for at in ["invest", "invest/activity", "invest/ledger", "invest/insights"]:

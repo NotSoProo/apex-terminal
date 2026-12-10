@@ -81,7 +81,7 @@ export const investPointsOf = (ctx) => {
     pts.set(d, { day: d, src: "statement", h: Object.fromEntries(Object.entries(settings.investStatements[d]).filter(([, l]) => Array.isArray(l)).map(([s, l]) => [investSym(s), [+l[0] || 0, +l[2] || +l[1] || 0, +l[1] || 0]])) });
   const log = obj(settings?.investLog);
   for (const d of Object.keys(log).filter(isDayStr).sort()) if (d > eve && d < now && log[d] && typeof log[d] === "object")
-    pts.set(d, { day: d, src: "log", loan: +log[d].loan || 0, h: Object.fromEntries(Object.entries(obj(log[d].h)).filter(([, x]) => Array.isArray(x)).map(([s, x]) => [investSym(s), [+x[0] || 0, +x[1] || 0, null]])) });
+    pts.set(d, { day: d, src: "log", loan: log[d].loan == null || !Number.isFinite(+log[d].loan) ? null : +log[d].loan, h: Object.fromEntries(Object.entries(obj(log[d].h)).filter(([, x]) => Array.isArray(x)).map(([s, x]) => [investSym(s), [+x[0] || 0, +x[1] || 0, null]])) });
   const list = [...pts.values()].sort((a, b) => cmp(a.day, b.day));
   const out = list.map(p => {
     const value = Object.values(p.h).reduce((s, [q, px]) => s + q * px, 0);
@@ -92,12 +92,18 @@ export const investPointsOf = (ctx) => {
     const y = investFyOf({ fills: eq.filter(f => f.date <= p.day), opening, holdings, holdingsDay: p.day, fyFrom, interest: interestTo(p.day) });
     return { day: p.day, src: p.src, v: y.net, value, loan, e: loan == null ? null : value - loan };
   });
-  // now: the headline itself, and your equity as the page shows it
-  if (fy && (fy.any || out.length > 1)) out.push({ day: now, src: "now", v: fy.net, value: inv?.value || 0, loan: inv?.mtf?.borrowed || 0, e: inv ? inv.yours : null });
+  // now: the headline itself; your equity as every other point has it (value less the loan), unknown while a holding's
+  // loan isn't known (Kite hasn't said its margin)
+  if (fy && (fy.any || out.length > 1)) {
+    const loan = !inv || inv.mtf?.unknown > 0 ? null : inv.mtf?.borrowed || 0;
+    out.push({ day: now, src: "now", v: fy.net, value: inv?.value || 0, loan, e: loan == null ? null : (inv.value || 0) - loan });
+  }
   // each stretch: the money put in, its return, and whether it's part of a daily run
   for (let i = 1; i < out.length; i++) {
     const a = out[i - 1], b = out[i];
-    const moved = eq.filter(f => f.date > a.day && f.date <= b.day).reduce((s, f) => s + (f.side === "buy" ? 1 : -1) * f.qty * f.price, 0);
+    // a point's holdings are before its own day's trades (the record is the day's first sync; buys settle the next day),
+    // so the money a stretch put in is that of the trades from its first day up to the day before its last
+    const moved = eq.filter(f => f.date >= a.day && f.date < b.day).reduce((s, f) => s + (f.side === "buy" ? 1 : -1) * f.qty * f.price, 0);
     b.flowIn = a.loan == null || b.loan == null ? null : r2(moved - (b.loan - a.loan));
     const base = a.e == null || b.flowIn == null ? null : a.e + b.flowIn / 2;
     const dv = b.v - a.v;
@@ -116,7 +122,9 @@ export const investPointsOf = (ctx) => {
  */
 export const investPeriodOf = (points, from) => {
   if (!points.length) return null;
-  const before = points.filter(p => p.day < from);
+  // the last point before the period: a day's record (its first sync, the day before's close) on the period's first day
+  // is the period's start itself
+  const before = points.filter(p => p.day < from || (p.day === from && p.src === "log"));
   const base = before.length ? before[before.length - 1] : points[0];
   const span = points.filter(p => p.day >= base.day);
   if (span.length < 2) return { base, last: base, net: 0, since: null, curve: [], peak: { i: 0, v: 0 }, belowPeak: 0, twr: { pct: null, stretches: 0, missing: 0 }, empty: true };
@@ -126,7 +134,7 @@ export const investPeriodOf = (points, from) => {
   const last = span[span.length - 1];
   let g = 1, n = 0, missing = 0;
   for (const p of span.slice(1)) { if (p.r == null) missing++; else { g *= 1 + p.r; n++; } }
-  return { base, last, net: r2(last.v - base.v), since: base.day < addDays(from, -1) ? base.day : null, curve, peak, belowPeak: Math.max(0, peak.v - curve[curve.length - 1].v),
+  return { base, last, net: r2(last.v - base.v), since: base.day < addDays(from, base.src === "log" ? 0 : -1) ? base.day : null, curve, peak, belowPeak: Math.max(0, peak.v - curve[curve.length - 1].v),
     twr: { pct: n && !missing ? (g - 1) * 100 : null, stretches: n, missing }, empty: false };
 };
 
@@ -150,64 +158,68 @@ export const investActivityOf = ({ eq, est, settings, mtfFills = [], opening = n
   const accrued = (s, d) => Math.max(0, ((symInt(d).get(s) || 0) - (at0.get(s) || 0)) * k);
   const lots = new Map(), mtfQty = new Map(), given = new Map();
   const lotsOf = (s) => { if (!lots.has(s)) lots.set(s, []); return lots.get(s); };
+  const isMtf = (f) => String(f.product || "").toUpperCase() === "MTF";
   if (opening?.lots) for (const [s, v] of Object.entries(opening.lots)) if (Array.isArray(v) && +v[0] > 0) lotsOf(investSym(s)).push({ qty: +v[0], base: +v[2] || +v[1] || 0, c: 0 });
-  // the year's fills, a stock a day a side: one event each
+  // First the year's fills a stock a day a side, for their charges (a day's buys and a day's sells of a stock are each
+  // one charge on the rate card; MTF brokerage per order; a pledge per MTF buy day)
   const groups = new Map(), orders = new Map();
+  const keyOf = (f) => `${investSym(f.sym)}|${f.date}|${f.side}`;
   for (const f of eq) {
-    const s = investSym(f.sym);
-    if (f.date < fyFrom) {
-      if (opening) continue;
-      if (f.side === "buy") lotsOf(s).push({ qty: +f.qty, base: +f.price, c: 0 });
-      else { let left = +f.qty; for (const l of lotsOf(s)) { const t = Math.min(l.qty, left); l.qty -= t; left -= t; if (!left) break; } lots.set(s, lotsOf(s).filter(l => l.qty > 1e-9)); }
-      if (String(f.product || "").toUpperCase() === "MTF") mtfQty.set(s, Math.max(0, (mtfQty.get(s) || 0) + (f.side === "buy" ? 1 : -1) * f.qty));
-      continue;
-    }
-    const key = `${s}|${f.date}|${f.side}`;
-    if (!groups.has(key)) groups.set(key, { sym: s, date: f.date, side: f.side, qty: 0, amount: 0, mtfQty: 0, fills: [] });
+    // shares on MTF held from before the year, whatever the year's start (a sale's share of the interest needs them)
+    if (f.date < fyFrom) { if (isMtf(f)) { const s = investSym(f.sym); mtfQty.set(s, Math.max(0, (mtfQty.get(s) || 0) + (f.side === "buy" ? 1 : -1) * f.qty)); } continue; }
+    const key = keyOf(f);
+    if (!groups.has(key)) groups.set(key, { sym: investSym(f.sym), date: f.date, side: f.side, qty: 0, amount: 0, mtfQty: 0, matched: 0, sold: 0, cost: 0, buyC: 0, interest: 0, share: null, heldCost: null });
     const g = groups.get(key);
-    g.qty += +f.qty; g.amount += f.qty * f.price; g.fills.push(f);
-    if (String(f.product || "").toUpperCase() === "MTF") { g.mtfQty += +f.qty; const o = f.orderId || f.key; orders.set(o, { v: (orders.get(o)?.v || 0) + f.qty * f.price, key }); }
+    g.qty += +f.qty; g.amount += f.qty * f.price;
+    if (isMtf(f)) { g.mtfQty += +f.qty; const o = f.orderId || f.key; orders.set(o, { v: (orders.get(o)?.v || 0) + f.qty * f.price, key }); }
   }
   const brokerage = new Map();
   for (const { v, key } of orders.values()) brokerage.set(key, (brokerage.get(key) || 0) + Math.min(v * 0.003, 20) * 1.18);
-  const events = [...groups.values()].sort((a, b) => cmp(a.date, b.date) || (a.side === "buy" ? -1 : 1));
+  for (const [key, g] of groups) g.own = (g.side === "buy" ? deliveryChargesOf(g.amount, 0) : deliveryChargesOf(0, g.amount)).total + (brokerage.get(key) || 0) + (g.side === "buy" && g.mtfQty > 0 ? 15 * 1.18 : 0);
+  // Then every fill in the order it happened, as investFyOf matches them: each buy a lot of its own at its own price
+  // (with its share of its day's buy charges), each sale taking the oldest shares first
+  for (const f of eq) {
+    const s = investSym(f.sym), q = +f.qty, p = +f.price;
+    if (f.date < fyFrom) {
+      if (opening) continue;
+      if (f.side === "buy") lotsOf(s).push({ qty: q, base: p, c: 0 });
+      else { let left = q; for (const l of lotsOf(s)) { const t = Math.min(l.qty, left); l.qty -= t; left -= t; if (!left) break; } lots.set(s, lotsOf(s).filter(l => l.qty > 1e-9)); }
+      continue;
+    }
+    const g = groups.get(keyOf(f));
+    if (f.side === "buy") { lotsOf(s).push({ qty: q, base: p, c: g.own / g.qty }); if (isMtf(f)) mtfQty.set(s, (mtfQty.get(s) || 0) + q); continue; }
+    const before = lotsOf(s).reduce((x, l) => x + l.qty, 0);
+    if (g.heldCost == null) g.heldCost = lotsOf(s).reduce((x, l) => x + l.qty * l.base, 0);
+    let left = q;
+    for (const l of lotsOf(s)) {
+      if (!left) break;
+      const t = Math.min(l.qty, left);
+      if (t > 0) { g.cost += t * l.base; g.buyC += t * l.c; l.qty -= t; left -= t; }
+    }
+    lots.set(s, lotsOf(s).filter(l => l.qty > 1e-9));
+    g.matched += q - left; g.sold += (q - left) * p;
+    if (isMtf(f)) {
+      // the interest an MTF sale's shares cost: what the stock has run up and no earlier sale took, in the share of its
+      // MTF shares sold (all the shares held, when how many were on MTF isn't known)
+      const known = mtfQty.get(s) || 0, held = known >= q ? known : Math.max(q, before);
+      const due = Math.max(0, accrued(s, f.date) - (given.get(s) || 0)), part = due * Math.min(1, q / held);
+      g.interest += part; given.set(s, (given.get(s) || 0) + part);
+      mtfQty.set(s, Math.max(0, known - q));
+      // what was borrowed on it, as a share of what its shares cost: the MTF log's last amount before the sale
+      if (g.share == null) { const loan = loanOfSym(settings, mtfFills, s, addDays(f.date, -1)); g.share = loan == null || !(g.heldCost > 0) ? null : Math.min(1, loan / g.heldCost); }
+    }
+  }
   const list = [], bySym = new Map();
   const symOf = (s) => { if (!bySym.has(s)) bySym.set(s, { charges: 0, realised: 0, interest: 0 }); return bySym.get(s); };
   let soldN = 0, soldNet = 0, soldPnl = 0, charges = 0;
-  for (const g of events) {
-    const key = `${g.sym}|${g.date}|${g.side}`, mtf = g.mtfQty > 0;
-    const own = (g.side === "buy" ? deliveryChargesOf(g.amount, 0) : deliveryChargesOf(0, g.amount)).total + (brokerage.get(key) || 0) + (g.side === "buy" && mtf ? 15 * 1.18 : 0);
-    charges += own; symOf(g.sym).charges += own;
-    if (g.side === "buy") {
-      lotsOf(g.sym).push({ qty: g.qty, base: g.amount / g.qty, c: own / g.qty });
-      if (mtf) mtfQty.set(g.sym, (mtfQty.get(g.sym) || 0) + g.mtfQty);
-      list.push({ sym: g.sym, date: g.date, side: "buy", qty: g.qty, amount: g.amount, mtf, charges: own });
-      continue;
-    }
-    let left = g.qty, cost = 0, buyC = 0, heldCost = 0;
-    for (const l of lotsOf(g.sym)) heldCost += l.qty * l.base;
-    for (const l of lotsOf(g.sym)) {
-      if (!left) break;
-      const t = Math.min(l.qty, left);
-      if (t > 0) { cost += t * l.base; buyC += t * l.c; l.qty -= t; left -= t; }
-    }
-    lots.set(g.sym, lotsOf(g.sym).filter(l => l.qty > 1e-9));
-    const matched = g.qty - left, sold = matched * (g.amount / g.qty), pnl = matched > 0 ? sold - cost : 0;
-    // the interest an MTF sale's shares cost: what the stock has run up and no earlier sale took, in the share sold
-    let interest = 0, share = null;
-    if (mtf) {
-      const held = mtfQty.get(g.sym) || 0, frac = held > 0 ? Math.min(1, g.mtfQty / held) : 1;
-      const due = Math.max(0, accrued(g.sym, g.date) - (given.get(g.sym) || 0));
-      interest = due * frac; given.set(g.sym, (given.get(g.sym) || 0) + interest);
-      mtfQty.set(g.sym, Math.max(0, held - g.mtfQty));
-      // what was borrowed on it, as a share of what its shares cost: the MTF log's last amount before the sale
-      const loan = loanOfSym(settings, mtfFills, g.sym, addDays(g.date, -1));
-      share = loan == null || !(heldCost > 0) ? null : Math.min(1, loan / heldCost);
-    }
-    const net = pnl - own - buyC - interest;
-    symOf(g.sym).realised += pnl; symOf(g.sym).interest += interest;
+  for (const g of groups.values()) {
+    const mtf = g.mtfQty > 0;
+    charges += g.own; symOf(g.sym).charges += g.own;
+    if (g.side === "buy") { list.push({ sym: g.sym, date: g.date, side: "buy", qty: g.qty, amount: g.amount, mtf, charges: g.own }); continue; }
+    const pnl = g.matched > 0 ? g.sold - g.cost : 0, net = pnl - g.own - g.buyC - g.interest;
+    symOf(g.sym).realised += pnl; symOf(g.sym).interest += g.interest;
     soldN++; soldNet += net; soldPnl += pnl;
-    list.push({ sym: g.sym, date: g.date, side: "sell", qty: g.qty, matched, amount: r2(g.amount), mtf, charges: own, buyCharges: buyC, pnl, interest, net, cost, share });
+    list.push({ sym: g.sym, date: g.date, side: "sell", qty: g.qty, matched: g.matched, amount: g.amount, mtf, charges: g.own, buyCharges: g.buyC, pnl, interest: g.interest, net, cost: g.cost, share: mtf ? g.share : null });
   }
   list.sort((a, b) => cmp(b.date, a.date) || (a.side === "sell" ? -1 : 1));
   // full precision: a figure rounded to the paisa and again for the screen can be a rupee off (₹972.4985 → 972.50 → ₹973)

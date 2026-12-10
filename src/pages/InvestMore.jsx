@@ -143,7 +143,7 @@ function InsightsPage({ book, settings, m, hidden }) {
   return (
     <div className="bk inv" data-invest-insights-page>
       {/* Did borrowing pay? */}
-      <div className="bk-sh"><h2>Did borrowing pay?</h2><small>this FY</small></div>
+      <div className="bk-sh"><h2>Did borrowing pay?</h2><small>held: since you bought · sold: this FY</small></div>
       <section className="bk-card inv-ins" data-invest-borrow>
         {!borrow.any ? <p className="nsf-hint" style={{ margin: 0 }}>Nothing on MTF this year{borrow.unknown ? ` that can be measured: ${borrow.unknown} position${borrow.unknown !== 1 ? "s" : ""} with no record of what was borrowed` : ""}.</p> : <>
           <p className="lb">What the borrowed part made, less its interest</p>

@@ -186,7 +186,7 @@ export function TodayPage({ a }) {
           {inv.any && <div className="td-fig">
             <span className="lb">{inv.mtf.borrowed > 0 ? "Your equity" : "Holdings"}</span>
             <b className="td-hero tnum" style={{ color: inv.yours < 0 ? C.red : undefined }} data-today-invest>{inr(inv.mtf.borrowed > 0 ? inv.yours : inv.value)}</b>
-            <span className="lb">holdings − MTF loan − interest</span>
+            <span className="lb">{inv.mtf.borrowed > 0 ? "holdings − MTF loan − interest" : "no MTF loan"}</span>
           </div>}
           {nearCall && (nearCall.toCall != null ? <div className="td-bar" data-today-mtf={nearCall.sym}>
             <div className="lb bk-line"><span><b className="hi">{nearCall.sym}</b> · nearest its call</span><span><b className="tnum hi">{pct(nearCall.toCall)}</b> of the way</span></div>

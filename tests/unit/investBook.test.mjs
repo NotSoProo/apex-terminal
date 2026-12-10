@@ -55,9 +55,12 @@ test("each stretch's return: what the year gained on the money at work, chained"
 
 test("a period with no point at its start counts from the nearest before, and says since when", () => {
   const { points } = P();
+  const nov = investPeriodOf(points, "2026-11-01");
+  assert.equal(nov.base.day, "2026-06-30"); assert.equal(nov.since, "2026-06-30", "November: from 30 June's statement, said");
+  near(nov.net, fy.net - points[3].v, "since then");
   const dec = investPeriodOf(points, "2026-12-01");
-  assert.equal(dec.base.day, "2026-06-30"); assert.equal(dec.since, "2026-06-30", "December: from 30 June's statement, said");
-  near(dec.net, fy.net - points[3].v, "since then");
+  assert.equal(dec.base.day, "2026-12-01"); assert.equal(dec.since, null, "December: from 1 December's record, the close before");
+  near(dec.net, fy.net - points[4].v, "December");
   const wk = investPeriodOf(points, "2026-12-07");
   assert.equal(wk.base.day, "2026-12-01"); assert.equal(wk.since, "2026-12-01", "this week: from the last record before Monday");
   const peak = investPeriodOf(points, FY);
@@ -167,4 +170,66 @@ test("leverage over time, and the 50:50 rule as one bar", () => {
   assert.equal(cashShareOf({ hasMargins: true, fo: 0 }), null, "no F&O margin: no bar");
   assert.deepEqual(cashShareOf({ hasMargins: true, fo: 1000, cash: 540, shortfall: 0, debit: 0 }), { pct: 0.54, kept: true });
   assert.deepEqual(cashShareOf({ hasMargins: true, fo: 1000, cash: 400, shortfall: 100, debit: 0 }), { pct: 0.4, kept: false });
+});
+
+// ── The independent review's cases (#84 5) ──
+test("a day's two buys at different prices stay two lots: a sale takes the older first, as the year's figure does", () => {
+  const f = [F("a", "ABC", "buy", 10, 100, "2026-05-04"), { ...F("b", "ABC", "buy", 10, 120, "2026-05-04"), ts: "2026-05-04T11:00:00" }, F("c", "ABC", "sell", 10, 130, "2026-06-10")];
+  const h = [{ sym: "ABC", qty: 10, avg: 120, last: 125 }];
+  const y = investFyOf({ fills: f, holdings: h, holdingsDay: NOW, fyFrom: FY });
+  const { eq, est } = investPointsOf({ settings: {}, kiteLive: { holdings: h }, fills: f, mtfBuys: [], fy: y, inv: { value: 1250, yours: 1250, mtf: { borrowed: 0 } }, fyFrom: FY, now: NOW });
+  const a = investActivityOf({ eq, est, settings: {}, fyFrom: FY, now: NOW });
+  near(a.sold.pnl, 300, "10 × (130 − 100): the 10:00 buy's shares");
+  near(a.sold.pnl, y.realised, "the year's");
+  near(investByStockOf(y, a, est, FY, NOW).rows.reduce((x, r) => x + r.net, 0), y.net, "by stock: the year");
+});
+
+test("a sale before a buy on the same day matches what was held before it, as the year's figure does", () => {
+  const f = [F("a", "ABC", "buy", 5, 100, "2026-05-04"), { ...F("s", "ABC", "sell", 10, 110, "2026-06-01"), ts: "2026-06-01T09:30:00" }, { ...F("b", "ABC", "buy", 10, 105, "2026-06-01"), ts: "2026-06-01T14:00:00" }];
+  const y = investFyOf({ fills: f, holdings: [], holdingsDay: NOW, fyFrom: FY });
+  const { eq, est } = investPointsOf({ settings: {}, kiteLive: null, fills: f, mtfBuys: [], fy: y, inv: null, fyFrom: FY, now: NOW });
+  near(investActivityOf({ eq, est, settings: {}, fyFrom: FY, now: NOW }).sold.pnl, y.realised, "only the 5 held then");
+});
+
+test("money put in on a recorded day counts in that stretch: the day's first sync is before the day's trades", () => {
+  const f = [F("m", "BBB", "buy", 100, 100, "2026-06-01", { product: "MTF" })];
+  const s = { investOpening: { asOf: "2026-03-31", lots: { AAA: [100, 100, 100] } },
+    investLog: { "2026-06-01": { h: { AAA: [100, 100, 100] }, loan: 0 }, "2026-06-02": { h: { AAA: [100, 100, 100], BBB: [100, 110, 100] }, loan: 8000 } } };
+  const y = investFyOf({ fills: f, opening: s.investOpening, holdings: [{ sym: "AAA", qty: 100, avg: 100, last: 100 }, { sym: "BBB", qty: 100, avg: 100, last: 110 }], holdingsDay: NOW, fyFrom: FY });
+  const { points } = investPointsOf({ settings: s, kiteLive: null, fills: f, mtfBuys: [], fy: y, inv: { value: 21000, mtf: { borrowed: 8000, unknown: 0 } }, fyFrom: FY, now: NOW });
+  const p = points.find(x => x.day === "2026-06-02");
+  near(p.flowIn, 10000 - 8000, "the 1 June buy, less the 8,000 borrowed for it");
+  near(p.r, (p.v - points.find(x => x.day === "2026-06-01").v) / (10000 + 2000 / 2), "on 10,000 and half the 2,000 put in");
+});
+
+test("a loan not known (Kite hasn't said a holding's margin): the return isn't computable", () => {
+  const f = [F("m", "XYZ", "buy", 100, 100, "2026-05-04", { product: "MTF" })];
+  const h = [{ sym: "XYZ", qty: 100, avg: 100, last: 105 }];
+  const y = investFyOf({ fills: f, holdings: h, holdingsDay: NOW, fyFrom: FY });
+  const { points } = investPointsOf({ settings: { mtfLog: { "2026-05-05": {} } }, kiteLive: { holdings: h }, fills: f, mtfBuys: [], fy: y, inv: { value: 10500, mtf: { borrowed: 0, unknown: 1 } }, fyFrom: FY, now: NOW });
+  assert.equal(points[points.length - 1].e, null);
+  assert.equal(investPeriodOf(points, FY).twr.pct, null);
+  const logged = investPointsOf({ settings: { investLog: { "2026-11-02": { h: { XYZ: [100, 104, 103] }, loan: null } } }, kiteLive: { holdings: h }, fills: f, mtfBuys: [], fy: y, inv: { value: 10500, mtf: { borrowed: 6000, unknown: 0 } }, fyFrom: FY, now: NOW });
+  assert.equal(logged.points.find(p => p.day === "2026-11-02").loan, null, "a day recorded with a loan not known stays unknown, never 0");
+});
+
+test("MTF shares held from before the year: a sale's interest is its share of them, not all of it", () => {
+  const f = [F("p", "XYZ", "buy", 100, 100, "2026-02-02", { product: "MTF" }), F("s", "XYZ", "sell", 10, 120, "2026-09-01", { product: "MTF" })];
+  const s = { investOpening: { asOf: "2026-03-31", lots: { XYZ: [100, 100, 100] } }, mtfLog: { "2026-02-03": { XYZ: 6000 } } };
+  const est = (d) => mtfInterest(s, f, d);
+  const a = investActivityOf({ eq: f, est, settings: s, opening: s.investOpening, fyFrom: FY, interestFy: interestFyWith((d) => est(d).total, null, FY, NOW), now: NOW });
+  const sale = a.list.find(x => x.side === "sell");
+  near(sale.interest, (est("2026-09-01").bySym.XYZ.all - est("2026-03-31").bySym.XYZ.all) / 10, "a tenth of what XYZ ran up this year");
+});
+
+test("a week that starts on a recorded day counts from that day's record (its first sync: the close before)", () => {
+  const { points } = P();
+  const wk = investPeriodOf(points, "2026-12-08");
+  assert.equal(wk.base.day, "2026-12-08"); assert.equal(wk.since, null);
+});
+
+test("a statement that already has the day's buy isn't counted twice", () => {
+  const f = [F("a", "ABC", "buy", 10, 100, "2026-05-04"), F("b", "ABC", "buy", 10, 100, "2026-05-29")];
+  const y = investFyOf({ fills: f, holdings: [{ sym: "ABC", qty: 20, avg: 100, last: 105 }], holdingsDay: "2026-05-29", fyFrom: FY });
+  near(y.unrealised, 20 * 5, "20 shares, not 30"); assert.deepEqual(y.odd, []);
 });

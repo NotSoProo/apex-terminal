@@ -265,7 +265,7 @@ function InvestLive({ inv, settings, onMtf, m, hidden, wide }) {
           <tbody>{rows.map(h => (
             <tr key={h.sym} data-holding={h.sym}>
               <td className="l"><span className="b">{h.sym}</span> {+h.mtf > 0 && <Badge color={C.amber}>{+h.mtf >= +h.qty ? "MTF" : `${h.mtf} on MTF`}</Badge>} {+h.pledged > 0 && <Badge color={C.blue}>{+h.pledged >= +h.qty ? "Pledged" : `${h.pledged} pledged`}</Badge>}<span className="mu tnum"> {q(h.qty)} ×</span></td>
-              <td className="l"><span className="inv-w"><i style={{ width: `${inv.value > 0 ? h.value / inv.value * 100 : 0}%` }} /></span><span className="mu tnum"> {inv.value > 0 ? Math.round(h.value / inv.value * 100) : 0}%</span></td>
+              <td className="l"><span className="inv-w"><i style={{ width: `${inv.value > 0 ? h.value / inv.value * 100 : 0}%` }} /></span>{!hidden && <span className="mu tnum"> {inv.value > 0 ? Math.round(h.value / inv.value * 100) : 0}%</span>}</td>
               <td className="tnum">{m(h.value)}</td>
               <td className="tnum" style={{ color: tone(h.value - h.cost) }}>{m(h.value - h.cost, { signed: true })}</td>
               <td className="tnum dim" style={{ color: tone(h.today) }}>{m(h.today, { signed: true })}</td>
@@ -274,7 +274,7 @@ function InvestLive({ inv, settings, onMtf, m, hidden, wide }) {
       ) : rows.map(h => (
         <div key={h.sym} className="bk-row" data-holding={h.sym}>
           <span className="f1"><span className="rt">{h.sym} {+h.mtf > 0 && <Badge color={C.amber}>{+h.mtf >= +h.qty ? "MTF" : `${h.mtf} on MTF`}</Badge>} {+h.pledged > 0 && <Badge color={C.blue}>{+h.pledged >= +h.qty ? "Pledged" : `${h.pledged} pledged`}</Badge>}</span>
-            <span className="rs tnum">{q(h.qty)} × {p2(h.avg)} → {p2(h.last)} · {inv.value > 0 ? Math.round(h.value / inv.value * 100) : 0}%</span></span>
+            <span className="rs tnum">{q(h.qty)} × {p2(h.avg)} → {p2(h.last)}{hidden ? "" : ` · ${inv.value > 0 ? Math.round(h.value / inv.value * 100) : 0}%`}</span></span>
           <span className="x"><span className="tnum b" style={{ display: "block" }}>{m(h.value)}</span><span className="rs tnum" style={{ color: tone(h.value - h.cost) }}>{m(h.value - h.cost, { signed: true })}</span></span>
         </div>
       ))}
@@ -322,7 +322,7 @@ function MtfCard({ x, mtf, settings, onMtf, m, open, needs, onToggle, hidden }) 
           <div className="mtf-figs">
             <Fig label="Your money">{m(x.margin)}</Fig>
             <Fig label="Borrowed">{m(x.borrowed)}</Fig>
-            <Fig label="P&L" color={tone(x.pnl)} sub={`${pctText(x.pnlPct)} on your money`}>{m(x.pnl, { signed: true })}</Fig>
+            <Fig label="P&L" color={tone(x.pnl)} sub={hidden ? "on your money" : `${pctText(x.pnlPct)} on your money`}>{m(x.pnl, { signed: true })}</Fig>
             <Fig label="Breakeven" sub="with the interest so far">{p2(x.breakeven)}</Fig>
             {x.needsPct
               ? <Fig label="Call at" sub={<span style={{ color: C.amber }}>Set the stock's margin % below to see where the broker calls</span>} data-mtf="call" data-mtf-needs-pct>—</Fig>
@@ -360,7 +360,7 @@ export function ActivityRow({ x, m, hidden }) {
     <div className="bk-row" data-activity={`${x.side}:${x.sym}:${x.date}`}>
       <span className={cx("bk-ic", !buy && (x.net > 0 ? "up" : x.net < 0 ? "dn" : null))} aria-hidden="true"><Icon name={buy ? "plus" : "upRight"} size={15} strokeWidth={2.2} /></span>
       <span className="f1"><span className="rt">{buy ? "Bought" : "Sold"} {hidden ? "" : `${x.qty} `}{x.sym}{x.mtf ? " · MTF" : ""}</span>
-        <span className="rs">{fmtDay(x.date)}{buy ? ` · charges ${m(x.charges)}` : x.matched < x.qty ? ` · ${x.qty - x.matched} beyond what's known, not counted` : ""}</span></span>
+        <span className="rs">{fmtDay(x.date)}{buy ? ` · charges ${m(x.charges)}` : x.matched < x.qty ? ` · ${hidden ? "some" : x.qty - x.matched} beyond what's known, not counted` : ""}</span></span>
       <span className="x">{buy ? <span className="tnum b">{m(x.amount)}</span>
         : <><span className="tnum b" style={{ color: tone(x.net), display: "block" }}>{m(x.net, { signed: true })}</span><span className="rs">after {x.mtf ? "interest and " : ""}charges</span></>}</span>
     </div>

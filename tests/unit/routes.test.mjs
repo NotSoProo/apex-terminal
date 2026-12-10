@@ -32,8 +32,15 @@ test("a screen's address names it the way the tabs do", () => {
     ["prop", "dashboard", null], ["prop", "dashboard", "a_1b2c"], ["prop", "trades", "FundingPips"], ["personal", "invest", null], ["personal", "calculator", null], ["prop", "calculator", null]];
   for (const [world, page, account] of screens) {
     const back = parsePath(pathOf({ world, page, account: account || (world === "prop" ? "Prop" : "All") }));
-    assert.deepEqual(back, { world, page, account, ...(world === "personal" && page === "calculator" ? { calcTab: "size" } : {}) }, `${world}/${page}/${account}`);
+    assert.deepEqual(back, { world, page, account, ...(world === "personal" && page === "calculator" ? { calcTab: "size" } : {}), ...(page === "invest" ? { investAt: "home" } : {}) }, `${world}/${page}/${account}`);
   }
+  // Invest's pages a step down (#84 5): each reads back as itself; one it doesn't have names no screen
+  for (const at of ["activity", "ledger", "insights"]) {
+    assert.equal(pathOf({ world: "personal", page: "invest", account: "All", investAt: at }), `/invest/${at}`);
+    assert.deepEqual(parsePath(`/invest/${at}`), { world: "personal", page: "invest", account: null, investAt: at });
+  }
+  assert.equal(pathOf({ world: "personal", page: "invest", account: "All", investAt: "nope" }), "/invest");
+  assert.equal(parsePath("/invest/nope"), null);
   assert.deepEqual(parsePath("/review"), { world: null, page: "review", account: null, review: { tab: "day", at: null } });
   assert.deepEqual(parsePath("/data"), { world: null, page: "import", account: null });
   assert.deepEqual(parsePath("/tools"), { world: null, page: "tools", account: null });
