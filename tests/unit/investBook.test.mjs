@@ -144,9 +144,9 @@ test("the year's interest as of a day: the statements' actual spread over the es
 test("month by month: a month recorded near its end is a row; one that isn't joins the next", () => {
   const { points } = P();
   const m = investMonthsOf(points, FY, NOW);
-  assert.deepEqual(m.map(r => `${r.from}–${r.to}`), ["2026-07–2026-12", "2026-06–2026-06", "2026-05–2026-05", "2026-04–2026-04"]);
+  assert.deepEqual(m.map(r => `${r.from}–${r.to}`), ["2026-12–2026-12", "2026-07–2026-11", "2026-06–2026-06", "2026-05–2026-05", "2026-04–2026-04"], "1 December's record (the start of the day) closes November");
   near(m.reduce((s, r) => s + r.net, 0), fy.net, "the rows: the year");
-  near(m[1].net, points[3].v - points[2].v, "June");
+  near(m[2].net, points[3].v - points[2].v, "June");
 });
 
 test("the ledger by month: interest estimated and charged, the rate card, money in and out", () => {
@@ -230,6 +230,30 @@ test("a week that starts on a recorded day counts from that day's record (its fi
 
 test("a statement that already has the day's buy isn't counted twice", () => {
   const f = [F("a", "ABC", "buy", 10, 100, "2026-05-04"), F("b", "ABC", "buy", 10, 100, "2026-05-29")];
-  const y = investFyOf({ fills: f, holdings: [{ sym: "ABC", qty: 20, avg: 100, last: 105 }], holdingsDay: "2026-05-29", fyFrom: FY });
+  const y = investFyOf({ fills: f, holdings: [{ sym: "ABC", qty: 20, avg: 100, last: 105 }], holdingsDay: "2026-05-29", fyFrom: FY, holdingsHaveDay: true });
   near(y.unrealised, 20 * 5, "20 shares, not 30"); assert.deepEqual(y.odd, []);
+  // Kite's own holdings never have the day's buys: 10 held from before plus 10 bought today is 20, said, not 10 at cost
+  const k = investFyOf({ fills: [F("t", "PPP", "buy", 10, 100, NOW)], holdings: [{ sym: "PPP", qty: 10, avg: 90, last: 100 }], holdingsDay: NOW, fyFrom: FY });
+  assert.equal(k.start, "unknown"); assert.deepEqual(k.odd, [{ sym: "PPP", kite: 20, known: 10 }]);
+});
+
+test("a period that starts on a recorded day agrees with the headline: the record is the start of its day", () => {
+  const f = [F("a", "ABC", "buy", 10, 100, "2026-04-01"), F("b", "ABC", "buy", 10, 100, "2026-12-01")];
+  const h = [{ sym: "ABC", qty: 20, avg: 100, last: 110 }];
+  const s = { investLog: { "2026-04-01": { h: {}, loan: 0 }, "2026-12-01": { h: { ABC: [10, 104, 104] }, loan: 0 } } };
+  const y = investFyOf({ fills: f, holdings: h, holdingsDay: NOW, fyFrom: FY });
+  const { points } = investPointsOf({ settings: s, kiteLive: { holdings: h }, fills: f, mtfBuys: [], fy: y, inv: { value: 2200, mtf: { borrowed: 0, unknown: 0 } }, fyFrom: FY, now: NOW });
+  near(investPeriodOf(points, FY).net, y.net, "the year from 1 April's record: the headline, 1 April's buy charges in it");
+  const dec = investPeriodOf(points, "2026-12-01");
+  near(dec.net, y.net - (10 * 4 - c(1000, 0)), "December: after 1 December's start, its buy's charges in it");
+  near(investMonthsOf(points, FY, NOW)[0].net, dec.net, "Insights' December: the same");
+});
+
+test("money put in never counts the fills from before the year (31 March's statement has them)", () => {
+  const f = [F("p", "EEE", "buy", 10, 100, "2026-03-31")];
+  const s = { investOpening: { asOf: "2026-03-31", lots: { EEE: [10, 100, 100] } } };
+  const h = [{ sym: "EEE", qty: 10, avg: 100, last: 110 }];
+  const y = investFyOf({ fills: f, opening: s.investOpening, holdings: h, holdingsDay: NOW, fyFrom: FY });
+  const { points } = investPointsOf({ settings: s, kiteLive: { holdings: h }, fills: f, mtfBuys: [], fy: y, inv: { value: 1100, mtf: { borrowed: 0, unknown: 0 } }, fyFrom: FY, now: NOW });
+  near(points[1].flowIn, 0, "nothing put in this year"); near(investPeriodOf(points, FY).twr.pct, 10, "+10% on the 1,000 held");
 });

@@ -89,7 +89,11 @@ export const investPointsOf = (ctx) => {
     // 31 March: your equity then is known from its statement, or as nothing when the year's trades make up all you hold
     if (p.src === "open") return { day: p.day, src: p.src, v: 0, value, loan, e: loan == null || (!opening && fy?.start !== "empty") ? null : value - loan };
     const holdings = Object.entries(p.h).map(([s, [q, px, a]]) => ({ sym: s, qty: q, last: px, avg: a > 0 ? a : avgOf(s, p.day) }));
-    const y = investFyOf({ fills: eq.filter(f => f.date <= p.day), opening, holdings, holdingsDay: p.day, fyFrom, interest: interestTo(p.day) });
+    // A day's record is the start of that day (its first sync: the close before), so its year has the fills and the
+    // interest before it; a statement is as on its day's close, with that day's fills (its shares may have them or not)
+    const start = p.src === "log";
+    const y = investFyOf({ fills: eq.filter(f => start ? f.date < p.day : f.date <= p.day), opening, holdings, holdingsDay: p.day, fyFrom,
+      interest: interestTo(start ? addDays(p.day, -1) : p.day), holdingsHaveDay: p.src === "statement" });
     return { day: p.day, src: p.src, v: y.net, value, loan, e: loan == null ? null : value - loan };
   });
   // now: the headline itself; your equity as every other point has it (value less the loan), unknown while a holding's
@@ -103,7 +107,7 @@ export const investPointsOf = (ctx) => {
     const a = out[i - 1], b = out[i];
     // a point's holdings are before its own day's trades (the record is the day's first sync; buys settle the next day),
     // so the money a stretch put in is that of the trades from its first day up to the day before its last
-    const moved = eq.filter(f => f.date >= a.day && f.date < b.day).reduce((s, f) => s + (f.side === "buy" ? 1 : -1) * f.qty * f.price, 0);
+    const moved = eq.filter(f => f.date >= fyFrom && f.date >= a.day && f.date < b.day).reduce((s, f) => s + (f.side === "buy" ? 1 : -1) * f.qty * f.price, 0);
     b.flowIn = a.loan == null || b.loan == null ? null : r2(moved - (b.loan - a.loan));
     const base = a.e == null || b.flowIn == null ? null : a.e + b.flowIn / 2;
     const dv = b.v - a.v;
@@ -262,7 +266,14 @@ export const borrowingOf = (inv, activity) => {
 export const investMonthsOf = (points, fyFrom, now = todayOf()) => {
   if (points.length < 2) return [];
   const rows = [], nowYm = now.slice(0, 7);
-  const anchorAt = (end) => { const near = points.filter(p => p.day <= end && (Date.parse(end) - Date.parse(p.day)) / 864e5 <= 5); return near.length ? near[near.length - 1] : null; };
+  // a month's end: the record on the next month's first day (the start of that day: this month's close), else the last
+  // point within five days before it
+  const anchorAt = (end) => {
+    const next = points.find(p => p.src === "log" && p.day === addDays(end, 1));
+    if (next) return next;
+    const near = points.filter(p => p.day <= end && (Date.parse(end) - Date.parse(p.day)) / 864e5 <= 5);
+    return near.length ? near[near.length - 1] : null;
+  };
   let start = points[0], startYm = fyFrom.slice(0, 7);
   for (let ym = startYm; ym <= nowYm; ym = nextMonth(ym)) {
     const end = ym === nowYm ? points[points.length - 1] : anchorAt(monthEnd(ym));

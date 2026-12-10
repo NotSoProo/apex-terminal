@@ -31,7 +31,7 @@ const r2 = (v) => Math.round(v * 100) / 100;
  *   value, cost, pnl, kiteAvg }], start: "statement" | "empty" | "unknown", before: [syms held before this year's
  *   trades, with no statement], unmatched: [syms sold beyond what's known], any }
  */
-export const investFyOf = ({ fills = [], trades = [], ignored = [], opening = null, holdings = null, holdingsDay = null, fyFrom, interest = 0 }) => {
+export const investFyOf = ({ fills = [], trades = [], ignored = [], opening = null, holdings = null, holdingsDay = null, fyFrom, interest = 0, holdingsHaveDay = false }) => {
   const inJournal = new Set(trades.flatMap(t => Array.isArray(t.fillKeys) ? t.fillKeys : []));
   const skip = new Set(ignored);
   const eq = fills.filter(f => isInvestFill(f, inJournal) && !skip.has(f.key)).sort((a, b) => String(a.ts || a.date).localeCompare(String(b.ts || b.date)));
@@ -99,9 +99,9 @@ export const investFyOf = ({ fills = [], trades = [], ignored = [], opening = nu
     // Kite's quantity with the later buys added and the later sales taken off; or, if Kite has already taken a day's
     // sales off its quantity, with the buys only: either way, the shares known here, when they are what Kite holds
     const kq = +h.qty || 0, after = kq + n.buy - n.sell, already = kq + n.buy;
-    // (#84 5) or the holdings already have them (a holdings statement as on a day can count that day's trades): Kite's
-    // quantity as it stands
-    const ok = known > 0 && (Math.abs(known - after) < 1e-6 || (n.sell > 0 && Math.abs(known - already) < 1e-6) || ((n.buy > 0 || n.sell > 0) && Math.abs(known - kq) < 1e-6));
+    // (#84 5) or, for Console's holdings statement as on a day (holdingsHaveDay), already with that day's trades: its
+    // quantity as it stands. Never for Kite's own holdings, which don't have the day's buys yet
+    const ok = known > 0 && (Math.abs(known - after) < 1e-6 || (n.sell > 0 && Math.abs(known - already) < 1e-6) || (holdingsHaveDay && (n.buy > 0 || n.sell > 0) && Math.abs(known - kq) < 1e-6));
     const qty = ok ? known : Math.max(0, after);
     seen.add(s);
     if (!(qty > 0)) continue;
