@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Cockpit, RunsCard } from "../components/Cockpit.jsx";
 import { ExposureCard } from "../components/Exposure.jsx";
 import { NeedsYou, OpenPositions } from "./Dashboard.jsx";
@@ -55,15 +55,15 @@ function AcctCard({ x, disp, onOpen }) {
     : st.tgtAmt != null ? <>{st.progress >= 1 ? "target reached" : <><span className="tnum">{m(Math.max(0, st.size + st.tgtAmt - st.balance))}</span> to pass</>}{st.rules?.minDays ? <> · <span className="tnum">{Math.min(st.tradingDays, st.rules.minDays)} of {st.rules.minDays}</span> trading days</> : null}</> : null;
   return (
     // the card reads in full; its name is the button (the whole card takes a click too)
-    <section className={cx("bk-card ac-card", st?.breached && "breach")} onClick={() => onOpen(acct.id)} data-ac-card={acct.id} aria-label={acct.name}>
-      <button type="button" className="ac-head" onClick={(e) => { e.stopPropagation(); onOpen(acct.id); }}><span className="rt">{acct.name}</span><span className="rs">{phaseName(acct)}{st?.breached ? " · limit broken" : ""}<span className="sr-only"> · open its page</span></span><Icon name="chevR" size={16} /></button>
+    <div role="group" className={cx("bk-card ac-card", st?.breached && "breach")} onClick={() => onOpen(acct.id)} data-ac-card={acct.id} aria-labelledby={`ac-${acct.id}`}>
+      <button type="button" className="ac-head" onClick={(e) => { e.stopPropagation(); onOpen(acct.id); }}><span className="rt" id={`ac-${acct.id}`}>{acct.name}</span><span className="rs">{phaseName(acct)}{st?.breached ? " · limit broken" : ""}<span className="sr-only"> · open its page</span></span><Icon name="chevR" size={16} /></button>
       {!st ? <span className="rs">Set its size to see its rules</span> : <>
         {line("daily", "Today's line", x.daily, x.dayUnknown ? "today's level needed" : `resets ${resetIst(st.tz)} IST`)}
         {line("overall", "Overall line", x.overall, null)}
         {st.tgtAmt != null && !st.funded && <div className="ac-goal"><Meter value={Math.max(0, st.progress * 100)} color={st.progress >= 1 ? C.green : "var(--accent)"} label={`${acct.name}: profit target ${Math.round(Math.max(0, st.progress) * 100)}% reached`} /></div>}
         <span className="rs ac-foot" data-ac-goal>{goal}</span>
       </>}
-    </section>
+    </div>
   );
 }
 
@@ -96,11 +96,10 @@ export function PropPage({ a, learnToday = false }) {
   const ofSize = dash.n && disp.cap > 0 && hideMode !== "hidden" && !disp.capHidden ? dash.net / disp.cap * 100 : null;
   const { rows, ended, nearest, nextPayout } = useMemo(() => propRowsOf(mine), [mine]);
   const [openId, setOpenId] = useState(null);
-  const [paying, setPaying] = useState(() => { // { id, day, n }: "Enter ₹" on a settled cycle (n: each press opens it again)
-    const p = payNext && one && payNext.id === one.id ? payNext : null;
-    payNext = null;
-    return p;
-  });
+  // { id, day, n }: "Enter ₹" on a settled cycle (n: each press opens it again); handed over from Today, read here and
+  // cleared once the page is on screen
+  const [paying, setPaying] = useState(() => payNext && one && payNext.id === one.id ? payNext : null);
+  useEffect(() => { payNext = null; }, []);
   const [showEnded, setShowEnded] = useState(false);
 
   // Money that reached your bank is rupees, whatever the amounts are shown as elsewhere (Hide still hides)

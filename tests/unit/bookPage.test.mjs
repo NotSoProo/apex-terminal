@@ -195,6 +195,7 @@ test("NSF² Learn's Today and an account's page (#84 4g); your app's Prop unchan
   assert.equal(isLearnToday(pick("Prop")), true, "one account: Prop is Today");
   assert.equal(isLearnToday(pick("bf1")), false, "…and the account picked is its page");
   assert.equal(isBookPage(pick("bf1")), true);
+  assert.equal(isLearnToday(pick("gone")), true, "a pick for an account that's gone: Today, as the address bar says");
   setMemberApp(false);
   assert.equal(isLearnToday(at(false, "Prop")), false, "your app: Prop's page");
   assert.equal(isBookPage(at(false, "Prop")), true);
