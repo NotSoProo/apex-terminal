@@ -111,6 +111,15 @@ def main():
             pg.get_by_role("group", name="Review").get_by_role("button", name="Insights").click(); pg.wait_for_timeout(500)
             check(pg.url.endswith("/prop/insights") and pg.locator("[data-insights-section]").count() >= 2, f"Insights: theirs, by question ({pg.url})")
 
+            # ── one live account: Today is still Today, and its card opens its page (the pick tells them apart) ──
+            seed(pg, trades=[t for t in TRADES if t["platform"] == "bf1"], settings={**SETTINGS, "accounts": {"bf1": SETTINGS["accounts"]["bf1"]}})
+            check(pg.locator("[data-ac-card]").count() == 1 and pg.locator("[data-prop-today]").count() == 1, "one account: Today, its card")
+            pg.locator("[data-ac-card='bf1'] .ac-head").click(); pg.wait_for_timeout(500)
+            check(pg.url.endswith("/prop/bf1") and pg.locator("[data-prop-page='bf1']").count() == 1 and "Max loss" in txt("main") and pg.locator("header [data-book-back]").count() == 1,
+                  f"…its page, with the cockpit and the way back ({pg.url})")
+            pg.locator("header [data-book-back]").click(); pg.wait_for_timeout(400)
+            check(pg.url.endswith("/prop") and pg.locator("[data-ac-card]").count() == 1, "…and back to Today")
+
             # ── no trades yet: Today asks for them ──
             seed(pg, trades=[])
             check(pg.locator("[data-ac-card]").count() == 2 and pg.locator("[data-bring-in-first]").count() == 1, "no trades yet: the cards, and Bring in your trades")

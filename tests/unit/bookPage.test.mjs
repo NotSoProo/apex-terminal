@@ -186,6 +186,16 @@ test("NSF² Learn's Today and an account's page (#84 4g); your app's Prop unchan
   assert.equal(isBookPage(at(true, "bf1")), true);
   assert.equal(isBookPage(at(true, "Prop", "insights")), true, "Learn's insights: a book's, by question");
   assert.equal(isLearnToday(at(true, "Prop", "dashboard", false)), false, "nothing set up or traded: the first steps");
+  // one live account: the view is that account either way; the pick (Prop or the account) tells Today from its page
+  const { setMemberApp } = await import("../../src/lib/accounts.js");
+  setMemberApp(true); // as NSF² Learn: no built-in firms
+  const one = { accounts: { bf1: settings.accounts.bf1 } };
+  const pick = (account) => ({ propOnly: true, world: "prop", page: "dashboard", settings: one, account, view: viewOf(one, account, "prop"), viewTrades: [{ id: "x" }], propStates: [] });
+  assert.equal(viewOf(one, "Prop", "prop").id, viewOf(one, "bf1", "prop").id);
+  assert.equal(isLearnToday(pick("Prop")), true, "one account: Prop is Today");
+  assert.equal(isLearnToday(pick("bf1")), false, "…and the account picked is its page");
+  assert.equal(isBookPage(pick("bf1")), true);
+  setMemberApp(false);
   assert.equal(isLearnToday(at(false, "Prop")), false, "your app: Prop's page");
   assert.equal(isBookPage(at(false, "Prop")), true);
   // a rule a day, in turn: the daily bias, then the six checklist lines; the same all day

@@ -98,6 +98,14 @@ exits, risk, when, costs, mood), with a picker for Kite, Offline, Prop and each 
 retired**: no Lock plan, no Plans or Planning cards; the plans you locked stay readable under Data. The options calculator
 has its own address, `/tools/options`.
 
+**NSF² Learn's layout (#84 phase 4g).** The students' app keeps three tabs, with everything else under More in the
+header (their accounts, Data, the Prop calculator, Settings and sync), and is silver throughout. **Today**: the day so
+far across their prop accounts (each on its own firm's day), the account nearest to breach, a card per account (today's
+line with its reset, the overall line, what's left to pass or its payout; a tap opens its page with the cockpit), the
+review queue, a rule from the Playbook (one a day, in turn), and their prop money this FY. **Trades**: their dashboard,
+then the journal; Bring in takes an MT5 report or a paste. **Review**: the same tabs as yours, trimmed to prop (Week's
+Prop row, Month's payouts); its Insights tab becomes Strategy in phase 7.
+
 **Addresses (#84 phase 3b, new ones 4a, `src/app/routes.js`).** Each screen has its own address: `/today` (with `/trades`),
 `/kite` and `/offline` (each with `/trades` and `/insights`), `/prop` (with `/trades` and `/insights`, and `/<account>` when it
 isn't All prop, e.g. `/prop/trades/a_fn`),

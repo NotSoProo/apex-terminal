@@ -23,6 +23,8 @@ const day = (d) => d ? fmtDay(d, { day: "numeric", month: "short" }) : "";
 // When the firm's day starts, in India (00:00 server time)
 const resetIst = (tz) => { const h = (24 + 5.5 - srvOffset(tz, Date.now())) % 24; return `${String(Math.floor(h)).padStart(2, "0")}:${h % 1 ? "30" : "00"}`; };
 const pct = (x) => `${Math.round(x * 100)}%`;
+// "Enter ₹" on NSF² Learn's Today opens the account's page with its payout form: what to open, handed over the page change
+let payNext = null;
 
 
 /** The prop dashboard (net after commission and swap with its curve, won, payoff), for a period you pick: on Prop's page,
@@ -52,15 +54,16 @@ function AcctCard({ x, disp, onOpen }) {
     ? (st.cycle ? `cycle ends ${day(st.cycle.end)}` : st.nextPayout ? (st.nextPayout <= today() ? "payout open now" : `payout from ${day(st.nextPayout)}`) : "funded")
     : st.tgtAmt != null ? <>{st.progress >= 1 ? "target reached" : <><span className="tnum">{m(Math.max(0, st.size + st.tgtAmt - st.balance))}</span> to pass</>}{st.rules?.minDays ? <> · <span className="tnum">{Math.min(st.tradingDays, st.rules.minDays)} of {st.rules.minDays}</span> trading days</> : null}</> : null;
   return (
-    <button type="button" className={cx("bk-card ac-card", st?.breached && "breach")} onClick={() => onOpen(acct.id)} data-ac-card={acct.id} aria-label={`${acct.name}: open its page`}>
-      <span className="ac-head"><span className="rt">{acct.name}</span><span className="rs">{phaseName(acct)}{st?.breached ? " · limit broken" : ""}</span><Icon name="chevR" size={16} /></span>
+    // the card reads in full; its name is the button (the whole card takes a click too)
+    <section className={cx("bk-card ac-card", st?.breached && "breach")} onClick={() => onOpen(acct.id)} data-ac-card={acct.id} aria-label={acct.name}>
+      <button type="button" className="ac-head" onClick={(e) => { e.stopPropagation(); onOpen(acct.id); }}><span className="rt">{acct.name}</span><span className="rs">{phaseName(acct)}{st?.breached ? " · limit broken" : ""}<span className="sr-only"> · open its page</span></span><Icon name="chevR" size={16} /></button>
       {!st ? <span className="rs">Set its size to see its rules</span> : <>
         {line("daily", "Today's line", x.daily, x.dayUnknown ? "today's level needed" : `resets ${resetIst(st.tz)} IST`)}
         {line("overall", "Overall line", x.overall, null)}
         {st.tgtAmt != null && !st.funded && <div className="ac-goal"><Meter value={Math.max(0, st.progress * 100)} color={st.progress >= 1 ? C.green : "var(--accent)"} label={`${acct.name}: profit target ${Math.round(Math.max(0, st.progress) * 100)}% reached`} /></div>}
         <span className="rs ac-foot" data-ac-goal>{goal}</span>
       </>}
-    </button>
+    </section>
   );
 }
 
@@ -93,7 +96,11 @@ export function PropPage({ a, learnToday = false }) {
   const ofSize = dash.n && disp.cap > 0 && hideMode !== "hidden" && !disp.capHidden ? dash.net / disp.cap * 100 : null;
   const { rows, ended, nearest, nextPayout } = useMemo(() => propRowsOf(mine), [mine]);
   const [openId, setOpenId] = useState(null);
-  const [paying, setPaying] = useState(null); // { id, day, n }: "Enter ₹" on a settled cycle (n: each press opens it again)
+  const [paying, setPaying] = useState(() => { // { id, day, n }: "Enter ₹" on a settled cycle (n: each press opens it again)
+    const p = payNext && one && payNext.id === one.id ? payNext : null;
+    payNext = null;
+    return p;
+  });
   const [showEnded, setShowEnded] = useState(false);
 
   // Money that reached your bank is rupees, whatever the amounts are shown as elsewhere (Hide still hides)
@@ -134,7 +141,7 @@ export function PropPage({ a, learnToday = false }) {
             <div key={acct.id} className="bk-card bk-alert" data-awaiting-payout={acct.id}>
               <span className="bk-ic gold" aria-hidden="true"><Icon name="check" size={17} /></span>
               <span className="f1"><span className="rt">{acct.name}: cycle settled {day(st.awaiting.day)}, your share ≈ {mUsd(acct)(st.awaiting.usd * st.split / 100)}</span><span className="rs">What reached the bank in ₹?</span></span>
-              <Btn variant="primary" onClick={() => { setOpenId(acct.id); setPaying({ id: acct.id, day: st.awaiting.day, n: Date.now() }); setTimeout(() => document.getElementById(`cockpit-${acct.id}`)?.scrollIntoView({ block: "start", behavior: "smooth" }), 50); }}>Enter ₹</Btn>
+              <Btn variant="primary" onClick={() => learnToday ? (payNext = { id: acct.id, day: st.awaiting.day, n: Date.now() }, setAccount(acct.id)) : (setOpenId(acct.id), setPaying({ id: acct.id, day: st.awaiting.day, n: Date.now() }), setTimeout(() => document.getElementById(`cockpit-${acct.id}`)?.scrollIntoView({ block: "start", behavior: "smooth" }), 50))}>Enter ₹</Btn>
             </div>
           ))}
           {items.length > 0 && <NeedsYou items={items} onAction={onNeed} besideBar={barShown} />}

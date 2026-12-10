@@ -61,7 +61,10 @@ with sync_playwright() as p:
     check(pg.locator('nav.rail [data-rail="kite"]').count() == 0, "still Prop only: nothing of your Personal side")
     check(ids(pg) == ["b1"], "their trades on this device are kept")
     check(pg.evaluate("JSON.parse(localStorage.getItem('nsf_cloud')).enabled") is False, "sync turned off on this device")
-    check("off" in pg.locator("[data-sync-row]").inner_text().lower(), "and the sidebar says so")
+    # a prop-only device has NSF² Learn's layout (#84 4g): sync is said under More
+    pg.locator("header [data-more-btn]").click(); pg.wait_for_timeout(300)
+    check("off" in pg.locator("[data-more-menu]").inner_text().lower(), "and More says so")
+    pg.keyboard.press("Escape"); pg.wait_for_timeout(200)
     pg.wait_for_timeout(1500)
     n = len(log["calls"])
     pg.evaluate("() => window.__nsf.sync()"); pg.wait_for_timeout(800)
@@ -81,8 +84,9 @@ with sync_playwright() as p:
     off = {**theirs, "nsf_cloud": {"enabled": False, "passcode": "", "version": None, "syncedAt": None, "etag": None}, "nsf_cloud_info": None}
     ctx, pg = page(b, off)
     check(pg.locator("[data-moved-notice]").count() == 1 and pg.locator('nav.rail [data-rail="kite"]').count() == 0 and ids(pg) == ["b1"], "sync already off: the note too, still Prop only, trades kept")
-    sync_row = pg.locator("[data-sync-row]").inner_text()
-    check("off" in sync_row.lower(), f"the sidebar says sync is off ({sync_row!r})")
+    pg.locator("header [data-more-btn]").click(); pg.wait_for_timeout(300)
+    sync_row = pg.locator("[data-more-menu]").inner_text()
+    check("off" in sync_row.lower(), f"More says sync is off ({sync_row[-80:]!r})")
     ctx.close()
 
     # Phone: the note fits

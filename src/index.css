@@ -1243,7 +1243,7 @@ button.td-row { cursor: pointer; }
 .ac-card .rt, .bk-rule .rt { display: block; font-size: 15px; line-height: 20px; font-weight: 600; letter-spacing: -.01em; }
 .ac-card .rs, .bk-rule .rs { display: block; font-size: 12.5px; line-height: 17px; color: var(--text-2); }
 .ac-head .rs { margin-top: 2px; }
-.ac-head { display: grid; grid-template-columns: 1fr auto; align-items: center; column-gap: 8px; }
+.ac-head { display: grid; grid-template-columns: 1fr auto; align-items: center; column-gap: 8px; width: 100%; padding: 0; background: none; border: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; border-radius: 8px; }
 .ac-head .rs { grid-column: 1; }
 .ac-head > svg { grid-column: 2; grid-row: 1 / span 2; color: var(--text-3); }
 .ac-foot { margin-top: -4px; }

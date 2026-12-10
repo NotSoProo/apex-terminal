@@ -33,7 +33,8 @@ export function Topbar({ a }) {
   const ownPage = (tab === "kite" || tab === "offline" || tab === "prop") && isBookPage(a);
   // a step down from the book's page: its journal, its insights; on Prop one account's page too (#84 4c)
   // (with one live prop account, all of Prop is that account: no step back to make)
-  const oneProp = tab === "prop" && ownPage && view.accounts?.length === 1 && view.id !== PROP && viewOf(a.settings, PROP, "prop").id !== view.id;
+  // NSF² Learn (4g): Today is all of Prop, so an account's page is always a step down from it
+  const oneProp = tab === "prop" && ownPage && view.accounts?.length === 1 && view.id !== PROP && (propOnly ? a.account !== PROP : viewOf(a.settings, PROP, "prop").id !== view.id);
   const sub = !ownPage ? null : page !== "dashboard" ? `${page === "insights" ? "All insights" : "Trades"}${oneProp ? ` · ${view.label}` : ""}` : oneProp ? view.label : null;
   const back = () => page !== "dashboard" ? go("dashboard") : setAccount(PROP);
   // Today (#84 4d) has every book's figures on it: no strip, no switch, the markets open beside the date
