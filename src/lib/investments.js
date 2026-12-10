@@ -147,12 +147,14 @@ export const withInvestLog = (settings, day, kiteLive, fills = []) => {
   for (const x of kiteLive.holdings) if (x && x.sym && +x.qty > 0) h[x.sym] = [+x.qty, r2(x.last || x.close), r2(x.close)];
   if (!Object.keys(h).length && !investLogDays(settings).length) return settings;
   const inv = investmentsOf(kiteLive, { settings, fills });
-  return { ...settings, investLog: { ...(settings.investLog || {}), [day]: { h, loan: r2(inv.mtf.borrowed), int: r2(inv.mtf.paid.total || 0) } } };
+  // a holding whose loan Kite hasn't said: the day's loan isn't known (#84 5: Invest's return says "not computable")
+  return { ...settings, investLog: { ...(settings.investLog || {}), [day]: { h, loan: inv.mtf.unknown > 0 ? null : r2(inv.mtf.borrowed), int: r2(inv.mtf.paid.total || 0) } } };
 };
 /** Invest's value on a recorded day: { value, loan, int, yours } (yours: value less the loan), or null */
 export const investOn = (settings, day) => {
   const e = settings?.investLog?.[day];
   if (!e || typeof e !== "object") return null;
   const value = Object.values(e.h || {}).reduce((s, x) => s + (Array.isArray(x) ? (+x[0] || 0) * (+x[1] || 0) : 0), 0);
-  return { value, loan: +e.loan || 0, int: +e.int || 0, yours: value - (+e.loan || 0) };
+  const loan = e.loan == null || !Number.isFinite(+e.loan) ? null : +e.loan; // null: a holding's loan wasn't known that day
+  return { value, loan, int: +e.int || 0, yours: loan == null ? null : value - loan };
 };

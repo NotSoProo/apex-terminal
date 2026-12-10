@@ -3,6 +3,8 @@ import { PERSONAL, PROP, viewOf } from "../lib/accounts.js";
 import { store } from "../lib/storage.js";
 import { mondayOfWeekId } from "../lib/dates.js";
 
+// Invest's pages a step down from it (#84 5): its year's buys and sales, its ledger, its insights
+export const INVEST_SUBS = ["activity", "ledger", "insights"];
 // Review's tabs with an address of their own (#84 4f); Insights is a book's page
 export const REVIEW_TABS = ["day", "week", "month", "playbook"];
 const reviewPath = (r) => {
@@ -19,7 +21,7 @@ const reviewPath = (r) => {
 //                     /kite/insights  every analysis card for the book (#84 4b)
 //   /prop             the prop accounts together; /prop/<account> one of them       /prop/trades[/<account>]
 //                     /prop/insights[/<account>]  every analysis card (#84 4c)
-//   /invest           holdings and MTF
+//   /invest           holdings and MTF; /invest/activity, /invest/ledger, /invest/insights (#84 5)
 //   /review           Review (#84 4f): the day; /review/week[/2026-W49], /review/month[/2026-11], /review/playbook.
 //                     Its Insights tab is a book's All insights (/kite/insights…)
 //   /tools            the tools; /tools/calculator, /tools/options, /tools/prop
@@ -41,8 +43,8 @@ const overview = (world) => world === "prop" ? PROP : PERSONAL;
 const enc = (s) => encodeURIComponent(s);
 
 /** The address of a screen */
-export const pathOf = ({ world, page, account, review = null, calcTab = "size" }) => {
-  if (page === "invest") return "/invest";
+export const pathOf = ({ world, page, account, review = null, calcTab = "size", investAt = "home" }) => {
+  if (page === "invest") return `/invest${INVEST_SUBS.includes(investAt) ? `/${investAt}` : ""}`;
   if (page === "review") return reviewPath(review);
   if (page === "import") return "/data";
   if (page === "tools") return "/tools";
@@ -90,7 +92,8 @@ export function parsePath(pathname) {
       const acct = dec(a);
       return acct === undefined ? null : { world: "prop", page: "dashboard", account: acct };
     }
-    case "invest": return only(1) ? { world: "personal", page: "invest", account: null } : null;
+    case "invest": return only(1) ? { world: "personal", page: "invest", account: null, investAt: "home" }
+      : only(2) && INVEST_SUBS.includes(a) ? { world: "personal", page: "invest", account: null, investAt: a } : null;
     case "review": {
       if (only(1) || (only(2) && a === "day")) return { world: null, page: "review", account: null, review: { tab: "day", at: null } };
       if (a === "playbook") return only(2) ? { world: null, page: "review", account: null, review: { tab: "playbook", at: null } } : null;
@@ -123,6 +126,7 @@ export function applyRouteToStore(pathname = window.location.pathname) {
   if (r.review) store.set("nsf_review_at", r.review);
   else { const ra = store.get("nsf_review_at", null); if (ra?.at) store.set("nsf_review_at", { ...ra, at: null }); }
   if (r.calcTab) store.set("nsf_calc_tab", r.calcTab);
+  if (r.investAt) store.set("nsf_invest_at", r.investAt);
   if (!ACCOUNT_PAGES.includes(r.page) || !r.world) return r;
   const views = store.get("nsf_views", null);
   store.set("nsf_views", { ...(views && typeof views === "object" ? views : { personal: PERSONAL, prop: PROP }), [r.world]: r.account || overview(r.world) });
@@ -141,11 +145,11 @@ export const tabOf = ({ world, page, account }) => {
 };
 
 /** Keeps the address bar and the screen in step, both ways */
-export function useRoute({ page, setPage, world, setWorld, account, setViews, settings, reviewAt = null, setReviewAt = () => {}, calcTab = "size", setCalcTab = () => {} }) {
+export function useRoute({ page, setPage, world, setWorld, account, setViews, settings, reviewAt = null, setReviewAt = () => {}, calcTab = "size", setCalcTab = () => {}, investAt = "home", setInvestAt = () => {} }) {
   // The account the screen really shows (a firm's accounts, or the world's overview when it names none here: archived,
   // removed, another world's), so the address never names one the screen doesn't
   const shown = viewOf(settings, account, world).id === account ? account : overview(world);
-  const here = pathOf({ world, page, account: shown, review: reviewAt, calcTab });
+  const here = pathOf({ world, page, account: shown, review: reviewAt, calcTab, investAt });
   const last = useRef(null);         // the screen last written to the address bar
   const [backs, setBacks] = useState(0); // Back or Forward: counted, so the address is put right even when the screen didn't move
   const seen = useRef(0);
@@ -170,16 +174,17 @@ export function useRoute({ page, setPage, world, setWorld, account, setViews, se
     const onPop = () => {
       const r = parsePath(window.location.pathname);
       // nothing to change: another screen's address only (a hash, e.g. #main, steps history too)
-      if (!r || pathOf({ world: r.world || last.current?.world, page: r.page, account: r.account || overview(r.world || last.current?.world), review: r.review, calcTab: r.calcTab }) === last.current?.path) return;
+      if (!r || pathOf({ world: r.world || last.current?.world, page: r.page, account: r.account || overview(r.world || last.current?.world), review: r.review, calcTab: r.calcTab, investAt: r.investAt }) === last.current?.path) return;
       setBacks(n => n + 1);
       if (r.world) setWorld(r.world);
       setPage(r.page);
       if (r.review) setReviewAt(r.review);
       if (r.calcTab) setCalcTab(r.calcTab);
+      if (r.investAt) setInvestAt(r.investAt);
       if (ACCOUNT_PAGES.includes(r.page) && r.world) setViews(v => ({ ...(v && typeof v === "object" ? v : {}), [r.world]: r.account || overview(r.world) }));
       window.scrollTo({ top: 0 });
     };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
-  }, [setWorld, setPage, setViews, setReviewAt, setCalcTab]);
+  }, [setWorld, setPage, setViews, setReviewAt, setCalcTab, setInvestAt]);
 }

@@ -31,7 +31,7 @@ const r2 = (v) => Math.round(v * 100) / 100;
  *   value, cost, pnl, kiteAvg }], start: "statement" | "empty" | "unknown", before: [syms held before this year's
  *   trades, with no statement], unmatched: [syms sold beyond what's known], any }
  */
-export const investFyOf = ({ fills = [], trades = [], ignored = [], opening = null, holdings = null, holdingsDay = null, fyFrom, interest = 0 }) => {
+export const investFyOf = ({ fills = [], trades = [], ignored = [], opening = null, holdings = null, holdingsDay = null, fyFrom, interest = 0, holdingsHaveDay = false }) => {
   const inJournal = new Set(trades.flatMap(t => Array.isArray(t.fillKeys) ? t.fillKeys : []));
   const skip = new Set(ignored);
   const eq = fills.filter(f => isInvestFill(f, inJournal) && !skip.has(f.key)).sort((a, b) => String(a.ts || a.date).localeCompare(String(b.ts || b.date)));
@@ -99,7 +99,9 @@ export const investFyOf = ({ fills = [], trades = [], ignored = [], opening = nu
     // Kite's quantity with the later buys added and the later sales taken off; or, if Kite has already taken a day's
     // sales off its quantity, with the buys only: either way, the shares known here, when they are what Kite holds
     const kq = +h.qty || 0, after = kq + n.buy - n.sell, already = kq + n.buy;
-    const ok = known > 0 && (Math.abs(known - after) < 1e-6 || (n.sell > 0 && Math.abs(known - already) < 1e-6));
+    // (#84 5) or, for Console's holdings statement as on a day (holdingsHaveDay), already with that day's trades: its
+    // quantity as it stands. Never for Kite's own holdings, which don't have the day's buys yet
+    const ok = known > 0 && (Math.abs(known - after) < 1e-6 || (n.sell > 0 && Math.abs(known - already) < 1e-6) || (holdingsHaveDay && (n.buy > 0 || n.sell > 0) && Math.abs(known - kq) < 1e-6));
     const qty = ok ? known : Math.max(0, after);
     seen.add(s);
     if (!(qty > 0)) continue;
@@ -173,14 +175,25 @@ export const investYearOf = ({ settings, kiteLive, mtfBuys = [], fills = [], tra
 
 /** MTF interest this financial year: what the funds statements charged from 1 April, then the estimate after the last
  *  one (the estimate alone without any); before 1 April it belongs to last year (31 March's close starts this one) */
-export const mtfInterestFy = (settings, mtfBuys, fyFrom) => {
+export const mtfInterestFy = (settings, mtfBuys, fyFrom, upTo = todayOf()) => {
   if (!settings) return 0;
-  const eve = addDays(fyFrom, -1), est = (upTo) => mtfInterest(settings, mtfBuys, upTo).total || 0;
-  const stmt = investmentCharges(ledgerOf(settings), settings);
-  if (stmt.through && stmt.mtf > 0) {
+  const est = (d) => mtfInterest(settings, mtfBuys, d).total || 0;
+  return interestFyWith(est, investmentCharges(ledgerOf(settings), settings), fyFrom, upTo);
+};
+/** The year's MTF interest as of a day (#84 5), given the estimate to a day (est) and the funds statements (stmt): as of
+ *  today, what mtfInterestFy has always said. On a day the statements already cover, their actual year so far spread
+ *  over the estimate's own day-by-day shape (the statements are monthly, so a day inside a month has no actual figure of
+ *  its own): the curve then meets today's figure without a jump where the statements end. */
+export const interestFyWith = (est, stmt, fyFrom, upTo) => {
+  const eve = addDays(fyFrom, -1);
+  if (upTo <= eve) return 0;
+  if (stmt?.through && stmt.mtf > 0) {
     const actual = stmt.list.filter(e => e.kind === "mtf" && e.date >= fyFrom).reduce((x, e) => x + chargeAmt(e), 0);
     const from = stmt.through > eve ? stmt.through : eve;
-    return actual + Math.max(0, est(todayOf()) - est(from));
+    if (upTo >= from) return actual + Math.max(0, est(upTo) - est(from));
+    const span = est(from) - est(eve);
+    return span > 0 ? Math.max(0, est(upTo) - est(eve)) * actual / span
+      : stmt.list.filter(e => e.kind === "mtf" && e.date >= fyFrom && e.date <= upTo).reduce((x, e) => x + chargeAmt(e), 0);
   }
-  return Math.max(0, est(todayOf()) - est(eve));
+  return Math.max(0, est(upTo) - est(eve));
 };

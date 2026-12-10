@@ -7,6 +7,7 @@ import { accountsOf, worldOfTrade } from "../lib/accounts.js";
 import { propMoney } from "../lib/capital.js";
 import { atRiskOf, todayOf } from "../lib/figures.js";
 import { investYearOf } from "../lib/investFy.js";
+import { leverageOf } from "./investShared.js";
 import { labelOf } from "../lib/instruments.js";
 import { amt } from "../lib/money.js";
 import { fyRange } from "../lib/periods.js";
@@ -62,6 +63,7 @@ export function TodayPage({ a }) {
   // and its year (#84 4e): after charges and interest, as the Invest tab's headline
   const year = useMemo(() => investYearOf({ settings, kiteLive, mtfBuys, fills, trades: allTrades, ignored }), [settings, kiteLive, mtfBuys, fills, allTrades, ignored]);
   const inv = year.inv, invFy = year.fy;
+  const nearCall = inv?.mtf?.list?.[0] || null, invLev = leverageOf(inv);
   // Prop
   const propIds = useMemo(() => accountsOf(settings).filter(x => x.kind === "prop").map(x => x.id), [settings]);
   const traded = useMemo(() => new Set(propT.map(platformOf)), [propT]);
@@ -178,31 +180,26 @@ export function TodayPage({ a }) {
           )}
         </>, risk.amount > 0 && <p className="lb td-foot" data-today-risk>Risk per trade <span className="tnum hi">{riskTxt}</span> · {risk.drawdown ? "drawdown size" : "full size"}</p>)}
 
+        {/* Invest (#84 5, the spec's tile): your equity; the MTF position nearest its call as the bar; leverage overall, the
+            year after interest and this month's interest as the line */}
         {tile("invest", "Invest", inv?.any || invFy.any ? <>
           {inv.any && <div className="td-fig">
             <span className="lb">{inv.mtf.borrowed > 0 ? "Your equity" : "Holdings"}</span>
             <b className="td-hero tnum" style={{ color: inv.yours < 0 ? C.red : undefined }} data-today-invest>{inr(inv.mtf.borrowed > 0 ? inv.yours : inv.value)}</b>
-            <span className="lb">P&amp;L{inv.mtf.borrowed > 0 ? " after interest" : ""} <span className="tnum" style={{ color: tone(inv.mtf.borrowed > 0 ? inv.yoursPnl : inv.pnl) }}>{inr(inv.mtf.borrowed > 0 ? inv.yoursPnl : inv.pnl, { signed: true })}</span>{inv.mtf.borrowed > 0 ? <> · holdings <span className="tnum">{inr(inv.value)}</span></> : null}</span>
+            <span className="lb">{inv.mtf.borrowed > 0 ? "holdings − MTF loan − interest" : "no MTF loan"}</span>
           </div>}
+          {nearCall && (nearCall.toCall != null ? <div className="td-bar" data-today-mtf={nearCall.sym}>
+            <div className="lb bk-line"><span><b className="hi">{nearCall.sym}</b> · nearest its call</span><span><b className="tnum hi">{pct(nearCall.toCall)}</b> of the way</span></div>
+            <LimitBar used={nearCall.toCall} label={`${nearCall.sym}: ${pct(nearCall.toCall)} of the way from your buy to its margin call`} style={{ marginTop: 8 }} />
+          </div> : <p className="lb td-bar" data-today-mtf={nearCall.sym}><b className="hi">{nearCall.sym}</b> · {nearCall.needsPct ? "set its MTF margin % on Invest to see its call" : "its loan isn't known yet"}</p>)}
           {invFy.any && (
             <div className="lb bk-line" data-today-invest-fy>
               <span>This FY · after charges{invFy.interest > 0 ? " and interest" : ""}{invFy.start === "unknown" ? " · start unknown" : invFy.odd.length || invFy.unmatched.length ? " · see Invest" : ""}</span>
               <span className="tnum b" style={{ color: tone(invFy.net) }}>{inr(invFy.net, { signed: true })}</span>
             </div>
           )}
-          {inv.mtf.any && (
-            <div className="td-list" data-today-mtf>
-              <p className="lb">MTF · P&amp;L after interest</p>
-              {inv.mtf.list.slice(0, isMobile ? 2 : 6).map(p => (
-                <div key={p.sym} className="td-row">
-                  <span className="f1"><span className="rt">{p.sym}</span><span className="rs">{p.toCall != null ? `${pct(p.toCall)} of the way to its call` : p.needsPct ? "set its MTF margin % for a call" : `${p.qty} shares`}</span></span>
-                  <span className="x"><span className="tnum b" style={{ color: tone(p.net) }}>{inr(p.net, { signed: true })}</span>{p.margin > 0 && p.cost > 0 && <span className="rs tnum">{(p.cost / p.margin).toFixed(1)}× leverage</span>}</span>
-                </div>
-              ))}
-            </div>
-          )}
         </> : <p className="nsf-hint" style={{ margin: 0 }}>{kiteLive ? "No holdings in Kite." : "Holdings show once Kite syncs."}</p>,
-        inv?.mtf.any && <p className="lb td-foot">{inv.mtf.lev != null ? <><span className="tnum hi">{inv.mtf.lev.toFixed(2)}×</span> leverage · </> : null}interest <span className="tnum hi">{inr(inv.mtf.paid.month)}</span> this month</p>)}
+        inv?.any && <p className="lb td-foot" data-today-invest-line><span className="tnum hi">{invLev == null ? "—" : `${invLev.toFixed(2)}×`}</span> leverage{inv.mtf.any ? <> · interest <span className="tnum hi">{inr(inv.mtf.paid.month)}</span> this month</> : null}</p>)}
 
         {tile("prop", "Prop", <>
           <div className="td-fig">

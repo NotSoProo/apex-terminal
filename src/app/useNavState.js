@@ -7,6 +7,9 @@ export function useNavState({ init }) {
   // Review's tab and the week or month it shows (#84 4f); the calculator's tab (Calculator or Options)
   const [reviewAt, setReviewAt] = usePersisted("nsf_review_at", { tab: "day", at: null });
   const [calcTab, setCalcTab] = usePersisted("nsf_calc_tab", "size");
+  // Invest's page or one a step down from it (#84 5: activity, ledger, insights), and its Bring in sheet
+  const [investAt, setInvestAt] = usePersisted("nsf_invest_at", "home");
+  const [investBring, setInvestBring] = useState(false);
   const [modal, setModal] = useState(init.modal); // null | "settings" | "weekly" | "monthly" | "accounts" | "notifications" | "more"
   const [quickAdd, setQuickAdd] = useState(() => window.location.hash === "#add" ? { prefill: null } : null);
   // #add opens the quick-add form directly (save it to your phone's home screen)
@@ -32,5 +35,5 @@ export function useNavState({ init }) {
     setQuickAdd(null);
     if (window.location.hash === "#add") { try { history.replaceState(null, "", window.location.pathname + window.location.search); } catch { window.location.hash = ""; } }
   };
-  return { page, setPage, reviewAt, setReviewAt, calcTab, setCalcTab, modal, setModal, quickAdd, setQuickAdd, closeQuickAdd };
+  return { page, setPage, reviewAt, setReviewAt, calcTab, setCalcTab, investAt, setInvestAt, investBring, setInvestBring, modal, setModal, quickAdd, setQuickAdd, closeQuickAdd };
 }

@@ -1250,3 +1250,40 @@ button.td-row { cursor: pointer; }
 .bk-rule { display: flex; align-items: center; gap: 12px; width: 100%; padding: 14px 16px 14px 18px; border: 0; text-align: left; color: inherit; font: inherit; cursor: pointer; }
 .bk-rule .f1 { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .bk-rule > svg:last-child { color: var(--text-3); flex: none; }
+
+/* ═══════════ Invest in full (#84 5): Status → Dashboard → Live → Activity → Money ═══════════ */
+.inv-st { grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(280px, 2.4fr); }
+.inv-st.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.inv-st-note { grid-column: 1 / -1; margin: 0; }
+@media (max-width: 1199px) { .inv-st { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.inv-st [data-investments="sum"] { white-space: normal; }
+@media (max-width: 899px) { .inv-st { grid-template-columns: repeat(2, minmax(0, 1fr)); } .inv-dash-note { order: 4; margin: 0; } }
+.inv-dash-note { grid-column: 1 / -1; margin: -4px 0 0; }
+button.bk-tile { width: 100%; border: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+button.bk-tile:hover { background: color-mix(in srgb, var(--surface) 92%, #fff); }
+.inv-mtf { display: flex; flex-direction: column; gap: 10px; }
+.inv-mtf.two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; }
+.inv-mtf-sum { grid-column: 1 / -1; margin: 0 6px !important; }
+.inv-mtf-card { overflow: hidden; --lbar-bg: var(--surface); }
+.inv-mtf-head { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 60px; padding: 10px 18px; background: none; border: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.inv-mtf-head .rt { display: block; font-size: 15px; line-height: 20px; font-weight: 600; }
+.inv-mtf-head .rs { display: block; margin-top: 3px; font-size: 12.5px; color: var(--text-2); }
+.inv-mtf-head .x { margin-left: auto; text-align: right; flex: none; }
+.inv-mtf-body { padding: 0 18px 16px; }
+.inv-sub h3 { margin: 0; font-size: 16px; line-height: 22px; font-weight: 650; }
+.inv-w { display: inline-block; vertical-align: middle; width: calc(100% - 44px); max-width: 220px; height: 6px; border-radius: 3px; background: #2a2a32; position: relative; overflow: hidden; }
+.inv-w > i { position: absolute; inset: 0 auto 0 0; background: var(--accent); border-radius: 3px; }
+.inv-cash { padding: 14px 18px 16px; }
+.inv-cash-bar { margin-top: 10px; }
+.inv-cash-bar > .f { background: var(--green); border-radius: 3px 0 0 3px; }
+.inv-cash-bar.short > .f { background: var(--amber); }
+.inv-ins { padding: 18px 20px; }
+.inv-lbl { flex: 0 1 38%; min-width: 0; }
+.inv-lbl .rt, .inv-lbl .rs { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.inv-pn { flex: 1; min-width: 40px; height: 6px; position: relative; }
+.inv-pn::before { content: ""; position: absolute; left: 50%; top: -3px; bottom: -3px; width: 1px; background: var(--border-h, #34343e); }
+.inv-pn > i { position: absolute; top: 0; bottom: 0; border-radius: 3px; }
+.inv-pn > i.up { left: 50%; background: var(--green); } .inv-pn > i.dn { right: 50%; background: var(--red); }
+.inv-levchart { height: 90px; margin-top: 10px; }
+.inv-tbl td .badge { margin-left: 4px; }
+.td-bar { margin-top: 12px; --lbar-bg: var(--surface); }

@@ -7,6 +7,8 @@ import { amt } from "../lib/money.js";
 import { Btn, Icon, IconBtn, Segmented } from "../ui/kit.jsx";
 import { C, cx, tone, syncColor } from "../ui/theme.js";
 import { currentTab, isBookPage, isLearnToday, isTodayPage } from "./tabs.js";
+import { INVEST_SUBS } from "./routes.js";
+import { fmtClock } from "../lib/dates.js";
 
 // Each screen's name, as the tabs and the rail call it (#84 4a)
 const TITLES = { today: "Today", invest: "Invest", kite: "Kite", offline: "Offline", prop: "Prop", "prop-trades": "Trades", review: "Review", tools: "Tools", data: "Data" };
@@ -14,6 +16,8 @@ const TITLES = { today: "Today", invest: "Invest", kite: "Kite", offline: "Offli
 const TONE = { invest: "gold", kite: "gold", offline: "gold", prop: "silver", "prop-trades": "silver" };
 // The screens that are a book: a dashboard and a journal, and a + to add a trade
 const BOOKS = ["today", "kite", "offline", "prop", "prop-trades"];
+// Invest's pages a step down from it (#84 5)
+const INVEST_TITLES = { activity: "Activity", ledger: "Ledger", insights: "All insights" };
 
 // The header (#84 4a): the screen's name and the day; on a book, Dashboard · Trades; the one ₹ / R / Hide switch on
 // every screen, the bell, + where trades are added, and on a phone More (⋯). Your ₹ books keep the strip under it.
@@ -35,8 +39,13 @@ export function Topbar({ a }) {
   // (with one live prop account, all of Prop is that account: no step back to make)
   // NSF² Learn (4g): Today is all of Prop, so an account's page is always a step down from it
   const oneProp = tab === "prop" && ownPage && view.accounts?.length === 1 && view.id !== PROP && (propOnly ? a.account !== PROP : viewOf(a.settings, PROP, "prop").id !== view.id);
-  const sub = !ownPage ? null : page !== "dashboard" ? `${page === "insights" ? "All insights" : "Trades"}${oneProp ? ` · ${view.label}` : ""}` : oneProp ? view.label : null;
-  const back = () => page !== "dashboard" ? go("dashboard") : setAccount(PROP);
+  // Invest (#84 5): its activity, ledger and insights a step down, with the way back; Bring in opens its own sheet
+  const investSub = tab === "invest" && INVEST_SUBS.includes(a.investAt) ? a.investAt : null;
+  const investHome = tab === "invest" && !investSub;
+  const sub = investSub ? INVEST_TITLES[investSub] : !ownPage ? null : page !== "dashboard" ? `${page === "insights" ? "All insights" : "Trades"}${oneProp ? ` · ${view.label}` : ""}` : oneProp ? view.label : null;
+  const back = () => investSub ? (a.setInvestAt("home"), window.scrollTo({ top: 0 })) : page !== "dashboard" ? go("dashboard") : setAccount(PROP);
+  const syncedAt = kiteLive?.syncedAt ? fmtClock(typeof kiteLive.syncedAt === "number" ? kiteLive.syncedAt : Date.parse(kiteLive.syncedAt)) : null;
+  const investLine = !investHome ? null : isMobile ? (syncedAt ? `Synced ${syncedAt}` : "Holdings and MTF") : `Holdings and MTF${syncedAt ? ` · synced ${syncedAt} with Kite` : ""}`;
   // Today (#84 4d) has every book's figures on it: no strip, no switch, the markets open beside the date
   const todayPage = isTodayPage(a);
   const strip = world === "personal" && ["dashboard", "trades", "calculator", "insights"].includes(page) && !(ownPage && page === "dashboard") && !todayPage;
@@ -51,13 +60,16 @@ export function Topbar({ a }) {
         {sub && <IconBtn icon="chevL" label={page !== "dashboard" && oneProp ? `Back to ${view.label}` : `Back to ${title}`} className="topbar-back" onClick={back} data-book-back />}
         <div style={{ minWidth: 0 }}>
           <h1 className={cx("page-title", TONE[tab])}>{title}</h1>
-          <div className="page-date">{sub || (todayPage ? <>{dateLabel}<span className="today-markets"><span className="sep"> · </span>{a.marketLine}</span></> : dateLabel)}</div>
+          <div className="page-date">{sub || investLine || (todayPage ? <>{dateLabel}<span className="today-markets"><span className="sep"> · </span>{a.marketLine}</span></> : dateLabel)}</div>
         </div>
         {/* on a computer the switches sit beside the name, so the page starts higher */}
         {!isMobile && switches}
       </div>
       <div className="topbar-tools">
         {tab === "kite" && ownPage && <KiteChip live={kiteLive} fresh={kiteFresh} busy={kiteBusy} login={kiteToday} onSync={cloud?.enabled ? kiteSync : null} onLogin={kiteLogin} compact={isMobile} />}
+        {investHome && (isMobile
+          ? <IconBtn icon="upload" label="Bring in holdings files" onClick={() => a.setInvestBring(true)} data-bring-in data-invest-bring-open />
+          : <Btn variant="quiet" icon="upload" onClick={() => a.setInvestBring(true)} data-bring-in data-invest-bring-open>Bring in</Btn>)}
         {(ownPage || (propOnly && (isLearnToday(a) || tab === "prop-trades"))) && (isMobile
           ? <IconBtn icon="upload" label="Bring in trades" onClick={() => go("import")} data-bring-in />
           : <Btn variant="quiet" icon="upload" onClick={() => go("import")} data-bring-in>Bring in</Btn>)}
