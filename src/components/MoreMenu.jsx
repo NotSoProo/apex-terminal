@@ -5,7 +5,8 @@ import { Icon, Modal } from "../ui/kit.jsx";
 import { syncColor } from "../ui/theme.js";
 
 // More (#84 4a): what sits outside the five tabs. On a phone it's the header's ⋯; on a computer the same rows sit in
-// the rail. Offline, the tools (Calculator, Options, Prop), Students (NSF² Learn), Data, Accounts and Settings.
+// the rail. Offline, the tools (Calculator, Options, Prop), Students (NSF² Learn), Data, Accounts and Settings. NSF²
+// Learn (4g) has it in the header on a computer too: the Prop calculator, Data, its accounts, Settings and sync.
 export function ToolTiles({ propOnly, onTool, onClose = () => {} }) {
   const tiles = propOnly ? [["prop", "Prop", "bank", "silver"]]
     : [["calculator", "Calculator", "calc", "gold"], ["options", "Options", "options", "gold"], ["prop", "Prop", "bank", "silver"]];
@@ -50,8 +51,8 @@ export function MoreMenu({ a, onClose }) {
           <Row id="data" icon="data" title="Data" sub="Imports, statements and backups" onPick={() => openTab("data")} onClose={onClose} />
         </div>
         <div className="more-rows">
-          {!propOnly && <Row id="accounts" icon="layers" title="Accounts & capital" sub="Capital, deposits, prop accounts, payouts" onPick={() => openAccounts()} onClose={onClose} />}
-          <Row id="settings" icon="sliders" title="Settings" sub="Risk rules, Kite, cloud sync" onPick={() => setModal("settings")} onClose={onClose} />
+          <Row id="accounts" icon="layers" title={propOnly ? "Accounts" : "Accounts & capital"} sub={propOnly ? "Your prop accounts, fees and payouts" : "Capital, deposits, prop accounts, payouts"} onPick={() => openAccounts()} onClose={onClose} />
+          <Row id="settings" icon="sliders" title="Settings" sub={propOnly ? "Prop accounts, trades a day, review, sync" : "Risk rules, Kite, cloud sync"} onPick={() => setModal("settings")} onClose={onClose} />
         </div>
         <p className="more-s" style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 8 }}>
           <span className="rail-pip" style={{ background: syncColor(sync.state) }} aria-hidden="true" />

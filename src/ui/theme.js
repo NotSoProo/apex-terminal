@@ -1,9 +1,11 @@
-// The Final mockups' colours (#84 4a), as index.css has them
+import { STUDENT } from "../lib/edition.js";
+
+// The Final mockups' colours (#84 4a), as index.css has them. NSF² Learn (4g) is silver throughout: its accent too
 export const C = {
   bg: "#0b0b0e", surface: "#141419", surface2: "#1c1c23", surface3: "#26262e",
   border: "#25252d", borderH: "#34343e",
   text: "#f3f3f6", textM: "#a9a9b4", textD: "#8e8e9a",
-  accent: "#e2b47f", accentInk: "#16130f", silver: "#c7ccd6",
+  accent: STUDENT ? "#c9cdd6" : "#e2b47f", accentInk: STUDENT ? "#15161a" : "#16130f", silver: "#c7ccd6",
   green: "#3fd68f", red: "#ff6a61", amber: "#ff9f45", blue: "#8ab4f8",
 };
 export const F_MONO = "'Inter Variable', 'Inter', system-ui, sans-serif";

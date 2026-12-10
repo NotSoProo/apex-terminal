@@ -12,8 +12,8 @@ import { C, cx } from "../ui/theme.js";
 import { InsightsHead, ReviewPage } from "../pages/Review.jsx";
 import { InvestPage } from "../pages/Invest.jsx";
 import { BookPage } from "../pages/Book.jsx";
-import { PropPage } from "../pages/PropPage.jsx";
-import { isBookPage, isTodayPage } from "./tabs.js";
+import { PropDash, PropPage } from "../pages/PropPage.jsx";
+import { isBookPage, isLearnToday, isTodayPage } from "./tabs.js";
 import { TodayPage } from "../pages/TodayPage.jsx";
 import { store } from "../lib/storage.js";
 import { ToolsPage } from "../pages/Tools.jsx";
@@ -58,12 +58,15 @@ export function PageHost({ a }) {
       {/* Review's Day has its own Review button beside the queue (DB1: one call to action) */}
       {reviewing && !(page === "trades" && journalReviewing) && page !== "review" && <ReviewBar here={reviewItem} other={otherReview} world={world} onReview={(w) => onNeed({ kind: "review", world: w, since: reviewSince })} onSkip={skipReview} onTurnOff={turnOffReview} />}
       {page === "trades" && <AccountBar account={view.id} setAccount={setAccount} settings={settings} world={world} />}
-      {page === "dashboard" && <BiasReminder due={biasDue} onOpen={() => go("review")} />}
+      {/* NSF² Learn's Trades (#84 4g): their dashboard, then the journal */}
+      {page === "trades" && propOnly && <div className="bk" style={{ marginBottom: 22 }} data-learn-dash><PropDash a={a} /></div>}
+      {page === "dashboard" && !isLearnToday(a) && <BiasReminder due={biasDue} onOpen={() => go("review")} />}
       {page === "dashboard" && isBookPage(a) && (world === "prop" ? <PropPage a={a} /> : <BookPage a={a} />)}
+      {isLearnToday(a) && <PropPage a={a} learnToday />}
       {page === "insights" && isBookPage(a) && <InsightsHead a={a} />}
       {page === "insights" && isBookPage(a) && <Dashboard insights key={"i" + view.id} startPeriod={store.get("nsf_book_period", "month")} kiteLive={view.id === "All" || view.id === "Kite" ? kiteLive : null} trades={viewTrades} allTrades={tview} settings={settings} setSettings={setSettings} disp={disp} view={view} capital={viewCapital} allCapital={capital} setAccount={setAccount} plans={plans} missed={missed} twins={twins} mtfBuys={mtfBuys} onNeed={onNeed} go={go} onAdd={() => setQuickAdd({ prefill: null })} openAccounts={openAccounts} propStates={propStates} propActions={propActions} />}
       {isTodayPage(a) && <TodayPage a={a} />}
-      {(page === "dashboard" || page === "insights") && !isBookPage(a) && !isTodayPage(a) && <Dashboard key={dashAt} startPeriod={dashStart} kiteLive={view.id === "All" || view.id === "Kite" ? kiteLive : null} onKiteSync={cloud.enabled ? kiteSync : null} kiteBusy={kiteBusy} trades={viewTrades} allTrades={tview} settings={settings} setSettings={setSettings} disp={disp} view={view} capital={viewCapital} allCapital={capital} setAccount={setAccount} needs={offBar(needs)} reviewBar={barShown} plans={plans} onCloseManual={closeManualTrade} onEditManual={editTrade} onSettle={settleKitePosition} missed={missed} kiteQuestions={world === "prop" ? [] : kiteQuestions} onAnswerKite={answerKite} onSetStop={setStop} onSetDelta={setDelta} exposureLive={world === "prop" ? null : kiteLive} twins={twins.filter(p => !p.sure)} onFoldLogged={(p) => foldLogged([p])} onDeleteTrade={deleteTrade} mtfBuys={mtfBuys} onNeed={onNeed} go={go} onAdd={() => setQuickAdd({ prefill: null })} openAccounts={openAccounts} propStates={propStates} propActions={propActions} />}
+      {(page === "dashboard" || page === "insights") && !isBookPage(a) && !isTodayPage(a) && !isLearnToday(a) && <Dashboard key={dashAt} startPeriod={dashStart} kiteLive={view.id === "All" || view.id === "Kite" ? kiteLive : null} onKiteSync={cloud.enabled ? kiteSync : null} kiteBusy={kiteBusy} trades={viewTrades} allTrades={tview} settings={settings} setSettings={setSettings} disp={disp} view={view} capital={viewCapital} allCapital={capital} setAccount={setAccount} needs={offBar(needs)} reviewBar={barShown} plans={plans} onCloseManual={closeManualTrade} onEditManual={editTrade} onSettle={settleKitePosition} missed={missed} kiteQuestions={world === "prop" ? [] : kiteQuestions} onAnswerKite={answerKite} onSetStop={setStop} onSetDelta={setDelta} exposureLive={world === "prop" ? null : kiteLive} twins={twins.filter(p => !p.sure)} onFoldLogged={(p) => foldLogged([p])} onDeleteTrade={deleteTrade} mtfBuys={mtfBuys} onNeed={onNeed} go={go} onAdd={() => setQuickAdd({ prefill: null })} openAccounts={openAccounts} propStates={propStates} propActions={propActions} />}
       {page === "trades" && <Journal key={journalPreset?.at || "j"} preset={journalPreset} trades={tview} view={view} capital={capital} setTrades={setTrades} reflag={reflag} settings={settings} setSettings={setSettings} disp={disp} udisp={udisp} plans={plans} onDelete={deleteTrade} onEdit={editTrade} onAdd={() => setQuickAdd({ prefill: null })} onBias={() => go("review")} go={go}
         onReviewMode={(ids, o) => openReview(world, ids, o)} onReviewFilter={setJournalReviewing} />}
       {page === "import" && <Import world={world} settings={settings} onImportMt5={importMt5} onImportPaste={importPaste} currentAccount={views?.prop} disp={propDisp} capOf={usdCapOf} kite={{ live: kiteLive, busy: kiteBusy, sync: kiteSync, cloudOn: cloud.enabled }} openSettings={(section) => openSettingsAt(section)} trades={trades} fills={fills} ignored={ignored} onImportFills={applyKiteFills} onImportBook={importTradebook} onKiteIgnored={setKiteIgnored} onMonthChecked={markMonth} monthDue={monthDue} notify={notify} missed={missed}

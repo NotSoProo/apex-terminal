@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { STUDENT } from "../lib/edition.js";
 import { BiasCard } from "../components/BiasCard.jsx";
 import { MonthReview, WeekReview } from "../components/Reviews.jsx";
 import { ReviewQueue } from "../components/ReviewQueue.jsx";
@@ -89,7 +90,7 @@ function BookRows({ closed, settings, capital, from, to, pdisp, hideMode, extra 
   const rDisp = (b) => ({ ...pdisp, cap: capital.of(b.acct).periodBase(from, to), ...(pdisp.capHidden && pdisp.mode === "numbers" ? { mode: "R" } : {}) });
   const money = (b) => b.usd ? amt(b.net, { mode: hideMode === "hidden" ? "hidden" : "numbers", cur: "$" }, { signed: true, cur: "$" }) : amt(b.net, rDisp(b), { signed: true });
   const showRet = hideMode !== "hidden" && !pdisp.capHidden;
-  if (!rows.length) return <Empty icon="calendar" title="No closed trades">Nothing closed in any book in this period.</Empty>;
+  if (!rows.length) return <Empty icon="calendar" title="No closed trades">Nothing closed in any {STUDENT ? "account" : "book"} in this period.</Empty>;
   return (
     <div className="bk-card bk-money rv-books" data-review-books>
       {rows.map(b => (
@@ -226,17 +227,19 @@ export function ReviewPage({ a }) {
         <IconBtn icon="chevR" label="Next month" onClick={() => step(1)} disabled={month >= thisMonth} />
       </div>
       <BookRows closed={inMonth} settings={settings} capital={capital} from={from} to={to} pdisp={pdisp} hideMode={hideMode} />
-      {!propOnly && <>
-        <div className="bk-sh"><h2>Close each book</h2></div>
+      {<>
+        <div className="bk-sh"><h2>{propOnly ? "Close the month" : "Close each book"}</h2></div>
         <div className="bk-card bk-money" data-month-close>
+          {!propOnly && <>
           <CloseRow id="kite-tradebook" na={!kiteTraded} done={kiteChecked} title="Kite: tradebook" sub={!kiteTraded ? "No Kite trades this month" : kiteChecked ? "Checked against the month's tradebook" : ended ? "Upload the month's tradebook to check it" : "Once the month ends"} action={ended ? "Upload" : null} onAction={() => go("import")} />
           <CloseRow id="kite-statement" done={stmt} title="Kite: funds statement" sub={stmt ? "The month's charges and money in and out, from the statement" : ended ? "Upload the funds statement through the month's end" : "Once the month ends"} action={ended ? "Upload" : null} onAction={() => go("import")} />
           <CloseRow id="invest-interest" na={!mtfDays} done={stmt} title="Invest: actual MTF interest" sub={!mtfDays ? "No MTF this month" : stmt ? "From the funds statement" : "Estimated until the funds statement is in"} action={ended ? "Upload" : null} onAction={() => go("import")} />
-          <CloseRow id="prop-payouts" na={!payouts.length && !waiting} done={!unpaid} title="Prop: payouts received in ₹" sub={unpaid ? `${unpaid} payout${unpaid !== 1 ? "s" : ""} without the ₹ that reached the bank` : payouts.length ? "Every payout this month has its ₹" : "No payouts this month"} action="Add ₹" onAction={() => openAccounts("ledger")} />
-          {offline && <CloseRow id="offline" na={!offTraded} done={offOk} title="Offline: confirmed" sub={!offTraded ? "No Offline trades this month" : offOk ? "You confirmed its trades" : "Check its trades are all in, then confirm"} action={ended ? "Confirm" : null}
+          </>}
+          <CloseRow id="prop-payouts" na={!payouts.length && !waiting} done={!unpaid} title={propOnly ? "Payouts received in ₹" : "Prop: payouts received in ₹"} sub={unpaid ? `${unpaid} payout${unpaid !== 1 ? "s" : ""} without the ₹ that reached the bank` : payouts.length ? "Every payout this month has its ₹" : "No payouts this month"} action="Add ₹" onAction={() => openAccounts("ledger")} />
+          {offline && !propOnly && <CloseRow id="offline" na={!offTraded} done={offOk} title="Offline: confirmed" sub={!offTraded ? "No Offline trades this month" : offOk ? "You confirmed its trades" : "Check its trades are all in, then confirm"} action={ended ? "Confirm" : null}
             onAction={() => setSettings(s => ({ ...s, offlineMonths: { ...(s.offlineMonths || {}), [month]: Date.now() } }))} />}
         </div>
-        <p className="nsf-hint" style={{ margin: "0 4px" }}>Close month, which locks the month once each book is closed, comes in a later update.</p>
+        {!propOnly && <p className="nsf-hint" style={{ margin: "0 4px" }}>Close month, which locks the month once each book is closed, comes in a later update.</p>}
       </>}
       <div className="bk-sh"><h2>The month's review</h2></div>
       <MonthReview key={month} month={month} trades={trades} reviews={reviews} onSave={onSave} />

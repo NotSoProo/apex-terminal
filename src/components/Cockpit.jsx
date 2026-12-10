@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { STUDENT } from "../lib/edition.js";
 import { payoutRate, propMoney } from "../lib/capital.js";
 import { fmtDay, today } from "../lib/dates.js";
 import { amt, fmt } from "../lib/money.js";
@@ -314,7 +315,7 @@ export function RunsCard({ accounts, ledger, disp, onView, openAccounts }) {
         </div>
       ))}
       {failedN > 0 && <Btn size="sm" variant="quiet" style={{ marginTop: 8 }} onClick={() => setShowFailed(v => !v)} aria-expanded={showFailed}>{showFailed ? "Hide failed" : `Show ${failedN} failed`}</Btn>}
-      {!r.fees && <p className="nsf-hint" style={{ marginTop: 10 }}>Add each challenge's fee in <button type="button" className="link-btn" onClick={() => openAccounts()}>Accounts &amp; capital</button> to see what prop trading really costs and pays.</p>}
+      {!r.fees && <p className="nsf-hint" style={{ marginTop: 10 }}>Add each challenge's fee in <button type="button" className="link-btn" onClick={() => openAccounts()}>{STUDENT ? "Accounts" : "Accounts & capital"}</button> to see what prop trading really costs and pays.</p>}
     </Card>
   );
 }

@@ -171,3 +171,26 @@ test("Today's header: what's open, India time", () => {
   assert.equal(at("2026-01-01T12:00:00Z"), "Markets closed", "New Year's Day, 17:30: MCX has no evening session");
   assert.equal(at("2026-01-01T05:00:00Z"), "NSE open till 15:30 · MCX till 17:00", "…its morning one runs, NSE open");
 });
+
+test("NSF² Learn's Today and an account's page (#84 4g); your app's Prop unchanged", async () => {
+  const { isBookPage, isLearnToday } = await import("../../src/app/tabs.js");
+  const { viewOf } = await import("../../src/lib/accounts.js");
+  const { ruleOfDay } = await import("../../src/lib/reviewV2.js");
+  const settings = { accounts: {
+    fp1: { name: "FP 100K", kind: "prop", firm: "FundingPips", program: "fp-2step", phase: "funded", size: 100000, status: "active" },
+    bf1: { name: "BF 50K", kind: "prop", firm: "BrightFunded", program: "bf-2step", phase: "p1", size: 50000, status: "active" } } };
+  const at = (propOnly, id, page = "dashboard", inUse = true) => ({ propOnly, world: "prop", page, settings, view: viewOf(settings, id, "prop"), viewTrades: inUse ? [{ id: "x" }] : [], propStates: [] });
+  assert.equal(isLearnToday(at(true, "Prop")), true, "Learn: all the accounts are Today");
+  assert.equal(isBookPage(at(true, "Prop")), false);
+  assert.equal(isLearnToday(at(true, "bf1")), false, "one account: its page");
+  assert.equal(isBookPage(at(true, "bf1")), true);
+  assert.equal(isBookPage(at(true, "Prop", "insights")), true, "Learn's insights: a book's, by question");
+  assert.equal(isLearnToday(at(true, "Prop", "dashboard", false)), false, "nothing set up or traded: the first steps");
+  assert.equal(isLearnToday(at(false, "Prop")), false, "your app: Prop's page");
+  assert.equal(isBookPage(at(false, "Prop")), true);
+  // a rule a day, in turn: the daily bias, then the six checklist lines; the same all day
+  const days = ["2026-11-18", "2026-11-19", "2026-11-20", "2026-11-21", "2026-11-22", "2026-11-23", "2026-11-24", "2026-11-25"].map(d => ruleOfDay(d)[0]);
+  assert.equal(new Set(days.slice(0, 7)).size, 7, "seven days, seven rules");
+  assert.equal(days[7], days[0], "then round again");
+  assert.ok(days.includes("daily") && days.includes("ob"));
+});

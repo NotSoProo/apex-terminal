@@ -30,6 +30,8 @@ export function Rail({ a }) {
         </> : null,
         () => pickTab(a, id)))}
       <div className="rail-gap" />
+      {/* NSF² Learn (#84 4g): the three tabs only; the rest is under More in the header */}
+      {!propOnly && <>
       {offlineOn && item("offline", "Offline", "ledger", offlineOpen ? <span className="rail-x tnum">{offlineOpen} open</span> : null)}
       {item("tools", "Tools", "calc")}
       {!propOnly && (
@@ -66,6 +68,7 @@ export function Rail({ a }) {
           <button type="button" className="rail-item" onClick={() => setModal("settings")}><Icon name="sliders" size={20} /><span>Settings</span></button>
         </div>
       </div>
+      </>}
     </nav>
   );
 }

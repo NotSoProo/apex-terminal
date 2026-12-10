@@ -5,7 +5,7 @@ link opening nothing but your own journal; uploads waiting two minutes after an 
 and accessibility."""
 import gzip, json, os, signal, subprocess, sys, time, urllib.request
 from playwright.sync_api import sync_playwright
-from _nsf import PASSCODE, ROOT, axe, check, finish, launch, ready, reset, go
+from _nsf import PASSCODE, ROOT, axe, check, finish, launch, ready, reset, go, open_settings
 
 PORT = 4174
 BASE = f"http://localhost:{PORT}/"
@@ -89,7 +89,8 @@ def main():
             axe(pg, "dashboard")
 
             # The admin connects: Students in Settings, adding one, no View
-            nav.get_by_role("button", name="Settings").click(); pg.wait_for_timeout(200)
+            check(nav.get_by_role("button", name="Settings").count() == 0 and pg.locator("header [data-more-btn]").count() == 1, "4g: Settings and the rest under More in the header")
+            open_settings(pg); pg.wait_for_timeout(200)
             pg.get_by_label("Passcode").fill(PASSCODE); pg.get_by_role("button", name="Connect").click(); pg.wait_for_timeout(900)
             if pg.get_by_role("button", name="Use cloud only").count(): pg.get_by_role("button", name="Use cloud only").click(); pg.wait_for_timeout(500)
             panel = pg.locator("[data-members]")

@@ -112,3 +112,8 @@ export const costliestMisses = (trades, settings) => {
   return [...by.values()].sort((a, b) => a.r - b.r || b.n - a.n);
 };
 
+
+// One rule from the Playbook a day (NSF² Learn's Today, #84 4g): the daily bias, then the checklist's lines, in turn.
+// d: a day (YYYY-MM-DD)
+const RULES = [["daily", "Daily bias", "The day's bias on the trade's market, the same for that day's trades there"], ...CHECKS_V2.map(([k, , , full]) => [k, full, null])];
+export const ruleOfDay = (d) => RULES[Math.floor(Date.parse(d + "T00:00:00Z") / 864e5) % RULES.length];
