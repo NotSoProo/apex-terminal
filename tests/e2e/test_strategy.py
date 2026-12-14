@@ -153,9 +153,15 @@ def owner_app(b):
     check("isn't set up yet" in why and "COHORT_KEY" in why, f"no key: says so ({why!r})")
     pg.get_by_role("group", name="Whose trades").get_by_role("button", name="Mine").click(); pg.wait_for_timeout(200)
     check(pg.locator("[data-strategy-setup='NSS 4H']").count() == 1, "Mine still works")
+    ctx.close()
+    # a fresh browser: the app on the page before would write its own cloud settings back as it unloads
+    ctx = b.new_context(viewport={"width": 1440, "height": 1000}, timezone_id="Asia/Kolkata")
+    ctx.route(lambda url: "/api/" in url, lambda r, q: r.fulfill(status=404, json={"error": "no cloud here"}))
+    pg = ctx.new_page(); pg.on("pageerror", lambda e: errs.append(str(e)))
     seed(pg, cloud=False)
     pg.get_by_role("group", name="Whose trades").get_by_role("button", name="Pool").click(); pg.wait_for_timeout(200)
     check("Turn on cloud sync" in txt(pg, "[data-strategy-why]"), "no cloud sync: says how to see the pool")
+    check(pg.locator("[data-strategy-setup='NSS 4H']").count() == 0, "and shows no pool figures")
     ctx.close()
 
 def learn_app(b):
