@@ -6,7 +6,8 @@
 // closing hour logic, no news-day trading. It starts blank: every row is a decision.
 // The grade: A+ all seven aligned and the monthly and weekly with the trade too; A the seven aligned, the monthly or
 // weekly not; B one of the seven not; C two or more. Yours if you pick one (gradeMine), the checklist's otherwise.
-// Reviewed: the setup, the seven, the stop, how you entered and the exit. Details and the key lesson are optional.
+// Reviewed: the setup, the seven, the stop (and from 15 Dec 2026 the target), how you entered and the exit. Details and
+// the key lesson are optional.
 // Trades before the day it started keep the review they had (review.js).
 import { leanSides, settingsNow, tradeBias } from "./bias.js";
 import { optionOf } from "./thesis.js";
@@ -84,12 +85,18 @@ export const pickGrade = (t, g, settings = settingsNow()) => {
   return !g || (g === sys && !t.gradeMine) || (t.gradeMine && t.grade === g) ? { grade: null, gradeMine: undefined } : { grade: g, gradeMine: true };
 };
 
+/** From this day a review asks for the target too (Dec 2026); trades closed before keep the review they had */
+export const TARGET_FROM = "2026-12-15";
+// a target on the wrong side of the entry (below a long's, above a short's) isn't one
+export const needsTarget = (t) => closedDate(t) >= TARGET_FROM && !(+t?.target > 0 && +t?.entry > 0 && (t.direction === "Short" ? +t.target < +t.entry : +t.target > +t.entry));
+
 /** What's still missing on a new-review trade: [] when done */
 export const gapsV2 = (t, settings = settingsNow()) => {
   const g = [];
   if (!SETUPS_V2.some(([s]) => s === t.setupTag)) g.push("setup");
   for (const r of checklistV2(t, settings)) if (r.value == null) g.push(r.key === "daily" ? "daily bias" : "checklist");
   if (!(+t.stopLoss > 0)) g.push("stop");
+  if (needsTarget(t)) g.push("target");
   if (!MOODS_V2.some(([m]) => m === t.mood)) g.push("entered");
   if (!EXITS_V2.some(([x]) => x === t.exitType)) g.push("exit");
   return [...new Set(g)];

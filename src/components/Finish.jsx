@@ -23,7 +23,7 @@ export function FinishBlock({ t, gaps, pending, allFlags, update, updateAndRefla
   // set shows as answered, and points at the buttons
   const [saidNo, setSaidNo] = useState(false);
   // from 16 Nov 2026: the new review (reviewV2.js)
-  if (isV2(t, settings)) return <ReviewV2 t={t} update={update} settings={settings} setSettings={setSettings} stopDraft={stopDraft} yourRisk={yourRisk} onNext={onNext} docked={docked} />;
+  if (isV2(t, settings)) return <ReviewV2 t={t} update={update} updateAndReflag={updateAndReflag} settings={settings} setSettings={setSettings} stopDraft={stopDraft} yourRisk={yourRisk} onNext={onNext} docked={docked} />;
   const putStop = setStop || ((v) => updateAndReflag(t.id, { stopLoss: v }));
   const left = gaps.map(g => g === "flags" ? `${pending} flag${pending !== 1 ? "s" : ""} to answer` : GAP_LABEL[g]).join(" · ");
   const liquidity = CHECKS.find(q => q.key === "liquidity");

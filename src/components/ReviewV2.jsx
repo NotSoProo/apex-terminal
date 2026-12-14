@@ -3,12 +3,17 @@ import { biasArrow, BIAS_MARKET_NAMES, withBias } from "../lib/bias.js";
 import { fmtDay } from "../lib/dates.js";
 import { CHECKS_V2, checklistV2, dailyV2, EXITS_V2, gapsV2, mwV2, MOODS_V2, pickGrade, SETUPS_V2, systemGrade, checklistStamp, withCheck } from "../lib/reviewV2.js";
 import { fmtR, isPropTrade } from "../lib/trades.js";
+import { plannedROf } from "../lib/reviewExtras.js";
+import { needsTarget } from "../lib/reviewV2.js";
+import { TradeMistakes } from "./ReviewExtras.jsx";
+import { useReviewExtras } from "../app/reviewExtrasContext.js";
+import { mistakesOfTrade } from "../lib/reviewExtras.js";
 import { useDraft } from "../ui/hooks.js";
 import { Icon } from "../ui/kit.jsx";
 import { cx } from "../ui/theme.js";
 
 // The review from 16 Nov 2026 (reviewV2.js), as one quiet screen: the grade (a ring that fills as you answer), the
-// setup, the seven-row checklist, how you entered, the exit, the stop, notes behind a tap, and Done. On a phone it fits
+// setup, the seven-row checklist, how you entered, the exit, the stop and target, its mistakes, notes behind a tap, and Done. On a phone it fits
 // one screen; wider, it sits in two columns. Picks tap off again; the checklist starts blank.
 const GRADES = ["A+", "A", "B", "C"];
 const TITLE = { "A+": "Everything aligned", A: "Monthly or weekly off", B: "One thing off", C: "Two or more off" };
@@ -28,11 +33,19 @@ function YesNo({ label, value, onChange }) {
   );
 }
 
-export function ReviewV2({ t, update, settings, setSettings, stopDraft, yourRisk, onNext, docked = false }) {
+export function ReviewV2({ t, update, updateAndReflag, settings, setSettings, stopDraft, yourRisk, onNext, docked = false }) {
   const [notes, setNotes] = useState(() => !!(t.details || t.whatLearned));
   const notesId = useId();
   const details = useDraft(t.details, v => update(t.id, { details: v }));
   const lesson = useDraft(t.whatLearned, v => update(t.id, { whatLearned: v }));
+  // the target (asked from 15 Dec 2026): it can change the "closed early" flag, so it goes the way the stop does
+  const target = useDraft(t.target ?? "", v => (updateAndReflag || update)(t.id, { target: v }));
+  const planned = plannedROf(t), wantTarget = needsTarget(t);
+  // the trade's mistakes: a count on the button; their list opens below it, so the review stays one phone screen
+  const extras = useReviewExtras();
+  const mistakes = extras ? mistakesOfTrade(extras.reviews, t.id) : [];
+  const [mkWant, setMkOpen] = useState(false);
+  const mkOpen = mkWant && mistakes.length > 0, mkId = `${notesId}-mk`;
   const sys = systemGrade(t, settings), rows = checklistV2(t, settings);
   const daily = dailyV2(t, settings), mw = mwV2(t, settings);
   const shown = t.gradeMine ? t.grade : sys.grade;
@@ -120,10 +133,21 @@ export function ReviewV2({ t, update, settings, setSettings, stopDraft, yourRisk
             <input className="tnum" type="number" inputMode="decimal" step="any" aria-label="Stop loss" placeholder="—" {...stopDraft} />
             {yourRisk != null && <span className="rv2-faint tnum">{isPropTrade(t) ? `${+yourRisk.toFixed(2)}%` : fmtR(yourRisk, false)}</span>}
           </label>
+          <label className={cx("rv2-card rv2-stop", wantTarget && "is-need")} data-rv2-target>
+            <span>Target</span>
+            <input className="tnum" type="number" inputMode="decimal" step="any" aria-label="Target" placeholder="—" {...target} />
+            {planned != null && <span className="rv2-faint tnum" data-rv2-planned>{`${+planned.toFixed(1)}R planned`}</span>}
+          </label>
+        </div>
+        <div className="rv2-pair">
+          {extras && (mistakes.length
+            ? <button type="button" className="rv2-card rv2-notes-btn rv2-mk-add" aria-expanded={mkOpen} aria-controls={mkId} onClick={() => setMkOpen(!mkOpen)} data-trade-mistakes-btn>Mistakes · {mistakes.length} <Icon name="chevD" size={14} style={{ transform: mkOpen ? "rotate(180deg)" : undefined }} /></button>
+            : <button type="button" className="rv2-card rv2-notes-btn rv2-mk-add" onClick={() => extras.openMistake({ tradeId: t.id, day: t.exitDate || t.date })} data-log-mistake>+ Mistake</button>)}
           <button type="button" className="rv2-card rv2-notes-btn" aria-expanded={notes} aria-controls={notesId} onClick={() => setNotes(n => !n)}>
             Notes <span className="rv2-faint">optional <Icon name="chevD" size={14} style={{ transform: notes ? "rotate(180deg)" : undefined }} /></span>
           </button>
         </div>
+        {mkOpen && <div id={mkId}><TradeMistakes t={t} list={mistakes} /></div>}
         {notes && (
           <div id={notesId} className="rv2-notes">
             <label><span className="rv2-cap">Details</span><textarea rows={3} placeholder="What you saw, what you did" {...details} /></label>
@@ -133,7 +157,7 @@ export function ReviewV2({ t, update, settings, setSettings, stopDraft, yourRisk
         {onNext && !docked && (
           <button type="button" className={cx("rv2-done", done && "on")} onClick={onNext} data-next-review>{done ? "Done · next trade" : "Next trade"}</button>
         )}
-        {!done && <p className="rv2-left" data-rv2-left>Still to do: {gaps.map(g => ({ setup: "setup", "daily bias": "daily bias", checklist: "checklist", stop: "stop", entered: "how you entered", exit: "exit" }[g])).join(" · ")}</p>}
+        {!done && <p className="rv2-left" data-rv2-left>Still to do: {gaps.map(g => ({ setup: "setup", "daily bias": "daily bias", checklist: "checklist", stop: "stop", target: "target", entered: "how you entered", exit: "exit" }[g])).join(" · ")}</p>}
       </div>
     </section>
   );

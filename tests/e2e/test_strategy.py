@@ -17,7 +17,7 @@ CHECKS = {"range": True, "smt": True, "keytime": True, "ob": True, "closing": Tr
 def tr(i, setup, pnl, acct="fp1", **k):
     # the Dow: no bias market, so the trade's own daily bias; risk (40,000 − 39,990) × 1 × 100 = $1,000, so +$2,000 is +2R
     return {"id": i, "source": "manual", "platform": acct, "cur": "$", "status": "Closed", "direction": "Long", "market": "US30", "stockName": "US30",
-            "entry": "40000", "stopLoss": "39990", "exitPrice": "40020", "qty": "1", "multiplier": 100, "pnl": pnl, "commission": 0, "swap": 0,
+            "entry": "40000", "stopLoss": "39990", "target": "40030", "exitPrice": "40020", "qty": "1", "multiplier": 100, "pnl": pnl, "commission": 0, "swap": 0,
             "date": TODAY, "exitDate": TODAY, "entryTime": "00:05", "exitTime": "00:30", "setupTag": setup, "dailyBias": "Bullish",
             "checks": dict(CHECKS), "mood": "Calm", "exitType": "Target" if pnl > 0 else "Stop", "checklistAt": iso(now),
             "whatLearned": "made-up lesson", **k}
@@ -26,7 +26,7 @@ TRADES = [tr("a", "NSS 4H", 2000), tr("b", "NSS 4H", -1000, checks={**CHECKS, "s
           tr("late", "NSS 1H", 3000, checklistAt=iso(dt.datetime.combine(dt.date.fromisoformat(TODAY), dt.time(0, 30), tzinfo=IST) + dt.timedelta(hours=30))),
           tr("g", "Gene", 5000), tr("f", "NSS Feel", 5000), tr("open", "NSS 4H", 0, status="Open", exitDate="", exitPrice=""),
           # a Kite trade on the strategy (copper: no bias market) counts in Mine as well
-          {**tr("k", "NSS 4H", 9000, acct="Kite"), "cur": None, "market": "MCX Copper", "stockName": "Copper", "entry": "800", "stopLoss": "798",
+          {**tr("k", "NSS 4H", 9000, acct="Kite"), "cur": None, "market": "MCX Copper", "stockName": "Copper", "entry": "800", "stopLoss": "798", "target": "806",
            "exitPrice": "803.6", "qty": "1", "multiplier": 2500, "segment": "COM", "pnl": 9000}]
 SETTINGS = {"totalCapital": 1000000, "inrCapital": 1000000, "reviewSince": TODAY, "accounts": {
     "Kite": {"startCapital": 1000000},

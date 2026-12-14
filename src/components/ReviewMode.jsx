@@ -63,6 +63,8 @@ export function ReviewMode({ ids, start = null, trades, settings, setSettings, c
   useEffect(() => {
     keyRef.current = (e) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
+      // a mistake sheet opened from this review sits on top: its keys are its own (Escape closes it, not the review)
+      if (document.querySelector(".extras-layer [role=dialog]")) return;
       const tag = e.target?.tagName;
       const typing = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || e.target?.isContentEditable;
       if (e.key === "Escape") { e.preventDefault(); onClose(); return; }

@@ -20,6 +20,7 @@ import { Dock, Rail } from "./app/Rail.jsx";
 import { Topbar } from "./app/Topbar.jsx";
 import { PageHost } from "./app/PageHost.jsx";
 import { Overlays } from "./app/Overlays.jsx";
+import { ReviewExtrasProvider } from "./components/ReviewExtras.jsx";
 
 // The app, put together (#84 phase 3a). Each part lives in src/app/: your data and saving it (useAppData), the page
 // and sheet in view (useNavState), Personal or Prop (useWorld), cloud sync (useCloudSync), Kite (useKite), edits to
@@ -68,6 +69,7 @@ export default function App({ big }) {
   const a = { ...data, ...navState, ...worldState, ...toast, ...cloudSync, ...kite, ...actions, ...figures, ...closes, ...needs, ...nav, ...book, isMobile, update, dateLabel, offlineOpen };
 
   return (
+    <ReviewExtrasProvider reviews={reviews} setReviews={setReviews} settings={settings} notify={notify}>
     <div className={cx("shell", world === "prop" && "prop")} data-world={world}>
       <a href="#main" className="skip">Skip to content</a>
 
@@ -82,5 +84,6 @@ export default function App({ big }) {
 
       <Overlays a={a} />
     </div>
+    </ReviewExtrasProvider>
   );
 }

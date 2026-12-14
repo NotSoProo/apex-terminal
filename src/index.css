@@ -958,6 +958,16 @@ kbd { font-family: var(--font-mono); font-size: 11px; padding: 1px 6px; border-r
 .rv2-stop:focus-within { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sand) 50%, transparent); }
 .rv2-notes-btn { height: 44px; display: flex; align-items: center; justify-content: space-between; padding: 0 12px; border: 0; border-radius: 14px; color: var(--text-2); font: 500 13px var(--font-ui); cursor: pointer; }
 .rv2-notes-btn .rv2-faint { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; }
+.rv2-stop.is-need { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--honey) 45%, transparent); }
+.rv2-stop .rv2-faint { font-size: 11.5px; white-space: nowrap; }
+/* The trade's mistakes (Dec 2026, ReviewExtras.jsx) */
+.rv2-mistakes { padding: 4px; display: flex; flex-direction: column; gap: 4px; }
+.rv2-mk { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; min-height: 44px; padding: 0 10px; border: 0; border-radius: 10px; background: #1b1b20; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.rv2-mk-t { font-size: 13.5px; font-weight: 600; color: var(--coral); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rv2-mk .rv2-faint { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rv2-notes-btn.rv2-mk-add { justify-content: center; gap: 4px; color: var(--accent); font-weight: 600; }
+.rv2-mk-more { justify-content: center; color: var(--accent); font: 600 13.5px var(--font-ui); background: transparent; }
+.rv2-mistakes-day { display: flex; flex-direction: column; gap: 4px; }
 .rv2-notes { display: flex; flex-direction: column; gap: 10px; }
 .rv2-notes label { display: flex; flex-direction: column; gap: 6px; }
 .rv2-notes textarea, .rv2-notes input { width: 100%; box-sizing: border-box; border: 0; border-radius: 14px; background: var(--soft); color: var(--text); padding: 11px 12px; font: 400 14px/1.45 var(--font-ui); resize: vertical; }
@@ -968,6 +978,16 @@ kbd { font-family: var(--font-mono); font-size: 11px; padding: 1px 6px; border-r
 .rv2-left { margin: 0; font-size: 12px; color: var(--text-3); padding-left: 4px; }
 .rv2 button:focus-visible, .rv2 input:focus-visible, .rv2 textarea:focus-visible { outline: 2px solid var(--sand); outline-offset: 2px; }
 @media (min-width: 900px) { .rv2-chips.c3 button { font-size: 12.5px; } }
+/* A phone: the review keeps to one screen with the target and + Mistake added (Dec 2026) */
+@media (max-width: 899px) {
+  .rv2 { row-gap: 8px; } .rv2-col { gap: 8px; }
+  .rv2-chips button { min-height: 36px; } .rv2-seg button { height: 34px; }
+  .rv2-stop, .rv2-notes-btn { height: 38px; } .rv2-grade-pick button { height: 24px; } .rv2-grade { padding-top: 6px; padding-bottom: 6px; } .rv2-group { gap: 4px; }
+  .rv2-row { min-height: 40px; }
+  .rv2-left { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* the chips say what they are (Calm… / Target…): their captions are read out, not shown */
+  .rv2-group > .rv2-cap { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+}
 /* The long exit labels only where the column has room for them (not in the laptop's split pane) */
 .rv2-col { container-type: inline-size; }
 @container (min-width: 470px) { .rv2-short { display: none; } .rv2-long { display: inline; } }
@@ -1306,3 +1326,13 @@ button.bk-tile:hover { background: color-mix(in srgb, var(--surface) 92%, #fff);
 .mc-moved { display: block; margin-top: 4px; font-size: 12.5px; line-height: 17px; font-weight: 600; }
 .mc-closed .bk-row { align-items: flex-start; }
 .mc-closed .bk-row > .x { align-self: center; }
+
+/* ═══════════ The review's additions (Dec 2026): setups not taken, the day's check, the month in numbers ═══════════ */
+.setup-row .tag { margin-left: 4px; }
+.day-check .nsf-field { gap: 8px; }
+.month-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.month-tile { padding: 14px 16px; display: flex; flex-direction: column; gap: 2px; }
+.month-tile .lb { font-size: 12.5px; color: var(--text-2); }
+.month-tile b { font-size: 24px; line-height: 30px; font-weight: 600; letter-spacing: -.03em; }
+@media (max-width: 899px) { .month-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.extras-layer .overlay { z-index: 250; } /* above review mode and quick add (200), under the toast (300) */

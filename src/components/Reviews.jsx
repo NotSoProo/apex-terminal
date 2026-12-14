@@ -6,7 +6,6 @@ import { store } from "../lib/storage.js";
 import { curOf, fmtR, netInr, netOf, riskPctOf, rOf, closedDate, isClosed, activeFlagsOf, flagLabel } from "../lib/trades.js";
 import { isPremium, pendingFlags, reviewGaps } from "../lib/review.js";
 import { gradeOf } from "../lib/reviewV2.js";
-import { mistakesOf } from "../lib/reviewFields.js";
 import { Icon, Btn, Alert, Empty, Textarea } from "../ui/kit.jsx";
 import { C } from "../ui/theme.js";
 import { labelOf } from "../lib/instruments.js";
@@ -127,20 +126,4 @@ export function WeekReview({ ws, we, trades, settings, setSettings, disp, capita
     </div>
   );
 }
-
-/** The month's review: its most tagged mistake as a prompt, then the questions */
-export function MonthReview({ month, trades, reviews, onSave }) {
-  const closed = trades.filter(t => isClosed(t) && closedDate(t).startsWith(month));
-  const mistakeCounts = {};
-  closed.forEach(t => { for (const m of mistakesOf(t)) mistakeCounts[m] = (mistakeCounts[m] || 0) + 1; }); // every mistake on a trade
-  const topMistake = Object.entries(mistakeCounts).sort((a, b) => b[1] - a[1])[0];
-  const QUESTIONS = [
-    { key: "commonMistake", label: "Most common mistake this month", placeholder: topMistake ? `Tagged most: "${topMistake[0]}" (${topMistake[1]}×)` : "What kept showing up?" },
-    { key: "ruleBroke", label: "One rule I broke", placeholder: "Be specific: which trade, which rule" },
-    { key: "ruleFollowed", label: "One rule I followed well", placeholder: "What discipline showed up consistently?" },
-    { key: "improvement", label: "One thing to improve next month", placeholder: "One concrete change, not a list" },
-    { key: "notes", label: "Anything else", placeholder: "Anything worth capturing" },
-  ];
-  const f = useReviewForm(QUESTIONS, reviews, month, onSave);
-  return <div data-month-review={month}><ReviewForm questions={QUESTIONS} form={f.form} onField={f.onField} onSave={f.save} dirty={f.dirty} saved={reviews?.[month]?.completedAt} label="Save the month" /></div>;
-}
+// The month's review moved to Review → Month's performance review (components/ReviewExtras.jsx, Dec 2026).
