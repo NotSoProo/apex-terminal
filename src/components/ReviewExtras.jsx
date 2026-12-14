@@ -8,6 +8,7 @@ import { DAY, MISTAKE, MONTH_WORDS, OLD_MONTH_WORDS, SETUP, dayCheckOf, dayMarke
   setupGaps, setupROf, setupsOnDay } from "../lib/reviewExtras.js";
 import { SETUPS_V2 } from "../lib/reviewV2.js";
 import { fmtR } from "../lib/trades.js";
+import { STUDENT } from "../lib/edition.js";
 import { Btn, Card, Chip, Group, IconBtn, Input, Modal, Segmented, Textarea } from "../ui/kit.jsx";
 import { C, tone } from "../ui/theme.js";
 
@@ -84,7 +85,8 @@ const OUTCOMES = [["target", "Hit target"], ["stop", "Hit stop"], ["neither", "N
 /** A setup you didn't take: missed, or chose not to. Never money: it's measured in R from its own prices. */
 function SetupSheet({ at, x, notify, onClose }) {
   const was = at.key ? x.reviews[at.key] : null;
-  const [s, setS] = useState(() => was ? { ...was } : { kind: "missed", day: at.day || today(), time: "", market: "", setup: "NSS 4H", direction: "", entry: "", stop: "", target: "", why: "", outcome: "" });
+  const fresh = { kind: "missed", day: at.day || today(), time: "", book: STUDENT ? "prop" : at.book || "", market: "", setup: "NSS 4H", direction: "", entry: "", stop: "", target: "", why: "", outcome: "" };
+  const [s, setS] = useState(() => was ? { ...was, book: was.book || "prop" } : fresh);
   const up = (k) => (v) => setS(p => ({ ...p, [k]: v }));
   const gaps = setupGaps(s), r = setupROf(s);
   const save = () => {
@@ -92,7 +94,7 @@ function SetupSheet({ at, x, notify, onClose }) {
     x.save(at.key || newEntryKey(SETUP), { ...v, market: v.market.trim().toUpperCase(), why: v.kind === "skipped" ? String(v.why || "").trim() : "" });
     notify?.(was ? "Setup updated" : "Setup saved"); onClose();
   };
-  const dirty = JSON.stringify(s) !== JSON.stringify(was || { kind: "missed", day: at.day || today(), time: "", market: "", setup: "NSS 4H", direction: "", entry: "", stop: "", target: "", why: "", outcome: "" });
+  const dirty = JSON.stringify(s) !== JSON.stringify(was ? { ...was, book: was.book || "prop" } : fresh);
   return (
     <Modal title={was ? "Edit setup" : "Setup I didn't take"} eyebrow="Never counts as money" onClose={onClose} width={520}
       unsaved={{ dirty: () => dirty, canSave: () => !gaps.length, save: () => { if (gaps.length) return false; save(); return true; } }}
@@ -102,6 +104,7 @@ function SetupSheet({ at, x, notify, onClose }) {
       </>}>
       <div className="stack" style={{ gap: 14 }} data-setup-sheet>
         <Segmented label="Missed or skipped" className="seg-auto" options={[["missed", "Missed it"], ["skipped", "Chose not to take it"]]} value={s.kind} onChange={up("kind")} />
+        {!STUDENT && <Group label="Book"><Segmented label="Book" className="seg-auto" options={[["kite", "Kite"], ["prop", "Prop"]]} value={s.book} onChange={up("book")} /></Group>}
         <div className="g2" style={{ gap: 10 }}>
           <Input label="Market" value={s.market} onChange={e => up("market")(e.target.value)} placeholder="EURUSD" autoCapitalize="characters" data-setup-market />
           <div className="row" style={{ gap: 8 }}>
@@ -243,9 +246,9 @@ function DayCheckFor({ day, setDay, x, ids }) {
       <div className="stack" style={{ gap: 16, padding: 16 }}>
         <Group label="Was your daily bias right?">
           {markets.length ? markets.map(m => (
-            <div key={m.market} className="row" style={{ gap: 10, alignItems: "center" }} data-day-bias={m.market}>
-              <span className="f1" style={{ fontSize: 14 }}>{BIAS_MARKET_NAMES[m.market]} <span style={{ color: m.daily === "Bullish" ? C.green : m.daily === "Bearish" ? C.red : C.textM }}>{biasArrow(m.daily)}</span></span>
-              <div style={{ flex: "0 0 210px" }}><Choice label={`${BIAS_MARKET_NAMES[m.market]} bias`} options={CHOICES.bias} value={f.bias?.[m.market] || ""} onChange={(v) => setF(p => ({ ...p, bias: { ...p.bias, [m.market]: v } }))} /></div>
+            <div key={m.market} className="day-bias-row" data-day-bias={m.market}>
+              <span style={{ fontSize: 14 }}>{BIAS_MARKET_NAMES[m.market]} <span style={{ color: m.daily === "Bullish" ? C.green : m.daily === "Bearish" ? C.red : C.textM }}>{biasArrow(m.daily)}</span></span>
+              <div><Choice label={`${BIAS_MARKET_NAMES[m.market]} bias`} options={CHOICES.bias} value={f.bias?.[m.market] || ""} onChange={(v) => setF(p => ({ ...p, bias: { ...p.bias, [m.market]: v } }))} /></div>
             </div>
           )) : <p className="nsf-hint" style={{ margin: 0 }}>No daily bias was set {day === today() ? "today" : "that day"} (Bias card, or a trade's review).</p>}
         </Group>
@@ -314,7 +317,8 @@ function MonthPerformanceOf({ month, trades, x, onSave }) {
         {row(m.missed, "A rule missed", C.red, "missed")}
       </div>
     </Card>
-    <Card title="Mistakes" sub={m.mistakes.length ? (m.topTrigger ? `Most common trigger: ${m.topTrigger.trigger.toLowerCase()}, behind ${m.topTrigger.n} of ${m.topTrigger.of}` : null) : "None logged this month"}>
+    {!m.mistakes.length ? <p className="nsf-hint" style={{ margin: "0 6px" }} data-month-mistakes-none>No mistakes logged this month.</p> :
+    <Card title="Mistakes" sub={m.topTrigger ? `Most common trigger: ${m.topTrigger.trigger.toLowerCase()}, behind ${m.topTrigger.n} of ${m.topTrigger.of}` : null}>
       {m.mistakes.length > 0 && <div className="bk-money" data-month-mistakes>
         {m.mistakes.map(g => (
           <div key={g.mistake} className="bk-row" data-month-mistake={g.mistake}>
@@ -324,8 +328,9 @@ function MonthPerformanceOf({ month, trades, x, onSave }) {
           </div>
         ))}
       </div>}
-    </Card>
-    <Card title="Setups not taken" sub={m.setups.missed.n + m.setups.skipped.n ? "What they'd have made, in R" : "None this month"}>
+    </Card>}
+    {!(m.setups.missed.n + m.setups.skipped.n) ? <p className="nsf-hint" style={{ margin: "0 6px" }} data-month-setups-none>No setups logged as not taken this month.</p> :
+    <Card title="Setups not taken" sub="What they'd have made, in R">
       {m.setups.missed.n + m.setups.skipped.n > 0 && <div className="bk-money" data-month-setups>
         {[["missed", "Missed"], ["skipped", "Chose not to"]].filter(([k]) => m.setups[k].n).map(([k, l]) => {
           const g = m.setups[k];
@@ -337,7 +342,7 @@ function MonthPerformanceOf({ month, trades, x, onSave }) {
           );
         })}
       </div>}
-    </Card>
+    </Card>}
     <div className="bk-sh"><h2>In your words</h2></div>
     <form className="stack" style={{ gap: 14 }} onSubmit={(e) => { e.preventDefault(); onSave(month, { ...Object.fromEntries(older.map(([k]) => [k, olderVal(k)])), ...form }); done(); }} data-review-form data-month-words>
       {MONTH_WORDS.map(([k, label, ph]) => <Textarea key={k} label={label} rows={2} value={form[k]} onChange={e => { const v = e.target.value; change(f => ({ ...f, [k]: v })); }} placeholder={hint[k] || ph} />)}

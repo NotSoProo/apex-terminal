@@ -225,7 +225,7 @@ function InvestDash({ per, pName, m, interestTo, firstDaily, hidden, wide }) {
               <ReferenceLine y={per.peak.v} stroke={C.borderH} strokeDasharray="2 4" />
               <Area type="linear" dataKey="s" stroke={col} strokeWidth={1.8} strokeDasharray="4 4" fill="none" dot={false} isAnimationActive={false} connectNulls={false} />
               <Area type="monotone" dataKey="d" stroke={col} strokeWidth={2.2} fill={col} fillOpacity={0.08} dot={false} isAnimationActive={false} connectNulls={false} />
-              {per.peak.v > 0 && <ReferenceDot x={per.peak.i} y={per.peak.v} r={3} fill={C.text} stroke="none" label={{ value: "Peak", position: "top", fill: C.textM, fontSize: 11 }} />}
+              {per.peak.v > 0 && <ReferenceDot x={per.peak.i} y={per.peak.v} r={3} fill={C.text} stroke="none" label={{ value: "Peak", position: per.peak.i > (data.length - 1) * 0.85 ? "left" : "top", offset: 8, fill: C.textM, fontSize: 11 }} />}
             </AreaChart>
           </ResponsiveContainer>
         )}

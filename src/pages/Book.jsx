@@ -180,7 +180,7 @@ export function DashBlock({ dash, money, p, pName, setPeriod, anyClosed, label, 
                   <YAxis hide domain={["dataMin", "dataMax"]} />
                   <ReferenceLine y={dash.peak.v} stroke={C.borderH} strokeDasharray="2 4" />
                   <Area type="monotone" dataKey="v" stroke={curveCol} strokeWidth={2.2} fill={curveCol} fillOpacity={0.08} dot={false} isAnimationActive={false} />
-                  {dash.peak.v > 0 && <ReferenceDot x={dash.peak.i} y={dash.peak.v} r={3} fill={C.text} stroke="none" label={{ value: "Peak", position: "top", fill: C.textM, fontSize: 11 }} />}
+                  {dash.peak.v > 0 && <ReferenceDot x={dash.peak.i} y={dash.peak.v} r={3} fill={C.text} stroke="none" label={{ value: "Peak", position: dash.peak.i > (dash.curve.length - 1) * 0.85 ? "left" : "top", offset: 8, fill: C.textM, fontSize: 11 }} />}
                 </AreaChart>
               </ResponsiveContainer>
             )}

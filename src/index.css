@@ -1329,6 +1329,7 @@ button.bk-tile:hover { background: color-mix(in srgb, var(--surface) 92%, #fff);
 
 /* ═══════════ The review's additions (Dec 2026): setups not taken, the day's check, the month in numbers ═══════════ */
 .setup-row .tag { margin-left: 4px; }
+.journal-setups { margin: 4px 0 8px; border-radius: 18px; background: var(--surface); }
 .day-check .nsf-field { gap: 8px; }
 .month-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .month-tile { padding: 14px 16px; display: flex; flex-direction: column; gap: 2px; }
@@ -1336,3 +1337,17 @@ button.bk-tile:hover { background: color-mix(in srgb, var(--surface) 92%, #fff);
 .month-tile b { font-size: 24px; line-height: 30px; font-weight: 600; letter-spacing: -.03em; }
 @media (max-width: 899px) { .month-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .extras-layer .overlay { z-index: 250; } /* above review mode and quick add (200), under the toast (300) */
+
+/* ═══════════ Phase 8 polish ═══════════ */
+/* a row's text column takes the room wherever the row sits (not only on a book's page): bars inside it run full width */
+.bk-row > .f1 { flex: 1; min-width: 0; }
+.bk-row > .f1 > .bk-bar { display: block; width: 100%; }
+/* the week's trades and the trade beside them: each as tall as its own content, no empty card under a short week */
+.bk-trades.split { align-items: start; }
+/* the month close: every row's icon the same size, so the titles line up */
+.mc-row .bk-ic.gold { width: 36px; height: 36px; }
+/* the bias reminder on one line where there's room */
+@media (min-width: 900px) { .bias-reminder .review-bar-text { display: flex; flex-wrap: wrap; gap: 0 18px; } }
+/* the day's check: each market's three answers as wide as the other questions' */
+.day-bias-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 10px; align-items: center; }
+@media (max-width: 599px) { .day-bias-row { grid-template-columns: minmax(0, 1fr); gap: 6px; } }

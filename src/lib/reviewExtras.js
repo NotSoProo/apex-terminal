@@ -6,7 +6,8 @@
 // each, so sync merges them one by one: an entry added on the phone and another on the laptop both stay, and a deleted
 // one stays deleted. All of it is personal: none of it reaches the strategy pool.
 //   mistake_<id>  { day, tradeId?, mistake, thought, mindset, trigger, completedAt }
-//   setup_<id>    { day, time, market, setup, direction, entry, stop, target, kind: "missed" | "skipped", why, outcome, completedAt }
+//   setup_<id>    { day, time, book: "kite" | "prop", market, setup, direction, entry, stop, target, kind: "missed" | "skipped", why,
+//                   outcome, completedAt }  (one saved before it had a book is Prop's)
 //                 outcome: "target" | "stop" | "neither"
 //   day_<date>    { bias: { [market]: "right" | "partly" | "wrong" }, dol, scenario, plan, lesson, completedAt }
 // The lists you pick from (settings.reviewLists) are yours to edit in Settings.
@@ -51,6 +52,17 @@ export const mistakesOfTrade = (reviews, id) => mistakesIn(reviews).filter(m => 
 export const mistakesOnDay = (reviews, day, tradeIds = null) => mistakesIn(reviews).filter(m => m.day === day && (!m.tradeId || (tradeIds && !tradeIds.has(m.tradeId))));
 export const setupsIn = (reviews) => entries(reviews, SETUP).sort(byTime);
 export const setupsOnDay = (reviews, day) => setupsIn(reviews).filter(s => s.day === day);
+export const setupBookOf = (s) => s?.book === "kite" ? "kite" : "prop";
+/** A journal's setups not taken, by day: its book's, within its dates, the setup filter if one is set */
+export const journalSetups = (reviews, book, from = "", to = "", setup = "All") => {
+  const by = new Map();
+  for (const s of setupsIn(reviews)) {
+    if (setupBookOf(s) !== book || (from && s.day < from) || (to && s.day > to) || (setup !== "All" && s.setup !== setup)) continue;
+    if (!by.has(s.day)) by.set(s.day, []);
+    by.get(s.day).push(s);
+  }
+  return by;
+};
 export const dayCheckOf = (reviews, day) => { const v = reviews?.[DAY + day]; return v && typeof v === "object" ? v : null; };
 
 /** A setup you didn't take, in R: +the target's distance at its target, −1 at its stop; null when price did neither or
@@ -65,6 +77,7 @@ export const setupROf = (s) => {
 /** What a setup form needs before it can be saved: [] when it can */
 export const setupGaps = (s) => {
   const g = [];
+  if (s?.book !== "kite" && s?.book !== "prop") g.push("book");
   if (!String(s?.market || "").trim()) g.push("market");
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(s?.day || ""))) g.push("day");
   else if (s.day > today()) g.push("a day not in the future");

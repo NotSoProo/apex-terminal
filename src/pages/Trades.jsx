@@ -3,7 +3,10 @@ import { FinishBlock } from "../components/Finish.jsx";
 import { ReviewSheets } from "../components/ReviewSheets.jsx";
 import { PeriodTabs, RangeBar } from "../components/Period.jsx";
 import { TradePlan } from "../components/Plans.jsx";
-import { accountName, accountsOf, isOwnUsd } from "../lib/accounts.js";
+import { accountName, accountsOf, activeAccounts, isOwnUsd, PROP } from "../lib/accounts.js";
+import { useReviewExtras } from "../app/reviewExtrasContext.js";
+import { SetupRow } from "../components/ReviewExtras.jsx";
+import { journalSetups } from "../lib/reviewExtras.js";
 import { overDefault, riskLimits, tradeCapital } from "../lib/capital.js";
 import { canCombine, groupSuggestions, groupTrades, ungroup } from "../lib/groups.js";
 import { periodRange } from "../lib/periods.js";
@@ -42,6 +45,7 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
   const setPeriod = (p) => { setPeriodNow(p); setSavedPeriod(p); };
   const aim = useRef(0); // which "Next to review" tap the page is still lining up for
   const [range, setRange] = usePersisted("nsf_trades_range", { from: "", to: "" });
+  const extras = useReviewExtras(); // setups you didn't take, under their day (Dec 2026)
   const [selecting, setSelecting] = useState(false);
   const [picked, setPicked] = useState(() => new Set());
   const [search, setSearch] = useState("");
@@ -237,6 +241,18 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
   const shown = list.slice(0, limit);
   const groups = [];
   shown.forEach(t => { const d = closedDate(t); const g = groups[groups.length - 1]; if (g && g.date === d) g.items.push(t); else groups.push({ date: d, items: [t] }); });
+  // Setups you didn't take (Dec 2026), under their day: on the book's own journal (Kite, or every prop account), with
+  // its dates and setup filter; not under the filters a setup can't answer (result, flags, risk, review, search, Since)
+  const propAll = view.id === PROP || (view.kind === "prop" && (view.accounts || []).length >= activeAccounts(settings).filter(a => a.kind === "prop").length);
+  const setupBook = view.world === "prop" ? (propAll ? "prop" : null) : view.id === "Kite" || view.id === "All" ? "kite" : null;
+  const setupsOn = extras && setupBook && !q && filterResult === "All" && filterFlag === "All" && !reviewOnly && !overRiskOnly && !noStopOnly && !since && !selecting;
+  const setupDays = setupsOn ? journalSetups(extras.reviews, setupBook, from, to, filterSetup) : null;
+  if (setupDays?.size) {
+    // a setup-only day shows where it falls among the days in view (older than the last one shown: once it's reached)
+    const oldest = list.length > limit && groups.length ? groups[groups.length - 1].date : "";
+    for (const d of setupDays.keys()) if (d >= oldest && !groups.some(g => g.date === d)) groups.push({ date: d, items: [] });
+    groups.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+  }
 
   return (
     <div className="stack" style={{ gap: 12 }}>
@@ -324,7 +340,7 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
             <div key={g.date}>
               <h2 className="day-head">
                 <span>{fmtDay(g.date, { weekday: "short", day: "numeric", month: "short", year: g.date.slice(0, 4) !== today().slice(0, 4) ? "numeric" : undefined })}</span>
-                <span style={{ fontWeight: 600 }}>{total(dayList[g.date])}</span>
+                {g.items.length > 0 && <span style={{ fontWeight: 600 }}>{total(dayList[g.date])}</span>}
               </h2>
               {g.items.map(t => (
                 <TradeRow key={t.id} t={t} setSettings={setSettings} open={!splitView && expanded === t.id} onToggle={splitView ? pickRow : toggle} splitRow={splitView} current={splitView && current?.id === t.id} onFull={isMobileNow ? fullScreen : null} riskPct={riskPct.get(t.id) ?? null} made={made.get(t.id) ?? null} cap={capMap.get(t.id) || 0} selecting={selecting} picked={picked.has(t.id)} onPick={pick} onSplit={split}
@@ -332,6 +348,7 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
                   update={update} updateAndReflag={updateAndReflag} settings={settings} limits={limitsOf(t)} disp={dispOf(t)} onDelete={remove} onEdit={onEdit} onBias={onBias} plans={plans}
                   onNext={expanded === t.id && nextId ? openNext : null} />
               ))}
+              {setupDays?.get(g.date)?.length > 0 && <div className="journal-setups" data-journal-setups={g.date}>{setupDays.get(g.date).map(s => <SetupRow key={s.key} s={s} onOpen={() => extras.openSetup({ key: s.key })} />)}</div>}
             </div>
           ))}
           {list.length > limit && <div style={{ textAlign: "center", marginTop: 16 }}><Btn onClick={() => setLimit(limit + PAGE_SIZE)}>Show {Math.min(PAGE_SIZE, list.length - limit)} more</Btn></div>}

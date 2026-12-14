@@ -137,7 +137,7 @@ export function TodayPage({ a }) {
               {x.action && <Btn variant="primary" onClick={x.run} disabled={x.action === "Syncing…"}>{x.action}</Btn>}
             </div>
           ))}
-          {rest.length > 0 && <NeedsYou items={rest} onAction={act} />}
+          {rest.length > 0 && <NeedsYou items={rest} onAction={act} title={null} />}
         </div>
       </>}
 
