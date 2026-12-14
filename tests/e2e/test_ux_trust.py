@@ -183,8 +183,11 @@ with sync_playwright() as p:
     check(pg.locator("[data-review-bar]").count() == 1, "DB1: the review bar shows")
     needs = pg.inner_text("[data-do-now]") if pg.locator("[data-do-now]").count() else ""
     check("to review" not in needs and pg.locator("[data-today-start-review]").count() == 0, f"DB1: Do now leaves the review to the bar, To review has no second button ({needs[:120]!r})")
-    bell = pg.locator("header [data-bell]").first.get_attribute("data-bell")
-    check(bell == "0", f"DB1: the bell doesn't count the review the bar already shows ({bell!r})")
+    # (the bell may also hold last month's close, #84 6: that isn't the review)
+    pg.locator("header [data-bell]").first.click(); pg.wait_for_timeout(300)
+    rows = [x for x in pg.get_by_role("dialog", name="Notifications").inner_text().split("\n") if x.strip()]
+    pg.keyboard.press("Escape"); pg.wait_for_timeout(200)
+    check(not any(re.match(r"^Review \d+ trade", x) or "to review" in x for x in rows), f"DB1: the bell doesn't hold the review the bar already shows ({rows[:6]!r})")
     nav(pg, "Trades")
     chip = pg.locator("[data-needs-review]").inner_text()
     check(re.search(r"\d+ · \d+ since ", chip) is not None, f"DB1: the chip says both counts ({chip!r})")

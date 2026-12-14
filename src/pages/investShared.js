@@ -1,24 +1,12 @@
 // Invest's shared pieces (#84 5): what the Invest page and the pages a step down from it work out and show alike
 import { useMemo } from "react";
-import { investYearOf } from "../lib/investFy.js";
-import { investActivityOf, investPointsOf } from "../lib/investBook.js";
-import { fyRange } from "../lib/periods.js";
-import { addDays } from "../lib/dates.js";
+import { investBookOf } from "../lib/investAll.js";
 
 export const INVEST_PERIODS = [["week", "Week"], ["month", "Month"], ["fy", "FY"]];
 
-/** Everything Invest shows, worked out once (the page and the pages a step down from it) */
+/** Everything Invest shows, worked out once (the page and the pages a step down from it; the month close too, #84 6) */
 export function useInvestBook({ settings, kiteLive, mtfBuys, fills, trades, ignored }) {
-  const { inv, fy } = useMemo(() => investYearOf({ settings, kiteLive, mtfBuys, fills, trades, ignored }), [settings, kiteLive, mtfBuys, fills, trades, ignored]);
-  const fyFrom = fyRange().from;
-  const book = useMemo(() => {
-    const pts = investPointsOf({ settings, kiteLive, fills, trades, ignored, mtfBuys, fy, inv, fyFrom });
-    const eve = addDays(fyFrom, -1);
-    const opening = settings?.investOpening?.asOf === eve ? settings.investOpening : null;
-    const activity = investActivityOf({ eq: pts.eq, est: pts.est, settings, mtfFills: pts.mtfFills, opening, fyFrom, interestFy: fy.interest });
-    return { ...pts, activity };
-  }, [settings, kiteLive, fills, trades, ignored, mtfBuys, fy, inv, fyFrom]);
-  return { inv, fy, fyFrom, ...book };
+  return useMemo(() => investBookOf({ settings, kiteLive, mtfBuys, fills, trades, ignored }), [settings, kiteLive, mtfBuys, fills, trades, ignored]);
 }
 
 // Prices to the paisa: the interest moves a breakeven by paise, which whole rupees would hide

@@ -20,9 +20,10 @@ import { usePersisted } from "../ui/hooks.js";
 import { C, cx, tone } from "../ui/theme.js";
 
 // What Do now holds beyond Kite's login and sync and a settled cycle's ₹ (#84 4d, "Do now vs the bell"): an idea past
-// your limits right now, a prop account's limit, a payout's ₹. Everything else (the review, a month to close, a question,
-// last week's review, trades without a stop) waits in the bell.
-const DO_NOW = new Set(["exposure", "view", "ledger"]);
+// your limits right now, a prop account's limit, a payout's ₹, and last month to close (#84 6, the spec's "month close
+// due"). Everything else (the review, a question, last week's review, trades without a stop, a closed month that moved)
+// waits in the bell.
+const DO_NOW = new Set(["exposure", "view", "ledger", "month-close"]);
 const pct = (x) => `${Math.round(x * 100)}%`;
 
 /**

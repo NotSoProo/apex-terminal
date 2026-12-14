@@ -3,7 +3,6 @@ import { worldAccounts, worldOfTrade } from "../lib/accounts.js";
 import { ledgerOf } from "../lib/capital.js";
 import { today, shiftMonth, istWeekday } from "../lib/dates.js";
 import { kiteConflicts } from "../lib/kite.js";
-import { monthToClose } from "../lib/monthClose.js";
 import { kiteMissed, needsYouItems } from "../lib/needs.js";
 import { biasReminder } from "../lib/bias.js";
 import { capitalDue } from "../lib/kiteBook.js";
@@ -15,7 +14,7 @@ import { platformOf } from "../lib/trades.js";
 import { kiteBookStatusOf } from "../lib/figures.js";
 
 // What needs you: the bell, Needs you, the review bar, Kite's book items (from App.jsx, #84 3a)
-export function useNeeds({ settings, setSettings, tview, world, propOnly, capital, kiteLive, propStates, reviews, trades, fills, ignored, hideMode, kiteNeedsLogin, kiteSnooze, setTrades, notify }) {
+export function useNeeds({ settings, setSettings, tview, world, propOnly, capital, kiteLive, propStates, reviews, trades, fills, ignored, hideMode, kiteNeedsLogin, kiteSnooze, setTrades, notify, closeDue = null, drifts = [], capHidden = false }) {
   // ── What needs you (lib/needs.js): the dashboard card, the 🔔 and the daily review all read this ──
   const reviewing = reviewOn(settings), reviewSince = reviewSinceOf(settings);
   // The bias for the week or the month not set on every market (#75): a slim bar on the Dashboard, a dot on Review.
@@ -32,11 +31,11 @@ export function useNeeds({ settings, setSettings, tview, world, propOnly, capita
   // Trades the Kite sync missed (needs.js kiteMissed): asked for as a tradebook upload, on the Dashboard, the bell and Import
   const missedDay = today(); // a new day: yesterday's snapshot no longer speaks for today
   const missed = useMemo(() => propOnly ? null : kiteMissed({ trades, fills, kiteLive }), [trades, fills, kiteLive, propOnly, missedDay]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Typed exits Kite's later record disagrees with (one question each), and the month waiting to be closed
+  // Typed exits Kite's later record disagrees with (one question each). The month waiting to be closed and the closed
+  // months that moved come from useCloses (#84 6), in whichever world the bell is in: they're about every book.
   const kiteQuestions = useMemo(() => propOnly ? [] : kiteConflicts(fills, ignored, settings), [fills, ignored, settings, propOnly]);
-  const monthDue = useMemo(() => propOnly ? null : monthToClose({ fills, ignored, settings, trades }), [fills, ignored, settings, trades, propOnly, missedDay]); // eslint-disable-line react-hooks/exhaustive-deps
   const needs = useMemo(() => needsYouItems({ trades: tview.filter(t => !isPlan(t) && worldOfTrade(t) === world), kiteLive: world === "prop" ? null : kiteLive, reviews: world === "prop" ? null : reviews,
-    propStates: world === "prop" ? propStates : [], ledger: world === "prop" ? ledgerOf(settings) : [], reviewSince: reviewing ? reviewSince : null, ideas, missed: world === "prop" ? null : missed, questions: world === "prop" ? [] : kiteQuestions, monthDue: world === "prop" ? null : monthDue }), [tview, world, kiteLive, reviews, propStates, settings, reviewing, reviewSince, ideas, missed, kiteQuestions, monthDue]);
+    propStates: world === "prop" ? propStates : [], ledger: world === "prop" ? ledgerOf(settings) : [], reviewSince: reviewing ? reviewSince : null, ideas, missed: world === "prop" ? null : missed, questions: world === "prop" ? [] : kiteQuestions, closeDue, drifts, hidden: hideMode === "hidden", inrHidden: hideMode !== "numbers" || capHidden }), [tview, world, kiteLive, reviews, propStates, settings, reviewing, reviewSince, ideas, missed, kiteQuestions, closeDue, drifts, hideMode, capHidden]);
   // Today (#84 4d) shows every book, so the prop accounts' act-now items too, whichever world the bell is in: a limit
   // broken or one loss away, the day's loss level to add, a payout's ₹ to add
   const propNow = useMemo(() => world === "prop" || propOnly ? [] : needsYouItems({ trades: tview.filter(t => !isPlan(t) && worldOfTrade(t) === "prop"), kiteLive: null, reviews: null,
@@ -82,5 +81,5 @@ export function useNeeds({ settings, setSettings, tview, world, propOnly, capita
     setSettings(prev => ({ ...prev, reviewReminder: false }));
     notify("Daily review off", { label: "Undo", fn: () => setSettings(prev => ({ ...prev, reviewReminder: true })) });
   };
-  return { reviewing, reviewSince, biasDue, ideas, missed, kiteQuestions, monthDue, needs, propNow, kiteBookOn, capSheet, setCapSheet, openCapital, otherWorld, otherReview, reviewItem, kiteToday, barShown, offBar, bellItems, skipReview, turnOffReview };
+  return { reviewing, reviewSince, biasDue, ideas, missed, kiteQuestions, needs, propNow, kiteBookOn, capSheet, setCapSheet, openCapital, otherWorld, otherReview, reviewItem, kiteToday, barShown, offBar, bellItems, skipReview, turnOffReview };
 }

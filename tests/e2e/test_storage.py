@@ -1,8 +1,8 @@
 """On-device storage: IndexedDB move-over, saves surviving reloads, data far beyond localStorage's ~5 MB,
 the recovery screen, two-step backup restore, and a loud warning when the device refuses to save."""
-import re, json, os, random
+import re, json, os, random, datetime as dt
 from playwright.sync_api import sync_playwright
-from _nsf import BASE, check, finish, launch, nsf, ready, reset, tmp_path, open_trade, go, set_world
+from _nsf import BASE, ist_today, check, finish, launch, nsf, ready, reset, tmp_path, open_trade, go, set_world
 
 H = "symbol,isin,trade_date,exchange,segment,series,trade_type,auction,quantity,price,trade_id,order_id,order_execution_time,expiry_date"
 
@@ -100,6 +100,10 @@ with sync_playwright() as p:
     # 4. A damaged record shows the recovery screen, with a working backup button
     ctx_b = b.new_context(viewport={"width": 1400, "height": 900}, accept_downloads=True)
     pg2 = ctx_b.new_page(); pg2.on("pageerror", lambda e: None)
+    # on the 5th: the record breaks the screen where last month's review is asked about (the 1st to the 10th), so the
+    # check doesn't depend on the day the suite runs
+    T5 = ist_today().replace(day=5)
+    pg2.clock.set_system_time(dt.datetime.combine(T5, dt.time(12, 0), tzinfo=dt.timezone(dt.timedelta(hours=5, minutes=30))))
     pg2.goto(BASE); reset(pg2)
     pg2.evaluate("""localStorage.setItem('nsf_trades', JSON.stringify([{ id: 'z', status: 'Closed', date: 12345, pnl: 1, platform: 'Kite' }]))""")
     pg2.reload(); pg2.wait_for_timeout(1000)

@@ -2,22 +2,24 @@ import { useEffect } from "react";
 import { STUDENT } from "../lib/edition.js";
 import { BiasCard } from "../components/BiasCard.jsx";
 import { MonthReview, WeekReview } from "../components/Reviews.jsx";
+import { CloseMonth } from "../components/CloseMonth.jsx";
 import { ReviewQueue } from "../components/ReviewQueue.jsx";
 import { accountsOf, PROP, worldOfTrade } from "../lib/accounts.js";
 import { addDays, fmtDay, istDayOfMonth, istWeekday, mondayOfWeekId, shiftMonth, today, weekIdOf, weekStart } from "../lib/dates.js";
 import { bookReturnsOf, weekCeilingOf } from "../lib/figures.js";
 import { codeOf, labelOf } from "../lib/instruments.js";
 import { amt } from "../lib/money.js";
-import { monthBounds, monthNeeds, monthStatus } from "../lib/monthClose.js";
+import { monthBounds } from "../lib/monthClose.js";
+import { BOOK_TRADES } from "../lib/closes.js";
 import { ledgerOf } from "../lib/capital.js";
 import { kiteBookOf } from "../lib/kiteBook.js";
 import { isPlan } from "../lib/plans.js";
 import { GAP_LABEL, reviewGaps, reviewQueueOf } from "../lib/review.js";
 import { CHECKS_V2, EXITS_V2, MOODS_V2, SETUPS_V2 } from "../lib/reviewV2.js";
-import { closedDate, isClosed, isUsd, netOf, platformOf, rOf } from "../lib/trades.js";
+import { closedDate, isClosed, isUsd, netOf, rOf } from "../lib/trades.js";
 import { store } from "../lib/storage.js";
-import { Badge, Btn, Card, Chip, Empty, Icon, IconBtn, Segmented } from "../ui/kit.jsx";
-import { C, cx, tone } from "../ui/theme.js";
+import { Badge, Btn, Card, Chip, Empty, IconBtn, Segmented } from "../ui/kit.jsx";
+import { C, tone } from "../ui/theme.js";
 
 // Review (#84 4f): reflection, in five tabs. Day: the review queue across your books (the same as Today's), the Bias
 // card and what closed today. Week: each book's week, then the weekly review. Month: each book's close, then the
@@ -66,9 +68,9 @@ const monthName = (m, year = true) => new Date(+m.slice(0, 4), +m.slice(5) - 1, 
 // Each book's trades: Kite, Offline (your other ₹ book), Prop (every prop account, in $). acct: the account whose
 // capital and return the row reads
 const BOOKS = [
-  { id: "kite", name: "Kite", acct: "Kite", has: (t) => !isUsd(t) && platformOf(t) === "Kite" },
-  { id: "offline", name: "Offline", acct: "Offline", has: (t) => !isUsd(t) && platformOf(t) !== "Kite" },
-  { id: "prop", name: "Prop", usd: true, has: (t) => isUsd(t) && worldOfTrade(t) === "prop" },
+  { id: "kite", name: "Kite", acct: "Kite", has: BOOK_TRADES.kite },
+  { id: "offline", name: "Offline", acct: "Offline", has: BOOK_TRADES.offline },
+  { id: "prop", name: "Prop", usd: true, has: BOOK_TRADES.prop },
 ];
 
 /**
@@ -105,15 +107,6 @@ function BookRows({ closed, settings, capital, from, to, pdisp, hideMode, extra 
   );
 }
 
-// A row of the month's close: done or not, what it means, and where to do it
-const CloseRow = ({ id, done, title, sub, action, onAction, na = false }) => (
-  <div className="bk-row" data-close={id} data-done={na ? "na" : done ? "yes" : "no"}>
-    <span className={cx("bk-ic", na ? null : done ? "up" : "gold")} aria-hidden="true"><Icon name={na ? "x" : done ? "check" : "clock"} size={15} /></span>
-    <span className="f1"><span className="rt">{title}</span><span className="rs">{sub}</span></span>
-    {action && !done && !na && <span className="x"><Btn size="sm" variant="ghost" onClick={onAction}>{action}</Btn></span>}
-  </div>
-);
-
 function PlaybookTab() {
   return (
     <div className="stack" style={{ gap: 16 }} data-playbook>
@@ -142,7 +135,7 @@ function PlaybookTab() {
 }
 
 export function ReviewPage({ a }) {
-  const { tview, settings, setSettings, reviews, setReviews, reviewing, reviewSince, tradeDisp, pdisp, hideMode, capital, openReview, openReviewTab, openScreen, go, setModal, openAccounts, fills, ignored, notify, reviewAt, propOnly, propStates } = a;
+  const { tview, settings, setSettings, reviews, setReviews, reviewing, reviewSince, tradeDisp, pdisp, hideMode, capital, openReview, openReviewTab, openScreen, go, setModal, notify, reviewAt, propOnly } = a;
   const tab = TABS.some(([t]) => t === reviewAt?.tab) ? reviewAt.tab : "day";
   const trades = tview.filter(t => !isPlan(t));
   const closed = trades.filter(isClosed);
@@ -205,20 +198,6 @@ export function ReviewPage({ a }) {
   } else if (tab === "month") {
     const month = /^\d{4}-(0[1-9]|1[0-2])$/.test(reviewAt?.at || "") ? reviewAt.at : defaultMonth(), [from, to] = monthBounds(month), thisMonth = today().slice(0, 7);
     const inMonth = closed.filter(t => closedDate(t) >= from && closedDate(t) <= to);
-    const ended = month < thisMonth;
-    // Each book's close (phase 6 adds Close month itself)
-    const kiteTraded = !!monthNeeds({ month, fills, ignored, trades });
-    const kiteChecked = !!monthStatus(settings, month, fills, ignored);
-    const stmt = (settings?.kiteStatementThrough || "") >= to;
-    // MTF in the month: a record in it, or one before it still borrowing (a record is kept only when the amounts change)
-    const mtfLog = settings?.mtfLog || {}, mtfBefore = Object.keys(mtfLog).filter(d => d < from).sort().pop();
-    const mtfDays = Object.keys(mtfLog).some(d => d >= from && d <= to) || (!!mtfBefore && Object.values(mtfLog[mtfBefore] || {}).some(v => +v > 0));
-    // payouts on record without their ₹, and a cycle settled in the month still waiting for its ₹ (prop.js awaiting)
-    const waiting = (propStates || []).filter(x => x.st?.awaiting && x.st.awaiting.day >= from && x.st.awaiting.day <= to).length;
-    const payouts = ledgerOf(settings).filter(e => e.type === "payout" && e.date >= from && e.date <= to), unpaid = payouts.filter(e => !(+e.amount > 0)).length + waiting;
-    const offline = accountsOf(settings).find(x => x.id === "Offline" && !x.archived);
-    const offTraded = inMonth.some(t => platformOf(t) === "Offline");
-    const offOk = !!settings?.offlineMonths?.[month];
     const step = (k) => { openReviewTab("month", shiftMonth(month, k)); setTimeout(() => document.querySelector("[data-review-month]")?.focus({ preventScroll: true }), 60); };
     body = <>
       <div className="rv-period">
@@ -227,20 +206,7 @@ export function ReviewPage({ a }) {
         <IconBtn icon="chevR" label="Next month" onClick={() => step(1)} disabled={month >= thisMonth} />
       </div>
       <BookRows closed={inMonth} settings={settings} capital={capital} from={from} to={to} pdisp={pdisp} hideMode={hideMode} />
-      {<>
-        <div className="bk-sh"><h2>{propOnly ? "Close the month" : "Close each book"}</h2></div>
-        <div className="bk-card bk-money" data-month-close>
-          {!propOnly && <>
-          <CloseRow id="kite-tradebook" na={!kiteTraded} done={kiteChecked} title="Kite: tradebook" sub={!kiteTraded ? "No Kite trades this month" : kiteChecked ? "Checked against the month's tradebook" : ended ? "Upload the month's tradebook to check it" : "Once the month ends"} action={ended ? "Upload" : null} onAction={() => go("import")} />
-          <CloseRow id="kite-statement" done={stmt} title="Kite: funds statement" sub={stmt ? "The month's charges and money in and out, from the statement" : ended ? "Upload the funds statement through the month's end" : "Once the month ends"} action={ended ? "Upload" : null} onAction={() => go("import")} />
-          <CloseRow id="invest-interest" na={!mtfDays} done={stmt} title="Invest: actual MTF interest" sub={!mtfDays ? "No MTF this month" : stmt ? "From the funds statement" : "Estimated until the funds statement is in"} action={ended ? "Upload" : null} onAction={() => go("import")} />
-          </>}
-          <CloseRow id="prop-payouts" na={!payouts.length && !waiting} done={!unpaid} title={propOnly ? "Payouts received in ₹" : "Prop: payouts received in ₹"} sub={unpaid ? `${unpaid} payout${unpaid !== 1 ? "s" : ""} without the ₹ that reached the bank` : payouts.length ? "Every payout this month has its ₹" : "No payouts this month"} action="Add ₹" onAction={() => openAccounts("ledger")} />
-          {offline && !propOnly && <CloseRow id="offline" na={!offTraded} done={offOk} title="Offline: confirmed" sub={!offTraded ? "No Offline trades this month" : offOk ? "You confirmed its trades" : "Check its trades are all in, then confirm"} action={ended ? "Confirm" : null}
-            onAction={() => setSettings(s => ({ ...s, offlineMonths: { ...(s.offlineMonths || {}), [month]: Date.now() } }))} />}
-        </div>
-        {!propOnly && <p className="nsf-hint" style={{ margin: "0 4px" }}>Close month, which locks the month once each book is closed, comes in a later update.</p>}
-      </>}
+      <CloseMonth key={month} a={a} month={month} />
       <div className="bk-sh"><h2>The month's review</h2></div>
       <MonthReview key={month} month={month} trades={trades} reviews={reviews} onSave={onSave} />
     </>;

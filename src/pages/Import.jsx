@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { fmtDay, fmtClock } from "../lib/dates.js";
+import { fmtDay, fmtClock, shiftMonth, today } from "../lib/dates.js";
 import { parseKiteCsv, buildKitePositions } from "../lib/kite.js";
 import { px, fmt } from "../lib/money.js";
 import { Icon, Btn, Badge, Card, Alert } from "../ui/kit.jsx";
@@ -7,7 +7,7 @@ import { C, cx, tone } from "../ui/theme.js";
 import { Mt5Import } from "../components/Mt5Import.jsx";
 import { labelOf } from "../lib/instruments.js";
 import { spanOfFills } from "../lib/coverage.js";
-import { MonthClose } from "../components/MonthClose.jsx";
+import { Statement } from "../components/MonthClose.jsx";
 import { accountById } from "../lib/accounts.js";
 import { isPlan } from "../lib/plans.js";
 import { OldPlans } from "../components/Plans.jsx";
@@ -35,7 +35,7 @@ function MissedAsk({ missed }) {
   );
 }
 
-export function Import({ world, settings, onImportMt5, onImportPaste, currentAccount, disp, capOf, kite, openSettings, trades, fills, ignored, onImportFills, onImportBook = null, onKiteIgnored, onMonthChecked, monthDue = null, notify, missed = null, book = null }) {
+export function Import({ world, settings, onImportMt5, onImportPaste, currentAccount, disp, capOf, kite, openSettings, trades, fills, ignored, onImportFills, onImportBook = null, notify, missed = null, book = null, openMonthClose = null }) {
   const [status, setStatus] = useState(null); // { tone: "ok"|"warn"|"err", text }
   const [pending, setPending] = useState(null); // { fills, newCount, preview, fileName }
   const [drag, setDrag] = useState(false);
@@ -92,7 +92,13 @@ export function Import({ world, settings, onImportMt5, onImportPaste, currentAcc
     <div className="stack" style={{ gap: 16 }}>
       {world === "prop" && <Mt5Import settings={settings} trades={trades} ignored={ignored} onImport={onImportMt5} onImportPaste={onImportPaste} currentAccount={currentAccount} notify={notify} disp={disp} capOf={capOf} />}
       {world !== "prop" && <>
-      {onImportBook && <MonthClose due={monthDue} trades={trades} fills={fills} ignored={ignored} settings={settings} onImportBook={onImportBook} onKiteIgnored={onKiteIgnored} onMonthChecked={onMonthChecked} notify={notify} kiteBook={book} />}
+      {/* Closing a month is Review → Month (#84 6); the funds statement still comes in here too, with Bring in */}
+      {book && (
+        <Card id="funds-statement" title="Kite funds statement" sub="Deposits, withdrawals and every account charge. Closing a month, with its tradebook check, is in Review → Month."
+          aside={openMonthClose ? <Btn size="sm" variant="ghost" onClick={openMonthClose} data-open-month-close>Close a month</Btn> : null}>
+          <Statement month={shiftMonth(today().slice(0, 7), -1)} settings={settings} trades={trades} fills={fills} book={book} notify={notify} />
+        </Card>
+      )}
       <Card title="Kite daily sync" sub="Pulls today's trades and your open positions straight from Zerodha."
         aside={kite.live?.syncedAt ? <Badge color={C.green}>{fmtDay(new Date(kite.live.syncedAt).toISOString().slice(0, 10))} · {fmtClock(kite.live.syncedAt)}</Badge> : <Badge>Not synced yet</Badge>}>
         {!kite.cloudOn ? (

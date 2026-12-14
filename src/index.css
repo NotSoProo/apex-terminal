@@ -643,6 +643,11 @@ kbd { font-family: var(--font-mono); font-size: 11px; padding: 1px 6px; border-r
   background: transparent; border: 0; border-top: 1px solid var(--border); color: var(--text); font-size: 14px; text-align: left;
 }
 .need-row:first-child { border-top: 0; }
+/* a row with a second action beside it (the tripwire's Re-close, #84 6) */
+.need-split { display: flex; align-items: center; gap: 8px; border-top: 1px solid var(--border); }
+.need-split:first-child { border-top: 0; }
+.need-split > .need-row { flex: 1; min-width: 0; border-top: 0; padding: 8px 2px; }
+.need-split > .need-alt { flex-shrink: 0; }
 .need-row:hover .need-action { color: var(--text); }
 .need-dot { width: 8px; height: 8px; border-radius: 8px; flex-shrink: 0; }
 .need-action { display: inline-flex; align-items: center; gap: 2px; color: var(--accent); font-size: 13px; font-weight: 600; flex-shrink: 0; }
@@ -1287,3 +1292,17 @@ button.bk-tile:hover { background: color-mix(in srgb, var(--surface) 92%, #fff);
 .inv-levchart { height: 90px; margin-top: 10px; }
 .inv-tbl td .badge { margin-left: 4px; }
 .td-bar { margin-top: 12px; --lbar-bg: var(--surface); }
+/* Review → Month: each book's close and Close month (#84 6) */
+.mc-row.open { background: rgba(255,255,255,.02); }
+.mc-row + .mc-row { border-top: 1px solid rgba(255,255,255,.045); }
+.mc-act { display: inline-flex; align-items: center; gap: 6px; color: var(--accent); font-size: 13px; font-weight: 600; }
+.mc-chev { display: inline-flex; transition: transform .15s; }
+.mc-row.open .mc-chev { transform: rotate(180deg); }
+.mc-panel { padding: 4px 16px 16px 60px; }
+@media (max-width: 600px) { .mc-panel { padding: 4px 14px 14px; } }
+.mc-inr { width: 140px; }
+.mc-day { width: 150px; }
+.mc-book .rs.mc-figs { white-space: normal; }
+.mc-moved { display: block; margin-top: 4px; font-size: 12.5px; line-height: 17px; font-weight: 600; }
+.mc-closed .bk-row { align-items: flex-start; }
+.mc-closed .bk-row > .x { align-self: center; }

@@ -89,12 +89,21 @@ export function NotificationsModal({ items, onAction, onClose, onOpen }) {
     </>}>
       {items.length ? (
         <div data-notifications={items.length}>
-          {items.map(it => (
-            <button key={it.kind + (it.world || "") + (it.account || "") + it.text} type="button" className="need-row" onClick={() => { onClose(); onAction(it); }}>
-              <span className="row" style={{ gap: 10, minWidth: 0 }}><span className="need-dot" style={{ background: C[it.level] || C.accent }} aria-hidden="true" /><span>{it.text}</span></span>
-              <span className="need-action">{it.action}<Icon name="chevR" size={15} /></span>
-            </button>
-          ))}
+          {items.map(it => {
+            const row = (
+              <button key={it.kind + (it.world || "") + (it.account || "") + it.text} type="button" className="need-row" onClick={() => { onClose(); onAction(it); }}>
+                <span className="row" style={{ gap: 10, minWidth: 0 }}><span className="need-dot" style={{ background: C[it.level] || C.accent }} aria-hidden="true" /><span>{it.text}</span></span>
+                <span className="need-action">{it.action}<Icon name="chevR" size={15} /></span>
+              </button>
+            );
+            // a second action beside the row (the tripwire's Re-close, #84 6): its own button, never inside the row's
+            return !it.alt ? row : (
+              <div key={it.kind + it.text} className="need-split" data-need={it.kind}>
+                {row}
+                <Btn size="sm" variant="ghost" className="need-alt" onClick={() => onAction({ ...it, kind: it.alt.kind })} aria-label={it.alt.aria || undefined} data-need-alt={it.alt.kind}>{it.alt.label}</Btn>
+              </div>
+            );
+          })}
         </div>
       ) : <Empty icon="check" title="All caught up">Nothing needs you right now.</Empty>}
     </Modal>

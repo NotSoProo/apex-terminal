@@ -12,6 +12,7 @@ import { useKite } from "./app/useKite.js";
 import { useTradeActions } from "./app/useTradeActions.js";
 import { useFigures } from "./app/useFigures.js";
 import { useNeeds } from "./app/useNeeds.js";
+import { useCloses } from "./app/useCloses.js";
 import { useNavigation } from "./app/useNavigation.js";
 import { useBookActions } from "./app/useBookActions.js";
 import { useRoute } from "./app/routes.js";
@@ -22,7 +23,8 @@ import { Overlays } from "./app/Overlays.jsx";
 
 // The app, put together (#84 phase 3a). Each part lives in src/app/: your data and saving it (useAppData), the page
 // and sheet in view (useNavState), Personal or Prop (useWorld), cloud sync (useCloudSync), Kite (useKite), edits to
-// trades (useTradeActions), the figures every screen shows (useFigures), what needs you (useNeeds), moving around
+// trades (useTradeActions), the figures every screen shows (useFigures), closing a month and its tripwire (useCloses,
+// #84 6), what needs you (useNeeds), moving around
 // (useNavigation) and money and accounts (useBookActions); then the sidebar, header, page, phone tabs and what opens on
 // top. The parts run in this order on every render, and each takes only what it needs from the ones before it.
 // The frame (#84 4a): the rail on a computer and the dock on a phone hold the five tabs (Today, Invest, Kite, Prop,
@@ -51,18 +53,19 @@ export default function App({ big }) {
   const { reflag } = actions;
   const figures = useFigures({ settings, trades, hidden, account, world, kiteLive, hideMode, setHideMode });
   const { tview, capital, propStates } = figures;
+  const closes = useCloses({ settings, setSettings, trades, hidden, fills, ignored, kiteLive, mtfBuys: kite.mtfBuys, propOnly, propStates, notify, degraded });
   const needs = useNeeds({ settings, setSettings, tview, world, propOnly, capital, kiteLive, propStates, reviews, trades, fills, ignored,
-    hideMode, kiteNeedsLogin, kiteSnooze, setTrades, notify });
+    hideMode, kiteNeedsLogin, kiteSnooze, setTrades, notify, closeDue: closes.closeDue, drifts: closes.drifts, capHidden: !figures.capShown });
   const { reviewSince, openCapital, capSheet } = needs;
   const nav = useNavigation({ page, setPage, setModal, setReviewAt, setCalcTab, setInvestAt, world, setWorld, account, setAccount, setViews, propOnly, settings, tview, reviewSince,
-    kiteLogin, openCapital });
+    kiteLogin, openCapital, recloseNow: closes.recloseNow });
   const { openAccounts } = nav;
   const book = useBookActions({ latest, settings, setSettings, setTrades, tview, fills, kiteLive, capital, capSheet, reflag, setViews, setWorld,
     setAccount, account, notify, openAccounts });
   const dateLabel = fmtToday();
   const offlineOpen = nav.offlineOn ? tview.filter(t => isOpen(t) && platformOf(t) === "Offline").length : 0;
   // Everything the screen parts below read, by name
-  const a = { ...data, ...navState, ...worldState, ...toast, ...cloudSync, ...kite, ...actions, ...figures, ...needs, ...nav, ...book, isMobile, update, dateLabel, offlineOpen };
+  const a = { ...data, ...navState, ...worldState, ...toast, ...cloudSync, ...kite, ...actions, ...figures, ...closes, ...needs, ...nav, ...book, isMobile, update, dateLabel, offlineOpen };
 
   return (
     <div className={cx("shell", world === "prop" && "prop")} data-world={world}>
