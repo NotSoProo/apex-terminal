@@ -106,7 +106,7 @@ let conditionalOffUntil = 0;
 
 /**
  * Whose passcode a request carries: { who, denied, members }. NSF² Learn reads its student list for it, sparingly (see
- * loadRegistry above); the owner's app has no members and never reads one. Shared by /api/data and /api/cohort.
+ * loadRegistry above); the owner's app has no members and never reads one. Shared by /api/data and its ?cohort (the strategy pool).
  */
 export const identify = async (request, { store, passcode, edition = "owner", denyDelayMs = 600, now = Date.now, t0 = now() }) => {
   const learn = isStudent(edition), url = new URL(request.url), got = request.headers.get("x-nsf-passcode") || "";
@@ -126,7 +126,7 @@ export const identify = async (request, { store, passcode, edition = "owner", de
   const { who, denied } = await checkAccess(request, passcode, members, { denyDelayMs, now });
   return { who, denied, members };
 };
-/** A Blob read the strategy pool made (/api/cohort): counted on the admin's journal (in your app, yours), with its next
+/** A Blob read the strategy pool made (/api/data?cohort, the same function, so the same memory): counted on the admin's journal (in your app, yours), with its next
  *  write. It's everyone's, so it mustn't land on whichever student happens to sync next and slow them down. */
 let pendingPoolReads = 0;
 export const notePoolRead = () => { pendingPoolReads++; };
@@ -140,7 +140,7 @@ export const notePoolRead = () => { pendingPoolReads++; };
  *                     still says whose passcode it is, so a device learns it without waiting for a change)
  *      ?backups     → { days: ["2026-10-12", …] } newest first      ?backup=YYYY-MM-DD → { data, updatedAt }
  * PUT  { data, baseVersion, force?, device?, expect?, strategy? } (JSON, or gzip of it) → { version, updatedAt, etag, usage }
- *      strategy: the pool's rows for this journal (strategyPool.js), kept beside the data for /api/cohort
+ *      strategy: the pool's rows for this journal (strategyPool.js), kept beside the data for ?cohort
  *      412 { error, role, member? } when expect ("owner" | "member:<id>", whose journal the device holds) isn't whose
  *          journal this passcode opens: nothing is written, so one person's journal never lands in another's
  *      409 { error: "conflict", data, version, updatedAt } when the cloud moved on since baseVersion

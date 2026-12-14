@@ -17,7 +17,10 @@ const POOL_KEY = "nsf_pool";
 // Ask again only once the pool could have changed: NSF² Learn adds it up at most every 6 hours, so not before its asOf
 // + 6 hours, and never more often than every 30 minutes (each new adding-up reads every journal)
 const POOL_EVERY_MS = 6 * 3600e3, MIN_GAP_MS = 30 * 60e3;
-const fresh = (c, now = Date.now()) => !!c?.body && (now - c.at < MIN_GAP_MS || now < Date.parse(c.body.asOf || "") + POOL_EVERY_MS);
+// (asOf is the server's clock: a device clock far behind it still asks within 6 hours of its last look)
+const fresh = (c, now = Date.now()) => !!c?.body && (now - c.at < MIN_GAP_MS || (now < Date.parse(c.body.asOf || "") + POOL_EVERY_MS && now - c.at < POOL_EVERY_MS));
+// A failed ask is remembered too, so a pool that's down is asked again at most every 30 minutes, not on every visit
+const ERR_KEY = "nsf_pool_err";
 const pct = (x) => `${Math.round(x * 100)}%`;
 const monthName = (m) => new Date(+m.slice(0, 4), +m.slice(5) - 1, 1).toLocaleDateString("en-GB", { month: "long", year: "numeric" });
 const tradesWord = (n) => `${n} trade${n === 1 ? "" : "s"}`;
@@ -25,20 +28,28 @@ const needs = (n) => `${tradesWord(n)} · figures at ${MIN_TRADES}`;
 
 /** The pool from the cloud: { status: "off" | "loading" | "ok" | "error", body?, error?, notSetUp? } */
 function usePool(cloud) {
-  const [got, setGot] = useState(() => { const c = store.get(POOL_KEY, null); return c?.body ? { body: c.body } : {}; });
+  const [got, setGot] = useState(() => {
+    const c = store.get(POOL_KEY, null), e = store.get(ERR_KEY, null);
+    return { ...(c?.body ? { body: c.body } : {}), ...(e?.error ? { error: e.error, notSetUp: !!e.notSetUp } : {}) };
+  });
   const passcode = cloud?.enabled ? cloud.passcode : null;
   useEffect(() => {
     if (!passcode) return;
     const c = store.get(POOL_KEY, null);
-    if (fresh(c)) return;
+    const e = store.get(ERR_KEY, null);
+    if (fresh(c) || (e?.at && Date.now() - e.at < MIN_GAP_MS)) return;
     let live = true;
-    cloudCall("GET", passcode, null, "/api/cohort").then(res => {
+    cloudCall("GET", passcode, null, "/api/data?cohort").then(res => {
       if (!live) return;
       if (res.status === 200 && res.pool) {
         const body = { pool: cleanTotals(res.pool), people: +res.people || 0, asOf: res.asOf || null, owner: !!res.owner, stale: !!res.stale };
-        store.set(POOL_KEY, { at: Date.now(), body });
+        store.set(POOL_KEY, { at: Date.now(), body }); store.set(ERR_KEY, null);
         setGot({ body });
-      } else setGot(g => ({ body: g.body, error: res.error || "Couldn't reach the pool", notSetUp: !!res.notSetUp }));
+      } else {
+        const error = res.error || "Couldn't reach the pool", notSetUp = !!res.notSetUp;
+        store.set(ERR_KEY, { at: Date.now(), error, notSetUp });
+        setGot(g => ({ body: g.body, error, notSetUp }));
+      }
     });
     return () => { live = false; };
   }, [passcode]);

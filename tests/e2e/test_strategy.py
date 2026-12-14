@@ -1,4 +1,4 @@
-"""The strategy pool (#84 phase 7) at the top of Prop's All insights: Pool (everyone's totals, from a mocked /api/cohort)
+"""The strategy pool (#84 phase 7) at the top of Prop's All insights: Pool (everyone's totals, from a mocked /api/data?cohort)
 and Mine (your own trades, worked out on the device), with the same rules. Each figure says how many trades it rests on
 and ratios wait for 20; trades whose checklist came over 24 hours after the exit are left out and counted; Gene's trades
 and NSS Feel stay out; your Kite trades count too. What a sync sends: the rows, with no money and no words. Not on one
@@ -68,7 +68,7 @@ def owner_app(b):
         return data(route, request)
     ctx.route("**/api/data*", spy)
     route = {"h": cohort(POOL)}
-    ctx.route("**/api/cohort*", lambda r, q: route["h"](r, q))
+    ctx.route(lambda url: "/api/data?cohort" in url, lambda r, q: route["h"](r, q))  # after /api/data: runs first
     pg = ctx.new_page(); pg.on("pageerror", lambda e: errs.append(str(e)))
     seed(pg)
 
@@ -164,7 +164,7 @@ def learn_app(b):
     try:
         ctx = b.new_context(viewport={"width": 1440, "height": 1000}, timezone_id="Asia/Kolkata")
         ctx.route("**/api/data*", Cloud().handler())
-        ctx.route("**/api/cohort*", cohort({**POOL, "people": 5, "owner": False}))
+        ctx.route(lambda url: "/api/data?cohort" in url, cohort({**POOL, "people": 5, "owner": False}))
         pg = ctx.new_page(); pg.on("pageerror", lambda e: errs.append(str(e)))
         prop_only = [t for t in TRADES if t["platform"] != "Kite"]
         seed(pg, base=test_learn.BASE, at="prop/insights", trades=prop_only)

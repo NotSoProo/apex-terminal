@@ -119,7 +119,7 @@ leave your device, and no money, account, firm or id ever travels. Which field g
 (`REVIEW_FIELDS`), so a new review changes that list and nothing else; a changed field starts its pool from zero.
 
 How it flows: each sync carries the journal's rows (cleaned again on the server, stored beside the data: no extra
-write). NSF² Learn's `/api/cohort` adds up every journal's rows and yours (from your server's `/api/cohort?rows`, with the
+write). NSF² Learn's `/api/data?cohort` adds up every journal's rows and yours (from your server's `/api/data?cohort&rows`, with the
 shared key) and returns totals only, at most every 3 hours; your server relays them to your app (at most every 30
 minutes), so your app still talks only to its own server. An unchanged journal costs one 304 read. Needs `COHORT_KEY`,
 the same value on both projects (below); without it your app says the pool isn't set up and Mine still works.

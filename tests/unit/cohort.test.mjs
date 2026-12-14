@@ -1,4 +1,4 @@
-// /api/cohort, the strategy pool (#84 phase 7), against an in-memory store like Vercel Blob and a fake network between
+// /api/data?cohort, the strategy pool (#84 phase 7), against an in-memory store like Vercel Blob and a fake network between
 // the two servers. Rows ride along with each sync (cleaned: no money, no words); NSF² Learn adds everyone up, Atul's
 // included (fetched from his server with the shared key); his server only relays the totals; keys and passcodes are
 // checked like passcodes; nothing but totals ever comes back. All data made up.
@@ -33,7 +33,7 @@ const mkNet = () => async (url, init) => {
   return url.startsWith("https://owner.test") ? handleCohort(r, ownerOpts()) : handleCohort(r, learnOpts());
 };
 const sync = (o, pass, strategy, extra = {}) => handle(req("http://x/api/data", { method: "PUT", pass, body: { data: { trades: [] }, baseVersion: null, force: true, ...(strategy !== undefined ? { strategy } : {}), ...extra } }), { store: o.store, passcode: o.passcode, edition: o.edition, denyDelayMs: 0, now: () => clock });
-const get = async (o, opts) => { const r = await handleCohort(req("http://x/api/cohort", o), opts); return [r.status, await r.json()]; };
+const get = async (o, opts) => { const r = await handleCohort(req("http://x/api/data?cohort", o), opts); return [r.status, await r.json()]; };
 
 const row = (k = {}) => ({ setup: "NSS 4H", month: "2026-12", onTime: true, grade: "A+", r: 1, ob: true, ...k });
 const addStudent = (id, i) => handle(req("http://x/api/data?members", { method: "POST", pass: ADMIN, body: { id, passcode: `student-${i}-passcode-made-up` } }),
@@ -69,7 +69,7 @@ test("NSF² Learn adds up everyone: the admin, each student and Atul (from his s
   assert.equal(body.pool.trades, 4); assert.equal(body.pool.left, 1);
   assert.deepEqual(body.pool.setups, { "NSS 4H": { n: 2, wins: 2, sumR: 3, winR: 3, lossR: 0 }, "NSS 1H": { n: 1, wins: 1, sumR: 3, winR: 3, lossR: 0 } });
   assert.deepEqual(body.pool.lines.ob, { yes: { n: 3, sumR: 6 }, no: { n: 1, sumR: -1 } });
-  assert.deepEqual(calls, ["https://owner.test/api/cohort?rows"], "Learn asked Atul's server once, with the key");
+  assert.deepEqual(calls, ["https://owner.test/api/data?cohort&rows"], "Learn asked Atul's server once, with the key");
   // nothing in the answer is a row, a name, an amount
   const text = JSON.stringify(body);
   for (const word of ["bhai", "sis", "rows", "pnl", "note", "size", "grade\":"]) assert.ok(!text.includes(word), `no ${word}`);
@@ -81,7 +81,7 @@ test("Atul's app gets the pool through his own server; cached there 30 minutes a
   const [s, body] = await get({ pass: OWNER, edition: "owner" }, ownerOpts());
   assert.equal(s, 200);
   assert.equal(body.people, 2); assert.equal(body.pool.trades, 2); assert.equal(body.pool.setups["NSS 4H"].sumR, 3);
-  assert.deepEqual(calls, ["https://learn.test/api/cohort", "https://owner.test/api/cohort?rows"]);
+  assert.deepEqual(calls, ["https://learn.test/api/data?cohort", "https://owner.test/api/data?cohort&rows"]);
   // a new trade at Learn: not seen until both caches have run out
   await sync({ store: learnStore, passcode: ADMIN, edition: "student" }, ADMIN, [row(), row()]);
   clock += RELAY_FRESH_MS - 1;
@@ -122,18 +122,18 @@ test("who may ask: passcodes and the shared key, each checked like a passcode", 
   assert.equal((await get({ key: KEY }, learnOpts()))[0], 200, "Atul's server, with the key");
   // Atul's server: his own rows only for the key; the pool only for his passcode
   assert.equal((await get({ pass: OWNER }, { ...ownerOpts() }))[0], 200);
-  const rowsReq = (o) => handleCohort(new Request("http://x/api/cohort?rows", { headers: o }), ownerOpts());
+  const rowsReq = (o) => handleCohort(new Request("http://x/api/data?cohort&rows", { headers: o }), ownerOpts());
   assert.equal((await rowsReq({ "x-nsf-passcode": OWNER })).status, 403, "his rows go to Learn alone");
   assert.equal((await rowsReq({ "x-nsf-cohort-key": "guess" })).status, 401);
   assert.equal((await rowsReq({ "x-nsf-cohort-key": KEY })).status, 200);
   assert.equal((await get({ key: KEY }, ownerOpts()))[0], 404, "his server doesn't add up a pool");
   // a student can't ask Learn for anyone's rows
-  assert.equal((await handleCohort(new Request("http://x/api/cohort?rows", { headers: { "x-nsf-passcode": ADMIN } }), learnOpts())).status, 404);
+  assert.equal((await handleCohort(new Request("http://x/api/data?cohort&rows", { headers: { "x-nsf-passcode": ADMIN } }), learnOpts())).status, 404);
   // no key set: Atul's app says the pool isn't set up; the wrong edition and other methods are refused
   const [s, b] = await get({ pass: OWNER }, ownerOpts({ key: undefined }));
   assert.equal(s, 503); assert.equal(b.notSetUp, true);
   assert.equal((await get({ pass: OWNER, edition: "student" }, ownerOpts()))[0], 422);
-  assert.equal((await handleCohort(new Request("http://x/api/cohort", { method: "POST", headers: { "x-nsf-passcode": OWNER } }), ownerOpts())).status, 405);
+  assert.equal((await handleCohort(new Request("http://x/api/data?cohort", { method: "POST", headers: { "x-nsf-passcode": OWNER } }), ownerOpts())).status, 405);
 });
 
 test("a hostile answer from the other server can't put anything but numbers in the pool", async () => {
@@ -156,10 +156,10 @@ test("requests arriving together share one adding-up, on Learn and on Atul's ser
   assert.ok(all.every(([s]) => s === 200));
   // six journals (the admin and five students) and the member list at most: once, not twenty times
   assert.ok(learnStore.ops.reads - before <= 7, `reads: ${learnStore.ops.reads - before}`);
-  assert.equal(calls.filter(u => u.includes("?rows")).length, 1, "Atul's server asked once");
+  assert.equal(calls.filter(u => u.endsWith("&rows")).length, 1, "Atul's server asked once");
   _resetCohortForTests(); calls = [];
   await Promise.all(Array.from({ length: 10 }, () => get({ pass: OWNER }, ownerOpts())));
-  assert.equal(calls.filter(u => u === "https://learn.test/api/cohort").length, 1, "his server asks Learn once for the burst");
+  assert.equal(calls.filter(u => u === "https://learn.test/api/data?cohort").length, 1, "his server asks Learn once for the burst");
 });
 
 test("the pool's reads are counted on the admin's journal, not on whichever student syncs next", async () => {
@@ -189,4 +189,22 @@ test("Learn without a key, as Atul's app sees it: not set up there, not 'didn't 
   _resetCohortForTests();
   const [s2, b2] = await get({ pass: OWNER }, ownerOpts({ fetchFn: learnOtherKey }));
   assert.equal(s2, 502); assert.match(b2.error, /different COHORT_KEY/);
+});
+
+test("a read that never comes back lets its waiters go, and the next request starts afresh", async () => {
+  await sync({ store: learnStore, passcode: ADMIN, edition: "student" }, ADMIN, [row()]);
+  const plain = learnStore.read;
+  learnStore.read = (p, o) => p === STATE_PATH ? new Promise(() => {}) : plain(p, o);  // hangs for good
+  const [s] = await get({ pass: ADMIN }, learnOpts({ limitMs: 50 }));
+  assert.equal(s, 500, "given up on, not hung");
+  learnStore.read = plain;                                                          // the store is healthy again
+  const [s2, b2] = await get({ pass: ADMIN }, learnOpts({ limitMs: 50 }));
+  assert.equal(s2, 200); assert.equal(b2.pool.trades, 1);
+});
+
+test("the pool is served by /api/data's own function (?cohort), so its reads share the sync's meter", async () => {
+  const { GET } = await import("../../api/data.js");
+  const r = await GET(new Request("http://x/api/data?cohort&rows"));
+  assert.equal(r.status, 403, "?cohort goes to the pool (its rows need the key), not to the sync");
+  assert.match((await r.json()).error, /Only NSF² Learn/);
 });

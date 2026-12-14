@@ -1,4 +1,4 @@
-// /api/cohort: the strategy pool (#84 phase 7). Kept free of Vercel imports so it can be tested with an in-memory store.
+// /api/data?cohort: the strategy pool (#84 phase 7). Kept free of Vercel imports so it can be tested with an in-memory store.
 //
 // Every journal's rows (strategyPool.js: quantitative review fields only, no money, no words) ride along with its sync
 // and sit beside its data in the store. Only totals ever leave a server's hands, and only these ways:
@@ -10,7 +10,7 @@
 //                    together share one adding-up. Its reads are counted on the admin's journal.
 //   Atul's server (the owner edition)
 //     GET            his app's passcode: the pool, asked of NSF² Learn with the shared key (at most every 30 minutes)
-//     GET ?rows      the shared key only: his own rows, for Learn's pool
+//     GET ?rows      the shared key only: his own rows, for Learn's pool (/api/data?cohort&rows)
 //
 // COHORT_KEY (the same on both projects) is the shared key, sent as x-nsf-cohort-key. Wrong keys count towards the same
 // lockout as wrong passcodes. Without it the pool is the students' alone and Atul's app says it isn't set up.
@@ -55,13 +55,20 @@ const getJson = async (fetchFn, url, key, ms) => {
   } catch { return { status: 0, body: null }; }
 };
 /** One adding-up shared by every request that arrives while it runs (a cold instance, a burst of devices) */
-const shared = (get, set, run) => get() || set(run().finally(() => set(null)));
+// It gives up after SHARED_MS, so one read that never comes back can't hold every later request on this instance.
+export const SHARED_MS = 12_000;
+const shared = (get, set, run, ms = SHARED_MS) => {
+  if (get()) return get();
+  let timer;
+  const limit = new Promise((_, no) => { timer = setTimeout(() => no(new Error("the pool took too long")), ms); });
+  return set(Promise.race([run(), limit]).finally(() => { clearTimeout(timer); set(null); }));
+};
 
 /**
  * key: COHORT_KEY. ownerUrl: Atul's app (Learn fetches his rows there). learnUrl: NSF² Learn (his server asks it).
- * fetchFn: fetch (tests pass their own).
+ * fetchFn: fetch (tests pass their own). limitMs: how long one adding-up may take before its waiters are let go.
  */
-export async function handleCohort(request, { store, passcode, edition = "owner", key, ownerUrl, learnUrl, fetchFn = fetch, denyDelayMs = 600, now = Date.now }) {
+export async function handleCohort(request, { store, passcode, edition = "owner", key, ownerUrl, learnUrl, fetchFn = fetch, denyDelayMs = 600, now = Date.now, limitMs = SHARED_MS }) {
   if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
   const learn = isStudent(edition), url = new URL(request.url), t = now();
   const claimed = request.headers.get("x-nsf-edition");
@@ -86,12 +93,12 @@ export async function handleCohort(request, { store, passcode, edition = "owner"
       if (!key || !learnUrl) return json({ error: "The pool isn't set up yet: COHORT_KEY is missing in Vercel", notSetUp: true }, 503);
       if (relayCache && t - relayCache.at < RELAY_FRESH_MS) return json(relayCache.body);
       const got = await shared(() => relayLoading, (p) => { relayLoading = p; return p; }, async () => {
-        const { status, body: j } = await getJson(fetchFn, `${learnUrl}/api/cohort`, key, POOL_MS);
+        const { status, body: j } = await getJson(fetchFn, `${learnUrl}/api/data?cohort`, key, POOL_MS);
         if (!j?.pool) return { status };
         const body = { pool: cleanTotals(j.pool), people: Math.max(0, Math.floor(+j.people || 0)), asOf: typeof j.asOf === "string" ? j.asOf.slice(0, 30) : null, owner: !!j.owner };
         relayCache = { at: t, body };
         return { body };
-      });
+      }, limitMs);
       if (got.body) return json(got.body);
       if (relayCache) return json({ ...relayCache.body, stale: true });
       return got.status === 503 ? json({ error: "NSF² Learn's COHORT_KEY isn't set yet", notSetUp: true }, 503)
@@ -114,14 +121,14 @@ export async function handleCohort(request, { store, passcode, edition = "owner"
       for (const p of paths) lists.push(await readRows(store, p).catch(() => cacheOf(store).get(p)?.rows || []));
       // Atul's rows, from his server; the last ones he gave if it doesn't answer this time
       if (key && ownerUrl) {
-        const { body: j } = await getJson(fetchFn, `${ownerUrl}/api/cohort?rows`, key, ROWS_MS);
+        const { body: j } = await getJson(fetchFn, `${ownerUrl}/api/data?cohort&rows`, key, ROWS_MS);
         if (Array.isArray(j?.rows)) ownerRows = cleanRows(j.rows);
       }
       const all = ownerRows ? [...lists, ownerRows] : lists;
       const b = { pool: poolTotals(all.flat()), people: all.filter(l => l.length).length, asOf: new Date(t).toISOString(), owner: !!ownerRows };
       poolCache = { at: t, body: b };
       return b;
-    });
+    }, limitMs);
     return json(body);
   } catch (err) {
     return json({ error: "Storage error", detail: String(err?.message || err).slice(0, 200) }, 500);
