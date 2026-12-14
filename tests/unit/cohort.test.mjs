@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import { handle, STATE_PATH, _resetForTests } from "../../api/_lib/sync.js";
 import { handleCohort, POOL_FRESH_MS, RELAY_FRESH_MS, _resetCohortForTests } from "../../api/_lib/cohort.js";
-import { resetPasscodeLimiter } from "../../api/_lib/http.js";
+import { resetPasscodeLimiter, WRONG_PER_MINUTE } from "../../api/_lib/http.js";
 import { bytesToText } from "../../api/_lib/codec.js";
 
 const ADMIN = "learn-admin-passcode-made-up", OWNER = "owner-passcode-made-up", KEY = "cohort-key-made-up-0123456789";
@@ -75,7 +75,7 @@ test("NSF² Learn adds up everyone: the admin, each student and Atul (from his s
   for (const word of ["bhai", "sis", "rows", "pnl", "note", "size", "grade\":"]) assert.ok(!text.includes(word), `no ${word}`);
 });
 
-test("Atul's app gets the pool through his own server; cached there 30 minutes and at Learn 3 hours", async () => {
+test("Atul's app gets the pool through his own server; cached there 30 minutes and at Learn 6 hours", async () => {
   await sync({ store: learnStore, passcode: ADMIN, edition: "student" }, ADMIN, [row()]);
   await sync({ store: ownerStore, passcode: OWNER, edition: "owner" }, OWNER, [row({ r: 2 })]);
   const [s, body] = await get({ pass: OWNER, edition: "owner" }, ownerOpts());
@@ -91,10 +91,12 @@ test("Atul's app gets the pool through his own server; cached there 30 minutes a
   clock += POOL_FRESH_MS;
   assert.equal((await get({ pass: OWNER }, ownerOpts()))[1].pool.trades, 3, "both refreshed");
   // an unchanged journal costs a 304 the second time, not its bytes
-  const before = learnStore.ops.reads;
+  const reads = [], plain = learnStore.read;
+  learnStore.read = async (p, o) => { const r = await plain(p, o); reads.push([p, r?.status]); return r; };
   clock += POOL_FRESH_MS + RELAY_FRESH_MS;
   await get({ pass: OWNER }, ownerOpts());
-  assert.ok(learnStore.ops.reads - before <= 2, "the admin's state (304) and the member list at most");
+  learnStore.read = plain;
+  assert.deepEqual(reads.filter(([p]) => p === STATE_PATH), [[STATE_PATH, 304]], "the admin's unchanged journal: one 304, not its bytes");
 });
 
 test("when Learn doesn't answer: the last pool, marked stale; never one before", async () => {
@@ -145,4 +147,46 @@ test("a hostile answer from the other server can't put anything but numbers in t
   await sync({ store: learnStore, passcode: ADMIN, edition: "student" }, ADMIN, []);
   const [, pool] = await get({ pass: ADMIN }, learnOpts({ fetchFn: evilOwner }));
   assert.equal(pool.pool.trades, 1); assert.ok(!JSON.stringify(pool).includes("5000"));
+});
+
+test("requests arriving together share one adding-up, on Learn and on Atul's server", async () => {
+  for (let i = 1; i <= 5; i++) await addStudent(`s${i}`, i);
+  const before = learnStore.ops.reads;
+  const all = await Promise.all(Array.from({ length: 20 }, () => get({ pass: ADMIN }, learnOpts())));
+  assert.ok(all.every(([s]) => s === 200));
+  // six journals (the admin and five students) and the member list at most: once, not twenty times
+  assert.ok(learnStore.ops.reads - before <= 7, `reads: ${learnStore.ops.reads - before}`);
+  assert.equal(calls.filter(u => u.includes("?rows")).length, 1, "Atul's server asked once");
+  _resetCohortForTests(); calls = [];
+  await Promise.all(Array.from({ length: 10 }, () => get({ pass: OWNER }, ownerOpts())));
+  assert.equal(calls.filter(u => u === "https://learn.test/api/cohort").length, 1, "his server asks Learn once for the burst");
+});
+
+test("the pool's reads are counted on the admin's journal, not on whichever student syncs next", async () => {
+  await addStudent("bhai", 1);
+  const L = { store: learnStore, passcode: ADMIN, edition: "student" };
+  await sync(L, ADMIN, [row()]); await sync(L, "student-1-passcode-made-up", [row()]);
+  const usage = (path) => Object.values(JSON.parse(bytesToText(learnStore.mem.get(path).bytes)).usage).reduce((a, d) => a + d.r, 0);
+  const studentPath = [...learnStore.mem.keys()].find(k => k.startsWith("nsf/members/"));
+  const s0 = usage(studentPath), a0 = usage(STATE_PATH);
+  await get({ pass: ADMIN }, learnOpts());                  // reads both journals
+  await sync(L, "student-1-passcode-made-up", [row()]);    // the student syncs first...
+  assert.equal(usage(studentPath) - s0, 1, "...and carries only their own read");
+  await sync(L, ADMIN, [row()]);
+  assert.ok(usage(STATE_PATH) - a0 >= 3, "the admin's journal carries the pool's two reads besides its own");
+});
+
+test("a wrong key counts towards the lockout like a wrong passcode", async () => {
+  for (let i = 0; i < WRONG_PER_MINUTE; i++) assert.equal((await get({ key: `guess-${i}` }, learnOpts()))[0], 401);
+  assert.equal((await get({ key: KEY }, learnOpts()))[0], 429, "the right key waits out the minute too");
+});
+
+test("Learn without a key, as Atul's app sees it: not set up there, not 'didn't answer'", async () => {
+  const learnNoKey = async (url, init) => handleCohort(new Request(url, init), learnOpts({ key: undefined }));
+  const [s, b] = await get({ pass: OWNER }, ownerOpts({ fetchFn: learnNoKey }));
+  assert.equal(s, 503); assert.equal(b.notSetUp, true); assert.match(b.error, /NSF² Learn's COHORT_KEY/);
+  const learnOtherKey = async (url, init) => handleCohort(new Request(url, init), learnOpts({ key: "another-key-made-up-000" }));
+  _resetCohortForTests();
+  const [s2, b2] = await get({ pass: OWNER }, ownerOpts({ fetchFn: learnOtherKey }));
+  assert.equal(s2, 502); assert.match(b2.error, /different COHORT_KEY/);
 });

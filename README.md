@@ -104,7 +104,25 @@ far across their prop accounts (each on its own firm's day), the account nearest
 line with its reset, the overall line, what's left to pass or its payout; a tap opens its page with the cockpit), the
 review queue, a rule from the Playbook (one a day, in turn), and their prop money this FY. **Trades**: their dashboard,
 then the journal; Bring in takes an MT5 report or a paste. **Review**: the same tabs as yours, trimmed to prop (Week's
-Prop row, Month's payouts); its Insights tab becomes Strategy in phase 7.
+Prop row, Month's payouts); Prop's insights open with the strategy pool (phase 7, below).
+
+**The strategy pool (#84 phase 7, `src/lib/strategyPool.js`, `src/lib/strategy.js`, `api/_lib/cohort.js`).** Everyone
+trading the strategy (you and every student) adds their reviewed NSS 4H and NSS 1H trades, closed from 14 Dec 2026, to
+one pool. It sits at the top of Prop's All insights in both apps, with **Pool · Mine**: Pool is everyone's totals, Mine
+your own trades worked out on the device, by the same rules. Three questions: does each setup work (expectancy, win rate,
+average win and loss on A+ and A trades), which checklist lines carry the edge (average R aligned vs not), and the share
+of trades by the book each month. Every figure says how many trades it rests on; ratios wait for 20. A trade's checklist
+must have been saved before the exit or within 24 hours of it, else it's left out (and counted), so hindsight can't lift
+the figures. Only quantitative fields are pooled (setup, market, direction, the checklist, the checklist's grade, the
+exit without its why, R, hold time, hour, phase, book); how you entered, fear exits, mistakes, notes and lessons never
+leave your device, and no money, account, firm or id ever travels. Which field goes where is one list
+(`REVIEW_FIELDS`), so a new review changes that list and nothing else; a changed field starts its pool from zero.
+
+How it flows: each sync carries the journal's rows (cleaned again on the server, stored beside the data: no extra
+write). NSF² Learn's `/api/cohort` adds up every journal's rows and yours (from your server's `/api/cohort?rows`, with the
+shared key) and returns totals only, at most every 3 hours; your server relays them to your app (at most every 30
+minutes), so your app still talks only to its own server. An unchanged journal costs one 304 read. Needs `COHORT_KEY`,
+the same value on both projects (below); without it your app says the pool isn't set up and Mine still works.
 
 **Addresses (#84 phase 3b, new ones 4a, `src/app/routes.js`).** Each screen has its own address: `/today` (with `/trades`),
 `/kite` and `/offline` (each with `/trades` and `/insights`), `/prop` (with `/trades` and `/insights`, and `/<account>` when it
@@ -614,6 +632,7 @@ this app's free cloud allowance. The members of this app moved there in #84 phas
 | `LEARN_VERCEL_TOKEN` | A token from Nikhil's Vercel account (Account Settings → Tokens) |
 | `LEARN_VERCEL_ORG_ID` | His account's ID (Settings → General → Team ID / Vercel ID) |
 | `LEARN_ADMIN_PASSCODE` | The admin passcode for NSF² Learn (12+ characters; Nikhil's) |
+| `COHORT_KEY` | The strategy pool's shared key (phase 7): a long random value, the same as `COHORT_KEY` in your own Vercel project |
 
   Optional repository *variable* `OWNER_VERCEL_ORG_ID` (Atul's own account ID): the job then refuses to deploy the
   students onto Atul's account by mistake, where they'd use up his free allowance.
@@ -631,6 +650,8 @@ this app's free cloud allowance. The members of this app moved there in #84 phas
 | `BLOB_READ_WRITE_TOKEN` | for cloud sync | Added automatically when the Blob store is connected to the project |
 | `KITE_API_KEY`, `KITE_API_SECRET` | for Kite sync | From your Kite Connect app |
 | `KITE_USER_ID` | optional | Pins the Zerodha account; otherwise the first login is pinned |
+| `COHORT_KEY` | for the strategy pool | The key your server and NSF² Learn's share (the same value as the `COHORT_KEY` repository secret) |
+| `LEARN_URL`, `OWNER_URL` | optional | Where NSF² Learn and your app live, if not `nsf-learn.vercel.app` and `apex-terminal-chi.vercel.app` |
 
 ## Operations
 

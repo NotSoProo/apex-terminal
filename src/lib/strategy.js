@@ -5,12 +5,12 @@
 // Kite, Offline and Prop; in NSF² Learn, Prop. Each row holds only the pooled fields: no money, no words, no ids.
 // Rows go up with every sync (the cloud keeps them beside your data) and "Mine" is worked out from them on this device.
 import { accountById, hiddenAccountIds, worldOfTrade } from "./accounts.js";
-import { mwV2, checklistV2, checklistGradeOf, gapsV2, isV2, SETUPS_V2 } from "./reviewV2.js";
-import { tradeBias } from "./bias.js";
+import { checklistV2, checklistGradeOf, gapsV2, isV2, SETUPS_V2 } from "./reviewV2.js";
+import { leanSides, tradeBias } from "./bias.js";
 import { instrumentKey } from "./instruments.js";
 import { isPlan } from "./plans.js";
 import { utcOfSrv } from "./prop.js";
-import { closedDate, isClosed, isUsd, isOwnUsdTrade, platformOf, rOf } from "./trades.js";
+import { closedDate, isClosed, isPropTrade, isUsd, isOwnUsdTrade, netOf, platformOf, rOf, yourRiskOf } from "./trades.js";
 import { ON_TIME_MS, POOL_FROM, POOL_SETUPS, cleanRow } from "./strategyPool.js";
 
 const IST = 5.5 * 3600e3;
@@ -44,6 +44,23 @@ export const onTimeOf = (t, settings) => {
 /** Which book a trade is in for the pool: "kite", "offline", "prop", or null (your own $ account: not in use) */
 export const poolBookOf = (t) => isUsd(t) ? (isOwnUsdTrade(t) || worldOfTrade(t) !== "prop" ? null : "prop") : platformOf(t) === "Kite" ? "kite" : "offline";
 
+/** R for the pool: what the trade made against the risk at its first stop, on every book, so a Kite trade and a prop
+ *  trade mean the same thing. Prop: its R as the app shows it (the risk planned at entry). Kite and Offline: net ÷ your
+ *  money at the first stop (their own R view stays 1% of capital; that's a sizing unit, not the setup's). */
+export const poolROf = (t) => {
+  if (isPropTrade(t)) return rOf(t);
+  const risk = yourRiskOf(t);
+  return risk > 0 ? netOf(t) / risk : null;
+};
+/** The monthly and weekly line: with the trade (true) or not (false) only when both are set and lean one way; unknown
+ *  (no bias market, not set, neutral) isn't "aligned", so it stays out of the line's figures */
+export const mwLineOf = (t, settings) => {
+  const b = tradeBias(settings, t);
+  if (!b) return undefined;
+  const m = leanSides(b.macro, b.sign), w = leanSides(b.weekly, b.sign);
+  return m == null || w == null ? undefined : m && w;
+};
+
 const EXIT = { Target: "Target", Stop: "Stop", Trailed: "Trailed", "Stopped at BE": "BE", "Closed early (fear)": "Early", "Closed early (plan changed)": "Early" };
 
 /** Does a trade belong in the pool? */
@@ -53,7 +70,7 @@ export const inPool = (t, settings, from = POOL_FROM) => !!t && isClosed(t) && !
 
 /** One trade's row: only the pooled fields (strategyPool.js REVIEW_FIELDS), cleaned */
 export const rowOf = (t, settings) => {
-  const book = poolBookOf(t), r = rOf(t), entry = entryMsOf(t, settings), exit = exitMsOf(t, settings);
+  const book = poolBookOf(t), r = poolROf(t), entry = entryMsOf(t, settings), exit = exitMsOf(t, settings);
   const lines = Object.fromEntries(checklistV2(t, settings).map(x => [x.key, x.value]));
   const b = tradeBias(settings, t);
   let hour;
@@ -62,7 +79,7 @@ export const rowOf = (t, settings) => {
   return cleanRow({
     setup: t.setupTag, book, phase: book === "prop" ? accountById(settings, platformOf(t))?.phase : book,
     market: b?.market || instrumentKey(t) || undefined, direction: t.direction,
-    month: closedDate(t).slice(0, 7), ...lines, mw: mwV2(t, settings).aligned,
+    month: closedDate(t).slice(0, 7), ...lines, mw: mwLineOf(t, settings),
     grade: checklistGradeOf(t, settings) || undefined, onTime: onTimeOf(t, settings), exit: EXIT[t.exitType],
     r: r == null || !Number.isFinite(r) ? undefined : r,
     hold: Number.isFinite(entry) && Number.isFinite(exit) && exit >= entry ? Math.round((exit - entry) / 60e3) : undefined,

@@ -126,8 +126,10 @@ export const identify = async (request, { store, passcode, edition = "owner", de
   const { who, denied } = await checkAccess(request, passcode, members, { denyDelayMs, now });
   return { who, denied, members };
 };
-/** A Blob read this instance made: added to the day's count with the next write (see pendingReads) */
-export const noteRead = () => { pendingReads++; };
+/** A Blob read the strategy pool made (/api/cohort): counted on the admin's journal (in your app, yours), with its next
+ *  write. It's everyone's, so it mustn't land on whichever student happens to sync next and slow them down. */
+let pendingPoolReads = 0;
+export const notePoolRead = () => { pendingPoolReads++; };
 
 /**
  * store: { read(path, { ifNoneMatch }) → null | { status: 304, etag } | { status: 200, bytes, etag },
@@ -256,7 +258,8 @@ export async function handle(request, { store, passcode, edition = "owner", deny
         } catch { /* the upload still goes through; that day just has no backup */ }
       }
       count(1);
-      const readsHere = pendingReads;
+      const poolHere = who.role === "owner" ? pendingPoolReads : 0;
+      const readsHere = pendingReads + poolHere;
       day.r += readsHere;
       const version = randomUUID();
       const updatedAt = new Date(t).toISOString();
@@ -278,7 +281,7 @@ export async function handle(request, { store, passcode, edition = "owner", deny
         console.warn("nsf sync: conditional write misfired; writing without it for 10 minutes");
         ({ etag } = await store.write(STATE, bytes));
       }
-      pendingReads -= readsHere; // now recorded in the state
+      pendingReads -= readsHere - poolHere; pendingPoolReads -= poolHere; // now recorded in the state
       return json({ version, updatedAt, etag, usage: usageSummary(usage, t, lim) });
     }
     return json({ error: "Method not allowed" }, 405);
@@ -287,4 +290,4 @@ export async function handle(request, { store, passcode, edition = "owner", deny
   }
 }
 
-export const _resetForTests = () => { conditionalOffUntil = 0; pendingReads = 0; registryCache = null; lastMissReload = 0; registryLoading = null; forgetMembers(); };
+export const _resetForTests = () => { conditionalOffUntil = 0; pendingReads = 0; pendingPoolReads = 0; registryCache = null; lastMissReload = 0; registryLoading = null; forgetMembers(); };

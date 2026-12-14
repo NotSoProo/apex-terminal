@@ -111,7 +111,7 @@ const avg = (sum, n) => n > 0 && n >= MIN_TRADES ? sum / n : null;
  * Totals → what the view shows. Every figure carries the trades it rests on (n); a ratio is null under MIN_TRADES.
  *   setups  [{ setup, n, winRate, avgWin, avgLoss, exp }]  (A+ and A trades)
  *   lines   [{ key, label, yes: { n, avg }, no: { n, avg }, edge }]  edge = aligned avg − not, once both have MIN_TRADES;
- *           lines with an edge first, the biggest first
+ *           lines with an edge first, the biggest difference first (a negative one says the line costs)
  *   months  [{ month, n, share }]  oldest first
  */
 export const poolFigures = (totals) => {
@@ -125,18 +125,21 @@ export const poolFigures = (totals) => {
     const l = t.lines?.[key] || emptyLine();
     const yes = { n: l.yes.n, avg: avg(l.yes.sumR, l.yes.n) }, no = { n: l.no.n, avg: avg(l.no.sumR, l.no.n) };
     return { key, label, yes, no, edge: yes.avg != null && no.avg != null ? yes.avg - no.avg : null };
-  }).sort((a, b) => (b.edge != null) - (a.edge != null) || (b.edge ?? 0) - (a.edge ?? 0));
+  }).sort((a, b) => (b.edge != null) - (a.edge != null) || Math.abs(b.edge ?? 0) - Math.abs(a.edge ?? 0)); // the biggest difference either way first
   const months = Object.entries(t.months || {}).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
     .map(([month, m]) => ({ month, n: m.n, share: ratio(m.book, m.n) }));
   return { trades: t.trades || 0, left: t.left || 0, setups, lines, months };
 };
 
 /** Totals as stored or sent, made safe to read: numbers only, known keys only */
+export const MAX_MONTHS = 60;
 export const cleanTotals = (t) => {
-  const n = (v) => Number.isFinite(+v) ? +v : 0;
+  // counts are whole and never below 0; R sums may be negative. Only plain numbers, never true or "12"
+  const r = (v) => typeof v === "number" && Number.isFinite(v) ? v : 0, n = (v) => Math.max(0, Math.floor(r(v)));
   const out = { trades: n(t?.trades), left: n(t?.left), setups: {}, lines: {}, months: {} };
-  for (const s of POOL_SETUPS) { const x = t?.setups?.[s]; if (x) out.setups[s] = { n: n(x.n), wins: n(x.wins), sumR: n(x.sumR), winR: n(x.winR), lossR: n(x.lossR) }; }
-  for (const [k] of POOL_LINES) { const x = t?.lines?.[k]; if (x) out.lines[k] = { yes: { n: n(x.yes?.n), sumR: n(x.yes?.sumR) }, no: { n: n(x.no?.n), sumR: n(x.no?.sumR) } }; }
-  for (const [m, x] of Object.entries(t?.months || {})) if (/^\d{4}-\d{2}$/.test(m)) out.months[m] = { n: n(x?.n), book: n(x?.book) };
+  for (const s of POOL_SETUPS) { const x = t?.setups?.[s]; if (x) out.setups[s] = { n: n(x.n), wins: n(x.wins), sumR: r(x.sumR), winR: r(x.winR), lossR: r(x.lossR) }; }
+  for (const [k] of POOL_LINES) { const x = t?.lines?.[k]; if (x) out.lines[k] = { yes: { n: n(x.yes?.n), sumR: r(x.yes?.sumR) }, no: { n: n(x.no?.n), sumR: r(x.no?.sumR) } }; }
+  const months = Object.entries(t?.months && typeof t.months === "object" ? t.months : {}).filter(([m]) => /^\d{4}-(0[1-9]|1[0-2])$/.test(m)).sort(([a], [b]) => a < b ? -1 : 1).slice(-MAX_MONTHS);
+  for (const [m, x] of months) out.months[m] = { n: n(x?.n), book: n(x?.book) };
   return out;
 };

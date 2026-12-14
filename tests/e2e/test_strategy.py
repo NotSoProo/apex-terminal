@@ -125,7 +125,10 @@ def owner_app(b):
             check(bad not in text, f"no {bad!r} in the rows", quiet=True)
         check(sorted(r["setup"] for r in rows) == ["NSS 1H", "NSS 1H", "NSS 4H", "NSS 4H", "NSS 4H"] and sum(1 for r in rows if not r["onTime"]) == 1,
               "Gene, NSS Feel and the open trade aren't sent; the late one is, marked")
-        check(sorted(r["book"] for r in rows).count("kite") == 1 and next(r for r in rows if r["book"] == "kite").get("phase") == "kite", "Kite's trade sent as Kite's")
+        k = next((r for r in rows if r["book"] == "kite"), {})
+        # its R against its first stop: (800 − 798) × 2,500 = ₹5,000 at risk; ₹9,000 less MCX charges is just under +1.8R
+        check(k.get("phase") == "kite" and 1.7 < (k.get("r") or 0) < 1.8, f"Kite's trade sent as Kite's, its R against its stop ({k.get('r')})")
+        check(all("mw" not in r for r in rows), "no monthly or weekly bias set: the M/W line is left unknown, not 'aligned'")
         a = next((r for r in rows if r["setup"] == "NSS 4H" and r.get("grade") == "A+" and r["book"] == "prop"), {})
         check(a.get("r") == 2 and a.get("exit") == "Target" and a.get("phase") == "funded" and a.get("hold") == 25, f"a row: +2R, Target, funded, held 25 minutes ({a})")
 

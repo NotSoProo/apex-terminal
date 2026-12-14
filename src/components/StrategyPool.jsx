@@ -14,7 +14,10 @@ import { C, tone } from "../ui/theme.js";
 // rules for both (strategyPool.js), so the two read side by side. Quantitative only: how you entered, fear exits,
 // mistakes and notes stay yours and never reach the pool.
 const POOL_KEY = "nsf_pool";
-const FRESH_MS = 30 * 60e3; // ask again at most every 30 minutes (the servers keep their own copies longer)
+// Ask again only once the pool could have changed: NSF² Learn adds it up at most every 6 hours, so not before its asOf
+// + 6 hours, and never more often than every 30 minutes (each new adding-up reads every journal)
+const POOL_EVERY_MS = 6 * 3600e3, MIN_GAP_MS = 30 * 60e3;
+const fresh = (c, now = Date.now()) => !!c?.body && (now - c.at < MIN_GAP_MS || now < Date.parse(c.body.asOf || "") + POOL_EVERY_MS);
 const pct = (x) => `${Math.round(x * 100)}%`;
 const monthName = (m) => new Date(+m.slice(0, 4), +m.slice(5) - 1, 1).toLocaleDateString("en-GB", { month: "long", year: "numeric" });
 const tradesWord = (n) => `${n} trade${n === 1 ? "" : "s"}`;
@@ -27,7 +30,7 @@ function usePool(cloud) {
   useEffect(() => {
     if (!passcode) return;
     const c = store.get(POOL_KEY, null);
-    if (c?.body && Date.now() - c.at < FRESH_MS) return;
+    if (fresh(c)) return;
     let live = true;
     cloudCall("GET", passcode, null, "/api/cohort").then(res => {
       if (!live) return;
@@ -113,7 +116,7 @@ export function StrategyPool({ trades, settings, cloud }) {
     : null;
   const why = pool.status === "off" ? "Turn on cloud sync to see the pool: it's added up from everyone's synced reviews."
     : pool.status === "loading" ? "Asking the pool…"
-    : pool.notSetUp ? "The pool isn't set up yet: COHORT_KEY is missing in Vercel." : `Couldn't reach the pool (${pool.error}). Mine still works.`;
+    : pool.notSetUp ? `${pool.error}. Mine still works.` : `Couldn't reach the pool (${pool.error}). Mine still works.`;
   return (
     <section className="stack ins-q" style={{ gap: 12, marginBottom: 8 }} aria-labelledby="ins-strategy" data-strategy={which}>
       <div className="bk-sh" style={{ margin: "0 4px 0 6px" }}>

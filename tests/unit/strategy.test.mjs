@@ -6,8 +6,9 @@ import { mock, test } from "node:test";
 const NOW = Date.parse("2026-12-16T06:30:00Z");
 mock.timers.enable({ apis: ["Date"], now: NOW });
 const { cleanRow, cleanRows, cleanTotals, MIN_TRADES, POOLED, poolFigures, poolTotals, REVIEW_FIELDS } = await import("../../src/lib/strategyPool.js");
-const { exitMsOf, inPool, onTimeOf, rowOf, strategyRowsOf } = await import("../../src/lib/strategy.js");
+const { exitMsOf, inPool, mwLineOf, onTimeOf, poolROf, rowOf, strategyRowsOf } = await import("../../src/lib/strategy.js");
 const { setOwnUsdAccounts } = await import("../../src/lib/trades.js");
+const { withBias } = await import("../../src/lib/bias.js");
 
 const near = (a, b, msg, tol = 1e-9) => assert.ok(Math.abs(a - b) <= tol, `${msg}: expected ${b}, got ${a}`);
 const CHECKS = { range: true, smt: true, keytime: true, ob: true, closing: true, news: true };
@@ -38,8 +39,9 @@ test("which trades are in the pool: NSS 4H/1H, closed from 14 Dec, review done",
 test("a row holds the pooled fields only: no money, no words, no ids", () => {
   const row = rowOf(prop(), S);
   assert.deepEqual(row, { setup: "NSS 4H", book: "prop", phase: "funded", market: "US30", direction: "Long", month: "2026-12",
-    daily: true, range: true, smt: true, keytime: true, ob: true, closing: true, news: true, mw: true,
+    daily: true, range: true, smt: true, keytime: true, ob: true, closing: true, news: true,
     grade: "A+", onTime: true, exit: "Target", r: 2, hold: 90, hour: 18 });
+  assert.equal("mw" in row, false, "the Dow has no monthly or weekly bias: the line is unknown, not aligned");
   for (const k of Object.keys(row)) assert.ok(POOLED.includes(k) || k === "month" || k === "onTime", `${k} is a pooled field`);
   for (const k of ["mood", "fearExit", "mistakes", "details", "lesson"]) assert.equal(REVIEW_FIELDS.find(([f]) => f === k)[1], "personal");
   // the exit is plain: a fear exit and a changed plan are both "Early"; how you entered never travels
@@ -71,6 +73,12 @@ test("the 24-hour rule: the checklist saved before the exit or within 24 hours o
   assert.equal(onTimeOf(prop({ checklistAt: "2026-12-16T14:30:00.000Z" }), S), true, "exactly 24 hours after");
   assert.equal(onTimeOf(prop({ checklistAt: "2026-12-16T14:31:00.000Z" }), S), false, "a minute late");
   assert.equal(onTimeOf(prop({ checklistAt: undefined }), S), false, "no stamp can't be shown");
+  // the firm's server time, on New York's clock (UTC+2 in December, UTC+3 in US summer): 23:30 server = 21:30 UTC
+  assert.equal(exitMsOf(prop({ srvClose: "2026-12-15 23:30:00" }), S), Date.parse("2026-12-15T21:30:00Z"));
+  assert.equal(exitMsOf(prop({ srvClose: "2027-03-16 23:30:00" }), S), Date.parse("2027-03-16T20:30:00Z"), "after the US clocks change: UTC+3");
+  // BrightFunded on CET (UTC+1 in winter)
+  const bf = { accounts: { bf1: { kind: "prop", firm: "BrightFunded", size: 50000, phase: "p1", program: "bf-2step", tz: "cet" } } };
+  assert.equal(exitMsOf(prop({ platform: "bf1", srvClose: "2026-12-15 23:30:00" }), bf), Date.parse("2026-12-15T22:30:00Z"));
   // no exit time known: the end of the exit day in India (15 Dec 23:59:59 = 18:29:59 UTC)
   assert.equal(exitMsOf(prop({ exitTime: "", entryTime: "10:00" }), S), Date.parse("2026-12-15T18:29:59Z"));
   // a late one is still a row (counted in "left out"), never dropped silently
@@ -130,4 +138,48 @@ test("rows from a journal: only the pool's, and totals made safe to read", () =>
   const t = poolTotals(rows);
   assert.equal(t.trades, 1); assert.equal(t.left, 1);
   assert.deepEqual(cleanTotals({ ...t, evil: 1, setups: { ...t.setups, Gene: { n: 9 } }, months: { ...t.months, "<x>": { n: 1 } } }), t);
+});
+
+test("R in the pool is against the first stop on every book, so Kite and prop mean the same", () => {
+  // Kite copper: (800 − 798) × 1 × 2,500 = ₹5,000 at the stop; ₹9,000 net (charges set to 0) is +1.8R, whatever the capital
+  const kite = prop({ platform: "Kite", cur: undefined, market: "MCX Copper", stockName: "Copper", multiplier: 2500, entry: "800", stopLoss: "798",
+    exitPrice: "803.6", pnl: 9000, combinedCharges: { totalInr: 0 } });
+  near(poolROf(kite), 1.8, "Kite: net over the money at its stop");
+  assert.equal(rowOf(kite, S).r, 1.8);
+  // a trailed stop doesn't change it: R is from the first stop
+  near(poolROf({ ...kite, stopNow: "802" }), 1.8, "trailed");
+  // prop: the risk planned at entry, as the app shows it ($100 at the stop, +$200)
+  near(poolROf(prop()), 2, "prop");
+  // no stop on a Kite trade: no R (it can't be in the pool anyway: a review needs the stop)
+  assert.equal(poolROf({ ...kite, stopLoss: "" }), null);
+});
+
+test("the monthly and weekly line: aligned or not only when both lean one way", () => {
+  // gold, long: monthly and weekly both bullish → with it; one bearish → not; one unset or neutral → unknown
+  const gold = (k = {}) => prop({ market: "XAUUSD", stockName: "XAUUSD", entry: "2500", stopLoss: "2490", exitPrice: "2520", multiplier: 100, ...k });
+  const wk = "2026-12-14";
+  const set = (m, w) => withBias(S, wk, "XAUUSD", { macro: m, weekly: w });
+  assert.equal(mwLineOf(gold(), set("Bullish", "Bullish")), true);
+  assert.equal(mwLineOf(gold(), set("Bullish", "Bearish")), false);
+  assert.equal(mwLineOf(gold({ direction: "Short", exitPrice: "2480", stopLoss: "2510" }), set("Bearish", "Bearish")), true, "a short with both bearish");
+  assert.equal(mwLineOf(gold(), set("Bullish", "Neutral")), undefined, "neutral isn't with it");
+  assert.equal(mwLineOf(gold(), set("Bullish", null)), undefined, "the weekly not set");
+  assert.equal(mwLineOf(prop(), S), undefined, "no bias market");
+});
+
+test("lines sort by the size of the difference either way; a hostile pool is cleaned", () => {
+  const rows = [];
+  for (let i = 0; i < 20; i++) rows.push({ setup: "NSS 4H", month: "2026-12", onTime: true, r: -2, news: true, smt: true }, { setup: "NSS 4H", month: "2026-12", onTime: true, r: 1, news: false, smt: false });
+  for (let i = 0; i < 20; i++) rows.push({ setup: "NSS 4H", month: "2026-12", onTime: true, r: 0.5, smt: true }, { setup: "NSS 4H", month: "2026-12", onTime: true, r: 0.4, smt: false });
+  const f = poolFigures(poolTotals(rows));
+  // news: aligned −2 vs not +1 (edge −3); SMT: aligned (−40 + 10)/40 = −0.75 vs not (20 + 8)/40 = 0.7 (edge −1.45)
+  assert.deepEqual(f.lines.slice(0, 2).map(l => l.key), ["news", "smt"]);
+  near(f.lines[0].edge, -3, "news costs");
+  const evil = cleanTotals({ trades: -5, left: true, setups: { "NSS 4H": { n: -3, wins: "9", sumR: -4.5 } },
+    months: Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`${2020 + Math.floor(i / 12)}-${String(i % 12 + 1).padStart(2, "0")}`, { n: 1, book: -1 }])) });
+  assert.equal(evil.trades, 0); assert.equal(evil.left, 0);
+  assert.deepEqual(evil.setups["NSS 4H"], { n: 0, wins: 0, sumR: -4.5, winR: 0, lossR: 0 }, "counts never below 0; R sums may be");
+  assert.equal(Object.keys(evil.months).length, 60, "at most five years of months");
+  assert.equal(Object.keys(evil.months)[59], "2028-04", "the newest kept");
+  assert.equal(evil.months["2028-04"].book, 0);
 });
