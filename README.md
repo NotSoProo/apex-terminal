@@ -124,6 +124,24 @@ shared key) and returns totals only, at most every 3 hours; your server relays t
 minutes), so your app still talks only to its own server. An unchanged journal costs one 304 read. Needs `COHORT_KEY`,
 the same value on both projects (below); without it your app says the pool isn't set up and Mine still works.
 
+**The review's additions (Dec 2026, `src/lib/reviewExtras.js`, `src/components/ReviewExtras.jsx`).** The trade review
+and the strategy pool stay as they were; around them:
+- **Target:** the review asks for it beside the stop (needed from 15 Dec 2026 on; reviews before keep theirs) and shows
+  the reward it planned in R.
+- **Mistakes:** "+ Mistake" on the review (or from the day's check) logs one on the trade or the whole day: the mistake,
+  your thought process, your mindset and what set it off, picked from lists you edit in Settings → Mistake lists.
+- **Setups not taken:** missed or chose not to, from Quick add ("Log it as not taken") or Review → Day: market, time,
+  setup, direction, entry, stop, target, why, and what price did; measured in R from its own prices, never money. They
+  show under their day in the journal and in Review → Day.
+- **After the session (Review → Day):** was each market's daily bias right, did price reach the draw on liquidity,
+  which scenario played out, did you follow the plan, one line.
+- **Review → Month:** the numbers (trades, win rate, net R, rules followed; every rule followed vs a rule missed, each
+  with win rate and average R; mistakes with their count, cost in R and usual trigger; setups not taken), then your
+  words (strengths, weaknesses, patterns, lessons, priorities), replacing the five older questions (old answers stay
+  shown).
+All of it is personal (never in the pool) and lives in `reviews` as one entry each (`mistake_…`, `setup_…`, `day_…`),
+so sync merges them one by one.
+
 **Addresses (#84 phase 3b, new ones 4a, `src/app/routes.js`).** Each screen has its own address: `/today` (with `/trades`),
 `/kite` and `/offline` (each with `/trades` and `/insights`), `/prop` (with `/trades` and `/insights`, and `/<account>` when it
 isn't All prop, e.g. `/prop/trades/a_fn`),

@@ -1,7 +1,8 @@
 import { useEffect } from "react";
 import { STUDENT } from "../lib/edition.js";
 import { BiasCard } from "../components/BiasCard.jsx";
-import { MonthReview, WeekReview } from "../components/Reviews.jsx";
+import { WeekReview } from "../components/Reviews.jsx";
+import { DayCheck, MonthPerformance } from "../components/ReviewExtras.jsx";
 import { CloseMonth } from "../components/CloseMonth.jsx";
 import { ReviewQueue } from "../components/ReviewQueue.jsx";
 import { accountsOf, PROP, worldOfTrade } from "../lib/accounts.js";
@@ -157,6 +158,7 @@ export function ReviewPage({ a }) {
       {reviewing
         ? <ReviewQueue queue={queue} settings={settings} tradeDisp={tradeDisp} openReview={openReview} empty="Nothing left to review." />
         : <p className="nsf-hint" style={{ margin: "0 4px" }}>The daily review is off. Turn it on in <button type="button" className="link-btn" onClick={() => setModal("settings")}>Settings</button>: closed trades then queue here, one screen each.<span className="desk-only"> On a laptop, 1–4 grade, s sets the setup and y / n the draw on liquidity.</span></p>}
+      <DayCheck />
       <BiasCard settings={settings} setSettings={setSettings} />
       <div className="bk-sh"><h2>Closed today</h2><small className="tnum">{todays.length}</small></div>
       {todays.length > 0 ? (
@@ -207,8 +209,7 @@ export function ReviewPage({ a }) {
       </div>
       <BookRows closed={inMonth} settings={settings} capital={capital} from={from} to={to} pdisp={pdisp} hideMode={hideMode} />
       <CloseMonth key={month} a={a} month={month} />
-      <div className="bk-sh"><h2>The month's review</h2></div>
-      <MonthReview key={month} month={month} trades={trades} reviews={reviews} onSave={onSave} />
+      <MonthPerformance month={month} trades={trades} onSave={onSave} />
     </>;
   } else if (tab === "playbook") body = <PlaybookTab />;
 

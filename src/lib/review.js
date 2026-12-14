@@ -65,7 +65,7 @@ const tradeGaps = (t) => remember(t, "rg", () => {
 // From 16 Nov 2026 a trade is reviewed the new way (reviewV2.js): its own list of what's missing
 export const reviewGaps = (t) => { if (isV2(t)) return gapsV2(t); const g = tradeGaps(t); return needsDailyBias(t) ? [...g, "daily bias"] : g; };
 export const isReviewed = (t) => !!t.reviewSkipped || reviewGaps(t).length === 0;
-export const GAP_LABEL = { grade: "grade", setup: "setup", liquidity: "draw on liquidity", "daily bias": "daily bias", stop: "your stop", flags: "flags to answer", "after exit": "after you got out", checklist: "checklist", entered: "how you entered", exit: "exit reason" };
+export const GAP_LABEL = { grade: "grade", setup: "setup", liquidity: "draw on liquidity", "daily bias": "daily bias", stop: "your stop", flags: "flags to answer", "after exit": "after you got out", checklist: "checklist", entered: "how you entered", exit: "exit reason", target: "your target" };
 
 /** A closed trade with a review still open (trades logged as a P&L only have nothing to review) */
 export const needsReview = (t) => isClosed(t) && !!t.direction && !isReviewed(t);

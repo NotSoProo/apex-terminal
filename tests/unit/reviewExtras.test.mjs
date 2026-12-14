@@ -1,0 +1,110 @@
+// The review's additions (#84, Dec 2026): the target asked from 15 Dec and its planned R, the lists you edit, setups
+// you didn't take in R, the markets the day's check asks about, the month in numbers (every rule followed vs a rule
+// missed, mistakes with their cost and trigger, setups not taken), and these entries syncing one by one. Every figure is
+// worked out by hand from made-up data. The clock is fixed at Wednesday 16 Dec 2026, noon in India.
+import assert from "node:assert/strict";
+import { mock, test } from "node:test";
+mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-16T06:30:00Z") });
+const X = await import("../../src/lib/reviewExtras.js");
+const { gapsV2 } = await import("../../src/lib/reviewV2.js");
+const { withBias } = await import("../../src/lib/bias.js");
+const { mergeData } = await import("../../src/lib/merge.js");
+const { setOwnUsdAccounts } = await import("../../src/lib/trades.js");
+
+const near = (a, b, msg, tol = 1e-9) => assert.ok(Math.abs(a - b) <= tol, `${msg}: expected ${b}, got ${a}`);
+const ALL = { range: true, smt: true, keytime: true, ob: true, closing: true, news: true };
+let n = 0;
+// A made-up prop trade on the Dow (its own daily bias): $100 at the stop, so $100 is 1R
+const prop = (pnl, k = {}) => ({ id: `p${++n}`, source: "manual", platform: "FundingPips", cur: "$", market: "US30", stockName: "US30", direction: "Long",
+  entry: "40000", stopLoss: "39900", target: "40300", exitPrice: "40100", qty: "1", multiplier: 1, pnl, status: "Closed",
+  date: "2026-12-15", exitDate: "2026-12-15", entryTime: "18:30", exitTime: "20:00", setupTag: "NSS 4H", dailyBias: "Bullish",
+  checks: { ...ALL }, mood: "Calm", exitType: pnl > 0 ? "Target" : "Stop", ...k });
+const S = { accounts: { FundingPips: { size: 100000, phase: "funded", program: "fp-2step" } } };
+
+test("the target: asked from 15 Dec, its planned R against the first stop", () => {
+  setOwnUsdAccounts([]);
+  assert.deepEqual(gapsV2(prop(100, { target: "" }), S), ["target"]);
+  assert.deepEqual(gapsV2(prop(100, { target: "", date: "2026-12-14", exitDate: "2026-12-14" }), S), [], "closed before: its review stays done");
+  assert.deepEqual(gapsV2(prop(100), S), []);
+  near(X.plannedROf(prop(100)), 3, "300 to the target over 100 to the stop");
+  assert.equal(X.plannedROf(prop(100, { target: "39800" })), null, "a long's target below its entry");
+  near(X.plannedROf(prop(100, { direction: "Short", stopLoss: "40100", target: "39850" })), 1.5, "a short");
+});
+
+test("the lists: yours where set, the starting ones elsewhere; one per line from Settings", () => {
+  assert.deepEqual(X.listsOf({}), X.DEFAULT_LISTS);
+  const own = X.listsOf({ reviewLists: { mistakes: ["Moved my stop", " ", "Moved my stop", "Late entry"], mindsets: [] } });
+  assert.deepEqual(own.mistakes, ["Moved my stop", "Late entry"], "blank and repeated lines dropped");
+  assert.deepEqual(own.mindsets, X.DEFAULT_LISTS.mindsets, "an emptied list falls back");
+  assert.deepEqual(X.listFromText("Calm\n\n  Anxious \nCalm"), ["Calm", "Anxious"]);
+});
+
+test("a setup you didn't take, in R; what its form needs", () => {
+  const s = { day: "2026-12-14", market: "EURUSD", direction: "Short", entry: "1.0532", stop: "1.0547", target: "1.0487", outcome: "target", kind: "skipped" };
+  near(X.setupROf(s), 3, "45 pips to the target over 15 to the stop");
+  assert.equal(X.setupROf({ ...s, outcome: "stop" }), -1);
+  assert.equal(X.setupROf({ ...s, outcome: "neither" }), null);
+  assert.equal(X.setupROf({ ...s, target: "1.0600" }), null, "a short's target above its entry");
+  assert.deepEqual(X.setupGaps(s), []);
+  assert.deepEqual(X.setupGaps({ ...s, stop: "1.0500" }), ["a stop on the right side"]);
+  assert.deepEqual(X.setupGaps({ day: "x" }), ["market", "day", "direction", "entry and stop", "what price did"]);
+});
+
+test("the day's check asks about the markets with a daily bias set that day", () => {
+  let s = withBias({}, "2026-12-14", "XAUUSD", { daily: "Bullish" });
+  s = withBias(s, "2026-12-14", "DXY", { daily: "Bearish" });
+  s = withBias(s, "2026-12-14", "NIFTY", { weekly: "Bullish" }); // a weekly only: not asked
+  assert.deepEqual(X.dayMarkets(s, "2026-12-14").map(m => [m.market, m.daily]), [["DXY", "Bearish"], ["XAUUSD", "Bullish"]]);
+  assert.deepEqual(X.dayMarkets(s, "2026-12-15"), []);
+});
+
+test("the month in numbers: every rule followed vs a rule missed, against hand-worked figures", () => {
+  // December: three trades with every line aligned (+2R, +1R, a breakeven at −0.05R that counts as a win), two with a
+  // line missed (−1R each), one with the checklist half done (+1R, in the totals only); November's trade is left out
+  const trades = [prop(200), prop(100), prop(-5, { exitType: "Stopped at BE" }),
+    prop(-100, { checks: { ...ALL, smt: false } }), prop(-100, { checks: { ...ALL, ob: false, news: false } }),
+    prop(100, { checks: { range: true } }), prop(300, { date: "2026-11-30", exitDate: "2026-11-30" })];
+  const m = X.monthNumbers(trades, {}, S, "2026-12");
+  assert.equal(m.all.n, 6); assert.equal(m.all.wins, 4);
+  near(m.all.netR, 1.95, "2 + 1 − 0.05 − 1 − 1 + 1");
+  // lines: 5 full trades × 7 = 35 answered, 3 missed → 32; the half-done one adds its daily and range (2 aligned)
+  assert.equal(m.rules.answered, 37); assert.equal(m.rules.aligned, 34);
+  assert.equal(m.followed.n, 3); assert.equal(m.followed.wins, 3); near(m.followed.winRate, 1, "followed"); near(m.followed.avgR, 2.95 / 3, "followed avg");
+  assert.equal(m.missed.n, 2); assert.equal(m.missed.wins, 0); near(m.missed.avgR, -1, "missed avg");
+});
+
+test("mistakes: counted, costed by their trades' R, with their usual trigger; setups not taken by kind", () => {
+  const a = prop(-100, { id: "ta" }), b = prop(-50, { id: "tb" }), c = prop(100, { id: "tc" });
+  const reviews = {
+    mistake_1: { day: "2026-12-15", tradeId: "ta", mistake: "Moved my stop", mindset: "Anxious", trigger: "Previous loss" },
+    mistake_2: { day: "2026-12-15", tradeId: "tb", mistake: "Moved my stop", mindset: "Anxious", trigger: "Previous loss" },
+    mistake_3: { day: "2026-12-15", tradeId: "ta", mistake: "Moved my stop", mindset: "Frustrated", trigger: "Watching P&L" }, // the same trade twice: its R once
+    mistake_4: { day: "2026-12-15", mistake: "Overtraded", mindset: "Bored", trigger: "No setup, bored" },                   // the day's: no R
+    mistake_5: { day: "2026-12-15", tradeId: "tc", mistake: "Chased the entry", trigger: "Missed a move" },
+    mistake_6: { day: "2026-11-30", tradeId: "ta", mistake: "Moved my stop" },                                              // November
+    setup_1: { day: "2026-12-10", kind: "missed", direction: "Long", entry: "100", stop: "99", target: "103", outcome: "target" },
+    setup_2: { day: "2026-12-11", kind: "missed", direction: "Long", entry: "100", stop: "99", target: "103", outcome: "stop" },
+    setup_3: { day: "2026-12-12", kind: "skipped", direction: "Short", entry: "100", stop: "101", target: "98", outcome: "stop" },
+    setup_4: { day: "2026-12-12", kind: "skipped", direction: "Short", entry: "100", stop: "101", target: "98", outcome: "neither" },
+    "week_2026-12-07": { best: "x" },
+  };
+  const m = X.monthNumbers([a, b, c], reviews, S, "2026-12");
+  assert.deepEqual(m.mistakes.map(x => [x.mistake, x.n, x.trades, x.costR, x.trigger, x.mindset]), [
+    ["Moved my stop", 3, 2, -1.5, "Previous loss", "Anxious"],
+    ["Overtraded", 1, 0, null, "No setup, bored", "Bored"],
+    ["Chased the entry", 1, 1, 1, "Missed a move", null],
+  ]);
+  assert.deepEqual(m.topTrigger, { trigger: "Previous loss", n: 2, of: 5 });
+  assert.deepEqual(m.setups.missed, { n: 2, target: 1, stop: 1, neither: 0, r: 2 });
+  assert.deepEqual(m.setups.skipped, { n: 2, target: 0, stop: 1, neither: 1, r: -1 });
+  assert.equal(X.mistakesOfTrade(reviews, "ta").length, 3);
+  assert.deepEqual(X.mistakesOnDay(reviews, "2026-12-15").map(x => x.key), ["mistake_4"]);
+});
+
+test("entries sync one by one: added on both devices both stay, deleted on one stays deleted", () => {
+  const base = { trades: [], reviews: { mistake_a: { day: "2026-12-15", mistake: "Moved my stop" }, setup_b: { day: "2026-12-15", market: "X" } } };
+  const phone = { trades: [], reviews: { ...base.reviews, mistake_c: { day: "2026-12-15", mistake: "Overtraded" } } };
+  const laptop = { trades: [], reviews: { mistake_a: base.reviews.mistake_a, day_2026_12_15: { lesson: "x" } } }; // deleted setup_b, added the day
+  const m = mergeData(base, phone, laptop);
+  assert.deepEqual(Object.keys(m.reviews).sort(), ["day_2026_12_15", "mistake_a", "mistake_c"]);
+});

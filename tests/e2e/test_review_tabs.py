@@ -83,7 +83,7 @@ with sync_playwright() as p:
     # ── Month ──
     review_tab(pg, "Month")
     check(pg.locator("[data-month-close] [data-close]").count() >= 4, "each book's close listed")
-    check(pg.locator("[data-month-review]").count() == 1, "then the monthly review")
+    check(pg.locator("[data-month-numbers]").count() == 1 and pg.locator("[data-month-words]").count() == 1, "then the monthly review: the numbers, then your words")
     # ── Playbook ──
     review_tab(pg, "Playbook")
     check(pg.url.endswith("/review/playbook") and pg.locator("[data-playbook] [data-setup]").count() == 4 and pg.locator("[data-playbook] [data-check]").count() == 7,

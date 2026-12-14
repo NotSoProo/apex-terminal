@@ -16,7 +16,7 @@ let n = 0;
 // A made-up prop trade on the Dow (no bias market: its daily bias is its own), fully reviewed on the new review.
 // Risk planned at entry: (40,000 − 39,900) × 1 × 1 = $100, so +$200 is +2R.
 const prop = (k = {}) => ({ id: `p${++n}`, source: "manual", platform: "FundingPips", cur: "$", market: "US30", stockName: "US30", direction: "Long",
-  entry: "40000", stopLoss: "39900", exitPrice: "40200", qty: "1", multiplier: 1, pnl: 200, status: "Closed",
+  entry: "40000", stopLoss: "39900", target: "40300", exitPrice: "40200", qty: "1", multiplier: 1, pnl: 200, status: "Closed",
   date: "2026-12-15", exitDate: "2026-12-15", entryTime: "18:30", exitTime: "20:00",
   setupTag: "NSS 4H", dailyBias: "Bullish", checks: { ...CHECKS }, mood: "Calm", exitType: "Target",
   checklistAt: "2026-12-15T15:00:00.000Z", whatLearned: "made-up note", ...k });

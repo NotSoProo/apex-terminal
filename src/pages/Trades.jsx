@@ -1,3 +1,4 @@
+import { JournalSetups } from "../components/ReviewExtras.jsx";
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useId } from "react";
 import { FinishBlock } from "../components/Finish.jsx";
 import { ReviewSheets } from "../components/ReviewSheets.jsx";
@@ -332,6 +333,7 @@ export function Journal({ preset, trades, view, capital, setTrades, reflag, sett
                   update={update} updateAndReflag={updateAndReflag} settings={settings} limits={limitsOf(t)} disp={dispOf(t)} onDelete={remove} onEdit={onEdit} onBias={onBias} plans={plans}
                   onNext={expanded === t.id && nextId ? openNext : null} />
               ))}
+              <JournalSetups day={g.date} />
             </div>
           ))}
           {list.length > limit && <div style={{ textAlign: "center", marginTop: 16 }}><Btn onClick={() => setLimit(limit + PAGE_SIZE)}>Show {Math.min(PAGE_SIZE, list.length - limit)} more</Btn></div>}

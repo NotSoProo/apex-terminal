@@ -1,3 +1,4 @@
+import { DEFAULT_LISTS, listFromText, listsOf } from "../lib/reviewExtras.js";
 import { useEffect, useState } from "react";
 import { hiddenAccountIds } from "../lib/accounts.js";
 import { SYNC_LABELS, cloudError, whoseLabel } from "../lib/cloud.js";
@@ -7,7 +8,7 @@ import { DEFAULT_SETTINGS, DISPLAY_MODES, DISPLAY_NAMES } from "../lib/constants
 import { fmtDay, fmtClock, today } from "../lib/dates.js";
 import { reviewOn, reviewSinceOf } from "../lib/review.js";
 import { fmt } from "../lib/money.js";
-import { Icon, Btn, Segmented, Alert, Input, Group, Modal } from "../ui/kit.jsx";
+import { Icon, Btn, Segmented, Alert, Input, Group, Modal, Textarea } from "../ui/kit.jsx";
 import { C, syncColor } from "../ui/theme.js";
 import { RestoreBackup } from "./RestoreBackup.jsx";
 import { DataTools } from "./DataTools.jsx";
@@ -31,6 +32,8 @@ export function SettingsModal({ at = null, member = false, cloudCtl, settings, c
     ...Object.fromEntries(THESIS_IDS.map(id => [`lev_${id}`, str(settings.thesisMaxLev?.[id])])),
     reviewReminder: reviewOn(settings) ? "on" : "off",
     investLevLine: str(settings.investLevLine),
+    // the lists a mistake is picked from (Dec 2026): one per line
+    ...Object.fromEntries(Object.entries(listsOf(settings)).map(([k, l]) => [`list_${k}`, l.join("\n")])),
   }));
   const [s, setS] = useState(init);
   // Opened at a section (Import's link to Your data): that section in view
@@ -72,6 +75,8 @@ export function SettingsModal({ at = null, member = false, cloudCtl, settings, c
     if (ch("stopPresets")) { patch.stopPresets = presets.length ? presets : DEFAULT_SETTINGS.stopPresets; patch.stopPresetsRisk = true; } // saved as % risked
     // Turned back on: it counts from today, not from everything that closed while it was off
     if (ch("reviewReminder")) Object.assign(patch, s.reviewReminder === "on" ? { reviewReminder: true, reviewSince: today() } : { reviewReminder: false });
+    // an emptied list goes back to the starting one
+    if (Object.keys(DEFAULT_LISTS).some(k => ch(`list_${k}`))) patch.reviewLists = Object.fromEntries(Object.keys(DEFAULT_LISTS).map(k => [k, listFromText(s[`list_${k}`])]));
     onSave(patch);
   };
   const save = () => { commit(); onClose(); };
@@ -153,6 +158,13 @@ export function SettingsModal({ at = null, member = false, cloudCtl, settings, c
           : "Off: no bar and no review count on the bell. The Trades page still marks what's left."}>
           <Segmented label="Daily review reminder" options={[["on", "On"], ["off", "Off"]]} value={s.reviewReminder} onChange={(v) => setS({ ...s, reviewReminder: v })} className="seg-auto" />
         </Group>
+        <h3 className="sub-head" id="review-lists">Mistake lists</h3>
+        <p className="nsf-hint" style={{ marginTop: -4 }}>What you pick from when you log a mistake. One per line; an emptied list goes back to the starting one.</p>
+        <div className="g3" data-review-lists>
+          <Textarea label="Mistakes" rows={6} value={s.list_mistakes} onChange={up("list_mistakes")} />
+          <Textarea label="Mindsets" rows={6} value={s.list_mindsets} onChange={up("list_mindsets")} />
+          <Textarea label="Triggers" rows={6} value={s.list_triggers} onChange={up("list_triggers")} />
+        </div>
 
         <h3 className="sub-head">Cloud sync</h3>
         <CloudSection ctl={cloudCtl} backup={backup} />
