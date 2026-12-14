@@ -16,7 +16,8 @@ import { InvestMorePage } from "../pages/InvestMore.jsx";
 import { INVEST_SUBS } from "./routes.js";
 import { BookPage } from "../pages/Book.jsx";
 import { PropDash, PropPage } from "../pages/PropPage.jsx";
-import { isBookPage, isLearnToday, isTodayPage } from "./tabs.js";
+import { allProp, isBookPage, isLearnToday, isTodayPage } from "./tabs.js";
+import { StrategyPool } from "../components/StrategyPool.jsx";
 import { TodayPage } from "../pages/TodayPage.jsx";
 import { store } from "../lib/storage.js";
 import { ToolsPage } from "../pages/Tools.jsx";
@@ -67,6 +68,8 @@ export function PageHost({ a }) {
       {page === "dashboard" && isBookPage(a) && (world === "prop" ? <PropPage a={a} /> : <BookPage a={a} />)}
       {isLearnToday(a) && <PropPage a={a} learnToday />}
       {page === "insights" && isBookPage(a) && <InsightsHead a={a} />}
+      {/* The strategy pool (#84 phase 7): Prop's All insights, both apps */}
+      {page === "insights" && isBookPage(a) && world === "prop" && allProp(a) && <StrategyPool trades={trades} settings={settings} cloud={cloud} />}
       {page === "insights" && isBookPage(a) && <Dashboard insights key={"i" + view.id} startPeriod={store.get("nsf_book_period", "month")} kiteLive={view.id === "All" || view.id === "Kite" ? kiteLive : null} trades={viewTrades} allTrades={tview} settings={settings} setSettings={setSettings} disp={disp} view={view} capital={viewCapital} allCapital={capital} setAccount={setAccount} plans={plans} missed={missed} twins={twins} mtfBuys={mtfBuys} onNeed={onNeed} go={go} onAdd={() => setQuickAdd({ prefill: null })} openAccounts={openAccounts} propStates={propStates} propActions={propActions} />}
       {isTodayPage(a) && <TodayPage a={a} />}
       {(page === "dashboard" || page === "insights") && !isBookPage(a) && !isTodayPage(a) && !isLearnToday(a) && <Dashboard key={dashAt} startPeriod={dashStart} kiteLive={view.id === "All" || view.id === "Kite" ? kiteLive : null} onKiteSync={cloud.enabled ? kiteSync : null} kiteBusy={kiteBusy} trades={viewTrades} allTrades={tview} settings={settings} setSettings={setSettings} disp={disp} view={view} capital={viewCapital} allCapital={capital} setAccount={setAccount} needs={offBar(needs)} reviewBar={barShown} plans={plans} onCloseManual={closeManualTrade} onEditManual={editTrade} onSettle={settleKitePosition} missed={missed} kiteQuestions={world === "prop" ? [] : kiteQuestions} onAnswerKite={answerKite} onSetStop={setStop} onSetDelta={setDelta} exposureLive={world === "prop" ? null : kiteLive} twins={twins.filter(p => !p.sure)} onFoldLogged={(p) => foldLogged([p])} onDeleteTrade={deleteTrade} mtfBuys={mtfBuys} onNeed={onNeed} go={go} onAdd={() => setQuickAdd({ prefill: null })} openAccounts={openAccounts} propStates={propStates} propActions={propActions} />}

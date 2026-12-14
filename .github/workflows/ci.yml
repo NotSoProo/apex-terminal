@@ -74,11 +74,14 @@ jobs:
           VERCEL_TOKEN: ${{ secrets.LEARN_VERCEL_TOKEN }}
           VERCEL_ORG_ID: ${{ secrets.LEARN_VERCEL_ORG_ID }}
           ADMIN_PASSCODE: ${{ secrets.LEARN_ADMIN_PASSCODE }}
+          # The strategy pool's shared key (#84 phase 7): the same value as COHORT_KEY in Atul's own Vercel project
+          COHORT_KEY: ${{ secrets.COHORT_KEY }}
         run: |
           vercel project add "$PROJECT" --token "$VERCEL_TOKEN" || echo "project $PROJECT already there"
           printf student | vercel env add NSF_EDITION production --force --project "$PROJECT" --token "$VERCEL_TOKEN"
           printf student | vercel env add VITE_EDITION production --force --project "$PROJECT" --token "$VERCEL_TOKEN"
           if [ -n "$ADMIN_PASSCODE" ]; then printf '%s' "$ADMIN_PASSCODE" | vercel env add APP_PASSCODE production --force --project "$PROJECT" --token "$VERCEL_TOKEN"; fi
+          if [ -n "$COHORT_KEY" ]; then printf '%s' "$COHORT_KEY" | vercel env add COHORT_KEY production --force --project "$PROJECT" --token "$VERCEL_TOKEN"; fi
       - name: Build the student edition
         if: steps.ready.outputs.go
         env:

@@ -23,7 +23,7 @@ const propInUse = (a) => (a.viewTrades || []).length > 0 || (a.propStates || [])
 /** All of the prop side: the account picked is Prop itself (with one live account the view is that account either way,
  *  so the pick tells Today from the account's page) */
 // (a pick for an account that's gone is all of Prop, as the address bar has it)
-const allProp = (a) => a.account !== undefined ? a.account === PROP || viewOf(a.settings, a.account, "prop").id !== a.account
+export const allProp = (a) => a.account !== undefined ? a.account === PROP || viewOf(a.settings, a.account, "prop").id !== a.account
   : a.view.id === PROP || a.view.id === viewOf(a.settings, PROP, "prop").id;
 /** NSF² Learn's Today (#84 4g): every prop account at a glance, the review queue and a rule from the Playbook */
 export const isLearnToday = (a) => !!a.propOnly && a.page === "dashboard" && a.world === "prop" && a.view.kind === "prop" && allProp(a) && propInUse(a);

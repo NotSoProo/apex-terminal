@@ -9,6 +9,7 @@ import { setBiasSettings } from "../lib/bias.js";
 import { mergeData } from "../lib/merge.js";
 import { isPlan } from "../lib/plans.js";
 import { store, saveSyncBase, SYNC_BASE_KEY } from "../lib/storage.js";
+import { strategyRowsOf } from "../lib/strategy.js";
 import { setAccountFees, setAccountShares, setOwnUsdAccounts } from "../lib/trades.js";
 import { usePersisted } from "../ui/hooks.js";
 
@@ -54,6 +55,13 @@ export function useCloudSync({ big, trades, setTrades, fills, setFills, ignored,
   // A passcode that opens someone else's journal never merges into or uploads over theirs from here: the device can
   // only swap to their copy (yours downloads first). Uploads carry it too, and the server refuses a mismatch.
   const whoseNow = () => store.get(WHOSE_KEY, null) ?? whoOf(cloudInfo);
+  // An upload: the data, and the strategy pool's rows worked out from it (#84 phase 7; no money, no words). If they
+  // can't be worked out, none are sent and the cloud keeps the last ones: the sync itself never waits on the pool.
+  const upBody = (data, baseVersion, force) => {
+    let strategy;
+    try { strategy = strategyRowsOf(data.trades, { ...DEFAULT_SETTINGS, ...data.settings }); } catch { strategy = undefined; }
+    return { data, baseVersion, force, device: deviceName(), expect: whoseNow() || undefined, strategy };
+  };
   const noteCloud = (res) => {
     if (res.usage || res.role) setCloudInfo(i => ({ ...(i || {}), ...(res.usage ? { usage: res.usage } : {}),
       ...(res.role ? { role: res.role, member: res.member || null, members: Array.isArray(res.members) ? res.members : [] } : {}) }));
@@ -116,7 +124,7 @@ export function useCloudSync({ big, trades, setTrades, fills, setFills, ignored,
     setSync({ state: "syncing" });
     let data = cur.data, baseVersion = cur.cloud.version, res;
     for (let attempt = 0; attempt < 3; attempt++) {
-      res = await cloudCall("PUT", cur.cloud.passcode, { data, baseVersion, force, device: deviceName(), expect: whoseNow() || undefined });
+      res = await cloudCall("PUT", cur.cloud.passcode, upBody(data, baseVersion, force));
       if (res.status !== 409) break;
       if (force) continue; // another device's write landed mid-way: a forced upload just goes again
       if (forceNextPush.current) break; // a restore came in meanwhile: it replaces the cloud copy, never combined with it
@@ -231,7 +239,7 @@ export function useCloudSync({ big, trades, setTrades, fills, setFills, ignored,
   // force: replace whatever the cloud has (only when the person chose "Use this device only")
   const uploadAll = async (passcode, baseVersion, force = true) => {
     const data = localCore();
-    const up = await cloudCall("PUT", passcode, { data, baseVersion, force, device: deviceName(), expect: whoseNow() || undefined });
+    const up = await cloudCall("PUT", passcode, upBody(data, baseVersion, force));
     if (up.status === 412) return { ...up, error: otherJournalMsg(whoOf(up)) };
     if (up.status !== 200) return up;
     noteCloud(up);
