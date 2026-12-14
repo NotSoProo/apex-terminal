@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { store } from "../lib/storage.js";
+import { adoptSaved, afterChange, formOf, loadDraft } from "../lib/syncedForm.js";
 import { ReviewExtrasCtx as Ctx, useReviewExtras } from "../app/reviewExtrasContext.js";
 import { BIAS_MARKET_NAMES, biasArrow } from "../lib/bias.js";
 import { addDays, fmtDay, today } from "../lib/dates.js";
@@ -177,41 +178,32 @@ function Choice({ label, options, value, onChange, data }) {
 }
 
 /**
- * A form over one saved entry (the day's check, the month's words). What you type is kept as a draft on this device, so
- * leaving the tab or the day loses nothing. Field by field: an entry saved on another device that arrives while this is
- * open fills every field you haven't touched here, so Save never writes an old value back over another device's newer
- * one. A draft that only repeats what's saved is no draft.
+ * A form over one saved, synced entry (the day's check, the month's words): drafts kept field by field on this device,
+ * another device's save taken in for every field you haven't touched (lib/syncedForm.js has the rules and the tests).
  */
 function useSyncedForm(draftKey, saved, blank) {
-  const keys = Object.keys(blank);
-  const same = (a, b) => JSON.stringify(a ?? "") === JSON.stringify(b ?? "");
-  const fromSaved = () => Object.fromEntries(keys.map(k => [k, saved?.[k] ?? blank[k]]));
   const [start] = useState(() => {
-    const base = fromSaved(), d = store.get(draftKey, null), at = Date.parse(saved?.completedAt || "") || 0;
-    const mine = d && (!at || d._at > at) ? keys.filter(k => k in d && !same(d[k], base[k])) : [];
-    if (d && (!at || d._at > at) && !keys.some(k => k in d)) return { form: base, touched: [] }; // another form's draft (the older month questions): left for it
-    if (!mine.length) { if (d) store.set(draftKey, null); return { form: base, touched: [] }; }
-    return { form: { ...base, ...Object.fromEntries(mine.map(k => [k, d[k]])) }, touched: mine };
+    const l = loadDraft(store.get(draftKey, null), saved, blank);
+    store.set(draftKey, afterChange(l.form, l.form, l.touched, saved, blank, l.old).draft); // in today's shape, or gone
+    return l;
   });
   const [form, setForm] = useState(start.form);
-  const touched = useRef(new Set(start.touched)), savedAt = saved?.completedAt, seen = useRef(savedAt);
+  const touched = useRef(start.touched), old = useRef(start.old);
+  const [hasOld, setHasOld] = useState(!!start.old);
+  const savedAt = saved?.completedAt, seen = useRef(savedAt);
   useEffect(() => {
     if (savedAt === seen.current) return;
     seen.current = savedAt;
-    if (!savedAt) return;
-    const base = fromSaved();
-    setForm(f => { const next = { ...f }; for (const k of keys) if (!touched.current.has(k)) next[k] = base[k]; return next; });
-    if (!touched.current.size) store.set(draftKey, null);
+    if (savedAt) setForm(f => adoptSaved(f, touched.current, saved, blank));
   }, [savedAt]); // eslint-disable-line react-hooks/exhaustive-deps
   const change = (fn) => setForm(f => {
-    const next = fn(f), base = fromSaved();
-    for (const k of keys) if (!same(next[k], f[k])) { if (same(next[k], base[k])) touched.current.delete(k); else touched.current.add(k); }
-    store.set(draftKey, touched.current.size ? { ...next, _at: Date.now() } : null);
+    const next = fn(f), r = afterChange(f, next, touched.current, saved, blank, old.current);
+    touched.current = r.touched; store.set(draftKey, r.draft);
     return next;
   });
-  const done = () => { store.set(draftKey, null); touched.current.clear(); };
-  const dirty = !same(form, fromSaved());
-  return { form, change, dirty, done };
+  const done = () => { store.set(draftKey, null); touched.current = {}; old.current = null; setHasOld(false); };
+  const dirty = JSON.stringify(form) !== JSON.stringify(formOf(saved, blank)) || hasOld;
+  return { form, change, dirty, done, old: start.old };
 }
 
 /** Review → Day: the check after the session (yours only), then the day's setups not taken */
@@ -222,15 +214,23 @@ export function DayCheck({ trades = [] }) {
   if (!x) return null;
   return <DayCheckFor key={day} day={day} setDay={setDay} x={x} ids={ids} />;
 }
-const DAY_BLANK = { bias: {}, dol: "", scenario: "", plan: "", lesson: "" };
+// The day's check as flat fields, the bias one per market ("bias:XAUUSD"), so a draft and another device's save mix
+// market by market
+const flatDay = (v) => v ? { ...v, ...Object.fromEntries(Object.entries(v.bias || {}).map(([m, a]) => [`bias:${m}`, a])) } : null;
 function DayCheckFor({ day, setDay, x, ids }) {
   const saved = dayCheckOf(x.reviews, day);
   const markets = dayMarkets(x.settings, day);
-  const { form: f, change, dirty, done } = useSyncedForm(`nsf_day_draft_${day}`, saved, DAY_BLANK);
-  const setF = change;
+  const blank = { dol: "", scenario: "", plan: "", lesson: "", ...Object.fromEntries([...new Set([...markets.map(m => m.market), ...Object.keys(saved?.bias || {})])].map(m => [`bias:${m}`, ""])) };
+  const { form, change, dirty, done } = useSyncedForm(`nsf_day_draft_${day}`, flatDay(saved), blank);
+  const f = { ...form, bias: Object.fromEntries(Object.keys(blank).filter(k => k.startsWith("bias:")).map(k => [k.slice(5), form[k]]).filter(([, v]) => v)) };
+  const setF = (fn) => change(cur => {
+    const nextNested = fn({ ...cur, bias: Object.fromEntries(Object.keys(blank).filter(k => k.startsWith("bias:")).map(k => [k.slice(5), cur[k]])) });
+    const { bias, ...rest } = nextNested;
+    return { ...rest, ...Object.fromEntries(Object.keys(blank).filter(k => k.startsWith("bias:")).map(k => [k, bias?.[k.slice(5)] || ""])) };
+  });
   const setups = setupsOnDay(x.reviews, day), dayMistakes = mistakesOnDay(x.reviews, day, ids);
   const empty = !Object.values(f.bias || {}).some(Boolean) && !f.dol && !f.scenario && !f.plan && !String(f.lesson || "").trim();
-  const save = () => { x.save(DAY + day, { bias: f.bias || {}, dol: f.dol, scenario: f.scenario, plan: f.plan, lesson: String(f.lesson || "").trim() }); done(); };
+  const save = () => { x.save(DAY + day, { bias: f.bias, dol: f.dol, scenario: f.scenario, plan: f.plan, lesson: String(f.lesson || "").trim() }); done(); };
   return <>
     <div className="bk-sh"><h2>After the session</h2>
       <span className="row bk-sh-x" style={{ gap: 2 }}>
@@ -283,9 +283,9 @@ export function MonthPerformance({ month, trades, onSave }) {
 function MonthPerformanceOf({ month, trades, x, onSave }) {
   const m = monthNumbers(trades, x.reviews, x.settings, month);
   const saved = x.reviews[month] || null;
-  const { form, change, dirty, done } = useSyncedForm(`nsf_review_draft_${month}`, saved, Object.fromEntries(MONTH_WORDS.map(([k]) => [k, ""])));
-  // answers to the older questions: saved, or a draft typed before they changed (kept and saved with the month)
-  const oldDraft = useState(() => { const d = store.get(`nsf_review_draft_${month}`, null); return d && !MONTH_WORDS.some(([k]) => k in d) ? d : null; })[0];
+  const { form, change, dirty, done, old: draftOld } = useSyncedForm(`nsf_review_draft_${month}`, saved, Object.fromEntries(MONTH_WORDS.map(([k]) => [k, ""])));
+  // answers to the older questions: saved, or a draft typed before they changed (kept, and saved with the month)
+  const oldDraft = draftOld;
   const olderVal = (k) => saved?.[k] || oldDraft?.[k] || "";
   const older = OLD_MONTH_WORDS.filter(([k]) => olderVal(k));
   const top = m.mostOften;
