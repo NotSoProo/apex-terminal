@@ -5,14 +5,16 @@ import { fmt } from "../lib/money.js";
 import { openingOffer, parseStatement, suggestCapital } from "../lib/kiteBook.js";
 import { CapitalPanel, NotSorted } from "./KiteBook.jsx";
 import { parseKiteCsv } from "../lib/kite.js";
-import { checkMonth, kiteMonths, monthBounds, monthNeeds, monthStatus } from "../lib/monthClose.js";
+import { checkMonth, monthBounds, monthNeeds, monthStatus } from "../lib/monthClose.js";
+import { statementDone } from "../lib/closes.js";
 import { segOf, spanOfFills } from "../lib/coverage.js";
 import { labelOf } from "../lib/instruments.js";
-import { Btn, Card, Icon } from "../ui/kit.jsx";
+import { Btn, Icon } from "../ui/kit.jsx";
 import { C } from "../ui/theme.js";
 
-// Closing a month with Kite (monthClose.js): the month's tradebook in, the checking all here. One card on Import: what
-// to download, a drop for the files, and the result — "matches Kite", or one line per thing that doesn't.
+// Closing a month with Kite (monthClose.js): the month's tradebook in, the checking all here. Review → Month (#84 6)
+// opens it under Kite's tradebook row: what to download, a drop for the files, and the result — "matches Kite", or one
+// line per thing that doesn't. The funds statement (Statement, below) opens under its own row.
 const LONG = (ym) => new Date(`${ym}-15T00:00:00Z`).toLocaleString("en-IN", { month: "long", year: "numeric", timeZone: "UTC" });
 const SHORT = (ym) => new Date(`${ym}-15T00:00:00Z`).toLocaleString("en-IN", { month: "short", timeZone: "UTC" });
 const qty = (q) => (+q || 0).toLocaleString("en-IN");
@@ -21,9 +23,7 @@ const qty = (q) => (+q || 0).toLocaleString("en-IN");
 const lastTradingDayOf = (d) => { let x = d; for (let i = 0; i < 15 && !isTradingDay(x); i++) x = addDays(x, -1); return x; };
 const FY_START = (d = today()) => `${+d.slice(5, 7) >= 4 ? d.slice(0, 4) : +d.slice(0, 4) - 1}-04-01`;
 
-export function MonthClose({ due, trades = null, fills, ignored, settings, onImportBook, onKiteIgnored, onMonthChecked, notify, kiteBook = null }) {
-  const months = useMemo(() => kiteMonths({ fills, ignored, settings }).slice(0, 12), [fills, ignored, settings]);
-  const [month, setMonth] = useState(() => due?.month || months.find(m => !m.ok)?.month || months[0]?.month || null);
+export function TradebookClose({ month, trades = null, fills, ignored, settings, onImportBook, onKiteIgnored, onMonthChecked, notify }) {
   const [book, setBook] = useState(null); // this month's tradebook fills, every file dropped this session
   const [ranges, setRanges] = useState([]); // the days those files cover ([segment, from, to]), and months you confirmed
   const [err, setErr] = useState(null);
@@ -40,7 +40,7 @@ export function MonthClose({ due, trades = null, fills, ignored, settings, onImp
     const found = res.deleted.length || res.extra.length || res.positions.length;
     if (res.fillsOk ? (!verified || (res.ok && status !== "ok")) : verified && found) onMonthChecked?.(month, res);
   }, [res, verified, status, month, onMonthChecked]);
-  if (!months.length || !month) return null;
+  if (!month) return null;
 
   const read = async (list) => {
     const files = [...(list || [])];
@@ -84,18 +84,7 @@ export function MonthClose({ due, trades = null, fills, ignored, settings, onImp
 
   const segs = needs?.segments || [];
   return (
-    <Card id="month-close" title={`Close ${LONG(month)}`} sub="Prove the month matches Kite: upload its tradebook and every fill, deletion and month-end position is checked here."
-      aside={verified ? <span data-month-status={status} style={{ color: C.green, fontSize: 13, fontWeight: 600 }}>{status === "ok" ? "✓ Verified" : "✓ Fills verified"}</span> : null}>
-      <div className="stack" style={{ gap: 12 }} data-month-close={month}>
-        {months.length > 1 && (
-          <div className="row" role="group" aria-label="Month" style={{ gap: 6, flexWrap: "wrap" }}>
-            {months.slice(0, 6).map(m => (
-              <button key={m.month} type="button" className="mc-chip" aria-pressed={m.month === month} data-month={m.month} onClick={() => { setMonth(m.month); setBook(null); setRanges([]); setErr(null); setPartial([]); }}>
-                {SHORT(m.month)}{m.ok ? " ✓" : ""}
-              </button>
-            ))}
-          </div>
-        )}
+      <div className="stack mc-body" style={{ gap: 12 }} data-tradebook-close={month} data-month-status={verified ? status : "no"}>
         {segs.length > 0 && (
           <p className="nsf-hint" style={{ margin: 0 }} data-month-what>
             Console → Reports → Tradebook · <b>{segs.join(" and ")}</b> · {fmtDay(needs.from)} – {fmtDay(needs.to)}{segs.length > 1 ? ", one file each" : ""}, then drop {segs.length > 1 ? "them" : "it"} here.
@@ -151,15 +140,13 @@ export function MonthClose({ due, trades = null, fills, ignored, settings, onImp
             {res.unchecked && <p className="nsf-hint" style={{ margin: 0 }}>No Kite record of {fmtDay(res.unchecked)}'s open (no sync that day), so what you held at the month's end couldn't be checked.</p>}
           </div>
         )}
-        {kiteBook && <Statement month={month} settings={settings} trades={trades} fills={fills} book={kiteBook} notify={notify} />}
       </div>
-    </Card>
   );
 }
 
 // ── The funds statement (#77): the second drop of the month close. Console's ledger, equity and commodity, each line
 // kept once. Then what NSF² couldn't sort, and the month's trading capital. ──
-function Statement({ month, settings, trades, fills = [], book, notify }) {
+export function Statement({ month, settings, trades, fills = [], book, notify }) {
   const [msg, setMsg] = useState(null);
   const [err, setErr] = useState(null);
   const [short, setShort] = useState(null); // the file's lines stop before the month's last trading day: asked
@@ -167,7 +154,7 @@ function Statement({ month, settings, trades, fills = [], book, notify }) {
   const through = settings?.kiteStatementThrough || null;
   const from = through ? (through < to ? through : monthBounds(month)[0]) : FY_START(to);
   // This month's own lines are in, and the statement reaches its last trading day (a weekend after it has no lines)
-  const done = !!settings?.kiteCash?.[month] && !!through && (through >= to || through >= lastTradingDayOf(to));
+  const done = statementDone(settings, month); // the same test as the month close's row (closes.js)
   const ledger = ledgerOf(settings);
   // The capital step belongs to the latest month: setting the next month's from its close
   const latest = month === shiftMonth(today().slice(0, 7), -1);
@@ -198,11 +185,8 @@ function Statement({ month, settings, trades, fills = [], book, notify }) {
   const offer = openingOffer(settings, ledger, trades || []);
   const sug = latest && !set ? suggestCapital({ settings, ledger, trades: trades || [], fills, kiteLive: book.kiteLive, model: book.capital, month, setDate: next }) : null;
   return (
-    <div className="stack" style={{ gap: 10, marginTop: 4, paddingTop: 12, borderTop: "1px solid var(--border)" }} data-statement={done ? "done" : "due"}>
-      <div className="between" style={{ gap: 10 }}>
-        <h3 className="sub-head" style={{ margin: 0 }}>Funds statement</h3>
-        {done && <span style={{ color: C.green, fontSize: 13, fontWeight: 600 }} data-statement-through={through}>✓ Through {fmtDay(through)}</span>}
-      </div>
+    <div className="stack mc-body" style={{ gap: 10 }} data-statement={done ? "done" : "due"}>
+      {done && <span style={{ color: C.green, fontSize: 13, fontWeight: 600 }} data-statement-through={through}>✓ Through {fmtDay(through)}</span>}
       {!done && <p className="nsf-hint" style={{ margin: 0 }} data-statement-what>Console → Funds → Statement · <b>equity and commodity</b> · {fmtDay(from, { day: "numeric", month: "short", year: "numeric" })} – {fmtDay(to, { day: "numeric", month: "short", year: "numeric" })}, then drop the CSV{"s"} here. Deposits, withdrawals and every account charge come in; settlements don't (the trades already count them).</p>}
       <label className="month-drop" style={{ display: "flex", alignItems: "center", gap: 10, padding: "12px 14px", border: `1px dashed ${C.border}`, borderRadius: 12, cursor: "pointer" }}>
         <input type="file" multiple accept=".csv,.txt,text/csv" className="sr-only" data-statement-files onChange={(e) => { read(e.target.files); e.target.value = ""; }} />

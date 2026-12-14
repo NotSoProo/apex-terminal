@@ -152,7 +152,7 @@ const arr = (v) => Array.isArray(v) ? v : [];
 const obj = (v) => isObj(v) ? v : {};
 
 // Settings kept as maps of records, by id or by date: how many levels down a record sits (bias: week → instrument)
-const KEYED = { accounts: 1, ledger: 1, mtfLog: 1, pledgedLog: 1, investLog: 1, investStatements: 1, mtf: 1, bias: 2, optionPresets: 1, propSizes: 1, groupDismissed: 1 };
+const KEYED = { accounts: 1, ledger: 1, mtfLog: 1, pledgedLog: 1, investLog: 1, investStatements: 1, mtf: 1, bias: 2, optionPresets: 1, propSizes: 1, groupDismissed: 1, closes: 1 };
 const addMissing = (cloud, device, depth) => {
   const out = { ...cloud };
   for (const [id, v] of Object.entries(device)) {
@@ -169,6 +169,22 @@ const addMissing = (cloud, device, depth) => {
 export const combineSettings = (cloud, device) => {
   const out = mergeFields(null, cloud, device);
   for (const [k, depth] of Object.entries(KEYED)) if (isObj(cloud[k]) && isObj(device[k])) out[k] = addMissing(cloud[k], device[k], depth);
+  return out;
+};
+
+const later = (a, b) => (String(b?.at || "") > String(a?.at || "") ? b : a);
+/** Two devices' closes (#84 6): per month, the month's own fields (when, how, what wasn't done) from the later close,
+ *  each book from whichever side saved it later */
+export const mergeCloses = (lc, rc) => {
+  const out = {};
+  for (const m of new Set([...Object.keys(lc), ...Object.keys(rc)])) {
+    const l = isObj(lc[m]) ? lc[m] : null, r = isObj(rc[m]) ? rc[m] : null;
+    if (!l || !r) { out[m] = l || r; continue; }
+    // a book the later close left out (an account archived since) comes back only if the other side saved it after
+    const top = later(l, r), other = top === l ? r : l, books = { ...obj(top.books) };
+    for (const [b, v] of Object.entries(obj(other.books))) if (!books[b] ? String(v?.at || "") > String(top.at || "") : true) books[b] = later(books[b] || null, v);
+    out[m] = { ...top, books };
+  }
   return out;
 };
 
@@ -206,6 +222,10 @@ export const mergeData = (base, local, remote, { keepLocal = false } = {}) => {
     for (const day of Object.keys(si)) days[day] = ri[day] !== undefined ? ri[day] : si[day];
     settings = { ...settings, investLog: days };
   }
+  // Closed months (#84 6): each book's saved figures come whole from the device that saved them last, never field by
+  // field (a merge mustn't make a close neither device made); a month only one device closed is kept
+  const lc = obj(local.settings?.closes), rc = obj(remote.settings?.closes);
+  if (Object.keys(lc).length || Object.keys(rc).length) settings = { ...settings, closes: mergeCloses(lc, rc) };
   // How far Kite's funds statement reaches (#77): the furthest either device has, never moved back
   const thru = [local.settings?.kiteStatementThrough, remote.settings?.kiteStatementThrough].filter(d => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d)).sort().pop();
   if (thru) settings = { ...settings, kiteStatementThrough: thru };

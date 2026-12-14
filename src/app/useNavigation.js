@@ -8,7 +8,7 @@ import { closedDate, closedAt, platformOf } from "../lib/trades.js";
 import { PAGES } from "./boot.js";
 
 // Moving around: pages, Offline under More, review mode, and what a nudge opens (from App.jsx, #84 3a)
-export function useNavigation({ page, setPage, setModal, setReviewAt = () => {}, setCalcTab = () => {}, setInvestAt = () => {}, world, setWorld, account, setAccount, setViews, propOnly, settings, tview, reviewSince, kiteLogin, openCapital }) {
+export function useNavigation({ page, setPage, setModal, setReviewAt = () => {}, setCalcTab = () => {}, setInvestAt = () => {}, world, setWorld, account, setAccount, setViews, propOnly, settings, tview, reviewSince, kiteLogin, openCapital, recloseNow = () => {} }) {
   const pageInfo = PAGES[page] || PAGES.dashboard;
   // The phone strip's day: the dashboard opens on Today without changing the period it remembers
   const [dashAt, setDashAt] = useState(0);
@@ -106,7 +106,10 @@ export function useNavigation({ page, setPage, setModal, setReviewAt = () => {},
     // page, that book's first
     else if (item.kind === "close") toCard("open-positions", world === "prop" ? "prop" : item.account === offlineAcct ? "offline" : "kite", "center");
     else if (item.kind === "kite-missed") go("import");
-    else if (item.kind === "month-close") { go("import"); setTimeout(() => document.getElementById("month-close")?.scrollIntoView({ behavior: "smooth", block: "start" }), 120); }
+    // the month's close is Review → Month (#84 6); a closed month that moved opens on its close, Re-close saves it again
+    else if (item.kind === "month-close") openReviewTab("month", item.month || shiftMonth(today().slice(0, 7), -1));
+    else if (item.kind === "month-drift") { openReviewTab("month", item.month); setTimeout(() => document.getElementById("month-closed")?.scrollIntoView({ behavior: "smooth", block: "start" }), 150); }
+    else if (item.kind === "month-reclose") recloseNow(item.month, item.book);
     else if (item.kind === "kite-question") toCard("kite-questions", "kite", "center");
     // the Exposure card: the account a daily-limit alert is about, else every account in the world (on prop, the funded
     // ones together)

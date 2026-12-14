@@ -1,6 +1,6 @@
-"""The tradebook as the final word: closing last month with Kite (the deleted real fills offered back, a phantom found
-and removed, a typed exit replaced by the real one, month-end positions against Kite's next open, then "matches Kite"
-on the Dashboard), and the one question where Kite's record fits two stories. Made-up trades only."""
+"""The tradebook as the final word: closing last month with Kite in Review → Month's tradebook row (#84 6; the deleted
+real fills offered back, a phantom found and removed, a typed exit replaced by the real one, month-end positions against
+Kite's next open, then "matches Kite"), and the one question where Kite's record fits two stories. Made-up trades only."""
 import datetime as dt, re
 from playwright.sync_api import sync_playwright
 from _nsf import BASE, NO_NUDGES, axe, check, finish, launch, ready, reset, tmp_path, go, tab, book_view
@@ -55,7 +55,7 @@ with sync_playwright() as p:
     seed(pg)
     pg.locator("header").get_by_role("button", name=re.compile("^Notifications")).click(); pg.wait_for_timeout(300)
     m = re.sub(r"\s+", " ", pg.get_by_role("dialog", name="Notifications").inner_text())
-    check(f"Close {LMN}: upload its tradebook" in m, f"the bell: close {LMN}")
+    check(re.search(rf"Close {LMN}: \d of \d books done", m) is not None, f"the bell: close {LMN} (#84 6: every book's close)")
     check("1 question about Kite trades" in m, "the bell: the one question")
     pg.keyboard.press("Escape"); pg.wait_for_timeout(250)
     check(pg.locator("[data-kite-check]").count() == 0, "#77: the card doesn't say it; a month not yet checked is in the bell")
@@ -70,11 +70,13 @@ with sync_playwright() as p:
     go(pg, "Trades"); pg.wait_for_timeout(500)
     pg.get_by_role("button", name=re.compile("^All$")).first.click() if pg.get_by_role("button", name=re.compile("^All$")).count() else None
     check(pg.get_by_text("Typed exit", exact=True).count() >= 1, "a typed exit is marked as typed")
-    # close the month from the bell (#77: not from the card)
+    # close the month from the bell (#77: not from the card), in Review → Month (#84 6): the tradebook row, opened
     pg.locator("header").get_by_role("button", name=re.compile("^Notifications")).click(); pg.wait_for_timeout(300)
-    pg.get_by_role("dialog").locator("li, .list-row, div").filter(has_text=f"Close {LMN}").get_by_role("button", name="Upload").first.click(); pg.wait_for_timeout(600)
-    card = pg.locator("[data-month-close]")
-    check(card.count() == 1 and f"Close {LMN}" in pg.locator("#month-close").inner_text(), "Import opens on the month's close")
+    pg.get_by_role("dialog").locator(".need-row").filter(has_text=f"Close {LMN}").first.click(); pg.wait_for_timeout(600)
+    check(pg.locator(f"[data-review-month='{LMK}']").count() == 1 and pg.locator("[data-close='kite-tradebook']").get_attribute("data-done") == "no", "the bell opens Review → Month on its close")
+    pg.locator("[data-close='kite-tradebook'] button.bk-row").click(); pg.wait_for_timeout(400)
+    card = pg.locator(f"[data-close-panel='kite-tradebook']")
+    check(card.locator(f"[data-tradebook-close='{LMK}']").count() == 1, "…its tradebook row opens the check")
     what = card.locator("[data-month-what]").inner_text()
     check("Commodity" in what and "F&O" in what and "1 " in what, f"…saying which tradebooks, for which days ({what})")
     axe(pg, "month close")
@@ -107,9 +109,10 @@ with sync_playwright() as p:
     check(len(c2) == 1 and c2[0]["exitPrice"] == "5850" and c2[0]["exitDate"] == d(LM, 12), "the real exit, not the typed guess")
     ig = data(pg, "ignored")
     check(all(k not in ig for k in SILVER_KEYS) and "kite:MCX:g1" in ig, "restored and removed (both undoable)")
+    check(pg.locator("[data-close='kite-tradebook']").get_attribute("data-done") == "yes", "the row reads done")
     tab(pg, "Kite"); book_view(pg, "Dashboard"); pg.wait_for_timeout(500)
     check(pg.locator("[data-kite-check]").count() == 0 and "Matches Kite" not in main(pg), "#77: no green Matches Kite on the card")
-    check(f"Close {LMN}" not in main(pg), "nothing left to close")
+    check(f"Close {LMN}" not in main(pg), "nothing left to close on Kite's page")
     pg.close()
 
     # phone: the card fits
@@ -117,8 +120,9 @@ with sync_playwright() as p:
     seed(ph)
     ph.evaluate("window.scrollTo(0, 0)")
     ph.locator("header").get_by_role("button", name=re.compile("^Notifications")).click(); ph.wait_for_timeout(300)
-    ph.get_by_role("dialog").locator("li, .list-row, div").filter(has_text=f"Close {LMN}").get_by_role("button", name="Upload").first.click(); ph.wait_for_timeout(600)
-    check(ph.locator("[data-month-close]").count() == 1, "[phone] the bell opens the month's close")
+    ph.get_by_role("dialog").locator(".need-row").filter(has_text=f"Close {LMN}").first.click(); ph.wait_for_timeout(600)
+    ph.locator("[data-close='kite-tradebook'] button.bk-row").click(); ph.wait_for_timeout(400)
+    check(ph.locator(f"[data-close-panel='kite-tradebook'] [data-tradebook-close='{LMK}']").count() == 1, "[phone] the bell opens the month's close")
     w = ph.evaluate("document.documentElement.scrollWidth - window.innerWidth")
     check(w <= 0, f"[phone] no sideways scroll ({w}px)")
     ph.close()

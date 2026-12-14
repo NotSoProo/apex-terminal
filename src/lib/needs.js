@@ -2,6 +2,7 @@
 import { addDays, fmtDay, isTradingDay, istDayOfMonth, istYmd, shiftMonth, today, weekStart } from "./dates.js";
 import { closedDate, isClosed, platformOf } from "./trades.js";
 import { toReview } from "./review.js";
+import { fmtAbs } from "./money.js";
 
 export const kiteSyncedToday = (kiteLive) => {
   const at = kiteLive?.syncedAt, ms = typeof at === "number" ? at : Date.parse(at); // a time stamp, or older data's ISO text
@@ -92,6 +93,20 @@ export const kiteMissed = ({ trades = [], fills = [], kiteLive, now = today() })
   return { from: items.map(i => i.from).sort()[0], to: now, items, segments: segs };
 };
 
+// "October 2026 closed: Kite net moved −₹2.4K (was ₹18.2K, now ₹15.8K) · after a change to its data". Hidden: no amounts
+// (and none for your ₹ books in R, or while your capital is hidden: their screens show those in R then)
+const BOOK = { kite: "Kite", invest: "Invest", prop: "Prop", offline: "Offline" };
+const signed = (v, unit) => unit === "n" ? `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v)}` : (v > 0 ? "+" : v < 0 ? "−" : "") + fmtAbs(Math.abs(v), unit);
+const plain = (v, unit) => unit === "n" ? String(v) : (v < 0 ? "−" : "") + fmtAbs(Math.abs(v), unit);
+export const driftText = (d, hidden = false) => {
+  const m = d.moves[0], money = m.unit !== "n";
+  const what = `${MONTHS[+d.month.slice(5, 7) - 1]} ${d.month.slice(0, 4)} closed: ${BOOK[d.book]} ${m.label} moved`
+    // the short forms only when they tell the two apart (₹18.2K → ₹15.8K; not $1.2K → $1.2K for a $37.50 move)
+    + (hidden && money ? "" : ` ${signed(m.diff, m.unit)}${plain(m.was, m.unit) !== plain(m.now, m.unit) ? ` (was ${plain(m.was, m.unit)}, now ${plain(m.now, m.unit)})` : ""}`)
+    + (d.moves.length > 1 ? `, and ${d.moves.length - 1} more figure${d.moves.length > 2 ? "s" : ""}` : "");
+  return `${what} · ${d.cause === "app" ? "with its data unchanged: an app update?" : "after a change to its data"}`;
+};
+
 // Stops are nudged for this week and last: an imported history without stops is a backlog, not something for today
 export const reviewWindowStart = () => addDays(weekStart(), -7);
 
@@ -112,7 +127,7 @@ export const reviewDaysText = (days) => {
  * The to-do list for one world. `reviewSince` is where the daily review counts from (null: the reminder is off).
  * Each item: { kind, text, action, level? ("red" | "amber" | "green"), ...what its action needs }
  */
-export const needsYouItems = ({ trades, kiteLive, reviews, propStates = [], ledger = [], reviewSince = null, ideas = [], missed = null, questions = [], monthDue = null }) => {
+export const needsYouItems = ({ trades, kiteLive, reviews, propStates = [], ledger = [], reviewSince = null, ideas = [], missed = null, questions = [], closeDue = null, drifts = [], hidden = false, inrHidden = hidden }) => {
   const closed = trades.filter(isClosed);
   const since = reviewWindowStart();
   const recent = closed.filter(t => closedDate(t) >= since);
@@ -139,8 +154,10 @@ export const needsYouItems = ({ trades, kiteLive, reviews, propStates = [], ledg
   if (missed) items.push({ kind: "kite-missed", text: `Kite missed trades since ${fmtDay(missed.from)}: upload the tradebook`, action: "Upload", level: "amber" });
   // Where Kite's later record fits two stories, one question each (kite.js reconcileKite)
   if (questions?.length) items.push({ kind: "kite-question", text: `${questions.length} question${questions.length !== 1 ? "s" : ""} about Kite trades`, action: "Answer", level: "amber" });
-  // Last month, waiting to be closed against Kite's tradebook (monthClose.js)
-  if (monthDue) items.push({ kind: "month-close", text: `Close ${MONTHS[+monthDue.month.slice(5, 7) - 1]}: upload its tradebook`, action: "Upload", level: "amber" });
+  // Last month, waiting to be closed across the books (#84 6, closes.js): Do now, from the 1st until it's closed
+  if (closeDue) items.push({ kind: "month-close", month: closeDue.month, text: `Close ${MONTHS[+closeDue.month.slice(5, 7) - 1]}: ${closeDue.done} of ${closeDue.total} books done`, action: "Close", level: "amber" });
+  // The tripwire (#84 6): a closed month whose figures moved, one note per book, with Re-close beside Open
+  for (const d of drifts) items.push({ kind: "month-drift", month: d.month, book: d.book, text: driftText(d, hidden || (inrHidden && d.book !== "prop")), action: "Open", level: d.cause === "app" ? "red" : "amber", alt: { label: "Re-close", kind: "month-reclose", aria: `Re-close ${BOOK[d.book]} for ${MONTHS[+d.month.slice(5, 7) - 1]} ${d.month.slice(0, 4)}` } });
   // Past expiry: settled at expiry, with no trade in the tradebook, so the settlement price is typed
   const missedIds = new Set((missed?.items || []).map(i => i.t.id));
   const staleT = trades.filter(t => !missedIds.has(t.id) && staleOf(t, kiteLive)), stale = staleT.length;
