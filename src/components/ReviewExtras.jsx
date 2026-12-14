@@ -246,9 +246,9 @@ function DayCheckFor({ day, setDay, x, ids }) {
       <div className="stack" style={{ gap: 16, padding: 16 }}>
         <Group label="Was your daily bias right?">
           {markets.length ? markets.map(m => (
-            <div key={m.market} className="row" style={{ gap: 10, alignItems: "center" }} data-day-bias={m.market}>
-              <span className="f1" style={{ fontSize: 14 }}>{BIAS_MARKET_NAMES[m.market]} <span style={{ color: m.daily === "Bullish" ? C.green : m.daily === "Bearish" ? C.red : C.textM }}>{biasArrow(m.daily)}</span></span>
-              <div style={{ flex: "0 0 210px" }}><Choice label={`${BIAS_MARKET_NAMES[m.market]} bias`} options={CHOICES.bias} value={f.bias?.[m.market] || ""} onChange={(v) => setF(p => ({ ...p, bias: { ...p.bias, [m.market]: v } }))} /></div>
+            <div key={m.market} className="day-bias-row" data-day-bias={m.market}>
+              <span style={{ fontSize: 14 }}>{BIAS_MARKET_NAMES[m.market]} <span style={{ color: m.daily === "Bullish" ? C.green : m.daily === "Bearish" ? C.red : C.textM }}>{biasArrow(m.daily)}</span></span>
+              <div><Choice label={`${BIAS_MARKET_NAMES[m.market]} bias`} options={CHOICES.bias} value={f.bias?.[m.market] || ""} onChange={(v) => setF(p => ({ ...p, bias: { ...p.bias, [m.market]: v } }))} /></div>
             </div>
           )) : <p className="nsf-hint" style={{ margin: 0 }}>No daily bias was set {day === today() ? "today" : "that day"} (Bias card, or a trade's review).</p>}
         </Group>
@@ -317,7 +317,8 @@ function MonthPerformanceOf({ month, trades, x, onSave }) {
         {row(m.missed, "A rule missed", C.red, "missed")}
       </div>
     </Card>
-    <Card title="Mistakes" sub={m.mistakes.length ? (m.topTrigger ? `Most common trigger: ${m.topTrigger.trigger.toLowerCase()}, behind ${m.topTrigger.n} of ${m.topTrigger.of}` : null) : "None logged this month"}>
+    {!m.mistakes.length ? <p className="nsf-hint" style={{ margin: "0 6px" }} data-month-mistakes-none>No mistakes logged this month.</p> :
+    <Card title="Mistakes" sub={m.topTrigger ? `Most common trigger: ${m.topTrigger.trigger.toLowerCase()}, behind ${m.topTrigger.n} of ${m.topTrigger.of}` : null}>
       {m.mistakes.length > 0 && <div className="bk-money" data-month-mistakes>
         {m.mistakes.map(g => (
           <div key={g.mistake} className="bk-row" data-month-mistake={g.mistake}>
@@ -327,8 +328,9 @@ function MonthPerformanceOf({ month, trades, x, onSave }) {
           </div>
         ))}
       </div>}
-    </Card>
-    <Card title="Setups not taken" sub={m.setups.missed.n + m.setups.skipped.n ? "What they'd have made, in R" : "None this month"}>
+    </Card>}
+    {!(m.setups.missed.n + m.setups.skipped.n) ? <p className="nsf-hint" style={{ margin: "0 6px" }} data-month-setups-none>No setups logged as not taken this month.</p> :
+    <Card title="Setups not taken" sub="What they'd have made, in R">
       {m.setups.missed.n + m.setups.skipped.n > 0 && <div className="bk-money" data-month-setups>
         {[["missed", "Missed"], ["skipped", "Chose not to"]].filter(([k]) => m.setups[k].n).map(([k, l]) => {
           const g = m.setups[k];
@@ -340,7 +342,7 @@ function MonthPerformanceOf({ month, trades, x, onSave }) {
           );
         })}
       </div>}
-    </Card>
+    </Card>}
     <div className="bk-sh"><h2>In your words</h2></div>
     <form className="stack" style={{ gap: 14 }} onSubmit={(e) => { e.preventDefault(); onSave(month, { ...Object.fromEntries(older.map(([k]) => [k, olderVal(k)])), ...form }); done(); }} data-review-form data-month-words>
       {MONTH_WORDS.map(([k, label, ph]) => <Textarea key={k} label={label} rows={2} value={form[k]} onChange={e => { const v = e.target.value; change(f => ({ ...f, [k]: v })); }} placeholder={hint[k] || ph} />)}

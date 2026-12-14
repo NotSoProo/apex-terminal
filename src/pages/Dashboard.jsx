@@ -98,9 +98,9 @@ function AnimatedNumber({ value, format }) {
 }
 
 // besideBar: the daily review bar is on screen, so "nothing to review" would contradict it (DB1)
-export function NeedsYou({ items, onAction, besideBar = false }) {
+export function NeedsYou({ items, onAction, besideBar = false, title = "Needs you" }) {
   return (
-    <Card title="Needs you" sub={items.length ? null : "All caught up."}>
+    <Card title={title} sub={items.length ? null : "All caught up."}>
       {items.length > 0 && (
         <div>
           {items.map(it => (
@@ -824,6 +824,9 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
             // every mistake on a trade: a trade with two counts under both
             filtered.forEach(t => { for (const k of mistakesOf(t)) { const m = tags[k] = tags[k] || { n: 0, pnl: 0 }; m.n++; m.pnl += net(t); } });
             const top = Object.entries(tags).sort((a, b) => b[1].n - a[1].n || a[1].pnl - b[1].pnl).slice(0, 5);
+            // mistakes are logged on the review now (+ Mistake) and counted in Review → Month: this card is for the
+            // older tags, and only where some are
+            if (!top.length) return null;
             return (
               <Card title="Top mistakes" sub={top.length ? `The mistakes you tagged · ${pName}` : `None tagged ${pName}`} data-top-mistakes>
                 {top.length ? top.map(([tag, m]) => (
