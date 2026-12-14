@@ -87,7 +87,8 @@ export const pickGrade = (t, g, settings = settingsNow()) => {
 
 /** From this day a review asks for the target too (Dec 2026); trades closed before keep the review they had */
 export const TARGET_FROM = "2026-12-15";
-export const needsTarget = (t) => closedDate(t) >= TARGET_FROM && !(+t?.target > 0);
+// a target on the wrong side of the entry (below a long's, above a short's) isn't one
+export const needsTarget = (t) => closedDate(t) >= TARGET_FROM && !(+t?.target > 0 && +t?.entry > 0 && (t.direction === "Short" ? +t.target < +t.entry : +t.target > +t.entry));
 
 /** What's still missing on a new-review trade: [] when done */
 export const gapsV2 = (t, settings = settingsNow()) => {

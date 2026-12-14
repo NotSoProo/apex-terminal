@@ -104,7 +104,46 @@ test("mistakes: counted, costed by their trades' R, with their usual trigger; se
 test("entries sync one by one: added on both devices both stay, deleted on one stays deleted", () => {
   const base = { trades: [], reviews: { mistake_a: { day: "2026-12-15", mistake: "Moved my stop" }, setup_b: { day: "2026-12-15", market: "X" } } };
   const phone = { trades: [], reviews: { ...base.reviews, mistake_c: { day: "2026-12-15", mistake: "Overtraded" } } };
-  const laptop = { trades: [], reviews: { mistake_a: base.reviews.mistake_a, day_2026_12_15: { lesson: "x" } } }; // deleted setup_b, added the day
+  const laptop = { trades: [], reviews: { mistake_a: base.reviews.mistake_a, "day_2026-12-15": { lesson: "x" } } }; // deleted setup_b, added the day
   const m = mergeData(base, phone, laptop);
-  assert.deepEqual(Object.keys(m.reviews).sort(), ["day_2026_12_15", "mistake_a", "mistake_c"]);
+  assert.deepEqual(Object.keys(m.reviews).sort(), ["day_2026-12-15", "mistake_a", "mistake_c"]);
+});
+
+test("review fixes: breakeven by its net, a target on the wrong side, no future setups, day mistakes and gone trades", () => {
+  // a trailed exit at net 0 is breakeven: a win
+  const m = X.monthNumbers([prop(0, { exitType: "Trailed" })], {}, S, "2026-12");
+  assert.equal(m.all.wins, 1);
+  // a target on the wrong side of the entry isn't one: still asked
+  assert.deepEqual(gapsV2(prop(100, { target: "39950" }), S), ["target"]);
+  assert.deepEqual(gapsV2(prop(100, { direction: "Short", stopLoss: "40100", target: "40050" }), S), ["target"]);
+  // a setup on a day still to come
+  assert.deepEqual(X.setupGaps({ day: "2026-12-17", market: "X", direction: "Long", entry: "100", stop: "99", target: "103", outcome: "target" }), ["a day not in the future"]);
+  // mistakes on the day, or on a trade that's gone: listed for the day; month says which were the day's
+  const reviews = { mistake_a: { day: "2026-12-15", mistake: "Overtraded" }, mistake_b: { day: "2026-12-15", tradeId: "gone", mistake: "Overtraded" },
+    mistake_c: { day: "2026-12-15", tradeId: "here", mistake: "Moved my stop" }, mistake_d: { day: "2026-12-15", tradeId: "here", mistake: "Moved my stop" } };
+  assert.deepEqual(X.mistakesOnDay(reviews, "2026-12-15", new Set(["here"])).map(x => x.key), ["mistake_a", "mistake_b"]);
+  const mm = X.monthNumbers([prop(-100, { id: "here" })], reviews, S, "2026-12");
+  const over = mm.mistakes.find(x => x.mistake === "Overtraded");
+  assert.equal(over.onDay, 1, "one of the two on the day; the other on a trade that's gone");
+  assert.equal(mm.mostOften.n, 2);
+});
+
+test("the month's hint names the mistake logged most, not the costliest", () => {
+  const reviews = { mistake_1: { day: "2026-12-15", tradeId: "big", mistake: "Revenge trade" },
+    ...Object.fromEntries([1, 2, 3].map(i => [`mistake_s${i}`, { day: "2026-12-15", mistake: "Moved my stop" }])) };
+  const m = X.monthNumbers([prop(-300, { id: "big" })], reviews, S, "2026-12");
+  assert.equal(m.mistakes[0].mistake, "Revenge trade", "costliest first in the list");
+  assert.equal(m.mostOften.mistake, "Moved my stop", "the hint: logged three times");
+});
+
+test("sync: the same entry changed on both devices keeps the later save; week and month reviews untouched", () => {
+  const base = { trades: [], reviews: { "day_2026-12-15": { lesson: "a", completedAt: "2026-12-15T10:00:00Z" }, "2026-11": { strengths: "x" }, "week_2026-12-07": { best: "y" } } };
+  const phone = { trades: [], reviews: { ...base.reviews, "day_2026-12-15": { lesson: "phone", completedAt: "2026-12-15T12:00:00Z" } } };
+  const laptop = { trades: [], reviews: { ...base.reviews, "day_2026-12-15": { lesson: "laptop", completedAt: "2026-12-15T11:00:00Z" } } };
+  const m = mergeData(base, phone, laptop);
+  assert.equal(m.reviews["day_2026-12-15"].lesson, "phone");
+  assert.deepEqual(m.reviews["2026-11"], { strengths: "x" }); assert.deepEqual(m.reviews["week_2026-12-07"], { best: "y" });
+  // deleted on one, edited on the other: the edit stays
+  const del = { trades: [], reviews: { "2026-11": base.reviews["2026-11"], "week_2026-12-07": base.reviews["week_2026-12-07"] } };
+  assert.equal(mergeData(base, del, phone).reviews["day_2026-12-15"].lesson, "phone");
 });

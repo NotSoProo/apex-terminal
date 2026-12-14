@@ -1,8 +1,9 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { store } from "../lib/storage.js";
 import { ReviewExtrasCtx as Ctx, useReviewExtras } from "../app/reviewExtrasContext.js";
 import { BIAS_MARKET_NAMES, biasArrow } from "../lib/bias.js";
 import { addDays, fmtDay, today } from "../lib/dates.js";
-import { DAY, MISTAKE, MONTH_WORDS, OLD_MONTH_WORDS, SETUP, dayCheckOf, dayMarkets, listsOf, mistakesOfTrade, monthNumbers, newEntryKey,
+import { DAY, MISTAKE, MONTH_WORDS, OLD_MONTH_WORDS, SETUP, dayCheckOf, dayMarkets, listsOf, mistakesOnDay, monthNumbers, newEntryKey,
   setupGaps, setupROf, setupsOnDay } from "../lib/reviewExtras.js";
 import { SETUPS_V2 } from "../lib/reviewV2.js";
 import { fmtR } from "../lib/trades.js";
@@ -27,8 +28,11 @@ export function ReviewExtrasProvider({ reviews, setReviews, settings, notify, ch
   return (
     <Ctx.Provider value={value}>
       {children}
-      {sheet?.kind === "mistake" && <MistakeSheet key={sheet.key || "new"} at={sheet} x={value} notify={notify} onClose={close} />}
-      {sheet?.kind === "setup" && <SetupSheet key={sheet.key || "new"} at={sheet} x={value} notify={notify} onClose={close} />}
+      {/* above review mode and quick add (both full screen), so a mistake can be logged from either */}
+      {sheet && <div className="extras-layer">
+        {sheet.kind === "mistake" && <MistakeSheet key={sheet.key || "new"} at={sheet} x={value} notify={notify} onClose={close} />}
+        {sheet.kind === "setup" && <SetupSheet key={sheet.key || "new"} at={sheet} x={value} notify={notify} onClose={close} />}
+      </div>}
     </Ctx.Provider>
   );
 }
@@ -54,7 +58,8 @@ function MistakeSheet({ at, x, notify, onClose }) {
     x.save(at.key || newEntryKey(MISTAKE), { day, ...(m.scope === "trade" && tradeId ? { tradeId } : {}), mistake: m.mistake, thought: m.thought.trim(), mindset: m.mindset, trigger: m.trigger });
     notify?.(was ? "Mistake updated" : "Mistake logged"); onClose();
   };
-  const dirty = !!(m.mistake || m.thought || m.mindset || m.trigger) && JSON.stringify(m) !== JSON.stringify(was ? { scope: m.scope, mistake: was.mistake, thought: was.thought || "", mindset: was.mindset || "", trigger: was.trigger || "" } : null);
+  const dirty = was ? JSON.stringify(m) !== JSON.stringify({ scope: was.tradeId ? "trade" : "day", mistake: was.mistake, thought: was.thought || "", mindset: was.mindset || "", trigger: was.trigger || "" })
+    : !!(m.mistake || m.thought || m.mindset || m.trigger);
   return (
     <Modal title={was ? "Edit mistake" : "Log a mistake"} eyebrow={fmtDay(day)} onClose={onClose} width={520}
       unsaved={{ dirty: () => dirty, canSave: () => !!m.mistake, save: () => { if (!m.mistake) return false; save(); return true; } }}
@@ -128,27 +133,24 @@ function SetupSheet({ at, x, notify, onClose }) {
   );
 }
 
-/** On the trade review: the mistakes logged on the trade (nothing when there are none, or outside the app's provider) */
-export function TradeMistakes({ t }) {
+/** On the trade review, opened from its "Mistakes · n" button: the mistakes logged on the trade, then another */
+export function TradeMistakes({ t, list }) {
   const x = useReviewExtras();
-  const list = x ? mistakesOfTrade(x.reviews, t.id) : [];
-  if (!list.length) return null;
+  if (!x || !list.length) return null;
   return (
     <div className="rv2-card rv2-mistakes" data-trade-mistakes>
-      {list.map(m => (
-        <button key={m.key} type="button" className="rv2-mk" onClick={() => x.openMistake({ key: m.key })} data-mistake={m.key}>
-          <span className="rv2-mk-t">{m.mistake}</span>
-          <span className="rv2-faint">{[m.mindset, m.trigger && m.trigger.toLowerCase()].filter(Boolean).join(" · ") || "Edit"}</span>
-        </button>
-      ))}
+      {list.map(m => <MistakeRow key={m.key} m={m} onOpen={() => x.openMistake({ key: m.key })} />)}
+      <button type="button" className="rv2-mk rv2-mk-more" onClick={() => x.openMistake({ tradeId: t.id, day: t.exitDate || t.date })} data-log-mistake-more>+ Log another mistake</button>
     </div>
   );
 }
-/** On the trade review, beside Notes: log a mistake on this trade */
-export function LogMistake({ t }) {
-  const x = useReviewExtras();
-  if (!x) return null;
-  return <button type="button" className="rv2-card rv2-notes-btn rv2-mk-add" onClick={() => x.openMistake({ tradeId: t.id, day: t.exitDate || t.date })} data-log-mistake>+ Mistake</button>;
+function MistakeRow({ m, onOpen, note = null }) {
+  return (
+    <button type="button" className="rv2-mk" onClick={onOpen} data-mistake={m.key}>
+      <span className="rv2-mk-t">{m.mistake}</span>
+      <span className="rv2-faint">{[note, m.mindset, m.trigger && m.trigger.toLowerCase()].filter(Boolean).join(" · ") || "Edit"}</span>
+    </button>
+  );
 }
 
 /** A setup you didn't take, as a row (the journal's day, Review → Day): a tap opens it */
@@ -163,14 +165,6 @@ export function SetupRow({ s, onOpen }) {
     </button>
   );
 }
-/** The journal's day: its setups not taken, under its trades */
-export function JournalSetups({ day }) {
-  const x = useReviewExtras();
-  if (!x) return null;
-  const list = setupsOnDay(x.reviews, day);
-  return list.length ? <div className="journal-setups" data-journal-setups={day}>{list.map(s => <SetupRow key={s.key} s={s} onOpen={() => x.openSetup({ key: s.key })} />)}</div> : null;
-}
-
 const CHOICES = { bias: [["right", "Right"], ["partly", "Partly"], ["wrong", "Wrong"]], dol: [["yes", "Yes"], ["partly", "Partly"], ["no", "No"]],
   scenario: [["main", "My main"], ["other", "The other"], ["neither", "Neither"]], plan: [["yes", "Yes"], ["no", "No"]] };
 const pickTone = (v) => v === "right" || v === "yes" ? C.green : v === "wrong" || v === "no" ? C.red : v === "partly" ? C.amber : C.accent;
@@ -182,22 +176,49 @@ function Choice({ label, options, value, onChange, data }) {
   );
 }
 
+/**
+ * A form over one saved entry (the day's check, the month's words): what you type is kept as a draft on this device
+ * (leaving the tab or the day loses nothing), and an entry saved on another device arriving while it's open is shown
+ * unless you've typed here since (then Save keeps yours). As the weekly review does (Reviews.jsx useReviewForm).
+ */
+function useSyncedForm(draftKey, saved, blank) {
+  const fromSaved = () => Object.fromEntries(Object.keys(blank).map(k => [k, saved?.[k] ?? blank[k]]));
+  const [start] = useState(() => {
+    const d = store.get(draftKey, null), at = Date.parse(saved?.completedAt || "") || 0;
+    if (!d || (at && !(d._at > at))) { if (d) store.set(draftKey, null); return { form: fromSaved(), draft: false }; }
+    const { _at, ...draft } = d; // eslint-disable-line no-unused-vars
+    return { form: { ...fromSaved(), ...Object.fromEntries(Object.keys(blank).filter(k => k in draft).map(k => [k, draft[k]])) }, draft: true };
+  });
+  const [form, setForm] = useState(start.form);
+  const typed = useRef(start.draft), savedAt = saved?.completedAt, seen = useRef(savedAt);
+  useEffect(() => {
+    if (savedAt === seen.current) return;
+    seen.current = savedAt;
+    if (savedAt && !typed.current) { setForm(fromSaved()); store.set(draftKey, null); }
+  }, [savedAt]); // eslint-disable-line react-hooks/exhaustive-deps
+  const change = (fn) => { typed.current = true; setForm(f => { const next = fn(f); store.set(draftKey, { ...next, _at: Date.now() }); return next; }); };
+  const saved_ = () => { store.set(draftKey, null); typed.current = false; };
+  const dirty = JSON.stringify(form) !== JSON.stringify(fromSaved());
+  return { form, change, dirty, done: saved_ };
+}
+
 /** Review → Day: the check after the session (yours only), then the day's setups not taken */
-export function DayCheck() {
+export function DayCheck({ trades = [] }) {
   const x = useReviewExtras();
   const [day, setDay] = useState(today());
+  const ids = useMemo(() => new Set(trades.map(t => t.id)), [trades]);
   if (!x) return null;
-  return <DayCheckFor key={day} day={day} setDay={setDay} x={x} />;
+  return <DayCheckFor key={day} day={day} setDay={setDay} x={x} ids={ids} />;
 }
-function DayCheckFor({ day, setDay, x }) {
+const DAY_BLANK = { bias: {}, dol: "", scenario: "", plan: "", lesson: "" };
+function DayCheckFor({ day, setDay, x, ids }) {
   const saved = dayCheckOf(x.reviews, day);
   const markets = dayMarkets(x.settings, day);
-  const blank = { bias: {}, dol: "", scenario: "", plan: "", lesson: "" };
-  const [f, setF] = useState(() => ({ ...blank, ...(saved || {}), bias: { ...(saved?.bias || {}) } }));
-  const setups = setupsOnDay(x.reviews, day);
-  const { completedAt: _c, ...savedForm } = saved || {}; // eslint-disable-line no-unused-vars
-  const dirty = JSON.stringify({ ...blank, ...savedForm, bias: savedForm.bias || {} }) !== JSON.stringify(f);
-  const save = () => { x.save(DAY + day, { bias: f.bias, dol: f.dol, scenario: f.scenario, plan: f.plan, lesson: f.lesson.trim() }); };
+  const { form: f, change, dirty, done } = useSyncedForm(`nsf_day_draft_${day}`, saved, DAY_BLANK);
+  const setF = change;
+  const setups = setupsOnDay(x.reviews, day), dayMistakes = mistakesOnDay(x.reviews, day, ids);
+  const empty = !Object.values(f.bias || {}).some(Boolean) && !f.dol && !f.scenario && !f.plan && !String(f.lesson || "").trim();
+  const save = () => { x.save(DAY + day, { bias: f.bias || {}, dol: f.dol, scenario: f.scenario, plan: f.plan, lesson: String(f.lesson || "").trim() }); done(); };
   return <>
     <div className="bk-sh"><h2>After the session</h2>
       <span className="row bk-sh-x" style={{ gap: 2 }}>
@@ -212,7 +233,7 @@ function DayCheckFor({ day, setDay, x }) {
           {markets.length ? markets.map(m => (
             <div key={m.market} className="row" style={{ gap: 10, alignItems: "center" }} data-day-bias={m.market}>
               <span className="f1" style={{ fontSize: 14 }}>{BIAS_MARKET_NAMES[m.market]} <span style={{ color: m.daily === "Bullish" ? C.green : m.daily === "Bearish" ? C.red : C.textM }}>{biasArrow(m.daily)}</span></span>
-              <div style={{ flex: "0 0 210px" }}><Choice label={`${BIAS_MARKET_NAMES[m.market]} bias`} options={CHOICES.bias} value={f.bias[m.market] || ""} onChange={(v) => setF(p => ({ ...p, bias: { ...p.bias, [m.market]: v } }))} /></div>
+              <div style={{ flex: "0 0 210px" }}><Choice label={`${BIAS_MARKET_NAMES[m.market]} bias`} options={CHOICES.bias} value={f.bias?.[m.market] || ""} onChange={(v) => setF(p => ({ ...p, bias: { ...p.bias, [m.market]: v } }))} /></div>
             </div>
           )) : <p className="nsf-hint" style={{ margin: 0 }}>No daily bias was set {day === today() ? "today" : "that day"} (Bias card, or a trade's review).</p>}
         </Group>
@@ -222,9 +243,12 @@ function DayCheckFor({ day, setDay, x }) {
           <Choice label="Followed the plan" options={CHOICES.plan} value={f.plan} onChange={(v) => setF(p => ({ ...p, plan: v }))} data="plan" />
           {f.plan === "no" && <button type="button" className="link-btn" style={{ marginTop: 8, alignSelf: "flex-start" }} onClick={() => x.openMistake({ day })} data-day-mistake>+ Log what went wrong as a mistake</button>}
         </Group>
+        {dayMistakes.length > 0 && <Group label="The day's mistakes">
+          <div className="rv2 rv2-mistakes-day" data-day-mistakes>{dayMistakes.map(m => <MistakeRow key={m.key} m={m} note={m.tradeId ? "its trade is gone" : null} onOpen={() => x.openMistake({ key: m.key })} />)}</div>
+        </Group>}
         <Input label="What today taught you" value={f.lesson} onChange={e => setF(p => ({ ...p, lesson: e.target.value }))} placeholder="One line" data-day-lesson />
         <div className="row" style={{ gap: 10, alignItems: "center" }}>
-          <Btn variant={saved && !dirty ? "ghost" : "primary"} onClick={save} disabled={saved && !dirty} data-day-save>{saved ? (dirty ? "Save changes" : "Saved") : "Save the day"}</Btn>
+          <Btn variant={saved && !dirty ? "ghost" : "primary"} onClick={save} disabled={(saved && !dirty) || (!saved && empty)} data-day-save>{saved ? (dirty ? "Save changes" : "Saved") : "Save the day"}</Btn>
           <span className="nsf-hint" style={{ margin: 0 }}>Yours only: never in the strategy pool</span>
         </div>
       </div>
@@ -247,10 +271,9 @@ export function MonthPerformance({ month, trades, onSave }) {
 function MonthPerformanceOf({ month, trades, x, onSave }) {
   const m = monthNumbers(trades, x.reviews, x.settings, month);
   const saved = x.reviews[month] || null;
-  const [form, setForm] = useState(() => Object.fromEntries(MONTH_WORDS.map(([k]) => [k, saved?.[k] || ""])));
-  const dirty = MONTH_WORDS.some(([k]) => (form[k] || "") !== (saved?.[k] || ""));
+  const { form, change, dirty, done } = useSyncedForm(`nsf_review_draft_${month}`, saved, Object.fromEntries(MONTH_WORDS.map(([k]) => [k, ""])));
   const older = OLD_MONTH_WORDS.filter(([k]) => saved?.[k]);
-  const top = m.mistakes[0];
+  const top = m.mostOften;
   const hint = { weaknesses: top ? `Hint: ${top.mistake.toLowerCase()}, ${top.n}×${top.trigger ? `, mostly after: ${top.trigger.toLowerCase()}` : ""}` : null };
   const row = (g, label, color, data) => (
     <div className="bk-row" data-rules={data}>
@@ -281,7 +304,7 @@ function MonthPerformanceOf({ month, trades, x, onSave }) {
         {m.mistakes.map(g => (
           <div key={g.mistake} className="bk-row" data-month-mistake={g.mistake}>
             <span className="f1"><span className="rt">{g.mistake} · {g.n}×</span>
-              <span className="rs">{[g.trigger && `${g.trigger.toLowerCase()} ${g.triggerN} of ${g.n}`, g.mindset && g.mindset.toLowerCase(), !g.trades && "on the day, not a trade"].filter(Boolean).join(" · ") || " "}</span></span>
+              <span className="rs">{[g.trigger && `${g.trigger.toLowerCase()} ${g.triggerN} of ${g.n}`, g.mindset && g.mindset.toLowerCase(), g.onDay && (g.onDay === g.n ? "on the day, not a trade" : `${g.onDay} on the day`)].filter(Boolean).join(" · ") || " "}</span></span>
             <span className="x tnum b" style={{ color: g.costR == null ? C.textM : tone(g.costR) }}>{g.costR == null ? "—" : fmtR(g.costR)}</span>
           </div>
         ))}
@@ -294,15 +317,15 @@ function MonthPerformanceOf({ month, trades, x, onSave }) {
           return (
             <div key={k} className="bk-row" data-month-setup={k}>
               <span className="f1"><span className="rt">{l} · {g.n}</span><span className="rs">{[g.target && `${g.target} hit target`, g.stop && `${g.stop} hit stop`, g.neither && `${g.neither} did neither`].filter(Boolean).join(", ")}</span></span>
-              <span className="x tnum b dim">{k === "missed" ? `${fmtR(g.r)} left` : g.r <= 0 ? `${fmtR(-g.r)} saved` : `${fmtR(g.r)} passed up`}</span>
+              <span className="x tnum b dim">{!g.r ? "—" : k === "missed" ? (g.r > 0 ? `${fmtR(g.r)} left` : `${fmtR(-g.r)} avoided`) : g.r < 0 ? `${fmtR(-g.r)} saved` : `${fmtR(g.r)} passed up`}</span>
             </div>
           );
         })}
       </div>}
     </Card>
     <div className="bk-sh"><h2>In your words</h2></div>
-    <form className="stack" style={{ gap: 14 }} onSubmit={(e) => { e.preventDefault(); onSave(month, { ...Object.fromEntries(older.map(([k]) => [k, saved[k]])), ...form }); }} data-review-form data-month-words>
-      {MONTH_WORDS.map(([k, label, ph]) => <Textarea key={k} label={label} rows={2} value={form[k]} onChange={e => setForm(f => ({ ...f, [k]: e.target.value }))} placeholder={hint[k] || ph} />)}
+    <form className="stack" style={{ gap: 14 }} onSubmit={(e) => { e.preventDefault(); onSave(month, { ...Object.fromEntries(older.map(([k]) => [k, saved[k]])), ...form }); done(); }} data-review-form data-month-words>
+      {MONTH_WORDS.map(([k, label, ph]) => <Textarea key={k} label={label} rows={2} value={form[k]} onChange={e => { const v = e.target.value; change(f => ({ ...f, [k]: v })); }} placeholder={hint[k] || ph} />)}
       <div className="row" style={{ gap: 10, alignItems: "center" }}>
         <Btn variant={saved?.completedAt && !dirty ? "ghost" : "primary"} size="lg" type="submit" data-review-save>{saved?.completedAt ? (dirty ? "Save changes" : "Saved") : "Save the month"}</Btn>
         {saved?.completedAt && <span className="nsf-hint">Saved {new Date(saved.completedAt).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}{dirty ? " · edited since" : ""}</span>}

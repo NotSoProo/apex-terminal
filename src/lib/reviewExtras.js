@@ -13,6 +13,7 @@
 import { BIAS_MARKETS, biasFor } from "./bias.js";
 import { checklistV2, isV2, needsTarget, TARGET_FROM } from "./reviewV2.js";
 import { closedDate, isClosed, netOf, rOf } from "./trades.js";
+import { today } from "./dates.js";
 
 export { needsTarget, TARGET_FROM }; // the review asks for the target from 15 Dec 2026 (reviewV2.js)
 /** The reward the target planned, in R against the first stop: null without both, or with either on the wrong side */
@@ -46,7 +47,8 @@ const byTime = (a, b) => String(a.day || "").localeCompare(String(b.day || "")) 
 
 export const mistakesIn = (reviews) => entries(reviews, MISTAKE).sort(byTime);
 export const mistakesOfTrade = (reviews, id) => mistakesIn(reviews).filter(m => m.tradeId === id);
-export const mistakesOnDay = (reviews, day) => mistakesIn(reviews).filter(m => m.day === day && !m.tradeId);
+/** A day's mistakes you can't reach from a trade's review: logged on the day, or on a trade that's gone (deleted, merged) */
+export const mistakesOnDay = (reviews, day, tradeIds = null) => mistakesIn(reviews).filter(m => m.day === day && (!m.tradeId || (tradeIds && !tradeIds.has(m.tradeId))));
 export const setupsIn = (reviews) => entries(reviews, SETUP).sort(byTime);
 export const setupsOnDay = (reviews, day) => setupsIn(reviews).filter(s => s.day === day);
 export const dayCheckOf = (reviews, day) => { const v = reviews?.[DAY + day]; return v && typeof v === "object" ? v : null; };
@@ -65,6 +67,7 @@ export const setupGaps = (s) => {
   const g = [];
   if (!String(s?.market || "").trim()) g.push("market");
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(s?.day || ""))) g.push("day");
+  else if (s.day > today()) g.push("a day not in the future");
   if (s?.direction !== "Long" && s?.direction !== "Short") g.push("direction");
   const e = +s?.entry, st = +s?.stop;
   if (!(e > 0) || !(st > 0) || e === st) g.push("entry and stop");
@@ -79,7 +82,7 @@ export const dayMarkets = (settings, day) => BIAS_MARKETS
   .map(([market, name]) => ({ market, name, daily: biasFor(settings, market, day)?.daily || null }))
   .filter(m => m.daily);
 
-const isWin = (t) => netOf(t) > 0 || t.exitType === "Stopped at BE"; // breakeven counts as a win (Atul, Nov 2026)
+const isWin = (t) => netOf(t) >= 0 || t.exitType === "Stopped at BE"; // breakeven counts as a win (Atul, Nov 2026)
 const group = () => ({ n: 0, wins: 0, rSum: 0, rN: 0 });
 const add = (g, t) => { g.n++; if (isWin(t)) g.wins++; const r = rOf(t); if (r != null && Number.isFinite(r)) { g.rSum += r; g.rN++; } };
 const out = (g) => ({ n: g.n, wins: g.wins, winRate: g.n ? g.wins / g.n : null, netR: g.rN ? g.rSum : null, avgR: g.rN ? g.rSum / g.rN : null, rN: g.rN });
@@ -89,8 +92,9 @@ const out = (g) => ({ n: g.n, wins: g.wins, winRate: g.n ? g.wins / g.n : null, 
  *   all       { n, wins, winRate, netR, avgR }
  *   rules     { aligned, answered, pct }  checklist lines aligned out of every line answered (new review's trades)
  *   followed  every rule followed (all seven lines aligned: graded A+ or A) · missed  at least one not aligned
- *   mistakes  [{ mistake, n, costR, trades, trigger, triggerN, mindset }] most costly first; costR: the R of the trades
- *             they were logged on (each trade once per mistake); topTrigger { trigger, n, of }
+ *   mistakes  [{ mistake, n, onDay, costR, trades, trigger, triggerN, mindset }] most costly first; costR: the R of the
+ *             month's trades they were logged on (each trade once per mistake); onDay: logged on the day, not a trade;
+ *             topTrigger { trigger, n, of }; mostOften: the mistake logged most
  *   setups    { missed, skipped }: each { n, target, stop, neither, r }
  */
 export const monthNumbers = (trades, reviews, settings, month) => {
@@ -110,8 +114,9 @@ export const monthNumbers = (trades, reviews, settings, month) => {
   const ms = mistakesIn(reviews).filter(m => inMonth(m.day) && m.mistake);
   const groups = new Map(), triggers = new Map();
   for (const m of ms) {
-    const g = groups.get(m.mistake) || { mistake: m.mistake, n: 0, tradeIds: new Set(), trig: new Map(), mind: new Map() };
+    const g = groups.get(m.mistake) || { mistake: m.mistake, n: 0, onDay: 0, tradeIds: new Set(), trig: new Map(), mind: new Map() };
     g.n++;
+    if (!m.tradeId) g.onDay++;
     if (m.tradeId && byId.has(m.tradeId)) g.tradeIds.add(m.tradeId);
     if (m.trigger) { g.trig.set(m.trigger, (g.trig.get(m.trigger) || 0) + 1); triggers.set(m.trigger, (triggers.get(m.trigger) || 0) + 1); }
     if (m.mindset) g.mind.set(m.mindset, (g.mind.get(m.mindset) || 0) + 1);
@@ -121,7 +126,7 @@ export const monthNumbers = (trades, reviews, settings, month) => {
   const mistakes = [...groups.values()].map(g => {
     const rs = [...g.tradeIds].map(id => rOf(byId.get(id))).filter(r => r != null && Number.isFinite(r));
     const tr = top(g.trig), mi = top(g.mind);
-    return { mistake: g.mistake, n: g.n, trades: g.tradeIds.size, costR: rs.length ? rs.reduce((a, b) => a + b, 0) : null,
+    return { mistake: g.mistake, n: g.n, onDay: g.onDay, trades: g.tradeIds.size, costR: rs.length ? rs.reduce((a, b) => a + b, 0) : null,
       trigger: tr?.[0] || null, triggerN: tr?.[1] || 0, mindset: mi?.[0] || null };
   }).sort((a, b) => (a.costR ?? 0) - (b.costR ?? 0) || b.n - a.n || a.mistake.localeCompare(b.mistake));
   const tt = top(triggers);
@@ -133,8 +138,9 @@ export const monthNumbers = (trades, reviews, settings, month) => {
     const r = setupROf(s);
     if (r != null) g.r += r;
   }
+  const often = [...mistakes].sort((a, b) => b.n - a.n || a.mistake.localeCompare(b.mistake))[0] || null;
   return { all: out(all), rules: { aligned, answered, pct: answered ? aligned / answered : null }, followed: out(followed), missed: out(missed),
-    mistakes, topTrigger: tt ? { trigger: tt[0], n: tt[1], of: ms.length } : null, setups };
+    mistakes, mostOften: often, topTrigger: tt ? { trigger: tt[0], n: tt[1], of: ms.length } : null, setups };
 };
 
 /** The month's words (Review → Month): replaces the five older questions; a month saved with those keeps them, shown */

@@ -49,7 +49,7 @@ with sync_playwright() as p:
     rv.locator("[data-rv2-target] input").fill("40030"); rv.locator("[data-rv2-target] input").blur(); pg.wait_for_timeout(500)
     check(next(t for t in nsf(pg, "trades") if t["id"] == "t3").get("target") in ("40030", 40030), "the target saved on the trade")
     check("3R planned" in txt(rv.locator("[data-rv2-planned]")), f"its planned R: 30 over 10 ({txt(rv.locator('[data-rv2-planned]'))!r})")
-    check(rv.locator("[data-trade-mistakes]").count() == 0, "no mistakes card until one is logged")
+    check(rv.locator("[data-trade-mistakes]").count() == 0 and rv.locator("[data-log-mistake]").inner_text() == "+ Mistake", "+ Mistake beside Notes, no list until one is logged")
     rv.locator("[data-log-mistake]").click(); pg.wait_for_timeout(300)
     sh = dialog(pg)
     check(sh.locator("[data-mistake-sheet]").count() == 1 and sh.get_by_role("button", name="Save mistake").is_disabled(), "the mistake sheet opens; Save waits for a mistake")
@@ -61,13 +61,16 @@ with sync_playwright() as p:
     m = next(iter(ms.values()), {})
     check(len(ms) == 1 and m.get("tradeId") == "t3" and m.get("mistake") == "Moved my stop" and m.get("mindset") == "Anxious"
           and m.get("trigger") == "Previous loss" and m.get("thought") == "It would sweep the low and turn" and m.get("day") == TODAY, f"saved with the review's entries ({m})")
+    btn = rv.locator("[data-trade-mistakes-btn]")
+    check(btn.inner_text().strip().startswith("Mistakes · 1") and rv.locator("[data-trade-mistakes]").count() == 0, f"the button counts it; the list stays shut ({btn.inner_text()!r})")
+    btn.click(); pg.wait_for_timeout(200)
     card = txt(rv.locator("[data-trade-mistakes]"))
-    check("Moved my stop" in card and "Anxious · previous loss" in card, f"shown on the review ({card!r})")
+    check("Moved my stop" in card and "Anxious · previous loss" in card, f"opened, it's listed ({card!r})")
     # edit it, then a second, then delete the second
     rv.locator("[data-trade-mistakes] [data-mistake]").first.click(); pg.wait_for_timeout(300)
     sh = dialog(pg); chip(sh, "Frustrated"); sh.get_by_role("button", name="Save changes").click(); pg.wait_for_timeout(400)
     check(next(iter({k: v for k, v in reviews(pg).items() if k.startswith("mistake_")}.values()))["mindset"] == "Frustrated", "edited in place")
-    rv.locator("[data-log-mistake]").click(); pg.wait_for_timeout(300)
+    rv.locator("[data-log-mistake-more]").click(); pg.wait_for_timeout(300)
     sh = dialog(pg); chip(sh, "Oversized"); sh.get_by_role("button", name="Save mistake").click(); pg.wait_for_timeout(400)
     check(rv.locator("[data-trade-mistakes] [data-mistake]").count() == 2, "two on the trade")
     rv.locator("[data-trade-mistakes] [data-mistake]").nth(1).click(); pg.wait_for_timeout(300)
@@ -92,9 +95,6 @@ with sync_playwright() as p:
     ss = [v for k, v in reviews(pg).items() if k.startswith("setup_")]
     check(len(ss) == 1 and ss[0]["market"] == "EURUSD" and ss[0]["kind"] == "skipped" and ss[0]["why"] == "Felt late" and ss[0]["day"] == TODAY, f"saved ({ss})")
     check(not any(t.get("market") == "EURUSD" for t in nsf(pg, "trades")), "never a trade: no money anywhere")
-    go(pg, "Trades")
-    jr = txt(pg.locator(f"[data-journal-setups='{TODAY}']"))
-    check("EURUSD" in jr and "Not taken" in jr and "+3R" in jr and "chose not to" in jr, f"in the journal under its day ({jr!r})")
 
     # ── Review → Day: the check after the session, the day's setups ──
     review_tab(pg, "Day")
@@ -117,7 +117,17 @@ with sync_playwright() as p:
     sh = dialog(pg)
     check(sh.get_by_role("group", name="About").count() == 0, "a mistake from the day is the day's")
     chip(sh, "Overtraded"); chip(sh, "Bored"); sh.get_by_role("button", name="Save mistake").click(); pg.wait_for_timeout(400)
-    check("EURUSD" in txt(pg.locator("[data-day-setups]")), "the day's setups not taken")
+    dm = txt(pg.locator("[data-day-mistakes]"))
+    check("Overtraded" in dm and "Bored" in dm, f"the day's mistakes listed, to edit ({dm!r})")
+    st = txt(pg.locator("[data-day-setups]"))
+    check("EURUSD" in st and "Not taken" in st and "+3R" in st and "chose not to" in st, f"the day's setups not taken ({st!r})")
+    # typed but not saved: kept through a reload; a saved day reads Saved after one
+    pg.locator("input[data-day-lesson]").fill("A draft"); pg.wait_for_timeout(200)
+    pg.reload(); ready(pg); review_tab(pg, "Day"); pg.wait_for_timeout(300)
+    check(pg.locator("input[data-day-lesson]").input_value() == "A draft" and pg.locator("[data-day-save]").inner_text() == "Save changes", "a draft survives a reload")
+    pg.locator("input[data-day-lesson]").fill("Waited for the close; the second entry was greed"); pg.wait_for_timeout(200)
+    pg.reload(); ready(pg); review_tab(pg, "Day"); pg.wait_for_timeout(300)
+    check(pg.locator("[data-day-save]").inner_text() == "Saved", "back to the saved day: Saved, not Save changes")
     axe(pg, "Review → Day")
 
     # ── Review → Month: the numbers against hand-worked figures, then the words ──
@@ -149,6 +159,31 @@ with sync_playwright() as p:
     review_tab(pg, "Day"); pg.locator("[data-day-mistake]").click(); pg.wait_for_timeout(300)
     check(dialog(pg).get_by_role("button", name="Late entry").count() == 1, "and offered in the sheet")
     dialog(pg).get_by_role("button", name="Close").first.click(); pg.wait_for_timeout(200)
+
+    # ── a mistake from review mode: the sheet on top of it, review mode's keys left alone ──
+    pg.evaluate("""() => { const t = JSON.parse(localStorage.getItem('nsf_trades')).map(x => x.id === 't4' ? { ...x, mood: null } : x);
+      localStorage.setItem('nsf_trades', JSON.stringify(t)); }""")
+    pg.reload(); ready(pg); review_tab(pg, "Day"); pg.wait_for_timeout(300)
+    pg.locator("[data-start-review]").click(); pg.wait_for_timeout(400)
+    rm = pg.locator("[data-review-mode]")
+    rm.locator("[data-log-mistake]").click(); pg.wait_for_timeout(300)
+    sh = pg.locator(".extras-layer [role=dialog]")
+    on_top = pg.evaluate("""() => { const d = document.querySelector('.extras-layer [role=dialog]'); if (!d) return false;
+      const r = d.getBoundingClientRect(), el = document.elementFromPoint(r.left + r.width / 2, r.top + 30); return !!el && d.contains(el); }""")
+    check(sh.count() == 1 and on_top, "the mistake sheet opens on top of review mode")
+    chip(sh, "Chased the entry")
+    grade_before = next(t for t in nsf(pg, "trades") if t["id"] == "t4").get("grade")
+    pg.keyboard.press("1"); pg.keyboard.press("s"); pg.wait_for_timeout(200)
+    t4 = next(t for t in nsf(pg, "trades") if t["id"] == "t4")
+    check(t4.get("grade") == grade_before and t4.get("setupTag") == "NSS 4H", "review mode's keys don't reach the trade behind the sheet")
+    pg.keyboard.press("Escape"); pg.wait_for_timeout(300)
+    check(rm.count() == 1, "Escape asks about the sheet, review mode stays open")
+    ask = pg.locator(".extras-layer").get_by_role("button", name="Save", exact=True)
+    check(ask.count() == 1, "it asks before dropping the mistake (Save / Discard / Keep editing)")
+    ask.first.click(); pg.wait_for_timeout(400)
+    check(any(v.get("tradeId") == "t4" and v.get("mistake") == "Chased the entry" for k, v in reviews(pg).items() if k.startswith("mistake_")), "logged on the trade in review mode")
+    pg.keyboard.press("Escape"); pg.wait_for_timeout(300)
+    check(rm.count() == 0 and pg.evaluate("document.body.style.overflow") != "hidden", "then Escape closes review mode, and the page scrolls again")
 
     # ── a phone ──
     ph = b.new_page(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True); ph.on("pageerror", lambda e: errs.append(str(e)))
