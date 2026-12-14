@@ -2,6 +2,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import { bytesToText, isGzip } from "./codec.js";
+import { cleanRows } from "../../src/lib/strategyPool.js";
 import { json, dataJson, checkAccess, forgetMembers, hashPasscode, lockedOut, MEMBER_ID, memberOf, samePasscode } from "./http.js";
 
 export { json } from "./http.js";
@@ -66,7 +67,7 @@ const listBackups = async (store, prefix = BACKUP_PREFIX) => {
 // at once; a member added elsewhere can wait up to an hour on a warm instance (a cold one reads the list anyway).
 export const MEMBER_FRESH_MS = 30 * 60e3, MISS_RELOAD_MS = 60 * 60e3;
 let registryCache = null, lastMissReload = 0, registryLoading = null, registryGen = 0;
-const loadRegistry = async (store, t, maxAge) => {
+export const loadRegistry = async (store, t, maxAge) => {
   if (registryCache && t - registryCache.at < maxAge) return registryCache.members;
   // Requests arriving together (a burst at a fresh instance) share one read instead of each making their own
   if (registryLoading) return registryLoading;
@@ -93,7 +94,7 @@ const memberList = (members) => Object.entries(members).map(([id, m]) => ({ id, 
 // Where each person's data lives: the owner's (the admin's, in NSF² Learn) where it always was; a student's under
 // nsf/members/<ns>/, their entry's own random name made when they're added: someone added later under a removed
 // student's name starts with an empty journal, not theirs.
-const pathsOf = (who, members = {}) => {
+export const pathsOf = (who, members = {}) => {
   if (who?.role !== "member") return { state: STATE_PATH, backups: BACKUP_PREFIX };
   const dir = members[who.id]?.ns || who.id;
   return { state: `nsf/members/${dir}/state.json`, backups: `nsf/members/${dir}/backups/` };
@@ -104,30 +105,11 @@ const pathsOf = (who, members = {}) => {
 let conditionalOffUntil = 0;
 
 /**
- * store: { read(path, { ifNoneMatch }) → null | { status: 304, etag } | { status: 200, bytes, etag },
- *          write(path, bytes, { ifMatch }) → { etag } (err.precondition when ifMatch fails),
- *          list(prefix) → [pathname] }
- * GET  ?            → { data, version, updatedAt, etag, usage, role, member | members }   (data is null until the first upload)
- *      x-nsf-etag   → { unchanged: true, etag, role, … } when the cloud copy hasn't changed since that etag (nothing downloaded;
- *                     still says whose passcode it is, so a device learns it without waiting for a change)
- *      ?backups     → { days: ["2026-10-12", …] } newest first      ?backup=YYYY-MM-DD → { data, updatedAt }
- * PUT  { data, baseVersion, force?, device?, expect? } (JSON, or gzip of it) → { version, updatedAt, etag, usage }
- *      412 { error, role, member? } when expect ("owner" | "member:<id>", whose journal the device holds) isn't whose
- *          journal this passcode opens: nothing is written, so one person's journal never lands in another's
- *      409 { error: "conflict", data, version, updatedAt } when the cloud moved on since baseVersion
- *      429 { error, usage } when the 30-day write allowance is nearly used up
+ * Whose passcode a request carries: { who, denied, members }. NSF² Learn reads its student list for it, sparingly (see
+ * loadRegistry above); the owner's app has no members and never reads one. Shared by /api/data and /api/cohort.
  */
-export async function handle(request, { store, passcode, edition = "owner", denyDelayMs = 600, now = Date.now }) {
-  const learn = isStudent(edition), maxMembers = MAX_STUDENTS;
-  // The app says which edition it is (x-nsf-edition; older apps don't): NSF² Learn's app talking to a server that isn't
-  // set up as NSF² Learn (NSF_EDITION missing), or the other way round, syncs nothing rather than run on the wrong rules
-  const claimed = request.headers.get("x-nsf-edition");
-  if (claimed && claimed !== (learn ? "student" : "owner")) return json({ error: learn ? "This server is NSF² Learn's; this app isn't" : "This server isn't set up as NSF² Learn (NSF_EDITION=student)" }, 422);
-  const url = new URL(request.url), got = request.headers.get("x-nsf-passcode") || "", t0 = now();
-  // Nobody opens another's journal (the owner's read-only look at members ended with #84 phase 2; NSF² Learn never had it)
-  if (url.searchParams.has("member")) return json({ error: learn ? "In NSF² Learn each journal is its owner's alone" : "Members have moved to NSF² Learn" }, learn ? 403 : 410);
-  // The owner's app has no members: it never reads the list, and managing them is NSF² Learn's
-  if (!learn && url.searchParams.has("members")) return json({ error: "Members have moved to NSF² Learn" }, 410);
+export const identify = async (request, { store, passcode, edition = "owner", denyDelayMs = 600, now = Date.now, t0 = now() }) => {
+  const learn = isStudent(edition), url = new URL(request.url), got = request.headers.get("x-nsf-passcode") || "";
   const owner = !!passcode && samePasscode(passcode, got), managing = url.searchParams.has("members");
   let members = {};
   if (!learn) { /* no member list to read */ }
@@ -142,6 +124,38 @@ export async function handle(request, { store, passcode, edition = "owner", deny
     }
   }
   const { who, denied } = await checkAccess(request, passcode, members, { denyDelayMs, now });
+  return { who, denied, members };
+};
+/** A Blob read this instance made: added to the day's count with the next write (see pendingReads) */
+export const noteRead = () => { pendingReads++; };
+
+/**
+ * store: { read(path, { ifNoneMatch }) → null | { status: 304, etag } | { status: 200, bytes, etag },
+ *          write(path, bytes, { ifMatch }) → { etag } (err.precondition when ifMatch fails),
+ *          list(prefix) → [pathname] }
+ * GET  ?            → { data, version, updatedAt, etag, usage, role, member | members }   (data is null until the first upload)
+ *      x-nsf-etag   → { unchanged: true, etag, role, … } when the cloud copy hasn't changed since that etag (nothing downloaded;
+ *                     still says whose passcode it is, so a device learns it without waiting for a change)
+ *      ?backups     → { days: ["2026-10-12", …] } newest first      ?backup=YYYY-MM-DD → { data, updatedAt }
+ * PUT  { data, baseVersion, force?, device?, expect?, strategy? } (JSON, or gzip of it) → { version, updatedAt, etag, usage }
+ *      strategy: the pool's rows for this journal (strategyPool.js), kept beside the data for /api/cohort
+ *      412 { error, role, member? } when expect ("owner" | "member:<id>", whose journal the device holds) isn't whose
+ *          journal this passcode opens: nothing is written, so one person's journal never lands in another's
+ *      409 { error: "conflict", data, version, updatedAt } when the cloud moved on since baseVersion
+ *      429 { error, usage } when the 30-day write allowance is nearly used up
+ */
+export async function handle(request, { store, passcode, edition = "owner", denyDelayMs = 600, now = Date.now }) {
+  const learn = isStudent(edition), maxMembers = MAX_STUDENTS;
+  // The app says which edition it is (x-nsf-edition; older apps don't): NSF² Learn's app talking to a server that isn't
+  // set up as NSF² Learn (NSF_EDITION missing), or the other way round, syncs nothing rather than run on the wrong rules
+  const claimed = request.headers.get("x-nsf-edition");
+  if (claimed && claimed !== (learn ? "student" : "owner")) return json({ error: learn ? "This server is NSF² Learn's; this app isn't" : "This server isn't set up as NSF² Learn (NSF_EDITION=student)" }, 422);
+  const url = new URL(request.url), t0 = now();
+  // Nobody opens another's journal (the owner's read-only look at members ended with #84 phase 2; NSF² Learn never had it)
+  if (url.searchParams.has("member")) return json({ error: learn ? "In NSF² Learn each journal is its owner's alone" : "Members have moved to NSF² Learn" }, learn ? 403 : 410);
+  // The owner's app has no members: it never reads the list, and managing them is NSF² Learn's
+  if (!learn && url.searchParams.has("members")) return json({ error: "Members have moved to NSF² Learn" }, 410);
+  const { who, denied, members } = await identify(request, { store, passcode, edition, denyDelayMs, now, t0 });
   if (denied) return denied;
   const memberIds = Object.keys(members).sort();
   const lim = limitsFor(who, memberIds.length, edition);
@@ -248,7 +262,10 @@ export async function handle(request, { store, passcode, edition = "owner", deny
       const updatedAt = new Date(t).toISOString();
       // The live copy stays plain JSON, so an older deployment (a rollback, or a preview build sharing this store) can
       // still read it.
-      const bytes = Buffer.from(JSON.stringify({ data: body.data, version, updatedAt, device: String(body.device || "").slice(0, 80), usage, backups }));
+      // The strategy pool's rows (#84 phase 7) ride along: no money, no words (cleaned here whatever the app sent). An
+      // app that doesn't send them (an older one) leaves the last ones in place. They cost no write of their own.
+      const strategy = Array.isArray(body.strategy) ? cleanRows(body.strategy) : cleanRows(cur?.obj?.strategy);
+      const bytes = Buffer.from(JSON.stringify({ data: body.data, version, updatedAt, device: String(body.device || "").slice(0, 80), usage, backups, strategy }));
 
       let etag;
       try {

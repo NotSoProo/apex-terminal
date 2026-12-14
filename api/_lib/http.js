@@ -73,8 +73,12 @@ export const lockedOut = (request, t) => {
 };
 
 /** Returns null when the request carries the right passcode, otherwise the response to send. */
-export async function checkPasscode(request, passcode, { denyDelayMs = 600, now = Date.now } = {}) {
-  if (!passcode) return json({ error: "Cloud sync isn't configured (APP_PASSCODE missing)" }, 503);
+export const checkPasscode = (request, passcode, opts = {}) =>
+  checkSecret(request, passcode, request.headers.get("x-nsf-passcode") || "", { missing: "Cloud sync isn't configured (APP_PASSCODE missing)", ...opts });
+
+/** The same for any secret a request carries (`got`): wrong guesses wait and count towards the same lockout. */
+export async function checkSecret(request, want, got, { denyDelayMs = 600, now = Date.now, missing = "Not configured", wrong = "Wrong passcode" } = {}) {
+  if (!want) return json({ error: missing }, 503);
   const t = now(), ip = addressOf(request);
   const all = windowOf(wrongAll, t);
   let mine = wrongBy.get(ip);
@@ -84,8 +88,8 @@ export async function checkPasscode(request, passcode, { denyDelayMs = 600, now 
   }
   windowOf(mine, t);
   if (mine.n >= WRONG_PER_MINUTE || all.n >= WRONG_PER_MINUTE_ALL) return json({ error: "Too many wrong passcodes. Try again in a minute." }, 429, { "retry-after": "60" });
-  if (samePasscode(passcode, request.headers.get("x-nsf-passcode") || "")) return null;
+  if (samePasscode(want, got)) return null;
   mine.n++; all.n++;
   if (denyDelayMs) await new Promise(r => setTimeout(r, denyDelayMs));
-  return json({ error: "Wrong passcode" }, 401);
+  return json({ error: wrong }, 401);
 }
