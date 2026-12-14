@@ -132,7 +132,8 @@ and the strategy pool stay as they were; around them:
   your thought process, your mindset and what set it off, picked from lists you edit in Settings → Mistake lists.
 - **Setups not taken:** missed or chose not to, from Quick add ("Log it as not taken") or Review → Day: market, time,
   setup, direction, entry, stop, target, why, and what price did; measured in R from its own prices, never money. They
-  show under their day in the journal and in Review → Day.
+  show in Review → Day (step through the days) and in the month, not in the journal: they have no book or account for
+  its filters.
 - **After the session (Review → Day):** was each market's daily bias right, did price reach the draw on liquidity,
   which scenario played out, did you follow the plan, one line.
 - **Review → Month:** the numbers (trades, win rate, net R, rules followed; every rule followed vs a rule missed, each

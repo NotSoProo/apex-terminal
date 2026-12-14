@@ -47,7 +47,7 @@ function Pick({ label, options, value, onChange, color = C.accent }) {
   );
 }
 
-/** Log a mistake (or edit one): on a trade or on the whole day. Stays on your device's journal, never in the pool. */
+/** Log a mistake (or edit one): on a trade or on the whole day. Yours (synced between your devices), never in the pool. */
 function MistakeSheet({ at, x, notify, onClose }) {
   const was = at.key ? x.reviews[at.key] : null;
   const [m, setM] = useState(() => ({ scope: was ? (was.tradeId ? "trade" : "day") : at.tradeId ? "trade" : "day", mistake: was?.mistake || "",
@@ -177,36 +177,48 @@ function Choice({ label, options, value, onChange, data }) {
 }
 
 /**
- * A form over one saved entry (the day's check, the month's words): what you type is kept as a draft on this device
- * (leaving the tab or the day loses nothing), and an entry saved on another device arriving while it's open is shown
- * unless you've typed here since (then Save keeps yours). As the weekly review does (Reviews.jsx useReviewForm).
+ * A form over one saved entry (the day's check, the month's words). What you type is kept as a draft on this device, so
+ * leaving the tab or the day loses nothing. Field by field: an entry saved on another device that arrives while this is
+ * open fills every field you haven't touched here, so Save never writes an old value back over another device's newer
+ * one. A draft that only repeats what's saved is no draft.
  */
 function useSyncedForm(draftKey, saved, blank) {
-  const fromSaved = () => Object.fromEntries(Object.keys(blank).map(k => [k, saved?.[k] ?? blank[k]]));
+  const keys = Object.keys(blank);
+  const same = (a, b) => JSON.stringify(a ?? "") === JSON.stringify(b ?? "");
+  const fromSaved = () => Object.fromEntries(keys.map(k => [k, saved?.[k] ?? blank[k]]));
   const [start] = useState(() => {
-    const d = store.get(draftKey, null), at = Date.parse(saved?.completedAt || "") || 0;
-    if (!d || (at && !(d._at > at))) { if (d) store.set(draftKey, null); return { form: fromSaved(), draft: false }; }
-    const { _at, ...draft } = d; // eslint-disable-line no-unused-vars
-    return { form: { ...fromSaved(), ...Object.fromEntries(Object.keys(blank).filter(k => k in draft).map(k => [k, draft[k]])) }, draft: true };
+    const base = fromSaved(), d = store.get(draftKey, null), at = Date.parse(saved?.completedAt || "") || 0;
+    const mine = d && (!at || d._at > at) ? keys.filter(k => k in d && !same(d[k], base[k])) : [];
+    if (d && (!at || d._at > at) && !keys.some(k => k in d)) return { form: base, touched: [] }; // another form's draft (the older month questions): left for it
+    if (!mine.length) { if (d) store.set(draftKey, null); return { form: base, touched: [] }; }
+    return { form: { ...base, ...Object.fromEntries(mine.map(k => [k, d[k]])) }, touched: mine };
   });
   const [form, setForm] = useState(start.form);
-  const typed = useRef(start.draft), savedAt = saved?.completedAt, seen = useRef(savedAt);
+  const touched = useRef(new Set(start.touched)), savedAt = saved?.completedAt, seen = useRef(savedAt);
   useEffect(() => {
     if (savedAt === seen.current) return;
     seen.current = savedAt;
-    if (savedAt && !typed.current) { setForm(fromSaved()); store.set(draftKey, null); }
+    if (!savedAt) return;
+    const base = fromSaved();
+    setForm(f => { const next = { ...f }; for (const k of keys) if (!touched.current.has(k)) next[k] = base[k]; return next; });
+    if (!touched.current.size) store.set(draftKey, null);
   }, [savedAt]); // eslint-disable-line react-hooks/exhaustive-deps
-  const change = (fn) => { typed.current = true; setForm(f => { const next = fn(f); store.set(draftKey, { ...next, _at: Date.now() }); return next; }); };
-  const saved_ = () => { store.set(draftKey, null); typed.current = false; };
-  const dirty = JSON.stringify(form) !== JSON.stringify(fromSaved());
-  return { form, change, dirty, done: saved_ };
+  const change = (fn) => setForm(f => {
+    const next = fn(f), base = fromSaved();
+    for (const k of keys) if (!same(next[k], f[k])) { if (same(next[k], base[k])) touched.current.delete(k); else touched.current.add(k); }
+    store.set(draftKey, touched.current.size ? { ...next, _at: Date.now() } : null);
+    return next;
+  });
+  const done = () => { store.set(draftKey, null); touched.current.clear(); };
+  const dirty = !same(form, fromSaved());
+  return { form, change, dirty, done };
 }
 
 /** Review → Day: the check after the session (yours only), then the day's setups not taken */
 export function DayCheck({ trades = [] }) {
   const x = useReviewExtras();
   const [day, setDay] = useState(today());
-  const ids = useMemo(() => new Set(trades.map(t => t.id)), [trades]);
+  const ids = useMemo(() => new Set(trades.flatMap(t => [t.id, ...(Array.isArray(t.parts) ? t.parts.map(p => p?.id) : [])]).filter(Boolean)), [trades]);
   if (!x) return null;
   return <DayCheckFor key={day} day={day} setDay={setDay} x={x} ids={ids} />;
 }
@@ -272,7 +284,10 @@ function MonthPerformanceOf({ month, trades, x, onSave }) {
   const m = monthNumbers(trades, x.reviews, x.settings, month);
   const saved = x.reviews[month] || null;
   const { form, change, dirty, done } = useSyncedForm(`nsf_review_draft_${month}`, saved, Object.fromEntries(MONTH_WORDS.map(([k]) => [k, ""])));
-  const older = OLD_MONTH_WORDS.filter(([k]) => saved?.[k]);
+  // answers to the older questions: saved, or a draft typed before they changed (kept and saved with the month)
+  const oldDraft = useState(() => { const d = store.get(`nsf_review_draft_${month}`, null); return d && !MONTH_WORDS.some(([k]) => k in d) ? d : null; })[0];
+  const olderVal = (k) => saved?.[k] || oldDraft?.[k] || "";
+  const older = OLD_MONTH_WORDS.filter(([k]) => olderVal(k));
   const top = m.mostOften;
   const hint = { weaknesses: top ? `Hint: ${top.mistake.toLowerCase()}, ${top.n}×${top.trigger ? `, mostly after: ${top.trigger.toLowerCase()}` : ""}` : null };
   const row = (g, label, color, data) => (
@@ -304,7 +319,7 @@ function MonthPerformanceOf({ month, trades, x, onSave }) {
         {m.mistakes.map(g => (
           <div key={g.mistake} className="bk-row" data-month-mistake={g.mistake}>
             <span className="f1"><span className="rt">{g.mistake} · {g.n}×</span>
-              <span className="rs">{[g.trigger && `${g.trigger.toLowerCase()} ${g.triggerN} of ${g.n}`, g.mindset && g.mindset.toLowerCase(), g.onDay && (g.onDay === g.n ? "on the day, not a trade" : `${g.onDay} on the day`)].filter(Boolean).join(" · ") || " "}</span></span>
+              <span className="rs">{[g.trigger && `${g.trigger.toLowerCase()} ${g.triggerN} of ${g.n}`, g.mindset && g.mindset.toLowerCase(), g.onDay && (g.onDay === g.n ? "on the day, not a trade" : `${g.onDay} on the day`), !g.trades && g.onDay < g.n && "not on this month's closed trades"].filter(Boolean).join(" · ") || " "}</span></span>
             <span className="x tnum b" style={{ color: g.costR == null ? C.textM : tone(g.costR) }}>{g.costR == null ? "—" : fmtR(g.costR)}</span>
           </div>
         ))}
@@ -324,15 +339,15 @@ function MonthPerformanceOf({ month, trades, x, onSave }) {
       </div>}
     </Card>
     <div className="bk-sh"><h2>In your words</h2></div>
-    <form className="stack" style={{ gap: 14 }} onSubmit={(e) => { e.preventDefault(); onSave(month, { ...Object.fromEntries(older.map(([k]) => [k, saved[k]])), ...form }); done(); }} data-review-form data-month-words>
+    <form className="stack" style={{ gap: 14 }} onSubmit={(e) => { e.preventDefault(); onSave(month, { ...Object.fromEntries(older.map(([k]) => [k, olderVal(k)])), ...form }); done(); }} data-review-form data-month-words>
       {MONTH_WORDS.map(([k, label, ph]) => <Textarea key={k} label={label} rows={2} value={form[k]} onChange={e => { const v = e.target.value; change(f => ({ ...f, [k]: v })); }} placeholder={hint[k] || ph} />)}
       <div className="row" style={{ gap: 10, alignItems: "center" }}>
-        <Btn variant={saved?.completedAt && !dirty ? "ghost" : "primary"} size="lg" type="submit" data-review-save>{saved?.completedAt ? (dirty ? "Save changes" : "Saved") : "Save the month"}</Btn>
+        <Btn variant={saved?.completedAt && !dirty ? "ghost" : "primary"} size="lg" type="submit" disabled={!!saved?.completedAt && !dirty} data-review-save>{saved?.completedAt ? (dirty ? "Save changes" : "Saved") : "Save the month"}</Btn>
         {saved?.completedAt && <span className="nsf-hint">Saved {new Date(saved.completedAt).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}{dirty ? " · edited since" : ""}</span>}
       </div>
     </form>
     {older.length > 0 && <Card title="Your earlier answers" sub="From the month's older questions">
-      {older.map(([k, l]) => <div key={k} className="list-row" style={{ alignItems: "flex-start" }}><span className="row-title">{l}</span><span className="row-meta" style={{ whiteSpace: "pre-wrap" }}>{saved[k]}</span></div>)}
+      {older.map(([k, l]) => <div key={k} className="list-row" style={{ alignItems: "flex-start" }}><span className="row-title">{l}{!saved?.[k] ? " (a draft, saved with the month)" : ""}</span><span className="row-meta" style={{ whiteSpace: "pre-wrap" }}>{olderVal(k)}</span></div>)}
     </Card>}
   </>;
 }

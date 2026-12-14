@@ -985,6 +985,8 @@ kbd { font-family: var(--font-mono); font-size: 11px; padding: 1px 6px; border-r
   .rv2-stop, .rv2-notes-btn { height: 38px; } .rv2-grade-pick button { height: 24px; } .rv2-grade { padding-top: 6px; padding-bottom: 6px; } .rv2-group { gap: 4px; }
   .rv2-row { min-height: 40px; }
   .rv2-left { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* the chips say what they are (Calm… / Target…): their captions are read out, not shown */
+  .rv2-group > .rv2-cap { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 }
 /* The long exit labels only where the column has room for them (not in the laptop's split pane) */
 .rv2-col { container-type: inline-size; }
@@ -1333,4 +1335,4 @@ button.bk-tile:hover { background: color-mix(in srgb, var(--surface) 92%, #fff);
 .month-tile .lb { font-size: 12.5px; color: var(--text-2); }
 .month-tile b { font-size: 24px; line-height: 30px; font-weight: 600; letter-spacing: -.03em; }
 @media (max-width: 899px) { .month-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-.extras-layer .overlay { z-index: 300; }
+.extras-layer .overlay { z-index: 250; } /* above review mode and quick add (200), under the toast (300) */

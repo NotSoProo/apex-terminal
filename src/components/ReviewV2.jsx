@@ -44,7 +44,8 @@ export function ReviewV2({ t, update, updateAndReflag, settings, setSettings, st
   // the trade's mistakes: a count on the button; their list opens below it, so the review stays one phone screen
   const extras = useReviewExtras();
   const mistakes = extras ? mistakesOfTrade(extras.reviews, t.id) : [];
-  const [mkOpen, setMkOpen] = useState(false);
+  const [mkWant, setMkOpen] = useState(false);
+  const mkOpen = mkWant && mistakes.length > 0, mkId = `${notesId}-mk`;
   const sys = systemGrade(t, settings), rows = checklistV2(t, settings);
   const daily = dailyV2(t, settings), mw = mwV2(t, settings);
   const shown = t.gradeMine ? t.grade : sys.grade;
@@ -140,13 +141,13 @@ export function ReviewV2({ t, update, updateAndReflag, settings, setSettings, st
         </div>
         <div className="rv2-pair">
           {extras && (mistakes.length
-            ? <button type="button" className="rv2-card rv2-notes-btn rv2-mk-add" aria-expanded={mkOpen} onClick={() => setMkOpen(o => !o)} data-trade-mistakes-btn>Mistakes · {mistakes.length} <Icon name="chevD" size={14} style={{ transform: mkOpen ? "rotate(180deg)" : undefined }} /></button>
+            ? <button type="button" className="rv2-card rv2-notes-btn rv2-mk-add" aria-expanded={mkOpen} aria-controls={mkId} onClick={() => setMkOpen(!mkOpen)} data-trade-mistakes-btn>Mistakes · {mistakes.length} <Icon name="chevD" size={14} style={{ transform: mkOpen ? "rotate(180deg)" : undefined }} /></button>
             : <button type="button" className="rv2-card rv2-notes-btn rv2-mk-add" onClick={() => extras.openMistake({ tradeId: t.id, day: t.exitDate || t.date })} data-log-mistake>+ Mistake</button>)}
           <button type="button" className="rv2-card rv2-notes-btn" aria-expanded={notes} aria-controls={notesId} onClick={() => setNotes(n => !n)}>
             Notes <span className="rv2-faint">optional <Icon name="chevD" size={14} style={{ transform: notes ? "rotate(180deg)" : undefined }} /></span>
           </button>
         </div>
-        {mkOpen && <TradeMistakes t={t} list={mistakes} />}
+        {mkOpen && <div id={mkId}><TradeMistakes t={t} list={mistakes} /></div>}
         {notes && (
           <div id={notesId} className="rv2-notes">
             <label><span className="rv2-cap">Details</span><textarea rows={3} placeholder="What you saw, what you did" {...details} /></label>

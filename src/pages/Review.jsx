@@ -158,7 +158,7 @@ export function ReviewPage({ a }) {
       {reviewing
         ? <ReviewQueue queue={queue} settings={settings} tradeDisp={tradeDisp} openReview={openReview} empty="Nothing left to review." />
         : <p className="nsf-hint" style={{ margin: "0 4px" }}>The daily review is off. Turn it on in <button type="button" className="link-btn" onClick={() => setModal("settings")}>Settings</button>: closed trades then queue here, one screen each.<span className="desk-only"> On a laptop, 1–4 grade, s sets the setup and y / n the draw on liquidity.</span></p>}
-      <DayCheck trades={trades} />
+      <DayCheck trades={a.trades || trades} />
       <BiasCard settings={settings} setSettings={setSettings} />
       <div className="bk-sh"><h2>Closed today</h2><small className="tnum">{todays.length}</small></div>
       {todays.length > 0 ? (
