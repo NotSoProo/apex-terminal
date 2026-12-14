@@ -160,7 +160,7 @@ export function QuickAdd({ settings, prefill, editing, fromPlan, onSave, onClose
             {accounts.map(a => <button key={a.id} type="button" className="choice" aria-pressed={f.platform === a.id} onClick={() => pick({ platform: a.id, ...((a.cur === "$") !== usd || !f.platform ? { instrument: "", market: "", multiplier: "", customPick: false } : {}) }, 1)}>{a.name}</button>)}
           </div>
           {f.platform === "Kite" && <Alert color={C.blue} icon="info" style={{ marginTop: 16 }}>Kite trades also arrive with your tradebook import. Log one here only if you won't import it, or it'll be counted twice.</Alert>}
-          {extras && !editing && <p className="qa-hint" style={{ marginTop: 16 }} data-qa-setup>A setup you didn't take? <button type="button" className="link-btn" onClick={() => { onClose(); extras.openSetup(); }}>Log it as not taken</button></p>}
+          {extras && !editing && <p className="qa-hint" style={{ marginTop: 16 }} data-qa-setup>A setup you didn't take? <button type="button" className="link-btn" onClick={() => { onClose(); extras.openSetup({ book: world === "prop" ? "prop" : "kite" }); }}>Log it as not taken</button></p>}
           {onImport && !editing && <p className="qa-hint" style={{ marginTop: 16 }} data-qa-import>Bringing in a {world === "prop" ? "MT5 report" : "Kite tradebook or an MT5 report"}? <button type="button" className="link-btn" onClick={onImport}>Import instead</button></p>}
         </>}
 

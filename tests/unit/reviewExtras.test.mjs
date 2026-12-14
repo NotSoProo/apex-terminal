@@ -40,14 +40,14 @@ test("the lists: yours where set, the starting ones elsewhere; one per line from
 });
 
 test("a setup you didn't take, in R; what its form needs", () => {
-  const s = { day: "2026-12-14", market: "EURUSD", direction: "Short", entry: "1.0532", stop: "1.0547", target: "1.0487", outcome: "target", kind: "skipped" };
+  const s = { day: "2026-12-14", book: "prop", market: "EURUSD", direction: "Short", entry: "1.0532", stop: "1.0547", target: "1.0487", outcome: "target", kind: "skipped" };
   near(X.setupROf(s), 3, "45 pips to the target over 15 to the stop");
   assert.equal(X.setupROf({ ...s, outcome: "stop" }), -1);
   assert.equal(X.setupROf({ ...s, outcome: "neither" }), null);
   assert.equal(X.setupROf({ ...s, target: "1.0600" }), null, "a short's target above its entry");
   assert.deepEqual(X.setupGaps(s), []);
   assert.deepEqual(X.setupGaps({ ...s, stop: "1.0500" }), ["a stop on the right side"]);
-  assert.deepEqual(X.setupGaps({ day: "x" }), ["market", "day", "direction", "entry and stop", "what price did"]);
+  assert.deepEqual(X.setupGaps({ day: "x" }), ["book", "market", "day", "direction", "entry and stop", "what price did"]);
 });
 
 test("the day's check asks about the markets with a daily bias set that day", () => {
@@ -117,7 +117,7 @@ test("review fixes: breakeven by its net, a target on the wrong side, no future 
   assert.deepEqual(gapsV2(prop(100, { target: "39950" }), S), ["target"]);
   assert.deepEqual(gapsV2(prop(100, { direction: "Short", stopLoss: "40100", target: "40050" }), S), ["target"]);
   // a setup on a day still to come
-  assert.deepEqual(X.setupGaps({ day: "2026-12-17", market: "X", direction: "Long", entry: "100", stop: "99", target: "103", outcome: "target" }), ["a day not in the future"]);
+  assert.deepEqual(X.setupGaps({ day: "2026-12-17", book: "kite", market: "X", direction: "Long", entry: "100", stop: "99", target: "103", outcome: "target" }), ["a day not in the future"]);
   // mistakes on the day, or on a trade that's gone: listed for the day; month says which were the day's
   const reviews = { mistake_a: { day: "2026-12-15", mistake: "Overtraded" }, mistake_b: { day: "2026-12-15", tradeId: "gone", mistake: "Overtraded" },
     mistake_c: { day: "2026-12-15", tradeId: "here", mistake: "Moved my stop" }, mistake_d: { day: "2026-12-15", tradeId: "here", mistake: "Moved my stop" } };
@@ -146,4 +146,13 @@ test("sync: the same entry changed on both devices keeps the later save; week an
   // deleted on one, edited on the other: the edit stays
   const del = { trades: [], reviews: { "2026-11": base.reviews["2026-11"], "week_2026-12-07": base.reviews["week_2026-12-07"] } };
   assert.equal(mergeData(base, del, phone).reviews["day_2026-12-15"].lesson, "phone");
+});
+
+test("a journal's setups: its book's (one saved before books is Prop's), within its dates and setup filter", () => {
+  const reviews = { setup_a: { day: "2026-12-10", book: "kite", setup: "NSS 4H" }, setup_b: { day: "2026-12-10", setup: "NSS 1H" },
+    setup_c: { day: "2026-12-12", book: "prop", setup: "NSS 4H" }, setup_d: { day: "2026-11-30", book: "prop", setup: "NSS 4H" } };
+  assert.deepEqual([...X.journalSetups(reviews, "kite").entries()].map(([d, l]) => [d, l.map(s => s.key)]), [["2026-12-10", ["setup_a"]]]);
+  const prop = X.journalSetups(reviews, "prop", "2026-12-01", "2026-12-31");
+  assert.deepEqual([...prop.keys()].sort(), ["2026-12-10", "2026-12-12"]);
+  assert.deepEqual([...X.journalSetups(reviews, "prop", "", "", "NSS 4H").keys()].sort(), ["2026-11-30", "2026-12-12"]);
 });

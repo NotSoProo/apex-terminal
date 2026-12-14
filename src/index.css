@@ -1329,6 +1329,7 @@ button.bk-tile:hover { background: color-mix(in srgb, var(--surface) 92%, #fff);
 
 /* ═══════════ The review's additions (Dec 2026): setups not taken, the day's check, the month in numbers ═══════════ */
 .setup-row .tag { margin-left: 4px; }
+.journal-setups { margin: 4px 0 8px; border-radius: 18px; background: var(--surface); }
 .day-check .nsf-field { gap: 8px; }
 .month-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .month-tile { padding: 14px 16px; display: flex; flex-direction: column; gap: 2px; }

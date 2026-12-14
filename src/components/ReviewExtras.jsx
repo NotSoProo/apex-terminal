@@ -8,6 +8,7 @@ import { DAY, MISTAKE, MONTH_WORDS, OLD_MONTH_WORDS, SETUP, dayCheckOf, dayMarke
   setupGaps, setupROf, setupsOnDay } from "../lib/reviewExtras.js";
 import { SETUPS_V2 } from "../lib/reviewV2.js";
 import { fmtR } from "../lib/trades.js";
+import { STUDENT } from "../lib/edition.js";
 import { Btn, Card, Chip, Group, IconBtn, Input, Modal, Segmented, Textarea } from "../ui/kit.jsx";
 import { C, tone } from "../ui/theme.js";
 
@@ -84,7 +85,8 @@ const OUTCOMES = [["target", "Hit target"], ["stop", "Hit stop"], ["neither", "N
 /** A setup you didn't take: missed, or chose not to. Never money: it's measured in R from its own prices. */
 function SetupSheet({ at, x, notify, onClose }) {
   const was = at.key ? x.reviews[at.key] : null;
-  const [s, setS] = useState(() => was ? { ...was } : { kind: "missed", day: at.day || today(), time: "", market: "", setup: "NSS 4H", direction: "", entry: "", stop: "", target: "", why: "", outcome: "" });
+  const fresh = { kind: "missed", day: at.day || today(), time: "", book: STUDENT ? "prop" : at.book || "", market: "", setup: "NSS 4H", direction: "", entry: "", stop: "", target: "", why: "", outcome: "" };
+  const [s, setS] = useState(() => was ? { ...was, book: was.book || "prop" } : fresh);
   const up = (k) => (v) => setS(p => ({ ...p, [k]: v }));
   const gaps = setupGaps(s), r = setupROf(s);
   const save = () => {
@@ -92,7 +94,7 @@ function SetupSheet({ at, x, notify, onClose }) {
     x.save(at.key || newEntryKey(SETUP), { ...v, market: v.market.trim().toUpperCase(), why: v.kind === "skipped" ? String(v.why || "").trim() : "" });
     notify?.(was ? "Setup updated" : "Setup saved"); onClose();
   };
-  const dirty = JSON.stringify(s) !== JSON.stringify(was || { kind: "missed", day: at.day || today(), time: "", market: "", setup: "NSS 4H", direction: "", entry: "", stop: "", target: "", why: "", outcome: "" });
+  const dirty = JSON.stringify(s) !== JSON.stringify(was ? { ...was, book: was.book || "prop" } : fresh);
   return (
     <Modal title={was ? "Edit setup" : "Setup I didn't take"} eyebrow="Never counts as money" onClose={onClose} width={520}
       unsaved={{ dirty: () => dirty, canSave: () => !gaps.length, save: () => { if (gaps.length) return false; save(); return true; } }}
@@ -102,6 +104,7 @@ function SetupSheet({ at, x, notify, onClose }) {
       </>}>
       <div className="stack" style={{ gap: 14 }} data-setup-sheet>
         <Segmented label="Missed or skipped" className="seg-auto" options={[["missed", "Missed it"], ["skipped", "Chose not to take it"]]} value={s.kind} onChange={up("kind")} />
+        {!STUDENT && <Group label="Book"><Segmented label="Book" className="seg-auto" options={[["kite", "Kite"], ["prop", "Prop"]]} value={s.book} onChange={up("book")} /></Group>}
         <div className="g2" style={{ gap: 10 }}>
           <Input label="Market" value={s.market} onChange={e => up("market")(e.target.value)} placeholder="EURUSD" autoCapitalize="characters" data-setup-market />
           <div className="row" style={{ gap: 8 }}>

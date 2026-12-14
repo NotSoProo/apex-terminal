@@ -95,6 +95,10 @@ with sync_playwright() as p:
     ss = [v for k, v in reviews(pg).items() if k.startswith("setup_")]
     check(len(ss) == 1 and ss[0]["market"] == "EURUSD" and ss[0]["kind"] == "skipped" and ss[0]["why"] == "Felt late" and ss[0]["day"] == TODAY, f"saved ({ss})")
     check(not any(t.get("market") == "EURUSD" for t in nsf(pg, "trades")), "never a trade: no money anywhere")
+    check(ss[0].get("book") == "prop", "from Prop's Quick add: Prop's")
+    go(pg, "Trades")
+    jr = txt(pg.locator(f"[data-journal-setups='{TODAY}']"))
+    check("EURUSD" in jr and "Not taken" in jr and "+3R" in jr and "chose not to" in jr, f"in Prop's journal under its day ({jr!r})")
 
     # ── Review → Day: the check after the session, the day's setups ──
     review_tab(pg, "Day")
