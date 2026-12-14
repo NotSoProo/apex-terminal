@@ -155,6 +155,8 @@ export async function handle(request, { store, passcode, edition = "owner", deny
   const url = new URL(request.url), t0 = now();
   // Nobody opens another's journal (the owner's read-only look at members ended with #84 phase 2; NSF² Learn never had it)
   if (url.searchParams.has("member")) return json({ error: learn ? "In NSF² Learn each journal is its owner's alone" : "Members have moved to NSF² Learn" }, learn ? 403 : 410);
+  // The strategy pool is /api/data?cohort, answered by _lib/cohort.js (api/data.js sends it there), never as a data GET
+  if (url.searchParams.has("cohort")) return json({ error: "The pool is answered by /api/data?cohort's own handler" }, 404);
   // The owner's app has no members: it never reads the list, and managing them is NSF² Learn's
   if (!learn && url.searchParams.has("members")) return json({ error: "Members have moved to NSF² Learn" }, 410);
   const { who, denied, members } = await identify(request, { store, passcode, edition, denyDelayMs, now, t0 });

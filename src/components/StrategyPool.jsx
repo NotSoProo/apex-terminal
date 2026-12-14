@@ -21,6 +21,8 @@ const POOL_EVERY_MS = 6 * 3600e3, MIN_GAP_MS = 30 * 60e3;
 const fresh = (c, now = Date.now()) => !!c?.body && (now - c.at < MIN_GAP_MS || (now < Date.parse(c.body.asOf || "") + POOL_EVERY_MS && now - c.at < POOL_EVERY_MS));
 // A failed ask is remembered too, so a pool that's down is asked again at most every 30 minutes, not on every visit
 const ERR_KEY = "nsf_pool_err";
+// which passcode a remembered error was for (a short hash, not the passcode): a corrected passcode asks again at once
+const tagOf = (p) => { let h = 5381; for (const ch of String(p)) h = (h * 33 + ch.charCodeAt(0)) >>> 0; return h.toString(36); };
 const pct = (x) => `${Math.round(x * 100)}%`;
 const monthName = (m) => new Date(+m.slice(0, 4), +m.slice(5) - 1, 1).toLocaleDateString("en-GB", { month: "long", year: "numeric" });
 const tradesWord = (n) => `${n} trade${n === 1 ? "" : "s"}`;
@@ -30,14 +32,16 @@ const needs = (n) => `${tradesWord(n)} · figures at ${MIN_TRADES}`;
 function usePool(cloud) {
   const [got, setGot] = useState(() => {
     const c = store.get(POOL_KEY, null), e = store.get(ERR_KEY, null);
-    return { ...(c?.body ? { body: c.body } : {}), ...(e?.error ? { error: e.error, notSetUp: !!e.notSetUp } : {}) };
+    const p = cloud?.enabled ? cloud.passcode : null;
+    return { ...(c?.body ? { body: c.body } : {}), ...(e?.error && p && e.tag === tagOf(p) ? { error: e.error, notSetUp: !!e.notSetUp } : {}) };
   });
   const passcode = cloud?.enabled ? cloud.passcode : null;
   useEffect(() => {
     if (!passcode) return;
     const c = store.get(POOL_KEY, null);
     const e = store.get(ERR_KEY, null);
-    if (fresh(c) || (e?.at && Date.now() - e.at < MIN_GAP_MS)) return;
+    const errAge = e?.at && e.tag === tagOf(passcode) ? Date.now() - e.at : -1;
+    if (fresh(c) || (errAge >= 0 && errAge < MIN_GAP_MS)) return;
     let live = true;
     cloudCall("GET", passcode, null, "/api/data?cohort").then(res => {
       if (!live) return;
@@ -47,7 +51,7 @@ function usePool(cloud) {
         setGot({ body });
       } else {
         const error = res.error || "Couldn't reach the pool", notSetUp = !!res.notSetUp;
-        store.set(ERR_KEY, { at: Date.now(), error, notSetUp });
+        store.set(ERR_KEY, { at: Date.now(), error, notSetUp, tag: tagOf(passcode) });
         setGot(g => ({ body: g.body, error, notSetUp }));
       }
     });

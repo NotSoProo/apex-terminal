@@ -31,6 +31,8 @@ const timeout = (ms) => typeof AbortSignal?.timeout === "function" ? AbortSignal
 let rowsCaches = new WeakMap();
 const cacheOf = (store) => { let c = rowsCaches.get(store); if (!c) rowsCaches.set(store, c = new Map()); return c; };
 let poolCache = null, relayCache = null, ownerRows = null, poolLoading = null, relayLoading = null;
+// Bumped when an adding-up is given up on: if it finishes later anyway, it leaves the caches to the newer one
+let gen = 0;
 
 /** A journal's rows. Its whole state is read only when it changed since the last look. */
 const readRows = async (store, path) => {
@@ -60,7 +62,7 @@ export const SHARED_MS = 12_000;
 const shared = (get, set, run, ms = SHARED_MS) => {
   if (get()) return get();
   let timer;
-  const limit = new Promise((_, no) => { timer = setTimeout(() => no(new Error("the pool took too long")), ms); });
+  const limit = new Promise((_, no) => { timer = setTimeout(() => { gen++; no(new Error("the pool took too long")); }, ms); });
   return set(Promise.race([run(), limit]).finally(() => { clearTimeout(timer); set(null); }));
 };
 
@@ -93,12 +95,13 @@ export async function handleCohort(request, { store, passcode, edition = "owner"
       if (!key || !learnUrl) return json({ error: "The pool isn't set up yet: COHORT_KEY is missing in Vercel", notSetUp: true }, 503);
       if (relayCache && t - relayCache.at < RELAY_FRESH_MS) return json(relayCache.body);
       const got = await shared(() => relayLoading, (p) => { relayLoading = p; return p; }, async () => {
+        const g = gen;
         const { status, body: j } = await getJson(fetchFn, `${learnUrl}/api/data?cohort`, key, POOL_MS);
         if (!j?.pool) return { status };
         const body = { pool: cleanTotals(j.pool), people: Math.max(0, Math.floor(+j.people || 0)), asOf: typeof j.asOf === "string" ? j.asOf.slice(0, 30) : null, owner: !!j.owner };
-        relayCache = { at: t, body };
+        if (g === gen) relayCache = { at: t, body };
         return { body };
-      }, limitMs);
+      }, limitMs).catch(() => ({ status: 0 }));
       if (got.body) return json(got.body);
       if (relayCache) return json({ ...relayCache.body, stale: true });
       return got.status === 503 ? json({ error: "NSF² Learn's COHORT_KEY isn't set yet", notSetUp: true }, 503)
@@ -114,7 +117,10 @@ export async function handleCohort(request, { store, passcode, edition = "owner"
       members = id.members;
     }
     if (poolCache && t - poolCache.at < POOL_FRESH_MS) return json(poolCache.body);
-    const body = await shared(() => poolLoading, (p) => { poolLoading = p; return p; }, async () => {
+    let body;
+    try {
+      body = await shared(() => poolLoading, (p) => { poolLoading = p; return p; }, async () => {
+      const g = gen;
       // one journal at a time, so only one whole state is in memory at once
       const paths = [STATE_PATH, ...Object.keys(members || {}).sort().map(id => pathsOf({ role: "member", id }, members).state)];
       const lists = [];
@@ -122,13 +128,17 @@ export async function handleCohort(request, { store, passcode, edition = "owner"
       // Atul's rows, from his server; the last ones he gave if it doesn't answer this time
       if (key && ownerUrl) {
         const { body: j } = await getJson(fetchFn, `${ownerUrl}/api/data?cohort&rows`, key, ROWS_MS);
-        if (Array.isArray(j?.rows)) ownerRows = cleanRows(j.rows);
+        if (Array.isArray(j?.rows) && g === gen) ownerRows = cleanRows(j.rows);
       }
       const all = ownerRows ? [...lists, ownerRows] : lists;
       const b = { pool: poolTotals(all.flat()), people: all.filter(l => l.length).length, asOf: new Date(t).toISOString(), owner: !!ownerRows };
-      poolCache = { at: t, body: b };
+      if (g === gen) poolCache = { at: t, body: b };
       return b;
-    }, limitMs);
+      }, limitMs);
+    } catch (err) {
+      if (poolCache) return json({ ...poolCache.body, stale: true }); // the last pool, said to be the last one
+      throw err;
+    }
     return json(body);
   } catch (err) {
     return json({ error: "Storage error", detail: String(err?.message || err).slice(0, 200) }, 500);

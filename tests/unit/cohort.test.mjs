@@ -200,6 +200,12 @@ test("a read that never comes back lets its waiters go, and the next request sta
   learnStore.read = plain;                                                          // the store is healthy again
   const [s2, b2] = await get({ pass: ADMIN }, learnOpts({ limitMs: 50 }));
   assert.equal(s2, 200); assert.equal(b2.pool.trades, 1);
+  // later, with a pool to fall back on: a hang gives the last pool, said to be stale, not a 500
+  clock += POOL_FRESH_MS + 1;
+  learnStore.read = (p, o) => p === STATE_PATH ? new Promise(() => {}) : plain(p, o);
+  const [s3, b3] = await get({ pass: ADMIN }, learnOpts({ limitMs: 50 }));
+  learnStore.read = plain;
+  assert.equal(s3, 200); assert.equal(b3.stale, true); assert.equal(b3.pool.trades, 1);
 });
 
 test("the pool is served by /api/data's own function (?cohort), so its reads share the sync's meter", async () => {
