@@ -10,7 +10,7 @@ D = dt.datetime.now(IST).date()
 d = lambda n: (D + dt.timedelta(days=n)).isoformat()
 ACCT = {"FP": {"name": "FP 100K", "kind": "prop", "firm": "FundingPips", "program": "fp-2step", "phase": "p1", "size": 100000, "tz": "ny", "risk": 1, "start": "2026-01-01"}}
 P = lambda i, n, **k: {"id": i, "source": "manual", "platform": "FP", "cur": "$", "direction": "Short", "status": "Closed", "market": "EURUSD", "stockName": "EURUSD",
-                       "entry": "1.10000", "stopLoss": "1.10200", "exitPrice": "1.09800", "qty": "1", "multiplier": 100000, "commission": 0, "swap": 0, "pnl": 200,
+                       "entry": "1.10000", "stopLoss": "1.10200", "target": "1.09700", "exitPrice": "1.09800", "qty": "1", "multiplier": 100000, "commission": 0, "swap": 0, "pnl": 200,
                        "date": d(-n), "exitDate": d(-n), "entryTime": "11:00", "exitTime": "12:00", **k}
 DONE = {"setupTag": "NSS 4H", "checks": {"range": True, "smt": True, "keytime": True, "ob": True, "closing": True, "news": True}, "mood": "Calm", "exitType": "Target", "dailyBias": None}
 TRADES = [P("t1", 1), P("t2", 2, market="GBPUSD", stockName="GBPUSD"), P("t3", 3, market="AUDUSD", stockName="AUDUSD", **DONE), P("t4", 4, market="NZDUSD", stockName="NZDUSD")]
