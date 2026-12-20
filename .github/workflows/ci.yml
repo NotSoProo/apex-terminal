@@ -37,7 +37,7 @@ jobs:
       - run: npm run test:e2e
 
   # NSF² Learn, the students' app (issue #84): once the tests pass on main, the student build goes to its own Vercel
-  # project on Nikhil's account. Skipped (with a note) until the secrets exist; README → "NSF² Learn" has the setup.
+  # project on the student admin's account. Skipped (with a note) until the secrets exist; README → "NSF² Learn" has the setup.
   # The token is only on the steps that call Vercel (not on npm installs), and the CLI version is pinned.
   deploy-learn:
     needs: test
