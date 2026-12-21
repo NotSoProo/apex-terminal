@@ -106,8 +106,9 @@ test("a fill newer than today's snapshot (a later upload) makes the snapshot the
 });
 
 test("a typed exit is dated the next trading day, never a weekend", () => {
-  // last seen on a Friday: Saturday and Sunday are skipped
-  let fri = ago(7); while (new Date(fri + "T00:00:00Z").getUTCDay() !== 5) fri = addDays(fri, 1);
+  // last seen on a Friday: Saturday and Sunday are skipped. A Friday at least a week back, so the Monday after it has
+  // come (with the Friday just gone, on a weekend the date is held to today; this failed every Saturday and Sunday)
+  let fri = ago(14); while (new Date(fri + "T00:00:00Z").getUTCDay() !== 5) fri = addDays(fri, 1);
   const fills = [F(CRUDE, "buy", 500, 7983, addDays(fri, -1), "b1"), carry(CRUDE, "buy", 500, 7983, fri)];
   const m = kiteMissed({ trades: build(fills), fills, kiteLive: live([]) });
   assert.equal(new Date(m.items[0].exitDate + "T00:00:00Z").getUTCDay() === 0 || new Date(m.items[0].exitDate + "T00:00:00Z").getUTCDay() === 6, false);

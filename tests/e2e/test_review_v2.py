@@ -14,9 +14,9 @@ monday = lambda day: day - dt.timedelta(days=day.weekday())
 WK = monday(D - dt.timedelta(days=1)).isoformat()
 ACCT = {"FP": {"name": "FP 100K", "kind": "prop", "firm": "FundingPips", "program": "fp-2step", "phase": "p1", "size": 100000, "tz": "ny", "risk": 1, "start": "2026-01-01"}}
 P = lambda i, **k: {"id": i, "source": "manual", "platform": "FP", "cur": "$", "direction": "Short", "status": "Closed", "market": "EURUSD", "stockName": "EURUSD",
-                    "entry": "1.10000", "stopLoss": "1.10200", "exitPrice": "1.09800", "qty": "1", "multiplier": 100000, "commission": 0, "swap": 0, "pnl": 200,
+                    "entry": "1.10000", "stopLoss": "1.10200", "target": "1.09700", "exitPrice": "1.09800", "qty": "1", "multiplier": 100000, "commission": 0, "swap": 0, "pnl": 200,
                     "date": DAY, "exitDate": DAY, "entryTime": "11:00", "exitTime": "12:00", **k}
-TRADES = [P("eu"), P("eg", market="EURGBP", stockName="EURGBP", direction="Long", entry="0.87000", stopLoss="0.86800", exitPrice="0.86900", multiplier=128000, pnl=-128),
+TRADES = [P("eu"), P("eg", market="EURGBP", stockName="EURGBP", direction="Long", entry="0.87000", stopLoss="0.86800", target="0.87300", exitPrice="0.86900", multiplier=128000, pnl=-128),
           P("old", date=d(-30), exitDate=d(-30))]
 SETTINGS = {"totalCapital": 1000000, "reviewSince": "2000-01-01", "reviewV2From": d(-7), "dailyBiasFrom": d(-7), "accounts": ACCT,
             "bias": {WK: {"DXY": {"macro": "Bullish", "weekly": "Bullish"}}}}
