@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { carryFills, rebuildKite, trimStandIns } from "../../src/lib/kite.js";
 import { foldTwin, loggedTwins } from "../../src/lib/twins.js";
 
-const SYM = "CRUDEOIL26DECFUT";
+// A contract far from expiry: once its month is past, an open one counts as expired, not as Kite still holding it
+// (Dec 2026 failed "Kite still has it open" from 1 Jan 2027)
+const SYM = "CRUDEOIL30DECFUT";
 const live = { syncedAt: new Date().toISOString(), positions: [] }; // today's sync: the crude short is gone
 const fill = (key, side, qty, price, date, time) => ({ key: `kite:MCX:${key}`, source: "kite", sym: SYM, side, qty, price, date, time, ts: `${date}T${time}:00`, orderId: key, exchange: "MCX", segment: "COM" });
 // A short carried in from before the synced history (Kite: 500 @ 6,050, seen 22 Oct), then closed on a day that never synced

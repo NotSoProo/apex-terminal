@@ -13,7 +13,7 @@ def tr(i, plat, pnl, **k):
             "behaviourFlags": [], "combinedCharges": {"totalInr": 0}, **k}
 TRADES = [
     tr("k1", "Kite", 3000, entryTime="10:05"), tr("k2", "Kite", -1000, entryTime="11:00"),
-    {**tr("ko", "Kite", 0, stockName="GOLDM26DECFUT", market="GOLDM26DECFUT", stopLoss="71900"), "status": "Open", "exitPrice": "", "exitDate": "", "floatingPnl": 800},
+    {**tr("ko", "Kite", 0, stockName="GOLDM30DECFUT", market="GOLDM30DECFUT", stopLoss="71900"), "status": "Open", "exitPrice": "", "exitDate": "", "floatingPnl": 800},
     tr("o1", "Offline", 500, stockName="Gold Petal", market="MCX Gold Petal"),
     {"id": "p1", "source": "manual", "platform": "fp1", "cur": "$", "status": "Closed", "direction": "Long", "market": "XAUUSD", "stockName": "XAUUSD", "entry": "2500",
      "stopLoss": "2490", "exitPrice": "2501", "qty": "1", "multiplier": 100, "pnl": 300, "commission": 0, "swap": 0, "date": D, "exitDate": D, "entryTime": "09:00", "exitTime": "10:00"},

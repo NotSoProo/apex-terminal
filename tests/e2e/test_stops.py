@@ -9,8 +9,8 @@ D = dt.date.today().isoformat()
 def tr(i, **k):
     return {"id": i, "source": "manual", "platform": "Offline", "cur": "₹", "status": "Open", "date": D, "entryTime": "10:00", "qty": "1", "multiplier": 1,
             "stopLoss": "", "target": "", **k}
-TRADES = [tr("sv", market="SILVERM27FEBFUT", stockName="SILVERM27FEBFUT", direction="Short", entry="187533", qty="25", floatingPnl=200000),
-          tr("pe", market="NIFTY27DEC26000PE", stockName="NIFTY27DEC26000PE", direction="Long", entry="835", qty="455", stopLoss="400", floatingPnl=11300)]
+TRADES = [tr("sv", market="SILVERM30FEBFUT", stockName="SILVERM30FEBFUT", direction="Short", entry="187533", qty="25", floatingPnl=200000),
+          tr("pe", market="NIFTY30DEC26000PE", stockName="NIFTY30DEC26000PE", direction="Long", entry="835", qty="455", stopLoss="400", floatingPnl=11300)]
 SETTINGS = {"totalCapital": 10000000, "inrCapital": 10000000, "defaultRiskPct": 1}
 
 def seed(pg):
@@ -27,7 +27,7 @@ with sync_playwright() as p:
     seed(pg); open_offline(pg)  # Offline's page: its status and its open positions (#84 4b)
     strip = pg.locator("[data-book-status] [data-strip-risk]")
     check("+1 no stop" in strip.inner_text(), f"the short has no stop ({strip.inner_text()!r})")
-    sv = row(pg, "SILVERM27FEBFUT")
+    sv = row(pg, "SILVERM30FEBFUT")
     # a short's stop below the entry: locked profit, said so and saved, not refused
     sv.get_by_role("button", name="Add stop").click(); pg.wait_for_timeout(200)
     f = pg.locator("[data-add-stop='sv']")
@@ -46,7 +46,7 @@ with sync_playwright() as p:
     check(trade(pg, "sv").get("stopNow") == "187533" and "breakeven" in sv.inner_text(), "Breakeven: one tap, the entry")
     check(sv.locator("[data-breakeven]").count() == 0, "…and the button goes once it's there")
     # the put: move the stop (the first stays for R), then fix a mistake (the first is replaced)
-    pe = row(pg, "NIFTY27DEC26000PE")
+    pe = row(pg, "NIFTY30DEC26000PE")
     pe.get_by_role("button", name="Move stop").click(); pg.wait_for_timeout(200)
     f = pg.locator("[data-add-stop='pe']")
     check(f.get_by_role("spinbutton").input_value() == "400" and "first 400" in f.inner_text(), "editing starts at the stop, the first one named")
