@@ -24,9 +24,9 @@ TRADES = [
     tr(D, 72000, 72000, entryTime="12:15", exitTime="12:20"),                      # a scratch
     tr(EARLY, 72000, 72500),                                                       # +5,000
     tr(D, 72000, 72100, platform="Offline", stockName="Gold Petal", market="MCX Gold Petal"),
-    op("og1", "GOLDM26DECFUT", "GOLDM26DECFUT", "Long", 72140, 72040),
-    op("og2", "GOLDPETAL26DECFUT", "GOLDPETAL26DECFUT", "Long", 7212, 7172, qty="10", mult=1),
-    op("oc1", "CRUDEOILM26DECFUT", "CRUDEOILM26DECFUT", "Short", 5861, 5931),
+    op("og1", "GOLDM30DECFUT", "GOLDM30DECFUT", "Long", 72140, 72040),
+    op("og2", "GOLDPETAL30DECFUT", "GOLDPETAL30DECFUT", "Long", 7212, 7172, qty="10", mult=1),
+    op("oc1", "CRUDEOILM30DECFUT", "CRUDEOILM30DECFUT", "Short", 5861, 5931),
 ]
 SETTINGS = {"totalCapital": 1000000, "dailyDDLimit": 3, "weeklyCeilingPct": 2, "defaultRiskPct": 1,
             "accounts": {"Kite": {"startCapital": 800000, "risk": 1, "add": 1}, "Offline": {"startCapital": 200000}},

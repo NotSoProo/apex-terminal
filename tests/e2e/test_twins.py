@@ -4,7 +4,7 @@ import time
 from playwright.sync_api import sync_playwright
 from _nsf import BASE, NO_NUDGES, check, finish, launch, ready, reset, tab
 
-SYM = "CRUDEOIL26DECFUT"
+SYM = "CRUDEOIL30DECFUT"
 CARRY = {"key": f"carry:MCX:{SYM}:2026-10-22", "source": "kite_carry", "sym": SYM, "side": "sell", "qty": 500, "price": 6050, "date": "2026-10-22",
          "time": "00:00", "ts": "2026-10-22T00:00:00", "orderId": f"carry:MCX:{SYM}:2026-10-22", "exchange": "MCX", "segment": "COM"}
 def mine(entry):

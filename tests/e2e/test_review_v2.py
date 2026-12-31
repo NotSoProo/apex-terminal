@@ -125,7 +125,7 @@ with sync_playwright() as p:
     check(bx and bx["height"] <= 700, f"[phone] and a screen's height, with the trade's own line above it ({bx and round(bx['height'])}px)")
     rows = ph.locator("[data-trade-id='eu'] [data-rv2-checklist] button").evaluate_all("els => Math.min(...els.map(e => e.getBoundingClientRect().height))")
     check(rows >= 34, f"[phone] toggles big enough to tap ({rows}px)")
-    K = lambda i, **k: {"id": i, "source": "manual", "platform": "Kite", "direction": "Long", "status": "Open", "market": "MCX", "stockName": "CRUDEOIL26DECFUT", "segment": "COM",
+    K = lambda i, **k: {"id": i, "source": "manual", "platform": "Kite", "direction": "Long", "status": "Open", "market": "MCX", "stockName": "CRUDEOIL30DECFUT", "segment": "COM",
                         "entry": "6000", "qty": "1", "multiplier": 100, "date": D.isoformat(), "entryTime": "10:00", "exitPrice": "", "exitDate": "", **k}
     seed(ph, [K("k1", stopLoss="5980"), K("k2", stopLoss="6010"), K("k3")], {"totalCapital": 1000000, "reviewSince": "2000-01-01"}, world="personal")
     go(ph, "Trades")  # the strip: the journal's header (Today has its own tiles, #84 4d)
