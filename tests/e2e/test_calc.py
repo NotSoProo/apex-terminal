@@ -113,7 +113,7 @@ def expected(trades, period, account):
     n = [net(t) for t in xs]
     tot = sum(n); wins = [v for v in n if v > 0]; losses = [v for v in n if v < 0]
     ws, ls = sum(wins), abs(sum(losses))
-    pf = (jsfix(ws / ls, 2) if ls > 0 else ("∞" if wins else "—"))
+    pf = (jsfix(ws / ls, 1) if ls > 0 else ("∞" if wins else "—"))  # one decimal, as the tile shows it
     return {
         "hero": amt_(tot, signed=True),
         "Win rate": (jsfix(len(wins) / len(xs) * 100, 0) + "%") if xs else "—",
@@ -146,7 +146,8 @@ def sweep(pg, trades, label):
     for acct in ["Kite", "Offline", "FundingPips"]:  # Today has no figures of its own: each book on its page (#84 4d)
         pick(pg, acct)
         # All insights reads the financial year, not the calendar one (#84 4b)
-        for period in ["Today", "Week", "Month", "3M"] + ([] if acct in ("Kite", "Offline") + PROP else ["YTD"]) + ["All"]:
+        # (no Today in All insights: one day is Today's page, not a sample)
+        for period in ["Week", "Month", "3M"] + ([] if acct in ("Kite", "Offline") + PROP else ["YTD"]) + ["All"]:
             pg.locator('[aria-label="Period"]').get_by_role("button", name=period, exact=True).click()
             exp = expected(trades, period, acct)
             if exp["Trades"] == "0":   # nothing closed: one line, not a page of dashes (DB6)

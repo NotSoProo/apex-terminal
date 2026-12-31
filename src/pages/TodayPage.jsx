@@ -32,7 +32,7 @@ const pct = (x) => `${Math.round(x * 100)}%`;
  * tiles on a phone, three columns on a computer, each opening its tab); then one review queue across the books.
  * Every figure is one the app already works out (lib/figures.js, lib/investments.js, lib/prop.js, lib/capital.js).
  */
-export function TodayPage({ a }) {
+export function TodayPage({ a, reminders = null, reminderCount = 0 }) {
   const { tview, trades: allTrades = [], fills = [], ignored = [], settings, hideMode, capShown, capital, disp, kiteLive, kiteFresh, kiteToday, kiteLogin, kiteSync, kiteBusy, cloud, mtfBuys, propStates, needs, propNow = [], onNeed, go, openTab,
     openAccounts, setQuickAdd, openScreen, openReview, reviewSince, reviewing, risk, room, weekly, personalAtRisk, pdisp, tradeDisp, isMobile } = a;
   const [bookPeriod] = usePersisted("nsf_book_period", "month");
@@ -127,9 +127,10 @@ export function TodayPage({ a }) {
 
   return (
     <div className="bk td" data-today>
-      {(doNow.length > 0 || rest.length > 0) && <>
-        <div className="bk-sh"><h2>Do now</h2><small className="tnum">{doNow.length + rest.length}</small></div>
+      {(doNow.length > 0 || rest.length > 0 || reminders) && <>
+        <div className="bk-sh"><h2>Do now</h2><small className="tnum">{doNow.length + rest.length + reminderCount}</small></div>
         <div className="td-donow" data-do-now>
+          {reminders}
           {doNow.map(x => (
             <div key={x.key} className={cx("bk-card bk-alert", `t-${x.tone}`)} data-do={x.key}>
               <span className={cx("bk-ic", x.tone === "red" ? "dn" : "gold")} aria-hidden="true"><Icon name={x.key === "kite" || x.key === "stale" ? "refresh" : "check"} size={17} /></span>
@@ -205,7 +206,8 @@ export function TodayPage({ a }) {
         {tile("prop", "Prop", <>
           <div className="td-fig">
             <span className="lb">Payouts − fees, FY</span>
-            <b className="td-hero tnum" style={{ color: fy.any ? tone(fy.net) : C.textD }} data-today-prop>{fy.any ? rupees(fy.net, { signed: true }) : "—"}</b>
+            {fy.any ? <b className="td-hero tnum" style={{ color: tone(fy.net) }} data-today-prop>{rupees(fy.net, { signed: true })}</b>
+              : <b className="td-none" data-today-prop>No payouts yet</b>}
             <span className="lb">{month.any ? <>this month <span className="tnum" style={{ color: tone(month.net) }}>{rupees(month.net, { signed: true })}</span></> : "nothing this month"}{nextPayout ? <> · {nextPayout.acct.name} {nextPayout.payout <= today() ? "payout open" : `pays ${fmtDay(nextPayout.payout, { day: "numeric", month: "short" })}`}</> : null}</span>
           </div>
           {propOpen.length > 0 && (

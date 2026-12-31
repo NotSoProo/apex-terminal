@@ -12,13 +12,13 @@ const plural = (n, w) => `${n} ${w}${n !== 1 ? "s" : ""}`;
  * days stay in it. Skip lets them go (counted as skipped, never silently), and the reminder itself can be turned off.
  * here: this world's review item ({ count, days }) · other: how many wait in the other world
  */
-export function ReviewBar({ here, other, world, onReview, onSkip, onTurnOff }) {
+export function ReviewBar({ here, other, world, onReview, onSkip, onTurnOff, compact = false }) {
   const [asking, setAsking] = useState(false);
   if (!here && !other) return null;
   const otherWorld = world === "prop" ? "personal" : "prop";
   const old = here && here.days.some(([d]) => d < today());
   return (
-    <section className="review-bar" aria-label="Daily review" data-review-bar={here ? here.count : 0} style={{ "--c": old ? C.amber : C.accent }}>
+    <section className={compact ? "review-bar in-donow" : "review-bar"} aria-label="Daily review" data-review-bar={here ? here.count : 0} style={{ "--c": old ? C.amber : C.accent }}>
       <div className="review-bar-main">
         <span className="review-bar-icon" aria-hidden="true"><Icon name="review" size={18} /></span>
         <div className="review-bar-text">
@@ -54,15 +54,17 @@ export function ReviewBar({ here, other, world, onReview, onSkip, onTurnOff }) {
  * weekly (from Sunday: next week's) or this month's monthly. Stays until all seven have both; no pop-up.
  */
 const listOf = (names) => names.length === 7 ? "all 7 markets" : names.join(", ");
-export function BiasReminder({ due, onOpen }) {
+export function BiasReminder({ due, onOpen, compact = false }) {
   if (!due) return null;
   return (
-    <section className="review-bar bias-reminder" aria-label="Bias reminder" data-bias-reminder style={{ "--c": C.amber }}>
+    <section className={compact ? "review-bar bias-reminder in-donow" : "review-bar bias-reminder"} aria-label="Bias reminder" data-bias-reminder style={{ "--c": C.amber }}>
       <div className="review-bar-main">
         <span className="review-bar-icon" aria-hidden="true"><Icon name="target" size={18} /></span>
-        <div className="review-bar-text">
-          {due.weekly.length > 0 && <div data-bias-due="weekly"><b>Weekly bias not set:</b> {listOf(due.weekly)}</div>}
-          {due.monthly.length > 0 && <div data-bias-due="monthly"><b>Monthly bias not set for {fmtDay(due.month, { month: "long" })}:</b> {listOf(due.monthly)}</div>}
+        {/* one line: weekly · monthly (on a phone it's cut at the edge; the full list is its title) */}
+        <div className="review-bar-text" title={[due.weekly.length ? `Weekly: ${listOf(due.weekly)}` : "", due.monthly.length ? `Monthly: ${listOf(due.monthly)}` : ""].filter(Boolean).join(" · ")}>
+          {due.weekly.length > 0 && <span data-bias-due="weekly"><b>Weekly bias</b> not set: {listOf(due.weekly)}</span>}
+          {due.weekly.length > 0 && due.monthly.length > 0 && <span className="faint"> · </span>}
+          {due.monthly.length > 0 && <span data-bias-due="monthly"><b>{fmtDay(due.month, { month: "long" })} monthly</b> not set: {listOf(due.monthly)}</span>}
         </div>
         <Btn size="sm" variant="primary" onClick={onOpen} data-bias-open>Set bias</Btn>
       </div>

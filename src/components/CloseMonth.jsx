@@ -88,7 +88,7 @@ export function CloseMonth({ a, month }) {
         {st.rows.map(r => {
           const tappable = can(r), isOpen = open === r.id && tappable;
           const body = <>
-            <span className={cx("bk-ic", r.na ? null : r.done ? "up" : "gold")} aria-hidden="true"><Icon name={r.na ? "x" : r.done ? "check" : "clock"} size={15} /></span>
+            <span className={cx("bk-ic", r.na ? null : r.done ? "up" : "gold")} aria-hidden="true"><Icon name={r.na ? "minus" : r.done ? "check" : "clock"} size={15} />{/* not needed: a neutral dash, not an ✕ */}</span>
             <span className="f1"><span className="rt">{propOnly && r.id === "prop-payouts" ? "Payouts received in ₹" : ROW_TITLE[r.id]}</span><span className="rs">{sub(r)}</span></span>
             {tappable && <span className="x mc-act">{!r.done && <span className="mc-do">{action(r)}</span>}<span className="mc-chev" aria-hidden="true"><Icon name="chevD" size={16} /></span></span>}
           </>;

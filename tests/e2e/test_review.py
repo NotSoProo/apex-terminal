@@ -39,7 +39,8 @@ with sync_playwright() as p:
 
     # ── Needs you: the daily review, from where it counts ──
     # Today's Do now (#84 4d) holds only what's to act on this minute: never the review
-    needs = pg.inner_text("[data-do-now]") if pg.locator("[data-do-now]").count() else ""
+    # Do now (Today) holds the review row itself now; the rest of it must not repeat the review
+    needs = pg.evaluate("() => { const d = document.querySelector('[data-do-now]'); if (!d) return ''; const c = d.cloneNode(true); c.querySelectorAll('[data-review-bar], [data-bias-reminder]').forEach(e => e.remove()); return c.innerText; }")
     # each world has its own to-do list: the Personal one counts only your own accounts' trades. None of these is fully
     # reviewed (grade, setup, draw on liquidity, flags answered), graded or not. The review bar is its one place on
     # screen; Needs you leaves it out (DB1)
