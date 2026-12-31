@@ -307,8 +307,10 @@ function MonthPerformanceOf({ month, trades, x, onSave }) {
       <div className="bk-card month-tile"><span className="lb">Trades</span><b className="tnum" data-month-trades>{m.all.n}</b></div>
       <div className="bk-card month-tile"><span className="lb">Win rate</span><b className="tnum" data-month-win>{pct(m.all.winRate)}</b></div>
       <div className="bk-card month-tile"><span className="lb">Net</span><b className="tnum" style={{ color: m.all.netR == null ? undefined : tone(m.all.netR) }} data-month-net>{m.all.netR == null ? "—" : fmtR(m.all.netR)}</b></div>
-      <div className="bk-card month-tile"><span className="lb">Rules followed</span><b className="tnum" data-month-rules>{pct(m.rules.pct)}</b>
-        <span className="bk-bar" style={{ marginTop: 8 }} aria-hidden="true"><i style={{ width: pct(m.rules.pct ?? 0), background: "var(--accent)" }} /></span></div>
+      <div className="bk-card month-tile"><span className="lb">Rules followed</span>
+        {m.rules.pct == null ? <><b className="bk-none month-none" data-month-rules>No checklists yet</b></> : <>
+          <b className="tnum" data-month-rules>{pct(m.rules.pct)}</b>
+          <span className="bk-bar" style={{ marginTop: 8 }} aria-hidden="true"><i style={{ width: pct(m.rules.pct), background: "var(--accent)" }} /></span></>}</div>
     </div>
     <p className="nsf-hint" style={{ margin: "0 6px" }}>Rules followed: checklist lines aligned, out of every line answered. Win rate counts breakeven as a win. Net in R, as each trade's R.</p>
     <Card title="Following every rule pays?" sub="Every rule followed: all seven checklist lines aligned (A+ or A)">

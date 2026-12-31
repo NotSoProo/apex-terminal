@@ -2,7 +2,8 @@ import { today, addDays, weekStart, monthStart } from "./dates.js";
 
 export const PERIODS = [["today", "Today"], ["week", "Week"], ["month", "Month"], ["3m", "3M"], ["ytd", "YTD"], ["all", "All"], ["custom", "Custom"]];
 // FY: the Indian financial year so far (April–March), the books' period (#84 4b)
-export const INSIGHT_PERIODS = [["today", "Today"], ["week", "Week"], ["month", "Month"], ["3m", "3M"], ["fy", "FY"], ["all", "All"], ["custom", "Custom"]];
+// All insights: the books' four, plus 3M and Custom for a closer look; no Today (one day is Today's page, not a sample)
+export const INSIGHT_PERIODS = [["week", "Week"], ["month", "Month"], ["3m", "3M"], ["fy", "FY"], ["all", "All"], ["custom", "Custom"]];
 const PERIOD_NAMES = { today: "today", week: "this week", month: "this month", "3m": "last 3 months", ytd: "this year", fy: "this financial year", all: "all time" };
 const periodStartOf = (p) => ({ today: today(), week: weekStart(), month: monthStart(), "3m": addDays(today(), -90), ytd: today().slice(0, 4) + "-01-01", fy: fyRange().from, all: "0000" })[p] || monthStart();
 // Indian financial year (April–March) containing a date, shifted by `back` years

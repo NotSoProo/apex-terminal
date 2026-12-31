@@ -53,7 +53,8 @@ export function InsightsHead({ a }) {
   return (
     <div className="stack" style={{ gap: 12, marginBottom: 16 }} data-insights-head>
       <ReviewTabs tab="insights" onTab={(t) => t !== "insights" && openReviewTab(t)} />
-      <div className="row ins-books" role="group" aria-label="Book" style={{ gap: 6, flexWrap: "wrap" }}>
+      {/* one row: on a phone it scrolls sideways rather than leaving an account alone on a second line */}
+      <div className="row ins-books" role="group" aria-label="Book" style={{ gap: 6 }}>
         {books.map(([w, id, name]) => <Chip key={`${w}|${id}`} on={on(w, id)} onClick={() => openScreen({ world: w, page: "insights", account: id })} data-insights-book={id}>{name}</Chip>)}
       </div>
     </div>
@@ -156,7 +157,7 @@ export function ReviewPage({ a }) {
       <div className="bk-sh"><h2>To review</h2><small className="tnum">{queue.length}</small>
         {queue.length > 0 && <Btn variant="primary" size="sm" className="bk-sh-x" icon="review" onClick={() => { if (!openReview("personal")) openReview("prop"); }} data-start-review>Review {queue.length}</Btn>}</div>
       {reviewing
-        ? <ReviewQueue queue={queue} settings={settings} tradeDisp={tradeDisp} openReview={openReview} empty="Nothing left to review." />
+        ? <ReviewQueue queue={queue} settings={settings} tradeDisp={tradeDisp} openReview={openReview} byDay limit={10} empty="Nothing left to review." />
         : <p className="nsf-hint" style={{ margin: "0 4px" }}>The daily review is off. Turn it on in <button type="button" className="link-btn" onClick={() => setModal("settings")}>Settings</button>: closed trades then queue here, one screen each.<span className="desk-only"> On a laptop, 1–4 grade, s sets the setup and y / n the draw on liquidity.</span></p>}
       <DayCheck trades={a.trades || trades} />
       <BiasCard settings={settings} setSettings={setSettings} />

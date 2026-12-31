@@ -8,7 +8,7 @@ import { Btn, Icon, IconBtn, Segmented } from "../ui/kit.jsx";
 import { C, cx, tone, syncColor } from "../ui/theme.js";
 import { currentTab, isBookPage, isLearnToday, isTodayPage } from "./tabs.js";
 import { INVEST_SUBS } from "./routes.js";
-import { fmtClock } from "../lib/dates.js";
+import { fmtClock, fmtTodayShort } from "../lib/dates.js";
 
 // Each screen's name, as the tabs and the rail call it (#84 4a)
 const TITLES = { today: "Today", invest: "Invest", kite: "Kite", offline: "Offline", prop: "Prop", "prop-trades": "Trades", review: "Review", tools: "Tools", data: "Data" };
@@ -60,7 +60,8 @@ export function Topbar({ a }) {
         {sub && <IconBtn icon="chevL" label={page !== "dashboard" && oneProp ? `Back to ${view.label}` : `Back to ${title}`} className="topbar-back" onClick={back} data-book-back />}
         <div style={{ minWidth: 0 }}>
           <h1 className={cx("page-title", TONE[tab])}>{title}</h1>
-          <div className="page-date">{sub || investLine || (todayPage ? <>{dateLabel}<span className="today-markets"><span className="sep"> · </span>{a.marketLine}</span></> : dateLabel)}</div>
+          {/* a book's page on a phone has its tools beside the name: the short date, so it isn't cut off */}
+          <div className="page-date">{sub || investLine || (todayPage ? <>{dateLabel}<span className="today-markets"><span className="sep"> · </span>{a.marketLine}</span></> : isMobile && (ownPage || adds) ? fmtTodayShort() : dateLabel)}</div>
         </div>
         {/* on a computer the switches sit beside the name, so the page starts higher */}
         {!isMobile && switches}
@@ -70,7 +71,8 @@ export function Topbar({ a }) {
         {investHome && (isMobile
           ? <IconBtn icon="upload" label="Bring in holdings files" onClick={() => a.setInvestBring(true)} data-bring-in data-invest-bring-open />
           : <Btn variant="quiet" icon="upload" onClick={() => a.setInvestBring(true)} data-bring-in data-invest-bring-open>Bring in</Btn>)}
-        {(ownPage || (propOnly && (isLearnToday(a) || tab === "prop-trades"))) && (isMobile
+        {/* on a phone, a step down (All insights, Trades) leaves Bring in to the book's page: room for its name */}
+        {(ownPage || (propOnly && (isLearnToday(a) || tab === "prop-trades"))) && !(isMobile && sub && page !== "dashboard") && (isMobile
           ? <IconBtn icon="upload" label="Bring in trades" onClick={() => go("import")} data-bring-in />
           : <Btn variant="quiet" icon="upload" onClick={() => go("import")} data-bring-in>Bring in</Btn>)}
         {adds && (isMobile

@@ -578,7 +578,8 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
   const drawdown = maxDrawdown(equityData);
   const equityChart = thinSeries(equityData, "pnl", 400); // years of trades draw as fast as a month
   // A handful of evenly spaced dates for the axis, so the chart doesn't measure a label for every point
-  const tickCount = isMobile ? 4 : 7;
+  // (three on a phone: four crowded the first two together, a date pushed in from the edge onto the next)
+  const tickCount = isMobile ? 3 : 7;
   const eqTicks = equityChart.length > 1 ? [...new Set(Array.from({ length: tickCount }, (_, i) => equityChart[Math.round(i * (equityChart.length - 1) / (tickCount - 1))].date))] : [];
 
   // ── Calendar (all closed trades — the month arrows pick the month) ──
@@ -677,8 +678,8 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
     : twrDetailOf(capital, twrDaily(filtered, book?.chargeList || [], net), rFrom, rTo);
   const retPct = !filtered.length ? null : usdView ? (capBase > 0 ? totalNet / capBase * 100 : null) : twr.pct;
   const tiles = [
-    { label: "Win rate", value: winRate, fmtV: v => pct(v), color: winRate == null ? C.textD : winRate >= 55 ? C.green : winRate >= 40 ? undefined : C.amber, sub: filtered.length ? `${wins.length} won · ${losses.length} lost` : "—" }, // L reads as lakh (DB4)
-    { label: "Profit factor", value: profitFactor === Infinity ? null : profitFactor, fmtV: v => profitFactor === Infinity ? "∞" : v == null ? "—" : v.toFixed(2), color: profitFactor == null ? C.textD : profitFactor >= 1.5 ? C.green : profitFactor >= 1 ? undefined : C.amber, sub: "Wins ÷ losses" },
+    { label: "Win rate", value: winRate, fmtV: v => pct(v), color: winRate == null ? C.textD : undefined, sub: filtered.length ? `${wins.length} won · ${losses.length} lost` : "—" }, // L reads as lakh (DB4)
+    { label: "Profit factor", value: profitFactor === Infinity ? null : profitFactor, fmtV: v => profitFactor === Infinity ? "∞" : v == null ? "—" : v.toFixed(1), color: profitFactor == null ? C.textD : undefined, sub: "Wins ÷ losses" },
     { label: "Trades", value: filtered.length, fmtV: v => String(Math.round(v)), sub: `${cleanTrades.length} clean` },
     { label: "Expectancy", value: expectancy, fmtV: v => v == null ? "—" : money(v, { signed: true }), color: expectancy == null ? C.textD : tone(expectancy), sub: "Net per trade" },
     { label: "Average win", value: avgWin, fmtV: v => v == null ? "—" : money(v), color: avgWin == null ? C.textD : C.green, sub: wins.length ? `${wins.length} trade${wins.length !== 1 ? "s" : ""}` : "—" },
@@ -709,7 +710,7 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
                       </linearGradient>
                     </defs>
                     <CartesianGrid strokeDasharray="2 6" stroke={C.border} vertical={false} />
-                    <XAxis dataKey="date" ticks={eqTicks} interval={0} tick={{ fontSize: 11, fill: C.textD }} tickLine={false} axisLine={false} tickFormatter={d => fmtDay(d)} />
+                    <XAxis dataKey="date" ticks={eqTicks} interval={0} padding={{ left: 16 }} tick={{ fontSize: 11, fill: C.textD }} tickLine={false} axisLine={false} tickFormatter={d => fmtDay(d)} />
                     <YAxis tick={{ fontSize: 11, fill: C.textD, fontFamily: F_MONO }} tickLine={false} axisLine={false} width={disp.mode === "hidden" ? 8 : 58} tickFormatter={v => disp.mode === "hidden" ? "" : axisAmt(v, d)} />
                     <ReferenceLine y={0} stroke={C.borderH} strokeDasharray="4 4" />
                     <Tooltip cursor={{ stroke: C.borderH }} contentStyle={{ background: C.surface3, border: `1px solid ${C.borderH}`, borderRadius: 10, fontSize: 12, color: C.text }} labelStyle={{ color: C.textM, marginBottom: 2 }}
@@ -779,8 +780,8 @@ export function Dashboard({ kiteLive, onKiteSync, kiteBusy, trades, allTrades, s
             </Card>;
   const adherenceCard = !quiet && <Card title="Adherence" sub={`Trades with no active behaviour flags · ${pName}`}>
             <div className="g2-fixed" style={{ marginBottom: 14 }}>
-              <Stat size="lg" label="Clean trades" value={pct(adherence)} color={adherence >= 80 ? C.green : C.amber} sub={`${cleanTrades.length} of ${filtered.length}`} />
-              <Stat size="lg" label="Clean streak" value={discStreak} color={discStreak >= 5 ? C.green : C.text} sub="in a row, all time" />
+              <Stat label="Clean trades" value={pct(adherence)} color={adherence >= 80 ? undefined : C.amber} sub={`${cleanTrades.length} of ${filtered.length}`} />
+              <Stat label="Clean streak" value={discStreak} sub="in a row, all time" />
             </div>
             <Meter value={adherence} color={adherence >= 80 ? C.green : C.amber} label="Adherence" />
             {flaggedTrades.length > 0 && (

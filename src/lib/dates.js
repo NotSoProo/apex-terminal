@@ -65,5 +65,7 @@ export const fmtDay = (s, opts = DAY_MONTH) => {
 };
 const DAY_MONTH = { day: "numeric", month: "short" };
 export const fmtToday = () => istClock().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+/** The short form, for a phone header with its tools beside it: "Thu 31 Dec" */
+export const fmtTodayShort = () => istClock().toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }).replace(",", "");
 export const daysBetween = (a, b) => Math.round((parseDay(b) - parseDay(a)) / 864e5);
 export const fmtClock = (ms) => ms ? new Date(ms).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" }) : "";

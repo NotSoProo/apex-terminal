@@ -25,6 +25,12 @@ import { ToolsPage } from "../pages/Tools.jsx";
 // The page in view, with the notes above it: storage, sync, Kite login, the review bar (from App.jsx, #84 3a)
 export function PageHost({ a }) {
   const { settings, setSettings, fills, ignored, trades, setTrades, hideMode, kiteLive, saveFailed, degraded, exportData,  importMt5, importPaste, propActions, cloud, conflict, resolveConflict, view, tview, capital, propStates, viewTrades, viewCapital, pledgedToday, disp, pdisp, udisp, usdCapOf, shell, propDisp, kiteBusy, setKiteSnooze, applyKiteFills, kiteLogin, kiteSync, mtfBuys, page, setQuickAdd, dashAt, dashStart, go, openSettingsAt, journalPreset, journalReviewing, setJournalReviewing, openReview, openAccounts, onNeed, reviewing, reviewSince, biasDue, missed, kiteQuestions, needs, otherReview, reviewItem, kiteToday, barShown, offBar, skipReview, turnOffReview, notify, reflag, editTrade, plans, deleteTrade, importTradebook, answerKite, settleKitePosition, foldLogged, twins, closeManualTrade, setStop, setDelta, movedMember, world, views, setAccount, isMobile, propOnly, openTool, calcAt } = a;
+  // The reminders: the day's review and the bias still to set. On Today they're rows in Do now; on a book's page or the
+  // dashboard a slim line each at the top (Review's Day has its own Review button beside the queue: DB1)
+  const onToday = isTodayPage(a);
+  const reviewBar = reviewing && !(page === "trades" && journalReviewing) && page !== "review"
+    ? <ReviewBar compact={onToday} here={reviewItem} other={otherReview} world={world} onReview={(w) => onNeed({ kind: "review", world: w, since: reviewSince })} onSkip={skipReview} onTurnOff={turnOffReview} /> : null;
+  const biasBar = page === "dashboard" && !isLearnToday(a) && biasDue ? <BiasReminder compact={onToday} due={biasDue} onOpen={() => go("review")} /> : null;
   return (
     <main id="main" tabIndex={-1} className={cx("content", page === "import" && "narrow")}>
       <div key={page} className="page-enter">
@@ -60,18 +66,19 @@ export function PageHost({ a }) {
         </Alert>
       )}
       {/* Review's Day has its own Review button beside the queue (DB1: one call to action) */}
-      {reviewing && !(page === "trades" && journalReviewing) && page !== "review" && <ReviewBar here={reviewItem} other={otherReview} world={world} onReview={(w) => onNeed({ kind: "review", world: w, since: reviewSince })} onSkip={skipReview} onTurnOff={turnOffReview} />}
+      {/* the reminders: on Today they sit in Do now, one row each; elsewhere a slim line at the top */}
+      {!isTodayPage(a) && reviewBar}
       {page === "trades" && <AccountBar account={view.id} setAccount={setAccount} settings={settings} world={world} />}
       {/* NSF² Learn's Trades (#84 4g): their dashboard, then the journal */}
       {page === "trades" && propOnly && <div className="bk" style={{ marginBottom: 22 }} data-learn-dash><PropDash a={a} /></div>}
-      {page === "dashboard" && !isLearnToday(a) && <BiasReminder due={biasDue} onOpen={() => go("review")} />}
+      {!isTodayPage(a) && biasBar}
       {page === "dashboard" && isBookPage(a) && (world === "prop" ? <PropPage a={a} /> : <BookPage a={a} />)}
       {isLearnToday(a) && <PropPage a={a} learnToday />}
       {page === "insights" && isBookPage(a) && <InsightsHead a={a} />}
       {/* The strategy pool (#84 phase 7): Prop's All insights, both apps */}
       {page === "insights" && isBookPage(a) && world === "prop" && allProp(a) && <StrategyPool trades={trades} settings={settings} cloud={cloud} />}
       {page === "insights" && isBookPage(a) && <Dashboard insights key={"i" + view.id} startPeriod={store.get("nsf_book_period", "month")} kiteLive={view.id === "All" || view.id === "Kite" ? kiteLive : null} trades={viewTrades} allTrades={tview} settings={settings} setSettings={setSettings} disp={disp} view={view} capital={viewCapital} allCapital={capital} setAccount={setAccount} plans={plans} missed={missed} twins={twins} mtfBuys={mtfBuys} onNeed={onNeed} go={go} onAdd={() => setQuickAdd({ prefill: null })} openAccounts={openAccounts} propStates={propStates} propActions={propActions} />}
-      {isTodayPage(a) && <TodayPage a={a} />}
+      {isTodayPage(a) && <TodayPage a={a} reminders={reviewBar || biasBar ? <>{reviewBar}{biasBar}</> : null} reminderCount={(reviewBar ? 1 : 0) + (biasBar ? 1 : 0)} />}
       {(page === "dashboard" || page === "insights") && !isBookPage(a) && !isTodayPage(a) && !isLearnToday(a) && <Dashboard key={dashAt} startPeriod={dashStart} kiteLive={view.id === "All" || view.id === "Kite" ? kiteLive : null} onKiteSync={cloud.enabled ? kiteSync : null} kiteBusy={kiteBusy} trades={viewTrades} allTrades={tview} settings={settings} setSettings={setSettings} disp={disp} view={view} capital={viewCapital} allCapital={capital} setAccount={setAccount} needs={offBar(needs)} reviewBar={barShown} plans={plans} onCloseManual={closeManualTrade} onEditManual={editTrade} onSettle={settleKitePosition} missed={missed} kiteQuestions={world === "prop" ? [] : kiteQuestions} onAnswerKite={answerKite} onSetStop={setStop} onSetDelta={setDelta} exposureLive={world === "prop" ? null : kiteLive} twins={twins.filter(p => !p.sure)} onFoldLogged={(p) => foldLogged([p])} onDeleteTrade={deleteTrade} mtfBuys={mtfBuys} onNeed={onNeed} go={go} onAdd={() => setQuickAdd({ prefill: null })} openAccounts={openAccounts} propStates={propStates} propActions={propActions} />}
       {page === "trades" && <Journal key={journalPreset?.at || "j"} preset={journalPreset} trades={tview} view={view} capital={capital} setTrades={setTrades} reflag={reflag} settings={settings} setSettings={setSettings} disp={disp} udisp={udisp} plans={plans} onDelete={deleteTrade} onEdit={editTrade} onAdd={() => setQuickAdd({ prefill: null })} onBias={() => go("review")} go={go}
         onReviewMode={(ids, o) => openReview(world, ids, o)} onReviewFilter={setJournalReviewing} />}

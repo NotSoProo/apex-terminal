@@ -52,7 +52,7 @@ export function ReviewV2({ t, update, updateAndReflag, settings, setSettings, st
   const gaps = gapsV2(t, settings), done = gaps.length === 0;
   const tone = shown ? `g-${shown === "A+" ? "ap" : shown.toLowerCase()}` : "g-none";
   const title = t.gradeMine && t.grade !== sys.grade ? `Yours: ${t.grade}${sys.grade ? ` · checklist ${sys.grade}` : ""}` : sys.grade ? TITLE[sys.grade] : `${sys.answered} of ${sys.of} checked`;
-  const missLine = !sys.grade ? "The grade fills in as you answer" : sys.missed.length ? `Missed: ${sys.missed.map(r => r.short).join(", ")}` : mw.aligned ? "Monthly and weekly with it too" : "Monthly or weekly against it";
+  const missLine = !sys.grade ? "Grade fills in as you go" : sys.missed.length ? `Missed: ${sys.missed.map(r => r.short).join(", ")}` : mw.aligned ? "Monthly and weekly with it too" : "Monthly or weekly against it";
   const setChecks = (k, v) => update(t.id, withCheck(t, k, v));
   const setDaily = (v) => {
     if (daily.market) { setSettings?.(s => withBias(s, t.date, daily.market, { daily: daily.bias === v ? null : v })); if (!t.checklistAt) update(t.id, checklistStamp(t)); }

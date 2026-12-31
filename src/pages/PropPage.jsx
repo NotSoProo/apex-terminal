@@ -158,7 +158,7 @@ export function PropPage({ a, learnToday = false }) {
             </div>
           ) : (
             <div className="bk-fig" data-prop-money>
-              <span className="lb">Prop money</span><b className="tnum" style={{ color: fy.any ? tone(fy.net) : C.textD }}>{fy.any ? r(fy.net, { signed: true }) : "—"}</b><span className="lb mu">payouts − fees, FY</span>
+              <span className="lb">Prop money</span>{fy.any ? <b className="tnum" style={{ color: tone(fy.net) }}>{r(fy.net, { signed: true })}</b> : <b className="bk-none">None yet</b>}<span className="lb mu">payouts − fees, FY</span>
             </div>
           )}
           <div className="bk-fig" data-prop-nearest>
@@ -287,7 +287,7 @@ export function PropPage({ a, learnToday = false }) {
         ))}
         {pending > 0 && (
           <div className="bk-row" data-prop-pending-row>
-            <span className="f1"><span className="rt">Pending in funded</span><span className="rs">your share, at the rate past payouts came in · counts once paid</span></span>
+            <span className="f1"><span className="rt">Pending in funded</span><span className="rs">your share, once paid</span></span>
             <span className="x tnum b">≈ {r(pending)}</span>
           </div>
         )}
